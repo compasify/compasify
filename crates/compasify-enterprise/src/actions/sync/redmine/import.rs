@@ -12,12 +12,13 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sync_redmine::staged::{StagedIssue, parse_staged_issue, summarize_inventory};
 
+use super::markup::{self, TextFormatting};
 use super::{Actor, Connection, lock, vault};
 use crate::actions::importer::{ensure_project_allows_issue_type, insert_issue_link_if_missing, parse_link_type};
 use crate::actions::organizations::bootstrap::ensure_organization_metadata_defaults;
 use crate::actions::projects::create::{CreateProjectParams, create_sync_project};
 use crate::models::{
-    ActivityAction, Board, BoardColumn, Comment, DefaultAssignee, Issue, IssueActivity, IssueLinkType,
+    ActivityAction, Attachment, Board, BoardColumn, Comment, DefaultAssignee, Issue, IssueActivity, IssueLinkType,
     IssueSecurityLevel, IssueType, Organization, OrganizationPolicy, Priority, Project, ProjectPolicy,
     ProjectTemplate, Status, StatusCategory, User, Workflow, WorkflowStatus, WorkflowTransition,
 };
@@ -35,6 +36,8 @@ pub struct ImportMapping {
     pub priorities: BTreeMap<i64, i64>,
     #[serde(default)]
     pub users: BTreeMap<i64, i64>,
+    #[serde(default)]
+    pub text_formatting: TextFormatting,
 }
 
 #[derive(db::FromRow, Serialize)]
@@ -83,7 +86,7 @@ async fn load_staged(conn: &Connection) -> laravel::Result<Vec<StagedIssue>> {
         "SELECT i.project_id,i.source_id,i.summary_cipher,i.detail_cipher,i.pending_detail
          FROM sync_redmine_inventory i
          JOIN sync_redmine_projects p USING(connection_id,project_id)
-         WHERE i.connection_id={id} AND i.verified
+         WHERE i.connection_id={id} AND p.enabled AND i.verified
          ORDER BY i.project_id,i.source_id"
     )
     .select_as::<StagedRow>()
@@ -301,7 +304,7 @@ async fn validate_mapping(
         .into_iter()
         .collect();
     abort_unless(target_project_ids.iter().all(|id| *id > 0), 422)?;
-    super::super::apps::redmine_targets(actor, connection_id, &target_project_ids, persist_targets).await?;
+    super::super::apps::redmine_import_targets(actor, connection_id, &target_project_ids, persist_targets).await?;
 
     let mut project_models = HashMap::new();
     for pid in target_project_ids {
@@ -360,7 +363,7 @@ pub async fn import_options(actor: Actor, id: i64) -> laravel::Result<Value> {
         let discovery = conn.discovery()?;
         let issues = load_staged(&conn).await?;
         let known_projects: Vec<(i64, String)> = discovery.projects.into_iter().map(|p| (p.id, p.name)).collect();
-        let approved_ids: BTreeSet<i64> = super::ids(id).await?.into_iter().collect();
+        let approved_ids: BTreeSet<i64> = super::active_ids(id).await?.into_iter().collect();
         let scoped_known: Vec<(i64, String)> = known_projects
             .into_iter()
             .filter(|(pid, _)| approved_ids.contains(pid))
@@ -429,10 +432,74 @@ pub async fn import_options(actor: Actor, id: i64) -> laravel::Result<Value> {
                 .push(row.external_username);
         }
 
+        #[derive(db::FromRow)]
+        struct OriginProjectRow {
+            source_id: String,
+            project_id: i64,
+        }
+        let origin_projects: HashMap<i64, i64> = db::query!(
+            "SELECT o.source_id, i.project_id
+             FROM sync_issue_origins o
+             JOIN issues i ON i.id = o.issue_id
+             WHERE o.connection_id = {id}
+               AND i.deleted_at IS NULL"
+        )
+        .select_as::<OriginProjectRow>()
+        .await?
+        .into_iter()
+        .filter_map(|r| r.source_id.parse::<i64>().ok().map(|sid| (sid, r.project_id)))
+        .collect();
+        let active_target_ids: BTreeSet<i64> = projects.iter().map(|p| p.id).collect();
+        let mut total_by_proj: HashMap<i64, usize> = HashMap::new();
+        let mut detailed_by_proj: HashMap<i64, usize> = HashMap::new();
+        let mut imported_by_proj: HashMap<i64, usize> = HashMap::new();
+        let mut attachments_by_proj: HashMap<i64, usize> = HashMap::new();
+        let mut imported_targets_by_proj: HashMap<i64, BTreeSet<i64>> = HashMap::new();
+        for issue in &issues {
+            *total_by_proj.entry(issue.project_id).or_insert(0) += 1;
+            *attachments_by_proj.entry(issue.project_id).or_insert(0) += issue.attachments.len();
+            if issue.has_detail {
+                *detailed_by_proj.entry(issue.project_id).or_insert(0) += 1;
+            }
+            if let Some(&dst_pid) = origin_projects.get(&issue.id) {
+                *imported_by_proj.entry(issue.project_id).or_insert(0) += 1;
+                if active_target_ids.contains(&dst_pid) {
+                    imported_targets_by_proj
+                        .entry(issue.project_id)
+                        .or_default()
+                        .insert(dst_pid);
+                }
+            }
+        }
+        let attachments_available: usize = issues.iter().map(|i| i.attachments.len()).sum();
+        let suggested_text_formatting = markup::detect_text_formatting(&issues);
+        let source_projects: Vec<Value> = catalog
+            .projects
+            .iter()
+            .map(|p| {
+                json!({
+                    "id": p.id,
+                    "name": p.name,
+                    "total_issues": total_by_proj.get(&p.id).copied().unwrap_or(0),
+                    "detailed_issues": detailed_by_proj.get(&p.id).copied().unwrap_or(0),
+                    "already_imported": imported_by_proj.get(&p.id).copied().unwrap_or(0),
+                    "attachments": attachments_by_proj.get(&p.id).copied().unwrap_or(0),
+                })
+            })
+            .collect();
+
         let suggested_projects: BTreeMap<i64, i64> = catalog
             .projects
             .iter()
-            .filter_map(|p| suggest_project(&p.name, &projects).map(|pid| (p.id, pid)))
+            .filter_map(|p| {
+                let remembered = imported_targets_by_proj
+                    .get(&p.id)
+                    .filter(|set| set.len() == 1)
+                    .and_then(|set| set.iter().next().copied());
+                remembered
+                    .or_else(|| suggest_project(&p.name, &projects))
+                    .map(|pid| (p.id, pid))
+            })
             .collect();
         let suggested_trackers: BTreeMap<i64, i64> = catalog
             .trackers
@@ -458,7 +525,7 @@ pub async fn import_options(actor: Actor, id: i64) -> laravel::Result<Value> {
         Ok(json!({
             "connection_id": id,
             "source": {
-                "projects": catalog.projects,
+                "projects": source_projects,
                 "trackers": catalog.trackers,
                 "statuses": catalog.statuses,
                 "priorities": catalog.priorities,
@@ -466,6 +533,7 @@ pub async fn import_options(actor: Actor, id: i64) -> laravel::Result<Value> {
                 "total_issues": catalog.total_issues,
                 "detailed_issues": catalog.detailed_issues,
                 "already_imported": already_imported,
+                "attachments_available": attachments_available,
             },
             "targets": {
                 "projects": projects,
@@ -480,6 +548,7 @@ pub async fn import_options(actor: Actor, id: i64) -> laravel::Result<Value> {
                 "statuses": suggested_statuses,
                 "priorities": suggested_priorities,
                 "users": suggested_users,
+                "text_formatting": suggested_text_formatting,
             }
         }))
     })
@@ -764,7 +833,16 @@ pub async fn create_target_status(
 pub async fn import_preview(actor: Actor, id: i64, mapping: ImportMapping) -> laravel::Result<Value> {
     db::transaction(async |_| {
         let conn = lock(actor, id).await?;
-        let issues = load_staged(&conn).await?;
+        let approved: BTreeSet<i64> = super::active_ids(id).await?.into_iter().collect();
+        abort_unless(
+            !mapping.projects.is_empty() && mapping.projects.keys().all(|k| approved.contains(k)),
+            422,
+        )?;
+        let issues: Vec<StagedIssue> = load_staged(&conn)
+            .await?
+            .into_iter()
+            .filter(|i| mapping.projects.contains_key(&i.project_id))
+            .collect();
         let _ = validate_mapping(actor, id, &issues, &mapping, false).await?;
         let origins = existing_origins(id).await?;
         let known_issue_ids: BTreeSet<i64> = issues.iter().map(|i| i.id).chain(origins.keys().copied()).collect();
@@ -782,6 +860,7 @@ pub async fn import_preview(actor: Actor, id: i64, mapping: ImportMapping) -> la
             .flat_map(|i| i.relations.iter())
             .filter(|r| known_issue_ids.contains(&r.issue_id) && known_issue_ids.contains(&r.issue_to_id))
             .count();
+        let attachments_available: usize = issues.iter().map(|i| i.attachments.len()).sum();
 
         let seal = compute_seal(actor, id, &mapping, &issues);
         Ok(json!({
@@ -793,6 +872,7 @@ pub async fn import_preview(actor: Actor, id: i64, mapping: ImportMapping) -> la
             "pending_details": issues.len().saturating_sub(detailed_issues),
             "comments_available": comments_available,
             "relations_available": relations_available,
+            "attachments_available": attachments_available,
         }))
     })
     .await
@@ -888,7 +968,16 @@ pub async fn import_apply(
     let (result, created_issue_ids, touched_project_ids) = db::transaction(async |_| {
         let conn = lock(actor, id).await?;
         ensure_organization_metadata_defaults(org_u64).await?;
-        let issues = load_staged(&conn).await?;
+        let approved: BTreeSet<i64> = super::active_ids(id).await?.into_iter().collect();
+        abort_unless(
+            !mapping.projects.is_empty() && mapping.projects.keys().all(|k| approved.contains(k)),
+            422,
+        )?;
+        let issues: Vec<StagedIssue> = load_staged(&conn)
+            .await?
+            .into_iter()
+            .filter(|i| mapping.projects.contains_key(&i.project_id))
+            .collect();
         let mut projects_by_id = validate_mapping(actor, id, &issues, &mapping, true).await?;
 
         let actual_seal = compute_seal(actor, id, &mapping, &issues);
@@ -1087,7 +1176,10 @@ pub async fn import_apply(
             let assignee_display = assignee_id.and_then(|aid| users_by_id.get(&aid).map(|u| u.name.clone()));
 
             let summary = truncate_chars(&item.subject, 500);
-            let description_json = item.description.as_deref().map(tiptap::plain_text_to_doc);
+            let empty_attachments = HashMap::new();
+            let description_json = item.description.as_deref().map(|raw| {
+                markup::to_issue_doc(raw, mapping.text_formatting, &empty_attachments, &item.attachments)
+            });
             let description_text = description_json
                 .as_ref()
                 .map(tiptap::extract_text)
@@ -1245,6 +1337,13 @@ pub async fn import_apply(
         }
 
         // Third pass: import public journals (deduplicated per issue) and relations
+        let preexisting_journal_issue_ids: Vec<u64> = issues
+            .iter()
+            .filter(|item| !item.journals.is_empty() && preexisting_source_ids.contains(&item.id))
+            .filter_map(|item| issue_map.get(&item.id).copied())
+            .collect();
+        let attachments_by_issue = load_attachments_by_issue(&preexisting_journal_issue_ids).await?;
+        let empty_attachments = HashMap::new();
         for item in &issues {
             let Some(&local_issue_id) = issue_map.get(&item.id) else {
                 continue;
@@ -1256,14 +1355,15 @@ pub async fn import_apply(
                         .get()
                         .await?
                         .into_iter()
-                        .map(|c| c.body_text)
+                        .map(|c| c.body_text.trim().to_owned())
                         .collect()
                 } else {
                     BTreeSet::new()
                 };
+                let issue_atts = attachments_by_issue.get(&local_issue_id).unwrap_or(&empty_attachments);
 
                 for journal in &item.journals {
-                    if journal.private_notes || journal.notes.is_empty() {
+                    if journal.private_notes || journal.notes.trim().is_empty() {
                         continue;
                     }
                     let formatted = match &journal.author {
@@ -1272,21 +1372,34 @@ pub async fn import_apply(
                         }
                         _ => journal.notes.clone(),
                     };
-                    if !existing_bodies.insert(formatted.clone()) {
+                    let doc = markup::to_issue_doc(&formatted, mapping.text_formatting, issue_atts, &item.attachments);
+                    let extracted = tiptap::extract_text(&doc);
+                    let body_text = if extracted.trim().is_empty() {
+                        formatted.trim().to_owned()
+                    } else {
+                        extracted
+                    };
+                    let variants = markup::plain_text_variants(&formatted, issue_atts, &item.attachments);
+                    if existing_bodies.contains(formatted.trim())
+                        || existing_bodies.contains(body_text.trim())
+                        || variants.iter().any(|v| existing_bodies.contains(v))
+                    {
                         continue;
                     }
+                    existing_bodies.insert(formatted.trim().to_owned());
+                    existing_bodies.insert(body_text.trim().to_owned());
+                    existing_bodies.extend(variants);
                     let author_id = journal
                         .author
                         .as_ref()
                         .and_then(|a| mapping.users.get(&a.id).copied())
                         .map(|uid| uid as u64)
                         .unwrap_or(starter.id);
-                    let doc = tiptap::plain_text_to_doc(&formatted);
                     create!(Comment {
                         issue_id: local_issue_id,
                         author_id,
                         body_json: doc,
-                        body_text: &formatted,
+                        body_text: &body_text,
                     })
                     .await?;
                     create!(IssueActivity {
@@ -1294,7 +1407,7 @@ pub async fn import_apply(
                         actor_id: Some(author_id),
                         action: ActivityAction::Commented,
                         field_name: Some("comment"),
-                        new_display: Some(formatted.chars().take(180).collect::<String>()),
+                        new_display: Some(body_text.chars().take(180).collect::<String>()),
                         created_at: &now,
                     })
                     .await?;
@@ -1391,23 +1504,335 @@ pub async fn import_apply(
     Ok(result)
 }
 
+#[derive(Default)]
+struct ReformatStats {
+    descriptions_updated: usize,
+    descriptions_skipped_edited: usize,
+    comments_updated: usize,
+}
+
+async fn load_attachments_by_issue(issue_ids: &[u64]) -> laravel::Result<HashMap<u64, HashMap<String, u64>>> {
+    if issue_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let unique: Vec<u64> = issue_ids
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut rows = Attachment::query()
+        .filter(Attachment::issue_id.is_in(&unique))
+        .get()
+        .await?;
+    rows.retain(|a| a.deleted_at.is_none());
+    rows.sort_by(|a, b| b.id.cmp(&a.id));
+    let mut grouped: HashMap<u64, Vec<(u64, String)>> = HashMap::new();
+    for att in rows {
+        grouped.entry(att.issue_id).or_default().push((att.id, att.filename));
+    }
+    Ok(grouped
+        .into_iter()
+        .map(|(issue_id, entries)| (issue_id, markup::build_attachment_map(&entries)))
+        .collect())
+}
+
+async fn reformat_imported_issues(
+    staged_issues: &[StagedIssue],
+    issue_map: &HashMap<i64, u64>,
+    authorized_project_ids: &BTreeSet<i64>,
+    format: TextFormatting,
+    mapped_users: &BTreeMap<i64, i64>,
+) -> laravel::Result<ReformatStats> {
+    let mut stats = ReformatStats::default();
+    if authorized_project_ids.is_empty() {
+        return Ok(stats);
+    }
+    let local_ids: Vec<u64> = staged_issues
+        .iter()
+        .filter_map(|item| issue_map.get(&item.id).copied())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if local_ids.is_empty() {
+        return Ok(stats);
+    }
+
+    let issues_by_id: HashMap<u64, Issue> = Issue::query()
+        .filter(Issue::id.is_in(&local_ids))
+        .get()
+        .await?
+        .into_iter()
+        .filter(|i| i.deleted_at.is_none() && authorized_project_ids.contains(&(i.project_id as i64)))
+        .map(|i| (i.id, i))
+        .collect();
+    if issues_by_id.is_empty() {
+        return Ok(stats);
+    }
+
+    let eligible_ids: Vec<u64> = issues_by_id.keys().copied().collect();
+    let attachments_by_issue = load_attachments_by_issue(&eligible_ids).await?;
+    let empty_attachments = HashMap::new();
+
+    let journal_issue_ids: Vec<u64> = staged_issues
+        .iter()
+        .filter(|item| item.journals.iter().any(|j| !j.private_notes && !j.notes.trim().is_empty()))
+        .filter_map(|item| issue_map.get(&item.id).copied())
+        .filter(|lid| issues_by_id.contains_key(lid))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut comments_by_issue: HashMap<u64, Vec<Comment>> = HashMap::new();
+    if !journal_issue_ids.is_empty() {
+        let mut loaded = Comment::query()
+            .filter(Comment::issue_id.is_in(&journal_issue_ids))
+            .get()
+            .await?;
+        loaded.sort_by_key(|c| c.id);
+        for comment in loaded {
+            comments_by_issue.entry(comment.issue_id).or_default().push(comment);
+        }
+    }
+
+    for item in staged_issues {
+        let Some(&local_id) = issue_map.get(&item.id) else {
+            continue;
+        };
+        let Some(issue) = issues_by_id.get(&local_id) else {
+            continue;
+        };
+        let issue_atts = attachments_by_issue.get(&local_id).unwrap_or(&empty_attachments);
+
+        if let Some(raw_desc) = item.description.as_deref() {
+            if issue.description_version != 1 {
+                stats.descriptions_skipped_edited += 1;
+            } else {
+                let new_doc = markup::to_issue_doc(raw_desc, format, issue_atts, &item.attachments);
+                let new_text = Some(tiptap::extract_text(&new_doc)).filter(|s| !s.is_empty());
+                if issue.description_json.as_ref() != Some(&new_doc) || issue.description_text != new_text {
+                    let iid = local_id as i64;
+                    let affected = db::query!(
+                        "UPDATE issues
+                         SET description_json = {new_doc}, description_text = {new_text}
+                         WHERE id = {iid} AND description_version = 1"
+                    )
+                    .update()
+                    .await?;
+                    if affected > 0 {
+                        stats.descriptions_updated += 1;
+                    } else {
+                        stats.descriptions_skipped_edited += 1;
+                    }
+                }
+            }
+        }
+
+        if let Some(issue_comments) = comments_by_issue.get(&local_id) {
+            let mut used_comment_ids: BTreeSet<u64> = BTreeSet::new();
+            for journal in &item.journals {
+                if journal.private_notes || journal.notes.trim().is_empty() {
+                    continue;
+                }
+                let prefixed = journal
+                    .author
+                    .as_ref()
+                    .map(|a| format!("[Redmine · {}]\n{}", a.name, journal.notes));
+                let author_unmapped = journal
+                    .author
+                    .as_ref()
+                    .is_some_and(|a| !mapped_users.contains_key(&a.id));
+                let mut candidates: Vec<&str> = Vec::with_capacity(2);
+                if author_unmapped && let Some(ref p) = prefixed {
+                    candidates.push(p.as_str());
+                }
+                candidates.push(journal.notes.as_str());
+                if !author_unmapped && let Some(ref p) = prefixed {
+                    candidates.push(p.as_str());
+                }
+
+                let mut matched: Option<(&Comment, &str)> = None;
+                'outer: for candidate in candidates {
+                    let variants = markup::plain_text_variants(candidate, issue_atts, &item.attachments);
+                    for comment in issue_comments {
+                        if comment.edited_at.is_some() || used_comment_ids.contains(&comment.id) {
+                            continue;
+                        }
+                        if variants.contains(comment.body_text.trim()) {
+                            matched = Some((comment, candidate));
+                            break 'outer;
+                        }
+                    }
+                }
+
+                if let Some((comment, matched_raw)) = matched {
+                    used_comment_ids.insert(comment.id);
+                    let new_doc = markup::to_issue_doc(matched_raw, format, issue_atts, &item.attachments);
+                    let extracted = tiptap::extract_text(&new_doc);
+                    let new_text = if extracted.trim().is_empty() {
+                        matched_raw.trim().to_owned()
+                    } else {
+                        extracted
+                    };
+                    if comment.body_json != new_doc || comment.body_text != new_text {
+                        let cid = comment.id as i64;
+                        let affected = db::query!(
+                            "UPDATE comments
+                             SET body_json = {new_doc}, body_text = {new_text}
+                             WHERE id = {cid} AND edited_at IS NULL"
+                        )
+                        .update()
+                        .await?;
+                        if affected > 0 {
+                            stats.comments_updated += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(stats)
+}
+
+/// Re-renders stored descriptions and unmodified comments of already-imported
+/// Redmine issues from the staged inventory using the chosen markup format and
+/// any already-downloaded local attachments. Issues edited manually
+/// (`description_version > 1`) and edited comments are never overwritten.
+pub async fn import_reformat(
+    actor: Actor,
+    id: i64,
+    project_ids: Vec<i64>,
+    format: TextFormatting,
+    users: BTreeMap<i64, i64>,
+) -> laravel::Result<Value> {
+    let Actor { user, org } = actor;
+    let org_u64 = org as u64;
+    let starter = User::find_or_fail(user as u64).await?;
+
+    let stats = db::transaction(async |_| {
+        let conn = lock(actor, id).await?;
+        let approved: BTreeSet<i64> = super::active_ids(id).await?.into_iter().collect();
+        let requested: BTreeSet<i64> = project_ids.into_iter().collect();
+        abort_unless(
+            !requested.is_empty() && requested.iter().all(|pid| approved.contains(pid)),
+            422,
+        )?;
+        let staged_issues: Vec<StagedIssue> = load_staged(&conn)
+            .await?
+            .into_iter()
+            .filter(|item| requested.contains(&item.project_id))
+            .collect();
+        let issue_map = existing_origins(id).await?;
+        let local_ids: Vec<u64> = staged_issues
+            .iter()
+            .filter_map(|item| issue_map.get(&item.id).copied())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let target_project_ids: BTreeSet<i64> = if local_ids.is_empty() {
+            BTreeSet::new()
+        } else {
+            Issue::query()
+                .filter(Issue::id.is_in(&local_ids))
+                .get()
+                .await?
+                .into_iter()
+                .filter(|i| i.deleted_at.is_none())
+                .map(|i| i.project_id as i64)
+                .collect()
+        };
+        for &dst_pid in &target_project_ids {
+            let project = Project::find_or_fail(dst_pid as u64).await?;
+            abort_unless(project.organization_id == org_u64, 404)?;
+            starter.authorize(ProjectPolicy::browse, &project).await?;
+            starter.authorize(ProjectPolicy::administer, &project).await?;
+        }
+        reformat_imported_issues(&staged_issues, &issue_map, &target_project_ids, format, &users).await
+    })
+    .await?;
+
+    let _ = AuditLogger::record(
+        org_u64,
+        Some(starter.id),
+        "sync",
+        "redmine_import.reformatted",
+        Some("SyncConnection"),
+        Some(id as u64),
+        format!(
+            "Reformatted Redmine connection #{id} as {}: {} descriptions, {} comments updated ({} edited skipped)",
+            format.as_str(),
+            stats.descriptions_updated,
+            stats.comments_updated,
+            stats.descriptions_skipped_edited
+        ),
+        json!({
+            "text_formatting": format.as_str(),
+            "descriptions_updated": stats.descriptions_updated,
+            "descriptions_skipped_edited": stats.descriptions_skipped_edited,
+            "comments_updated": stats.comments_updated,
+        }),
+        None,
+    )
+    .await;
+
+    Ok(json!({
+        "text_formatting": format.as_str(),
+        "descriptions_updated": stats.descriptions_updated,
+        "descriptions_skipped_edited": stats.descriptions_skipped_edited,
+        "comments_updated": stats.comments_updated,
+    }))
+}
+
 /// Imports Redmine Wiki pages (into Native Docs), Time Entries (into Worklogs),
-/// and binary Issue Attachments over the live REST API for an already-imported connection.
+/// and binary Issue Attachments over the live REST API for an already-imported connection,
+/// then links inline attachment references inside unmodified descriptions and comments.
 /// All network calls execute strictly outside database transactions; re-runs are idempotent.
 pub async fn import_extras(actor: Actor, id: i64, mapping: ImportMapping) -> laravel::Result<Value> {
-    use crate::models::{Attachment, PageAccess, PagePolicy, Worklog};
+    use crate::models::{PageAccess, PagePolicy, Worklog};
     use crate::services::docs;
     use compasify_core::services::file_storage::{UploadPolicy, store_validated_bytes};
 
     let Actor { user, org } = actor;
     let org_u64 = org as u64;
+    let starter = User::find_or_fail(user as u64).await?;
 
-    let (client, staged_issues, issue_map) = db::transaction(async |_| {
+    let (client, staged_issues, issue_map, existing_sized, existing_named) = db::transaction(async |_| {
         let conn = lock(actor, id).await?;
+        let approved: BTreeSet<i64> = super::active_ids(id).await?.into_iter().collect();
+        abort_unless(
+            !mapping.projects.is_empty() && mapping.projects.keys().all(|k| approved.contains(k)),
+            422,
+        )?;
+        for &dst_pid in mapping.projects.values().collect::<BTreeSet<_>>() {
+            let project = Project::find_or_fail(dst_pid as u64).await?;
+            abort_unless(project.organization_id == org_u64, 404)?;
+            starter.authorize(ProjectPolicy::browse, &project).await?;
+            starter.authorize(ProjectPolicy::administer, &project).await?;
+        }
         let client = super::live_client(actor, id).await?;
-        let staged = load_staged(&conn).await?;
+        let staged: Vec<StagedIssue> = load_staged(&conn)
+            .await?
+            .into_iter()
+            .filter(|item| mapping.projects.contains_key(&item.project_id))
+            .collect();
         let origins = existing_origins(id).await?;
-        Ok((client, staged, origins))
+        let local_ids: Vec<u64> = staged
+            .iter()
+            .filter_map(|item| origins.get(&item.id).copied())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut existing_sized: BTreeSet<(u64, String, i64)> = BTreeSet::new();
+        let mut existing_named: BTreeSet<(u64, String)> = BTreeSet::new();
+        if !local_ids.is_empty() {
+            for att in Attachment::query().filter(Attachment::issue_id.is_in(&local_ids)).get().await? {
+                if att.deleted_at.is_none() {
+                    existing_sized.insert((att.issue_id, att.filename.clone(), att.size_bytes));
+                    existing_named.insert((att.issue_id, att.filename));
+                }
+            }
+        }
+        Ok((client, staged, origins, existing_sized, existing_named))
     })
     .await?;
 
@@ -1429,18 +1854,30 @@ pub async fn import_extras(actor: Actor, id: i64, mapping: ImportMapping) -> lar
 
     // 2. Fetch binary attachments for imported issues outside DB transactions
     let mut downloaded_attachments: Vec<(u64, String, Vec<u8>)> = Vec::new();
+    let mut attachments_failed = 0usize;
     for item in &staged_issues {
         let Some(&local_issue_id) = issue_map.get(&item.id) else {
             continue;
         };
         for att in &item.attachments {
+            let already_stored = match att.filesize.and_then(|s| i64::try_from(s).ok()) {
+                Some(size) => existing_sized.contains(&(local_issue_id, att.filename.clone(), size)),
+                None => existing_named.contains(&(local_issue_id, att.filename.clone())),
+            };
+            if already_stored {
+                continue;
+            }
             let Some(url) = att.content_url.as_deref() else {
                 continue;
             };
-            if let Ok(bytes) = client.attachment(att.id as u64, url).await
-                && !bytes.is_empty()
-            {
-                downloaded_attachments.push((local_issue_id, att.filename.clone(), bytes));
+            match client.attachment(att.id as u64, url).await {
+                Ok(bytes) if !bytes.is_empty() => {
+                    downloaded_attachments.push((local_issue_id, att.filename.clone(), bytes));
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    attachments_failed += 1;
+                }
             }
         }
     }
@@ -1450,14 +1887,14 @@ pub async fn import_extras(actor: Actor, id: i64, mapping: ImportMapping) -> lar
     let mut time_entries_imported = 0usize;
     let mut attachments_imported = 0usize;
 
-    db::transaction(async |_| {
-        let starter = User::find_or_fail(user as u64).await?;
+    let reformat_stats = db::transaction(async |_| {
         let mut projects_by_id: HashMap<i64, Project> = HashMap::new();
         for &dst_pid in mapping.projects.values() {
             if !projects_by_id.contains_key(&dst_pid) {
                 let project = Project::find_or_fail(dst_pid as u64).await?;
                 abort_unless(project.organization_id == org_u64, 404)?;
                 starter.authorize(ProjectPolicy::browse, &project).await?;
+                starter.authorize(ProjectPolicy::administer, &project).await?;
                 projects_by_id.insert(dst_pid, project);
             }
         }
@@ -1503,7 +1940,7 @@ pub async fn import_extras(actor: Actor, id: i64, mapping: ImportMapping) -> lar
                     let page_id = if let Some(pid) = existing_page {
                         pid as u64
                     } else {
-                        let content_json = tiptap::plain_text_to_doc(&wp.text);
+                        let content_json = markup::to_page_doc(&wp.text, mapping.text_formatting);
                         let created = Box::pin(docs::create_page(
                             &starter,
                             docs::NewPage {
@@ -1608,7 +2045,7 @@ pub async fn import_extras(actor: Actor, id: i64, mapping: ImportMapping) -> lar
                 continue;
             }
             let dir = format!("attachments/org-{org_u64}/issue-{local_issue_id}");
-            if let Ok(Ok(stored)) = store_validated_bytes(
+            match store_validated_bytes(
                 org_u64,
                 &dir,
                 None,
@@ -1618,21 +2055,34 @@ pub async fn import_extras(actor: Actor, id: i64, mapping: ImportMapping) -> lar
             )
             .await
             {
-                create!(Attachment {
-                    issue_id: *local_issue_id,
-                    uploader_id: starter.id,
-                    filename: filename.as_str(),
-                    storage_disk: stored.storage_disk.as_str(),
-                    storage_path: stored.storage_path.as_str(),
-                    mime_type: stored.mime_type.as_str(),
-                    size_bytes: stored.size_bytes,
-                })
-                .await?;
-                attachments_imported += 1;
+                Ok(Ok(stored)) => {
+                    create!(Attachment {
+                        issue_id: *local_issue_id,
+                        uploader_id: starter.id,
+                        filename: filename.as_str(),
+                        storage_disk: stored.storage_disk.as_str(),
+                        storage_path: stored.storage_path.as_str(),
+                        mime_type: stored.mime_type.as_str(),
+                        size_bytes: stored.size_bytes,
+                    })
+                    .await?;
+                    attachments_imported += 1;
+                }
+                _ => {
+                    attachments_failed += 1;
+                }
             }
         }
 
-        Ok(())
+        let authorized_project_ids: BTreeSet<i64> = projects_by_id.keys().copied().collect();
+        reformat_imported_issues(
+            &staged_issues,
+            &issue_map,
+            &authorized_project_ids,
+            mapping.text_formatting,
+            &mapping.users,
+        )
+        .await
     })
     .await?;
 
@@ -1640,6 +2090,10 @@ pub async fn import_extras(actor: Actor, id: i64, mapping: ImportMapping) -> lar
         "wiki_pages_imported": wiki_pages_imported,
         "time_entries_imported": time_entries_imported,
         "attachments_imported": attachments_imported,
+        "attachments_failed": attachments_failed,
+        "descriptions_updated": reformat_stats.descriptions_updated,
+        "descriptions_skipped_edited": reformat_stats.descriptions_skipped_edited,
+        "comments_updated": reformat_stats.comments_updated,
     }))
 }
 

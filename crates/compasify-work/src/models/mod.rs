@@ -1,5 +1,6 @@
 mod dashboard;
 mod goal;
+mod issue_web_link;
 mod project_form;
 mod project_parity;
 mod project_template;
@@ -14,6 +15,7 @@ pub use goal::{
     Goal, GoalEntityType, GoalFactory, GoalLevel, GoalLink, GoalLinkFactory, GoalPolicy, GoalStatus, KeyResult,
     KeyResultFactory, KeyResultMetricType,
 };
+pub use issue_web_link::IssueWebLink;
 pub use project_form::{
     FormChannel, FormSubmission, FormSubmissionFactory, FormSubmissionRoute, ProjectForm, ProjectFormFactory,
     ProjectFormPolicy,

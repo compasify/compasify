@@ -12,10 +12,12 @@ export function WorklogModal({
     issueId,
     open,
     onOpenChange,
+    onUpdated,
 }: {
     issueId: number;
     open: boolean;
     onOpenChange: (open: boolean) => void;
+    onUpdated?: () => void;
 }) {
     const { t } = useTranslation();
     const [timeSpent, setTimeSpent] = useState('1h');
@@ -36,12 +38,14 @@ export function WorklogModal({
                 description: description.trim() || null,
             },
             {
+                preserveState: true,
                 preserveScroll: true,
                 onSuccess: () => {
                     setTimeSpent('1h');
                     setRemainingEstimate('');
                     setDescription('');
                     onOpenChange(false);
+                    onUpdated?.();
                 },
                 onError: (errors) => {
                     const first = Object.values(errors)[0];

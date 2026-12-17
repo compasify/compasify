@@ -25,6 +25,7 @@ export function ConfluencePagesPanel({
     links = [],
     instances = [],
     canEdit = false,
+    onUpdated,
 }: {
     issueId: number;
     issueKey: string;
@@ -33,6 +34,7 @@ export function ConfluencePagesPanel({
     links?: IssueConfluenceLinkDto[];
     instances?: ConfluenceInstanceDto[];
     canEdit?: boolean;
+    onUpdated?: () => void;
 }) {
     const { t } = useTranslation();
 
@@ -111,9 +113,13 @@ export function ConfluencePagesPanel({
                 excerpt: page.excerpt ?? null,
             },
             {
+                preserveState: true,
                 preserveScroll: true,
                 onFinish: () => setLinkingId(null),
-                onSuccess: () => setLinkModalOpen(false),
+                onSuccess: () => {
+                    setLinkModalOpen(false);
+                    onUpdated?.();
+                },
                 onError: (errors) => {
                     setLinkError(showInertiaError(errors));
                 },
@@ -136,9 +142,13 @@ export function ConfluencePagesPanel({
                 content_markdown: contentMarkdown,
             },
             {
+                preserveState: true,
                 preserveScroll: true,
                 onFinish: () => setCreating(false),
-                onSuccess: () => setCreateModalOpen(false),
+                onSuccess: () => {
+                    setCreateModalOpen(false);
+                    onUpdated?.();
+                },
                 onError: (errors) => {
                     setCreateError(showInertiaError(errors));
                 },
@@ -167,7 +177,9 @@ export function ConfluencePagesPanel({
 
     const unlink = (link: IssueConfluenceLinkDto) => {
         router.delete(`/issues/${issueId}/confluence-links/${link.id}`, {
+            preserveState: true,
             preserveScroll: true,
+            onSuccess: onUpdated,
             onError: (errors) => {
                 showInertiaError(errors);
             },

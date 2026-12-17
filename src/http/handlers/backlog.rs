@@ -19,6 +19,7 @@ use crate::models::{
 };
 use crate::services::board_filters::{BoardFilterContext, eval_jql_matching_ids, matches_filter_spec};
 use crate::services::enterprise_integrations::{confluence_instance_to_dto, confluence_space_mapping_to_dto};
+use crate::services::issue_security::IssueSecurityService;
 use crate::services::jql_executor::{JqlExecError, JqlExecutor};
 use crate::services::workflow_engine::{TransitionError, TransitionInput};
 
@@ -51,6 +52,7 @@ pub struct RankIssueInput {
     pub target_status_id: Option<u64>,
     pub prev_issue_id: Option<u64>,
     pub next_issue_id: Option<u64>,
+    pub position: Option<String>,
     pub transition_id: Option<u64>,
     pub resolution_id: Option<u64>,
     pub assignee_id: Option<u64>,
@@ -426,11 +428,56 @@ pub async fn rank(
         None
     };
 
+    let mut prev_issue_id = form.prev_issue_id;
+    let mut next_issue_id = form.next_issue_id;
+    if let Some(raw_pos) = form.position.as_deref() {
+        let pos = raw_pos.trim().to_ascii_lowercase();
+        if batch || prev_issue_id.is_some() || next_issue_id.is_some() {
+            invalid!(position => "Do not combine position with batch issue_ids or explicit rank neighbors.");
+        }
+        let base_filter = Issue::project_id.eq(issue.project_id)
+            & Issue::id.ne(issue.id)
+            & Issue::archived_at.is_null()
+            & Issue::deleted_at.is_null();
+        let candidates = match pos.as_str() {
+            "top" => {
+                Issue::query()
+                    .filter(base_filter)
+                    .order_by(Issue::rank.asc())
+                    .order_by(Issue::id.asc())
+                    .limit(50)
+                    .get()
+                    .await?
+            }
+            "bottom" => {
+                Issue::query()
+                    .filter(base_filter)
+                    .order_by(Issue::rank.desc())
+                    .order_by(Issue::id.desc())
+                    .limit(50)
+                    .get()
+                    .await?
+            }
+            _ => invalid!(position => "Position must be 'top' or 'bottom'."),
+        };
+        let visible_anchor = IssueSecurityService::filter_visible_issues(&user, issue.organization_id, candidates)
+            .await?
+            .into_iter()
+            .next();
+        if let Some(anchor) = visible_anchor {
+            if pos == "top" {
+                next_issue_id = Some(anchor.id);
+            } else {
+                prev_issue_id = Some(anchor.id);
+            }
+        }
+    }
+
     let params = ReorderIssueParams {
         target_sprint_id,
         target_status_id: form.target_status_id,
-        prev_issue_id: form.prev_issue_id,
-        next_issue_id: form.next_issue_id,
+        prev_issue_id,
+        next_issue_id,
         transition_input,
     };
     let issue_ids = if batch { form.issue_ids } else { vec![issue.id] };

@@ -84,7 +84,7 @@ export function TableGrouping({
                     size="sm"
                     data-testid={scope === 'board' ? 'board-group-btn' : 'table-groupby-select'}
                     className={cn(
-                        'h-8 max-w-56 text-xs',
+                        'h-8 max-w-56 shrink-0 whitespace-nowrap text-xs',
                         active &&
                             'border-current bg-[var(--accent-subtle)] text-[var(--accent-fg)] hover:text-[var(--accent-fg)]',
                     )}

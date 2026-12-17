@@ -101,7 +101,7 @@ export function TableCreateRow({ projectId, issueTypes, disabled, open: controll
     return (
         <form
             data-testid="table-inline-create-form"
-            className="flex flex-wrap items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs"
+            className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs"
             onSubmit={(event) => {
                 event.preventDefault();
                 create();

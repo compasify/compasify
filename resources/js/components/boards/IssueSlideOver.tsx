@@ -73,7 +73,7 @@ export function IssueSlideOver({
     issue,
     description,
     linkedDocs = [],
-    mode = 'sidebar',
+    mode = 'modal',
     open,
     onClose,
     metadata,
@@ -766,7 +766,7 @@ export function IssueSlideOver({
                     )}
 
                     <IssueCustomFields
-                        key={issue.id}
+                        key={`custom-fields-${issue.id}`}
                         issueId={issue.id}
                         fields={metadata.customFields ?? []}
                         values={issue.custom_fields}
@@ -853,7 +853,7 @@ export function IssueSlideOver({
                         </div>
                     )}
 
-                    <IssueActivityPanel key={issue.id} issueId={issue.id} revision={activityRevision} />
+                    <IssueActivityPanel key={`activity-${issue.id}`} issueId={issue.id} revision={activityRevision} />
                     {(Object.keys(failures) as EditableField[]).map((field) => {
                         const failure = failures[field];
                         if (!failure) return null;

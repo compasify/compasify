@@ -184,6 +184,7 @@ export interface IssueDetailDto {
     hierarchy_levels?: OrganizationHierarchyLevelDto[];
     archived_at?: string | null;
     archived_by?: number | null;
+    is_flagged?: boolean;
     created_at: string;
     updated_at: string;
     project: Project;
@@ -267,6 +268,15 @@ export interface IssueLinkDto {
     related_issue: IssueSummaryDto;
 }
 
+export interface IssueWebLinkDto {
+    id: number;
+    issue_id: number;
+    url: string;
+    title: string;
+    created_by: number;
+    created_at: string;
+}
+
 export interface WorklogDto {
     id: number;
     author: UserSummary;
@@ -292,6 +302,7 @@ export interface NotificationDto {
 }
 
 export interface IssuePermissions {
+    canCreate?: boolean;
     canEdit: boolean;
     canAssign: boolean;
     canTransition: boolean;

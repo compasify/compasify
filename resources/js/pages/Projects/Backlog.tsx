@@ -676,7 +676,13 @@ function BacklogView({
         filters.epicIds.length === 0 ? 'all' : filters.epicIds.length === 1 ? filters.epicIds[0] : null;
     const setSelectedEpicFilter = (id: 'all' | 'none' | number) =>
         setFilters({ ...filters, epicIds: id === 'all' ? [] : [id] });
-    const { mode: issueMode, selectedIssue, setSelectedIssue, selectIssue } = useIssueSelection(project.id);
+    const {
+        mode: issueMode,
+        selectedIssue,
+        setSelectedIssue,
+        selectIssue,
+        setModeOverride,
+    } = useIssueSelection(project.id);
 
     const [startTarget, setStartTarget] = useState<SprintDto | null>(null);
     const [editTarget, setEditTarget] = useState<SprintDto | null>(null);
@@ -735,6 +741,20 @@ function BacklogView({
         () => issues.filter((issue) => matchesFilters(issue, filters) && matchesVersion(issue, version)),
         [issues, filters, version],
     );
+    const backlogPreviewItems = useMemo(() => {
+        const ordered: { id: number; fullUrl: string }[] = [];
+        const seen = new Set<number>();
+        const push = (list: typeof filteredIssues) => {
+            for (const issue of list) {
+                if (seen.has(issue.id)) continue;
+                seen.add(issue.id);
+                ordered.push({ id: issue.id, fullUrl: `/browse/${issue.key}` });
+            }
+        };
+        for (const sp of sprints) push(filteredIssues.filter((i) => i.sprint_id === sp.id));
+        push(filteredIssues.filter((i) => i.sprint_id === null));
+        return ordered;
+    }, [filteredIssues, sprints]);
 
     const selectedIds = useMemo(() => {
         const sprintIds = new Set(sprints.map((sprint) => sprint.id));
@@ -1586,13 +1606,30 @@ function BacklogView({
 
             {issueMode !== 'page' && selectedIssue && (
                 <IssuePreview
-                    key={selectedIssue.id}
+                    key={selectedIssue.fullUrl}
                     projectId={project.id}
                     issueId={selectedIssue.id}
                     fullUrl={selectedIssue.fullUrl}
                     mode={issueMode}
-                    onClose={() => setSelectedIssue(null)}
-                    onRefresh={() => router.reload({ only: ['issues', 'epics', 'sprintCounts'] })}
+                    items={backlogPreviewItems}
+                    onModeChange={(next) => {
+                        if (next === 'page') {
+                            setModeOverride(null);
+                            setSelectedIssue(null);
+                        } else {
+                            setModeOverride(next);
+                        }
+                    }}
+                    onClose={() => {
+                        setModeOverride(null);
+                        setSelectedIssue(null);
+                    }}
+                    onSelectIssue={setSelectedIssue}
+                    onRefresh={() =>
+                        router.reload({
+                            only: ['issues', 'epics', 'sprintCounts'],
+                        })
+                    }
                 />
             )}
 

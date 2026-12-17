@@ -12,9 +12,9 @@ use crate::http::handlers::{
     discovery, editor_uploads, enterprise_compliance, enterprise_integrations, field_screens, filter_subscriptions, financials, goal_key_results,
     goal_links, goals, governance_bundles, groups, guest_sandbox, health_pulse, hierarchy_levels, importer, invitation_accepts, invitations, issue_archives,
     issue_attachments,
-    issue_checklists, issue_commands, issue_comments,
+    issue_checklists, issue_clones, issue_commands, issue_comments,
     issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_placements, issue_previews,
-    issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, itsm_portal,
+    issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_web_links, issue_worklogs, issues, itsm_portal,
     jira_sync, jql_autocomplete, managed_apps, mentions, my_tasks, notification_preferences, notification_schemes,
     notifications, oauth_server, onboarding_checklists, option_bundles, organization_logos, organization_switches,
     organizations,
@@ -428,6 +428,7 @@ pub fn routes(route: &mut Router) {
             route.delete("/issues/{issue}", issues::destroy);
             route.patch("/issues/{issue}/description", issue_descriptions::update);
             route.post("/issues/{issue}/move", issue_moves::store);
+            route.post("/issues/{issue}/clone", issue_clones::store);
 
             route.get("/mentions/search", mentions::index);
 
@@ -447,6 +448,9 @@ pub fn routes(route: &mut Router) {
             route.patch("/issues/{issue}/links/{issue_link}", issue_links::update_by_id);
             route.delete("/issues/{issue}/links", issue_links::destroy);
             route.delete("/issues/{issue}/links/{issue_link}", issue_links::destroy_by_id);
+
+            route.post("/issues/{issue}/web-links", issue_web_links::store);
+            route.delete("/issues/{issue}/web-links/{issue_web_link}", issue_web_links::destroy);
 
             route.get("/issues/{issue}/placements", issue_placements::index);
             route.post("/issues/{issue}/placements", issue_placements::store);
@@ -1005,6 +1009,16 @@ pub fn routes(route: &mut Router) {
                 .middleware(Timeout::after(2.minutes()));
             route.delete("/admin/sync/redmine/{id}", redmine_sync::destroy);
             route.patch("/admin/sync/redmine/{id}/projects", redmine_sync::update_projects);
+            route.patch(
+                "/admin/sync/redmine/{id}/projects/{project_id}",
+                redmine_sync::update_project,
+            );
+            route
+                .delete(
+                    "/admin/sync/redmine/{id}/projects/{project_id}",
+                    redmine_sync::remove_project,
+                )
+                .middleware(Timeout::after(2.minutes()));
             route.get("/admin/sync/redmine/{id}/conflicts", redmine_sync::conflicts);
             route.post("/admin/sync/redmine/{id}/mode", redmine_sync::mode);
             route.post("/admin/sync/redmine/{id}/cycle", redmine_sync::cycle);
@@ -1038,6 +1052,9 @@ pub fn routes(route: &mut Router) {
                 .middleware(Timeout::after(5.minutes()));
             route
                 .post("/admin/sync/redmine/{id}/import/extras", redmine_sync::import_extras)
+                .middleware(Timeout::after(5.minutes()));
+            route
+                .post("/admin/sync/redmine/{id}/import/reformat", redmine_sync::import_reformat)
                 .middleware(Timeout::after(5.minutes()));
 
             route.post("/admin/sync/connections", sync_wizard::connection);
@@ -1349,6 +1366,12 @@ pub fn routes(route: &mut Router) {
             route.get("/docs/analytics", page_analytics::index);
             route.get("/docs/spaces/{space}/analytics", page_analytics::space_index);
         });
+        route
+            .post("/docs/ai/rewrite", page_ai::rewrite)
+            .middleware((
+                Throttle::per_minute(30).bucket("ai-rewrite"),
+                Timeout::after(90.seconds()),
+            ));
         route.post("/docs/ai/ask", page_ai::ask);
         route.post("/docs/ai/deflect", page_ai::kb_deflection);
         route.post("/docs/{page}/ai/summarize", page_ai::summarize);

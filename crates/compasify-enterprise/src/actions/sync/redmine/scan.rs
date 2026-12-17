@@ -2,7 +2,7 @@ use laravel::time::Timestamp;
 use laravel::{abort_unless, db, prelude::*};
 use sync_redmine::{Failure, SourceRow, Window};
 
-use super::{Actor, Connection, Permit, fail, ids, lock, vault};
+use super::{Actor, Connection, Permit, active_ids, fail, lock, vault};
 use crate::jobs::scan_redmine::ScanRedmine;
 
 #[derive(db::FromRow)]
@@ -29,6 +29,7 @@ pub async fn dispatch_due() -> laravel::Result<()> {
          WHERE sync_app_eligible(d.connection_id) AND d.scheduled AND NOT d.reauth_required AND c.can_read AND NOT c.can_write AND d.due_at <= clock_timestamp()
            AND (d.retry_at IS NULL OR d.retry_at <= clock_timestamp())
            AND (d.lease_until IS NULL OR d.lease_until <= clock_timestamp())
+           AND EXISTS (SELECT 1 FROM sync_redmine_projects p WHERE p.connection_id=d.connection_id AND p.enabled)
            AND u.suspended_at IS NULL AND u.auth_source <> 'agent' AND m.role IN ('admin','owner')
          ORDER BY d.due_at,d.connection_id LIMIT 25"
     ).select_as::<Due>().await?;
@@ -52,7 +53,7 @@ pub async fn request_scan(actor: Actor, id: i64, scheduled_only: bool) -> larave
                 && !conn.deferred
                 && !conn.reauth_required
                 && conn.discovery_cipher.is_some()
-                && !ids(id).await?.is_empty(),
+                && !active_ids(id).await?.is_empty(),
             409,
         )?;
         let app_epoch = super::super::apps::current(actor, id, "redmine").await?;
@@ -151,7 +152,7 @@ impl Worker {
         let id = self.id;
         let projects = db::transaction(async |_| {
             self.check().await?;
-            ids(id).await
+            active_ids(id).await
         })
         .await?;
         let mut remaining = 50;
@@ -313,18 +314,24 @@ impl Worker {
                 // projects apparently current. Quarantine both until a full census
                 // confirms exactly one owner; historical rows are not tombstones.
                 db::query!(
-                    "UPDATE sync_redmine_inventory SET verified=false,pending_detail=false
-                     WHERE connection_id={id} AND verified AND source_id IN (
-                        SELECT source_id FROM sync_redmine_inventory
-                        WHERE connection_id={id} AND verified GROUP BY source_id HAVING count(*)>1)"
+                    "UPDATE sync_redmine_inventory i SET verified=false,pending_detail=false
+                     FROM sync_redmine_projects p
+                     WHERE i.connection_id={id} AND i.verified
+                       AND p.connection_id=i.connection_id AND p.project_id=i.project_id AND p.enabled
+                       AND i.source_id IN (
+                        SELECT inv.source_id FROM sync_redmine_inventory inv
+                        JOIN sync_redmine_projects pr USING(connection_id, project_id)
+                        WHERE inv.connection_id={id} AND inv.verified AND pr.enabled
+                        GROUP BY inv.source_id HAVING count(*)>1)"
                 )
                 .update()
                 .await?;
                 let missing = db::query!(
-                    "SELECT EXISTS(SELECT 1 FROM sync_redmine_inventory
-                      WHERE connection_id={id} GROUP BY source_id
-                      HAVING count(*) FILTER (WHERE verified AND NOT pending_detail
-                          AND detail_cipher IS NOT NULL AND detail_updated_at=source_updated_at) <> 1)"
+                    "SELECT EXISTS(SELECT 1 FROM sync_redmine_inventory i
+                      JOIN sync_redmine_projects p USING(connection_id, project_id)
+                      WHERE i.connection_id={id} AND p.enabled GROUP BY i.source_id
+                      HAVING count(*) FILTER (WHERE i.verified AND NOT i.pending_detail
+                          AND i.detail_cipher IS NOT NULL AND i.detail_updated_at=i.source_updated_at) <> 1)"
                 )
                 .scalar::<bool>()
                 .await?
@@ -339,15 +346,19 @@ impl Worker {
                     .await?;
                     return Ok(None);
                 }
-                // All approved projects and all child reads must succeed together.
+                // All active approved projects and all child reads must succeed together.
                 // A later denial must never publish a partially advanced cursor.
+                let active = active_ids(id).await?;
                 let streams = db::query!(
-                    "UPDATE sync_redmine_streams SET watermark={upper} WHERE connection_id={id}
-                       AND (watermark IS NULL OR watermark <= {upper})"
+                    "UPDATE sync_redmine_streams s SET watermark={upper}
+                     FROM sync_redmine_projects p
+                     WHERE s.connection_id={id}
+                       AND p.connection_id=s.connection_id AND p.project_id=s.project_id AND p.enabled
+                       AND (s.watermark IS NULL OR s.watermark <= {upper})"
                 )
                 .update()
                 .await?;
-                abort_unless(streams as usize == 2 * ids(id).await?.len(), 409)?;
+                abort_unless(streams as usize == 2 * active.len(), 409)?;
                 db::query!(
                     "UPDATE sync_redmine_connections SET state='complete', lease_until=NULL,
                      last_full_at=CASE WHEN full_scan THEN upper_bound ELSE last_full_at END,

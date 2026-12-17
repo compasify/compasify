@@ -21,7 +21,7 @@ use crate::models::{
     ActivityAction, Attachment, Comment, Component, ConfluenceInstance, CustomField, CustomFieldContext,
     CustomFieldType, DevDeployment, DevPipeline, GitLabInstance, GitLabRepoMapping, Issue, IssueActivity,
     IssueConfluenceLink, IssueDevLink, IssueKeyRedirect, IssueLink, IssueLinkType, IssuePolicy, IssueSecurityLevel,
-    IssueType, IssueVote, IssueWatcher, Label, NotificationMute, OrganizationMember, Priority, Project,
+    IssueType, IssueVote, IssueWatcher, IssueWebLink, Label, NotificationMute, OrganizationMember, Priority, Project,
     ProjectPermission, ProjectPolicy, Resolution, Sprint, SprintState, Status, Team, User, UserSummary, Version,
     Worklog,
 };
@@ -61,7 +61,10 @@ pub struct TableIssueRowDto {
     pub due_date: Option<Date>,
     pub labels: Vec<Label>,
     pub custom_fields: Value,
+    pub rank: String,
     pub is_flagged: bool,
+    pub is_watching: bool,
+    pub has_voted: bool,
     pub archived_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -382,6 +385,9 @@ pub async fn index(
     };
 
     let can_delete = PermissionService::can_project(&user, &project, ProjectPermission::DeleteIssues).await?;
+    let can_link = PermissionService::can_project(&user, &project, ProjectPermission::LinkIssues).await?;
+    let can_comment = PermissionService::can_project(&user, &project, ProjectPermission::AddComments).await?;
+    let can_work = PermissionService::can_project(&user, &project, ProjectPermission::WorkOnIssues).await?;
     let active_filter_label: Option<String> = if let Some(cid) = query.component_id {
         Component::query()
             .filter(Component::id.eq(cid) & Component::project_id.eq(project.id))
@@ -410,6 +416,9 @@ pub async fn index(
             "canAssign" => can_assign,
             "canTransition" => can_transition,
             "canDelete" => can_delete,
+            "canLink" => can_link,
+            "canComment" => can_comment,
+            "canWork" => can_work,
             "activeFilterLabel" => active_filter_label,
             "issueTypes" => issue_types,
             "statuses" => statuses,
@@ -1161,6 +1170,7 @@ async fn render_issue_relations(
     };
 
     let permissions = json!({
+        "canCreate": user.can(ProjectPolicy::create_issues, &*issue.project).await?,
         "canEdit": user.can(IssuePolicy::update, &issue).await?,
         "canAssign": user.can(IssuePolicy::assign, &issue).await?,
         "canTransition": user.can(IssuePolicy::transition, &issue).await?,
@@ -1258,6 +1268,7 @@ async fn render_issue_relations(
         obj.insert("sprint".to_owned(), json!(*issue.sprint));
         obj.insert("archived_at".to_owned(), json!(issue.archived_at));
         obj.insert("archived_by".to_owned(), json!(issue.archived_by));
+        obj.insert("is_flagged".to_owned(), json!(issue.is_flagged));
         obj.insert("custom_fields".to_owned(), issue.custom_fields.clone());
         obj.insert("security_level_id".to_owned(), json!(issue.security_level_id));
         obj.insert(
@@ -1362,8 +1373,16 @@ async fn render_issue_relations(
         .get()
         .await?;
     let linked_docs = crate::services::docs::linked_docs_for_issue(user, &issue).await?;
+    let web_links = IssueWebLink::query()
+        .filter(IssueWebLink::issue_id.eq(issue.id))
+        .order_by(IssueWebLink::id.asc())
+        .get()
+        .await?;
     let checklist_items = issue_checklists::items_for_issue(user, issue.organization_id, issue.id).await?;
     let is_muted = NotificationMute::is_issue_muted(user.id, issue.id).await?;
+    let ai_enabled = crate::services::page_ai::is_ai_enabled_for_org(issue.organization_id)
+        .await
+        .unwrap_or(false);
 
     Ok(inertia::render(
         "Issues/Show",
@@ -1372,12 +1391,14 @@ async fn render_issue_relations(
             "linkedDocs" => linked_docs,
             "checklistItems" => checklist_items,
             "isMuted" => is_muted,
+            "aiEnabled" => ai_enabled,
             "subtasks" => subtasks,
             "epicChildren" => epic_children,
             "comments" => comments,
             "activities" => activities,
             "attachments" => attachments,
             "links" => links,
+            "webLinks" => web_links,
             "worklogs" => worklogs,
             "watchers" => watchers,
             "voters" => voters,
@@ -1760,6 +1781,7 @@ struct LightweightTableIssueRow {
     start_date: Option<Date>,
     due_date: Option<Date>,
     custom_fields: Value,
+    rank: String,
     is_flagged: bool,
     archived_at: Option<Timestamp>,
     created_at: Timestamp,
@@ -1770,6 +1792,11 @@ struct LightweightTableIssueRow {
 struct TableIssueLabelRow {
     issue_id: i64,
     label_id: i64,
+}
+
+#[derive(db::FromRow)]
+struct TableIssueIdRow {
+    issue_id: i64,
 }
 
 async fn query_project_table_rows(
@@ -1844,7 +1871,7 @@ async fn query_project_table_rows(
         "SELECT i.id, i.key, i.issue_number, i.summary, i.issue_type_id, i.status_id, i.priority_id, \
          i.assignee_id, i.team_id, i.sprint_id, i.parent_id, i.epic_id, i.story_points, \
          i.original_estimate_minutes, i.remaining_estimate_minutes, i.time_spent_minutes, \
-         i.start_date, i.due_date, i.custom_fields, i.is_flagged, i.archived_at, i.created_at, i.updated_at \
+         i.start_date, i.due_date, i.custom_fields, i.rank, i.is_flagged, i.archived_at, i.created_at, i.updated_at \
          FROM issues i WHERE {where_sql} ORDER BY i.issue_number DESC, i.id DESC LIMIT ${limit_idx} OFFSET ${offset_idx}"
     );
 
@@ -1945,6 +1972,25 @@ async fn query_project_table_rows(
         }
     }
 
+    let mut watched_ids: HashSet<u64> = HashSet::new();
+    let mut voted_ids: HashSet<u64> = HashSet::new();
+    let viewer_id = user.id as i64;
+    for chunk in issue_ids.chunks(5_000) {
+        let chunk_i64: Vec<i64> = chunk.iter().map(|&id| id as i64).collect();
+        let (watchers_chunk, votes_chunk) = tokio::try_join!(
+            db::table("issue_watchers")
+                .select(["issue_id"])
+                .filter(col("user_id").eq(viewer_id) & col("issue_id").is_in(chunk_i64.clone()))
+                .get::<TableIssueIdRow>(),
+            db::table("issue_votes")
+                .select(["issue_id"])
+                .filter(col("user_id").eq(viewer_id) & col("issue_id").is_in(chunk_i64))
+                .get::<TableIssueIdRow>(),
+        )?;
+        watched_ids.extend(watchers_chunk.into_iter().map(|r| r.issue_id as u64));
+        voted_ids.extend(votes_chunk.into_iter().map(|r| r.issue_id as u64));
+    }
+
     let mut dtos = Vec::with_capacity(raw_rows.len());
     for row in raw_rows {
         let id = row.id as u64;
@@ -1993,7 +2039,10 @@ async fn query_project_table_rows(
             due_date: row.due_date,
             labels: labels_by_issue.remove(&id).unwrap_or_default(),
             custom_fields: row.custom_fields,
+            rank: row.rank,
             is_flagged: row.is_flagged,
+            is_watching: watched_ids.contains(&id),
+            has_voted: voted_ids.contains(&id),
             archived_at: row.archived_at,
             created_at: row.created_at,
             updated_at: row.updated_at,

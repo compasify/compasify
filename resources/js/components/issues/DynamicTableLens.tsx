@@ -1,23 +1,45 @@
-import { Link, usePage } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import { useProjectPreferences } from '@/hooks/useProjectPreferences';
-import { BoardToolbar } from '@/components/boards/BoardToolbar';
+import { BoardToolbar, IssueModePicker } from '@/components/boards/BoardToolbar';
 import { useInitialSharedFilters } from '@/hooks/useSharedFilters';
-import { type BoardFilters, EMPTY_FILTERS, matchesFilters, countActiveFilters } from '@/components/boards/boardView';
+import {
+    type BoardFilters,
+    EMPTY_FILTERS,
+    matchesFilters,
+    countActiveFilters,
+    hasAnyFilter,
+} from '@/components/boards/boardView';
 import { flexRender, type SortingState } from '@tanstack/react-table';
 import { getCoreRowModel, getSortedRowModel, type LegacyColumnDef, useLegacyTable } from '@tanstack/react-table/legacy';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
+    Archive,
     ArrowUpDown,
     ArrowDown,
+    ArrowDownToLine,
     ArrowUp,
+    ArrowUpToLine,
     ArrowLeft,
     ArrowRight,
+    ArrowRightLeft,
+    ArrowUpRight,
+    Clock,
+    Copy,
+    CopyPlus,
+    Eye,
+    EyeOff,
+    Globe,
+    KanbanSquare,
+    Link2,
+    MessageSquare,
+    Paperclip,
     Pin,
     PinOff,
     Calculator,
     ChevronDown,
     ChevronRight,
     Columns,
+    Ellipsis,
     FolderPlus,
     Loader2,
     Paintbrush,
@@ -25,9 +47,10 @@ import {
     Save,
     RotateCcw,
     Sigma,
+    ThumbsUp,
     Trash2,
 } from 'lucide-react';
-import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { TransitionScreenModal, type TransitionSubmitPayload } from '@/components/boards/TransitionScreenModal';
 import { IssueTypeIcon } from '@/components/icons/JiraIcons';
@@ -57,6 +80,7 @@ import {
     DropdownMenuSubTrigger,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { openIssuePreview, useRegisterIssuePreviewList } from './ProjectIssuePreview';
 import { TableGrouping } from './TableGrouping';
 import { TableCreateRow } from './TableCreateRow';
 import {
@@ -83,7 +107,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { useDensity } from '@/hooks/useDensity';
 import { useTranslation } from '@/i18n';
+import { SavedFiltersPicker } from '@/components/projects/SavedFiltersPicker';
+import { openIssueCreate } from '@/layouts/AppShell';
 import { buildJsonHeaders } from '@/lib/http';
+import { defaultIssueType, issueTypesForProject } from '@/lib/project-issue-types';
+import { sharedFilterJql } from '@/lib/views/sharedFilters';
 import { evaluateConditionalFormatting } from '@/lib/views/conditionalFormatting';
 import { evaluateAllFormulaColumns, formatFormulaValue } from '@/lib/views/formulaEngine';
 import { computeAllRollups, formatRollupValue } from '@/lib/views/rollupEngine';
@@ -129,6 +157,8 @@ function readFilters(config: TableViewDto['filters_config'] = {}): BoardFilters 
     };
 }
 
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
 function TableAction({ label, ...props }: ComponentProps<typeof Button> & { label: string }) {
     return (
         <Tooltip delayDuration={200}>
@@ -137,7 +167,7 @@ function TableAction({ label, ...props }: ComponentProps<typeof Button> & { labe
                     type="button"
                     variant="outline"
                     size="icon"
-                    className="relative size-8"
+                    className="relative size-8 shrink-0"
                     aria-label={label}
                     {...props}
                 />
@@ -157,6 +187,9 @@ export interface DynamicTableLensProps {
     canAssign: boolean;
     canTransition: boolean;
     canDelete?: boolean;
+    canLink?: boolean;
+    canComment?: boolean;
+    canWork?: boolean;
     issueTypes: IssueTypeDto[];
     statuses: StatusDto[];
     priorities: PriorityDto[];
@@ -202,6 +235,9 @@ export function DynamicTableLens({
     canAssign,
     canTransition,
     canDelete = false,
+    canLink = false,
+    canComment = false,
+    canWork = false,
     issueTypes,
     statuses,
     priorities,
@@ -321,7 +357,8 @@ export function DynamicTableLens({
             });
             if (view && Array.isArray(view.columns_config) && view.columns_config.length > 0) {
                 for (const colCfg of view.columns_config) {
-                    map[colCfg.key] = colCfg.visible;
+                    if (colCfg.key === 'key') continue;
+                    map[colCfg.key] = colCfg.key === 'summary' ? true : colCfg.visible;
                 }
             }
             return map;
@@ -352,6 +389,25 @@ export function DynamicTableLens({
     const [savingView, setSavingView] = useState(false);
     const [inlineCreateOpen, setInlineCreateOpen] = useState(false);
     const [deleteViewOpen, setDeleteViewOpen] = useState(false);
+    const [openRowMenuId, setOpenRowMenuId] = useState<number | null>(null);
+    const [rowActionBusyId, setRowActionBusyId] = useState<number | null>(null);
+    const [cloneTarget, setCloneTarget] = useState<TableIssueRowDto | null>(null);
+    const [cloneSummary, setCloneSummary] = useState('');
+    const [cloneLinkToSource, setCloneLinkToSource] = useState(true);
+    const [cloneIncludeSubtasks, setCloneIncludeSubtasks] = useState(false);
+    const [cloneIncludeLinks, setCloneIncludeLinks] = useState(false);
+    const [cloneSubmitting, setCloneSubmitting] = useState(false);
+    const [cloneError, setCloneError] = useState('');
+    const [webLinkTarget, setWebLinkTarget] = useState<TableIssueRowDto | null>(null);
+    const [webLinkUrl, setWebLinkUrl] = useState('');
+    const [webLinkTitle, setWebLinkTitle] = useState('');
+    const [webLinkSubmitting, setWebLinkSubmitting] = useState(false);
+    const [webLinkError, setWebLinkError] = useState('');
+    const [toolbarMoreOpen, setToolbarMoreOpen] = useState(false);
+    const [toolbarTier, setToolbarTier] = useState<0 | 1 | 2 | 3 | 4>(0);
+    const [toolbarWidth, setToolbarWidth] = useState<number | null>(null);
+    const toolbarRef = useRef<HTMLDivElement | null>(null);
+    const overflowedAtRef = useRef<Partial<Record<number, number>>>({});
 
     // Workflow Transition Modal
     const [transitionIssue, setTransitionIssue] = useState<TableIssueRowDto | null>(null);
@@ -466,6 +522,312 @@ export function DynamicTableLens({
     );
 
     const activeView = useMemo(() => views.find((v) => v.id === activeViewId) ?? null, [views, activeViewId]);
+    const allowedIssueTypes = useMemo(
+        () => issueTypesForProject([project], issueTypes, project.id),
+        [project, issueTypes],
+    );
+    const subtaskIssueType = useMemo(
+        () => allowedIssueTypes.find((it) => it.is_subtask || it.hierarchy_level === 0) ?? null,
+        [allowedIssueTypes],
+    );
+    const defaultChildIssueType = useMemo(
+        () =>
+            defaultIssueType(allowedIssueTypes) ??
+            allowedIssueTypes.find((it) => !it.is_subtask && it.hierarchy_level === 1) ??
+            null,
+        [allowedIssueTypes],
+    );
+    const activeConditionalCount = useMemo(() => conditionalRules.filter((r) => r.enabled).length, [conditionalRules]);
+    const hasAnyActiveFilter = hasAnyFilter(filters);
+    const toolbarLayoutKey = `${project.id}:${activeViewId ?? ''}:${views.length}:${hasAnyActiveFilter ? 1 : 0}:${groupBy}:${activeConditionalCount}:${rows.length > 0 ? 1 : 0}`;
+    const prevLayoutKeyRef = useRef(toolbarLayoutKey);
+
+    useEffect(() => {
+        const el = toolbarRef.current;
+        if (!el || typeof ResizeObserver === 'undefined') return;
+        const update = () => setToolbarWidth(el.clientWidth);
+        update();
+        const observer = new ResizeObserver(update);
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
+
+    useIsomorphicLayoutEffect(() => {
+        const el = toolbarRef.current;
+        if (!el) return;
+        if (prevLayoutKeyRef.current !== toolbarLayoutKey) {
+            prevLayoutKeyRef.current = toolbarLayoutKey;
+            overflowedAtRef.current = {};
+            if (toolbarTier !== 0) {
+                setToolbarTier(0);
+                return;
+            }
+        }
+        if (el.clientWidth <= 0) return;
+        if (el.scrollWidth > el.clientWidth + 1 && toolbarTier < 4) {
+            overflowedAtRef.current[toolbarTier] = el.scrollWidth;
+            setToolbarTier((toolbarTier + 1) as 0 | 1 | 2 | 3 | 4);
+            return;
+        }
+        if (toolbarTier > 0) {
+            const needed = overflowedAtRef.current[toolbarTier - 1];
+            if (needed !== undefined && el.clientWidth >= needed + 8) {
+                setToolbarTier((toolbarTier - 1) as 0 | 1 | 2 | 3 | 4);
+            }
+        }
+    }, [toolbarWidth, toolbarTier, toolbarLayoutKey]);
+
+    useEffect(() => {
+        if (toolbarTier === 0 && toolbarMoreOpen) {
+            setToolbarMoreOpen(false);
+        }
+    }, [toolbarTier, toolbarMoreOpen]);
+
+    const openAddChildIssue = useCallback(
+        (issue: TableIssueRowDto, toggleKey: string | null) => {
+            const isEpic = issue.issue_type.hierarchy_level >= 2;
+            const targetType = isEpic ? defaultChildIssueType : subtaskIssueType;
+            if (!targetType) return;
+            if (toggleKey) {
+                setCollapsedIssues((prev) => {
+                    if (!prev.has(toggleKey)) return prev;
+                    const next = new Set(prev);
+                    next.delete(toggleKey);
+                    return next;
+                });
+            }
+            const refOption = { id: issue.id, key: issue.key, summary: issue.summary };
+            openIssueCreate({
+                projectId: project.id,
+                lockProject: true,
+                issue_type_id: targetType.id,
+                ...(isEpic
+                    ? { epic_id: issue.id, epic_option: refOption }
+                    : { parent_id: issue.id, parent_option: refOption }),
+                redirect_back: true,
+            });
+        },
+        [defaultChildIssueType, project.id, subtaskIssueType],
+    );
+
+    const handleCopyIssueKey = useCallback(
+        async (key: string) => {
+            try {
+                await navigator.clipboard.writeText(key);
+                toast.success(t('common.copied'));
+            } catch {
+                toast.error(t('listCells.clipboardFailed'));
+            }
+        },
+        [t],
+    );
+
+    const handleToggleWatch = useCallback(
+        async (issue: TableIssueRowDto) => {
+            if (rowActionBusyId !== null) return;
+            const watching = Boolean(issue.is_watching);
+            setRowActionBusyId(issue.id);
+            try {
+                const res = await fetch(`/issues/${issue.id}/watchers`, {
+                    method: watching ? 'DELETE' : 'POST',
+                    headers: buildJsonHeaders(),
+                    ...(watching ? {} : { body: JSON.stringify({}) }),
+                });
+                if (!res.ok) {
+                    const err = (await res.json().catch(() => ({}))) as unknown;
+                    toast.error(extractApiError(err, t('views.table.cellUpdateFailed')));
+                    return;
+                }
+                setRows((prev) => prev.map((r) => (r.id === issue.id ? { ...r, is_watching: !watching } : r)));
+                toast.success(t(watching ? 'issues.unwatch' : 'issues.watch'));
+            } catch {
+                toast.error(t('views.table.cellUpdateFailed'));
+            } finally {
+                setRowActionBusyId(null);
+            }
+        },
+        [rowActionBusyId, t],
+    );
+
+    const handleToggleVote = useCallback(
+        async (issue: TableIssueRowDto) => {
+            if (rowActionBusyId !== null) return;
+            const voted = Boolean(issue.has_voted);
+            setRowActionBusyId(issue.id);
+            try {
+                const res = await fetch(`/issues/${issue.id}/votes`, {
+                    method: voted ? 'DELETE' : 'POST',
+                    headers: buildJsonHeaders(),
+                });
+                if (!res.ok) {
+                    const err = (await res.json().catch(() => ({}))) as unknown;
+                    toast.error(extractApiError(err, t('views.table.cellUpdateFailed')));
+                    return;
+                }
+                setRows((prev) => prev.map((r) => (r.id === issue.id ? { ...r, has_voted: !voted } : r)));
+                toast.success(t(voted ? 'issues.unvote' : 'issues.vote'));
+            } catch {
+                toast.error(t('views.table.cellUpdateFailed'));
+            } finally {
+                setRowActionBusyId(null);
+            }
+        },
+        [rowActionBusyId, t],
+    );
+
+    const handleRankIssue = useCallback(
+        async (issue: TableIssueRowDto, position: 'top' | 'bottom') => {
+            if (rowActionBusyId !== null) return;
+            setRowActionBusyId(issue.id);
+            try {
+                const res = await fetch(`/issues/${issue.id}/rank`, {
+                    method: 'PATCH',
+                    headers: buildJsonHeaders(),
+                    body: JSON.stringify({ position }),
+                });
+                if (!res.ok) {
+                    const err = (await res.json().catch(() => ({}))) as unknown;
+                    toast.error(extractApiError(err, t('views.table.cellUpdateFailed')));
+                    return;
+                }
+                const updated = (await res.json().catch(() => ({}))) as { rank?: string };
+                if (typeof updated.rank === 'string') {
+                    const nextRank = updated.rank;
+                    setRows((prev) => prev.map((r) => (r.id === issue.id ? { ...r, rank: nextRank } : r)));
+                }
+                toast.success(
+                    t(position === 'top' ? 'issues.rankedTopToast' : 'issues.rankedBottomToast', { key: issue.key }),
+                );
+            } catch {
+                toast.error(t('views.table.cellUpdateFailed'));
+            } finally {
+                setRowActionBusyId(null);
+            }
+        },
+        [rowActionBusyId, t],
+    );
+
+    const handleArchiveIssue = useCallback(
+        async (issue: TableIssueRowDto) => {
+            if (rowActionBusyId !== null) return;
+            setRowActionBusyId(issue.id);
+            try {
+                const res = await fetch(`/issues/${issue.id}/archive`, {
+                    method: 'POST',
+                    headers: buildJsonHeaders(),
+                });
+                if (!res.ok) {
+                    const err = (await res.json().catch(() => ({}))) as unknown;
+                    toast.error(extractApiError(err, t('views.table.cellUpdateFailed')));
+                    return;
+                }
+                setRows((prev) => prev.filter((r) => r.id !== issue.id));
+                setSelectedIds((prev) => {
+                    if (!prev.has(issue.id)) return prev;
+                    const next = new Set(prev);
+                    next.delete(issue.id);
+                    return next;
+                });
+                toast.success(t('issues.archivedToast', { key: issue.key }));
+            } catch {
+                toast.error(t('views.table.cellUpdateFailed'));
+            } finally {
+                setRowActionBusyId(null);
+            }
+        },
+        [rowActionBusyId, t],
+    );
+
+    const openCloneDialog = useCallback((issue: TableIssueRowDto) => {
+        setCloneTarget(issue);
+        setCloneSummary(`CLONE - ${issue.summary}`.slice(0, 500));
+        setCloneLinkToSource(true);
+        setCloneIncludeSubtasks(false);
+        setCloneIncludeLinks(false);
+        setCloneError('');
+    }, []);
+
+    const handleSubmitClone = async (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!cloneTarget || cloneSubmitting) return;
+        const trimmed = cloneSummary.trim();
+        if (!trimmed) {
+            setCloneError(t('issues.cloneFailed'));
+            return;
+        }
+        setCloneSubmitting(true);
+        setCloneError('');
+        try {
+            const res = await fetch(`/issues/${cloneTarget.id}/clone`, {
+                method: 'POST',
+                headers: buildJsonHeaders(),
+                body: JSON.stringify({
+                    summary: trimmed,
+                    link_to_source: cloneLinkToSource,
+                    include_subtasks: cloneIncludeSubtasks,
+                    include_links: cloneIncludeLinks,
+                }),
+            });
+            const body = (await res.json().catch(() => ({}))) as { key?: string };
+            if (!res.ok || !body.key) {
+                setCloneError(extractApiError(body, t('issues.cloneFailed')));
+                return;
+            }
+            toast.success(t('issues.clonedToast', { key: body.key }));
+            setCloneTarget(null);
+            router.reload({ only: ['issues', 'totalCount', 'hasMore', 'epics'] });
+        } catch {
+            setCloneError(t('issues.cloneFailed'));
+        } finally {
+            setCloneSubmitting(false);
+        }
+    };
+
+    const openWebLinkDialog = useCallback((issue: TableIssueRowDto) => {
+        setWebLinkTarget(issue);
+        setWebLinkUrl('');
+        setWebLinkTitle('');
+        setWebLinkError('');
+    }, []);
+
+    const handleSubmitWebLink = async (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!webLinkTarget || webLinkSubmitting) return;
+        const trimmedUrl = webLinkUrl.trim();
+        try {
+            const parsed = new URL(trimmedUrl);
+            if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+                setWebLinkError(t('issues.webLinkInvalidUrl'));
+                return;
+            }
+        } catch {
+            setWebLinkError(t('issues.webLinkInvalidUrl'));
+            return;
+        }
+        setWebLinkSubmitting(true);
+        setWebLinkError('');
+        try {
+            const res = await fetch(`/issues/${webLinkTarget.id}/web-links`, {
+                method: 'POST',
+                headers: buildJsonHeaders(),
+                body: JSON.stringify({
+                    url: trimmedUrl,
+                    title: webLinkTitle.trim() || undefined,
+                }),
+            });
+            const body = (await res.json().catch(() => ({}))) as unknown;
+            if (!res.ok) {
+                setWebLinkError(extractApiError(body, t('issues.webLinkFailed')));
+                return;
+            }
+            toast.success(t('issues.webLinkAdded'));
+            setWebLinkTarget(null);
+        } catch {
+            setWebLinkError(t('issues.webLinkFailed'));
+        } finally {
+            setWebLinkSubmitting(false);
+        }
+    };
 
     const epicsById = useMemo(() => {
         const map = new Map<number, { id: number; key: string; summary: string }>();
@@ -946,49 +1308,45 @@ export function DynamicTableLens({
         );
         const cols: LegacyColumnDef<TableIssueRowDto>[] = [
             {
-                id: 'key',
-                accessorKey: 'key',
-                header: t('views.table.columnsKey'),
-                size: 112,
+                id: 'summary',
+                accessorKey: 'summary',
+                header: t('views.table.columnsWork'),
+                size: 400,
+                minSize: 180,
                 cell: ({ row }) => (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex min-w-0 items-center gap-1.5">
                         <IssueTypeIcon
                             slug={row.original.issue_type.slug}
                             icon={row.original.issue_type.icon}
                             color={row.original.issue_type.color}
                             size={14}
+                            className="shrink-0"
                         />
                         <Link
                             href={`/browse/${row.original.key}`}
                             data-issue-preview={row.original.id}
-                            className="font-mono text-xs font-semibold text-[var(--accent-fg)] hover:underline"
+                            className="shrink-0 font-mono text-xs font-semibold whitespace-nowrap text-[var(--accent-fg)] hover:underline"
                         >
                             {row.original.key}
                         </Link>
+                        <div className="min-w-0 flex-1">
+                            <TableCellEditor
+                                issue={row.original}
+                                fieldKey="summary"
+                                canEdit={canEdit}
+                                canAssign={canAssign}
+                                canTransition={canTransition}
+                                priorities={priorities}
+                                users={users}
+                                teams={teams}
+                                sprints={sprints}
+                                labels={labels}
+                                onCommitStandard={handleCommitStandard}
+                                onCommitCustomField={handleCommitCustomField}
+                                onTransitionSelect={handleTransitionSelect}
+                            />
+                        </div>
                     </div>
-                ),
-            },
-            {
-                id: 'summary',
-                accessorKey: 'summary',
-                header: t('views.table.columnsSummary'),
-                size: 280,
-                cell: ({ row }) => (
-                    <TableCellEditor
-                        issue={row.original}
-                        fieldKey="summary"
-                        canEdit={canEdit}
-                        canAssign={canAssign}
-                        canTransition={canTransition}
-                        priorities={priorities}
-                        users={users}
-                        teams={teams}
-                        sprints={sprints}
-                        labels={labels}
-                        onCommitStandard={handleCommitStandard}
-                        onCommitCustomField={handleCommitCustomField}
-                        onTransitionSelect={handleTransitionSelect}
-                    />
                 ),
             },
             {
@@ -1457,12 +1815,10 @@ export function DynamicTableLens({
         () => buildTableHierarchy(groupedItems, collapsedIssues),
         [groupedItems, collapsedIssues],
     );
-    const treeWidth = useMemo(
-        () =>
-            flatItems.reduce<number>((width, item) => {
-                if (item.kind === 'group' || (!item.depth && !item.toggleKey)) return width;
-                return Math.max(width, 64 + Math.min(item.depth, 5) * 14);
-            }, 40),
+    const checkboxColumnWidth = 40;
+    const actionsColumnWidth = 40;
+    const hasHierarchy = useMemo(
+        () => flatItems.some((item) => item.kind === 'row' && (item.depth > 0 || item.toggleKey !== null)),
         [flatItems],
     );
     const rowHeight = density === 'compact' ? 34 : 42;
@@ -1486,7 +1842,13 @@ export function DynamicTableLens({
         virtualItems.length > 0 ? Math.max(0, totalSize - virtualItems[virtualItems.length - 1].end) : 0;
 
     const visibleLeafColumns = table.getVisibleLeafColumns();
-    const totalTableWidth = visibleLeafColumns.reduce((sum, col) => sum + col.getSize(), treeWidth);
+    const totalColSpan = visibleLeafColumns.length + 2;
+    const treeColumnId =
+        visibleLeafColumns.find((col) => col.id === 'summary')?.id ?? visibleLeafColumns[0]?.id ?? null;
+    const totalTableWidth = visibleLeafColumns.reduce(
+        (sum, col) => sum + col.getSize(),
+        checkboxColumnWidth + actionsColumnWidth,
+    );
     const allColumns = table.getAllLeafColumns();
     const layoutColumns = [
         ...table.getStartLeafColumns(),
@@ -1499,6 +1861,11 @@ export function DynamicTableLens({
         .filter((id) => columnVisibility[id] !== false);
     const clipboardRows = useMemo(() => flatItems.filter((item) => item.kind === 'row'), [flatItems]);
     const visibleIssues = useMemo(() => visibleListIssues(clipboardRows), [clipboardRows]);
+    const previewItems = useMemo(
+        () => visibleIssues.map((issue) => ({ id: issue.id, fullUrl: `/browse/${issue.key}` })),
+        [visibleIssues],
+    );
+    useRegisterIssuePreviewList(previewItems);
     const selected = visibleIssues.filter(({ id }) => selectedIds.has(id));
     const allSelected = selected.length > 0 && selected.length === visibleIssues.length;
     const selection = cellRange ? listCellRange(clipboardRows, clipboardColumns, cellRange) : null;
@@ -1649,7 +2016,7 @@ export function DynamicTableLens({
         return {
             position: 'sticky' as const,
             zIndex: 1,
-            left: pinned === 'start' ? treeWidth + column.getStart('start') : undefined,
+            left: pinned === 'start' ? column.getStart('start') : undefined,
             right: pinned === 'end' ? column.getAfter('end') : undefined,
             backgroundColor: 'var(--bg-surface)',
         };
@@ -1810,13 +2177,166 @@ export function DynamicTableLens({
         return base;
     }, [t, customFields, formulaColumns, rollupColumns]);
 
+    const handleTogglePinActiveView = async () => {
+        if (!activeView) return;
+        const pinned = pinnedLists.includes(activeView.id);
+        if (!pinned && pinnedLists.length >= 12) {
+            toast.error(t('projectUi.pinLimit'));
+            return;
+        }
+        setPinningList(true);
+        await savePreferences({
+            pinnedLists: pinned ? pinnedLists.filter((id) => id !== activeView.id) : [...pinnedLists, activeView.id],
+        });
+        setPinningList(false);
+    };
+
+    const renderColumnsPopover = (withLabel: boolean) => {
+        const triggerButton = (
+            <Button
+                type="button"
+                variant="outline"
+                size={withLabel ? 'sm' : 'icon'}
+                className={withLabel ? 'h-8 w-full justify-start gap-2 text-xs' : 'size-8 shrink-0'}
+                aria-label={t('views.table.columns')}
+            >
+                <Columns className="h-3.5 w-3.5 shrink-0" />
+                {withLabel && <span>{t('views.table.columns')}</span>}
+            </Button>
+        );
+        return (
+            <Popover>
+                {withLabel ? (
+                    <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
+                ) : (
+                    <Tooltip delayDuration={200}>
+                        <TooltipTrigger asChild>
+                            <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
+                        </TooltipTrigger>
+                        <TooltipContent>{t('views.table.columns')}</TooltipContent>
+                    </Tooltip>
+                )}
+                <PopoverContent align="end" className="w-80 space-y-2 p-3">
+                    <div className="text-xs font-semibold">{t('views.table.columns')}</div>
+                    <div className="max-h-64 space-y-1.5 overflow-y-auto">
+                        {layoutColumns.map((col, index) => {
+                            const name = typeof col.columnDef.header === 'string' ? col.columnDef.header : col.id;
+                            const pinned = col.getIsPinned();
+                            const PinIcon = pinned ? PinOff : Pin;
+                            return (
+                                <div key={col.id} className="flex items-center gap-1 text-xs">
+                                    <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                                        <Checkbox
+                                            aria-label={name}
+                                            checked={col.getIsVisible()}
+                                            onCheckedChange={(checked) => col.toggleVisibility(Boolean(checked))}
+                                            disabled={col.id === 'summary'}
+                                        />
+                                        <span className="truncate">{name}</span>
+                                    </label>
+                                    {([-1, 1] as const).map((direction) => {
+                                        const neighbor = layoutColumns[index + direction];
+                                        const Icon = direction === -1 ? ArrowLeft : ArrowRight;
+                                        const label =
+                                            direction === -1
+                                                ? t('projects.tabActions.moveLeft')
+                                                : t('projects.tabActions.moveRight');
+                                        return (
+                                            <Button
+                                                key={direction}
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon"
+                                                className="size-6"
+                                                aria-label={`${label}: ${name}`}
+                                                title={label}
+                                                disabled={neighbor?.getIsPinned() !== pinned}
+                                                onClick={() => moveColumn(col.id, neighbor.id, pinned)}
+                                            >
+                                                <Icon className="size-3.5" />
+                                            </Button>
+                                        );
+                                    })}
+                                    <Button
+                                        type="button"
+                                        variant={pinned ? 'secondary' : 'ghost'}
+                                        size="icon"
+                                        className="size-6"
+                                        aria-label={`${pinned ? t('projectUi.unpin') : t('projectUi.pin')}: ${name}`}
+                                        aria-pressed={Boolean(pinned)}
+                                        onClick={() => col.pin(pinned ? false : 'start')}
+                                    >
+                                        <PinIcon className="size-3.5" />
+                                    </Button>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </PopoverContent>
+            </Popover>
+        );
+    };
+
+    const renderSavedViewsSelect = (fullWidth: boolean) => (
+        <Select
+            value={activeViewId ? String(activeViewId) : '__default__'}
+            disabled={bulkBusy}
+            onValueChange={(val) => {
+                if (val === '__default__') {
+                    applyViewConfig(null);
+                } else {
+                    const found = views.find((v) => v.id === Number(val)) ?? null;
+                    applyViewConfig(found);
+                }
+            }}
+        >
+            <SelectTrigger
+                className={
+                    fullWidth
+                        ? 'h-8 w-full whitespace-nowrap text-xs'
+                        : 'h-8 w-auto min-w-[148px] max-w-[220px] shrink-0 whitespace-nowrap text-xs'
+                }
+                data-testid="saved-views-select"
+            >
+                <SelectValue placeholder={t('views.table.views')} />
+            </SelectTrigger>
+            <SelectContent>
+                <SelectItem value="__default__">{t('views.table.defaultView')}</SelectItem>
+                {views.map((v) => (
+                    <SelectItem key={v.id} value={String(v.id)}>
+                        {v.name}
+                    </SelectItem>
+                ))}
+            </SelectContent>
+        </Select>
+    );
+
+    const hasHiddenActiveIndicator =
+        (toolbarTier >= 1 && activeConditionalCount > 0) ||
+        (toolbarTier >= 2 && activeView !== null) ||
+        (toolbarTier >= 4 && groupBy !== 'none');
+
     return (
-        <div className="space-y-3" data-testid="dynamic-table-lens">
-            {/* Toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <fieldset disabled={bulkBusy} className="min-w-0">
+        <div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="dynamic-table-lens">
+            {/* Toolbar (single row; overflows into right-side More button on narrow viewports) */}
+            <div
+                ref={toolbarRef}
+                data-testid="dynamic-table-toolbar"
+                className="-my-1 flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-hidden py-1"
+            >
+                <fieldset
+                    disabled={bulkBusy}
+                    className={
+                        toolbarTier >= 4 ? 'flex min-w-0 flex-1 items-center' : 'flex min-w-0 shrink-0 items-center'
+                    }
+                >
                     <BoardToolbar
                         scope="table"
+                        singleLine
+                        compactSearch={toolbarTier >= 4}
+                        hideAssignees={toolbarTier >= 4}
+                        hideSecondary={toolbarTier >= 3}
+                        hideGrouping={toolbarTier >= 4}
                         projectId={project.id}
                         currentUserId={currentUserId}
                         issues={rows}
@@ -1836,215 +2356,302 @@ export function DynamicTableLens({
                     />
                 </fieldset>
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                    {/* Columns Popover */}
-                    <Popover>
-                        <Tooltip delayDuration={200}>
-                            <TooltipTrigger asChild>
-                                <PopoverTrigger asChild>
+                <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+                    {toolbarTier < 2 && renderColumnsPopover(false)}
+
+                    {toolbarTier === 0 && (
+                        <>
+                            <TableAction
+                                label={t('views.table.addFormulaColumn')}
+                                onClick={() => {
+                                    setEditingFormula(null);
+                                    setFormulaModalOpen(true);
+                                }}
+                                data-testid="add-formula-btn"
+                            >
+                                <Calculator className="h-3.5 w-3.5" />
+                            </TableAction>
+
+                            <TableAction
+                                label={t('views.table.addRollupColumn')}
+                                onClick={() => {
+                                    setEditingRollup(null);
+                                    setRollupModalOpen(true);
+                                }}
+                                data-testid="add-rollup-btn"
+                            >
+                                <Sigma className="h-3.5 w-3.5" />
+                            </TableAction>
+
+                            <TableAction
+                                label={t('views.table.conditionalFormatting')}
+                                onClick={() => setFormattingModalOpen(true)}
+                                data-testid="conditional-formatting-btn"
+                            >
+                                <Paintbrush className="h-3.5 w-3.5" />
+                                {activeConditionalCount > 0 && (
+                                    <Badge variant="default" className="absolute -top-1 -right-1 h-4 px-1 text-[10px]">
+                                        {activeConditionalCount}
+                                    </Badge>
+                                )}
+                            </TableAction>
+                        </>
+                    )}
+
+                    {toolbarTier < 2 && renderSavedViewsSelect(false)}
+
+                    {toolbarTier === 0 && (
+                        <>
+                            {activeView && (
+                                <TableAction
+                                    label={t(
+                                        pinnedLists.includes(activeView.id) ? 'projectUi.remove' : 'projectUi.add',
+                                    )}
+                                    disabled={pinningList || bulkBusy}
+                                    aria-pressed={pinnedLists.includes(activeView.id)}
+                                    onClick={() => void handleTogglePinActiveView()}
+                                >
+                                    {pinnedLists.includes(activeView.id) ? (
+                                        <PinOff className="size-4" />
+                                    ) : (
+                                        <Pin className="size-4" />
+                                    )}
+                                </TableAction>
+                            )}
+                            <TableAction
+                                label={t('projectUi.reset')}
+                                disabled={bulkBusy}
+                                onClick={() => applyViewConfig(activeView)}
+                            >
+                                <RotateCcw className="size-4" />
+                            </TableAction>
+                            {activeView && activeView.can_edit !== false && (
+                                <TableAction
+                                    label={t('views.table.saveView')}
+                                    disabled={savingView}
+                                    onClick={handleSaveExistingView}
+                                    data-testid="save-view-btn"
+                                >
+                                    <Save className="h-3.5 w-3.5" />
+                                </TableAction>
+                            )}
+
+                            <TableAction
+                                label={t('views.table.saveAsNewView')}
+                                onClick={() => {
+                                    setNewViewName('');
+                                    setSaveViewOpen(true);
+                                }}
+                                data-testid="save-new-view-btn"
+                            >
+                                <FolderPlus className="h-3.5 w-3.5" />
+                            </TableAction>
+
+                            {activeView && activeView.can_edit !== false && (
+                                <TableAction
+                                    label={t('views.table.deleteView')}
+                                    onClick={() => setDeleteViewOpen(true)}
+                                    data-testid="delete-view-btn"
+                                >
+                                    <Trash2 className="size-3.5 text-[var(--danger-fg)]" />
+                                </TableAction>
+                            )}
+                        </>
+                    )}
+
+                    {toolbarTier > 0 && (
+                        <Popover open={toolbarMoreOpen} onOpenChange={setToolbarMoreOpen}>
+                            <Tooltip delayDuration={200}>
+                                <TooltipTrigger asChild>
+                                    <PopoverTrigger asChild>
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="icon"
+                                            className="relative size-8 shrink-0"
+                                            aria-label={t('agile.board.moreActions')}
+                                            data-testid="table-toolbar-more-btn"
+                                        >
+                                            <Ellipsis className="size-4" />
+                                            {hasHiddenActiveIndicator && (
+                                                <span
+                                                    aria-hidden="true"
+                                                    className="absolute top-1 right-1 size-1.5 rounded-full bg-[var(--accent-primary)]"
+                                                />
+                                            )}
+                                        </Button>
+                                    </PopoverTrigger>
+                                </TooltipTrigger>
+                                <TooltipContent>{t('agile.board.moreActions')}</TooltipContent>
+                            </Tooltip>
+                            <PopoverContent align="end" className="w-64 space-y-2 p-2">
+                                {toolbarTier >= 3 && (
+                                    <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] pb-2">
+                                        <SavedFiltersPicker
+                                            currentJql={sharedFilterJql(project.id, filters, false) || undefined}
+                                        />
+                                        <IssueModePicker projectId={project.id} showLabel />
+                                        {toolbarTier >= 4 && (
+                                            <TableGrouping
+                                                key={`overflow-${project.id}`}
+                                                projectId={project.id}
+                                                options={groupByOptions}
+                                                value={groupBy}
+                                                onChange={setGroupBy}
+                                            />
+                                        )}
+                                    </div>
+                                )}
+
+                                {toolbarTier >= 2 && (
+                                    <div className="space-y-1.5 border-b border-[var(--border-subtle)] pb-2">
+                                        {renderColumnsPopover(true)}
+                                        {renderSavedViewsSelect(true)}
+                                    </div>
+                                )}
+
+                                <div className="space-y-0.5">
                                     <Button
                                         type="button"
-                                        variant="outline"
-                                        size="icon"
-                                        className="size-8"
-                                        aria-label={t('views.table.columns')}
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-8 w-full justify-start gap-2 text-xs"
+                                        data-testid="add-formula-btn"
+                                        onClick={() => {
+                                            setToolbarMoreOpen(false);
+                                            setEditingFormula(null);
+                                            setFormulaModalOpen(true);
+                                        }}
                                     >
-                                        <Columns className="h-3.5 w-3.5" />
+                                        <Calculator className="size-3.5 shrink-0" />
+                                        <span className="truncate">{t('views.table.addFormulaColumn')}</span>
                                     </Button>
-                                </PopoverTrigger>
-                            </TooltipTrigger>
-                            <TooltipContent>{t('views.table.columns')}</TooltipContent>
-                        </Tooltip>
-                        <PopoverContent align="end" className="w-80 space-y-2 p-3">
-                            <div className="text-xs font-semibold">{t('views.table.columns')}</div>
-                            <div className="max-h-64 space-y-1.5 overflow-y-auto">
-                                {layoutColumns.map((col, index) => {
-                                    const name =
-                                        typeof col.columnDef.header === 'string' ? col.columnDef.header : col.id;
-                                    const pinned = col.getIsPinned();
-                                    const PinIcon = pinned ? PinOff : Pin;
-                                    return (
-                                        <div key={col.id} className="flex items-center gap-1 text-xs">
-                                            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                                                <Checkbox
-                                                    aria-label={name}
-                                                    checked={col.getIsVisible()}
-                                                    onCheckedChange={(checked) =>
-                                                        col.toggleVisibility(Boolean(checked))
-                                                    }
-                                                    disabled={col.id === 'key' || col.id === 'summary'}
-                                                />
-                                                <span className="truncate">{name}</span>
-                                            </label>
-                                            {([-1, 1] as const).map((direction) => {
-                                                const neighbor = layoutColumns[index + direction];
-                                                const Icon = direction === -1 ? ArrowLeft : ArrowRight;
-                                                const label =
-                                                    direction === -1
-                                                        ? t('projects.tabActions.moveLeft')
-                                                        : t('projects.tabActions.moveRight');
-                                                return (
-                                                    <Button
-                                                        key={direction}
-                                                        type="button"
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        className="size-6"
-                                                        aria-label={`${label}: ${name}`}
-                                                        title={label}
-                                                        disabled={neighbor?.getIsPinned() !== pinned}
-                                                        onClick={() => moveColumn(col.id, neighbor.id, pinned)}
-                                                    >
-                                                        <Icon className="size-3.5" />
-                                                    </Button>
-                                                );
-                                            })}
-                                            <Button
-                                                type="button"
-                                                variant={pinned ? 'secondary' : 'ghost'}
-                                                size="icon"
-                                                className="size-6"
-                                                aria-label={`${pinned ? t('projectUi.unpin') : t('projectUi.pin')}: ${name}`}
-                                                aria-pressed={Boolean(pinned)}
-                                                onClick={() => col.pin(pinned ? false : 'start')}
-                                            >
-                                                <PinIcon className="size-3.5" />
-                                            </Button>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </PopoverContent>
-                    </Popover>
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-8 w-full justify-start gap-2 text-xs"
+                                        data-testid="add-rollup-btn"
+                                        onClick={() => {
+                                            setToolbarMoreOpen(false);
+                                            setEditingRollup(null);
+                                            setRollupModalOpen(true);
+                                        }}
+                                    >
+                                        <Sigma className="size-3.5 shrink-0" />
+                                        <span className="truncate">{t('views.table.addRollupColumn')}</span>
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-8 w-full justify-start gap-2 text-xs"
+                                        data-testid="conditional-formatting-btn"
+                                        onClick={() => {
+                                            setToolbarMoreOpen(false);
+                                            setFormattingModalOpen(true);
+                                        }}
+                                    >
+                                        <Paintbrush className="size-3.5 shrink-0" />
+                                        <span className="truncate">{t('views.table.conditionalFormatting')}</span>
+                                        {activeConditionalCount > 0 && (
+                                            <Badge variant="default" className="ml-auto h-4 px-1 text-[10px]">
+                                                {activeConditionalCount}
+                                            </Badge>
+                                        )}
+                                    </Button>
+                                </div>
 
-                    <TableAction
-                        label={t('views.table.addFormulaColumn')}
-                        onClick={() => {
-                            setEditingFormula(null);
-                            setFormulaModalOpen(true);
-                        }}
-                        data-testid="add-formula-btn"
-                    >
-                        <Calculator className="h-3.5 w-3.5" />
-                    </TableAction>
-
-                    <TableAction
-                        label={t('views.table.addRollupColumn')}
-                        onClick={() => {
-                            setEditingRollup(null);
-                            setRollupModalOpen(true);
-                        }}
-                        data-testid="add-rollup-btn"
-                    >
-                        <Sigma className="h-3.5 w-3.5" />
-                    </TableAction>
-
-                    <TableAction
-                        label={t('views.table.conditionalFormatting')}
-                        onClick={() => setFormattingModalOpen(true)}
-                        data-testid="conditional-formatting-btn"
-                    >
-                        <Paintbrush className="h-3.5 w-3.5" />
-                        {conditionalRules.filter((r) => r.enabled).length > 0 && (
-                            <Badge variant="default" className="absolute -top-1.5 -right-1 h-4 px-1 text-[10px]">
-                                {conditionalRules.filter((r) => r.enabled).length}
-                            </Badge>
-                        )}
-                    </TableAction>
-
-                    {/* Saved Views Selector & Actions */}
-                    <Select
-                        value={activeViewId ? String(activeViewId) : '__default__'}
-                        disabled={bulkBusy}
-                        onValueChange={(val) => {
-                            if (val === '__default__') {
-                                applyViewConfig(null);
-                            } else {
-                                const found = views.find((v) => v.id === Number(val)) ?? null;
-                                applyViewConfig(found);
-                            }
-                        }}
-                    >
-                        <SelectTrigger
-                            className="h-8 w-auto min-w-[168px] max-w-[240px] whitespace-nowrap text-xs"
-                            data-testid="saved-views-select"
-                        >
-                            <SelectValue placeholder={t('views.table.views')} />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="__default__">{t('views.table.defaultView')}</SelectItem>
-                            {views.map((v) => (
-                                <SelectItem key={v.id} value={String(v.id)}>
-                                    {v.name}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-
-                    {activeView && (
-                        <TableAction
-                            label={t(pinnedLists.includes(activeView.id) ? 'projectUi.remove' : 'projectUi.add')}
-                            disabled={pinningList || bulkBusy}
-                            aria-pressed={pinnedLists.includes(activeView.id)}
-                            onClick={async () => {
-                                const pinned = pinnedLists.includes(activeView.id);
-                                if (!pinned && pinnedLists.length >= 12) {
-                                    toast.error(t('projectUi.pinLimit'));
-                                    return;
-                                }
-                                setPinningList(true);
-                                await savePreferences({
-                                    pinnedLists: pinned
-                                        ? pinnedLists.filter((id) => id !== activeView.id)
-                                        : [...pinnedLists, activeView.id],
-                                });
-                                setPinningList(false);
-                            }}
-                        >
-                            {pinnedLists.includes(activeView.id) ? (
-                                <PinOff className="size-4" />
-                            ) : (
-                                <Pin className="size-4" />
-                            )}
-                        </TableAction>
-                    )}
-                    <TableAction
-                        label={t('projectUi.reset')}
-                        disabled={bulkBusy}
-                        onClick={() => applyViewConfig(activeView)}
-                    >
-                        <RotateCcw className="size-4" />
-                    </TableAction>
-                    {activeView && activeView.can_edit !== false && (
-                        <TableAction
-                            label={t('views.table.saveView')}
-                            disabled={savingView}
-                            onClick={handleSaveExistingView}
-                            data-testid="save-view-btn"
-                        >
-                            <Save className="h-3.5 w-3.5" />
-                        </TableAction>
-                    )}
-
-                    <TableAction
-                        label={t('views.table.saveAsNewView')}
-                        onClick={() => {
-                            setNewViewName('');
-                            setSaveViewOpen(true);
-                        }}
-                        data-testid="save-new-view-btn"
-                    >
-                        <FolderPlus className="h-3.5 w-3.5" />
-                    </TableAction>
-
-                    {activeView && activeView.can_edit !== false && (
-                        <TableAction
-                            label={t('views.table.deleteView')}
-                            onClick={() => setDeleteViewOpen(true)}
-                            data-testid="delete-view-btn"
-                        >
-                            <Trash2 className="size-3.5 text-[var(--danger-fg)]" />
-                        </TableAction>
+                                <div className="space-y-0.5 border-t border-[var(--border-subtle)] pt-1.5">
+                                    {activeView && (
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            disabled={pinningList || bulkBusy}
+                                            aria-pressed={pinnedLists.includes(activeView.id)}
+                                            className="h-8 w-full justify-start gap-2 text-xs"
+                                            onClick={() => void handleTogglePinActiveView()}
+                                        >
+                                            {pinnedLists.includes(activeView.id) ? (
+                                                <PinOff className="size-3.5 shrink-0" />
+                                            ) : (
+                                                <Pin className="size-3.5 shrink-0" />
+                                            )}
+                                            <span className="truncate">
+                                                {t(
+                                                    pinnedLists.includes(activeView.id)
+                                                        ? 'projectUi.remove'
+                                                        : 'projectUi.add',
+                                                )}
+                                            </span>
+                                        </Button>
+                                    )}
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        disabled={bulkBusy}
+                                        className="h-8 w-full justify-start gap-2 text-xs"
+                                        onClick={() => {
+                                            setToolbarMoreOpen(false);
+                                            applyViewConfig(activeView);
+                                        }}
+                                    >
+                                        <RotateCcw className="size-3.5 shrink-0" />
+                                        <span className="truncate">{t('projectUi.reset')}</span>
+                                    </Button>
+                                    {activeView && activeView.can_edit !== false && (
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            disabled={savingView}
+                                            data-testid="save-view-btn"
+                                            className="h-8 w-full justify-start gap-2 text-xs"
+                                            onClick={() => {
+                                                setToolbarMoreOpen(false);
+                                                void handleSaveExistingView();
+                                            }}
+                                        >
+                                            <Save className="size-3.5 shrink-0" />
+                                            <span className="truncate">{t('views.table.saveView')}</span>
+                                        </Button>
+                                    )}
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        data-testid="save-new-view-btn"
+                                        className="h-8 w-full justify-start gap-2 text-xs"
+                                        onClick={() => {
+                                            setToolbarMoreOpen(false);
+                                            setNewViewName('');
+                                            setSaveViewOpen(true);
+                                        }}
+                                    >
+                                        <FolderPlus className="size-3.5 shrink-0" />
+                                        <span className="truncate">{t('views.table.saveAsNewView')}</span>
+                                    </Button>
+                                    {activeView && activeView.can_edit !== false && (
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            data-testid="delete-view-btn"
+                                            className="h-8 w-full justify-start gap-2 text-xs text-[var(--danger-fg)] hover:text-[var(--danger-fg)]"
+                                            onClick={() => {
+                                                setToolbarMoreOpen(false);
+                                                setDeleteViewOpen(true);
+                                            }}
+                                        >
+                                            <Trash2 className="size-3.5 shrink-0" />
+                                            <span className="truncate">{t('views.table.deleteView')}</span>
+                                        </Button>
+                                    )}
+                                </div>
+                            </PopoverContent>
+                        </Popover>
                     )}
                 </div>
             </div>
@@ -2053,10 +2660,10 @@ export function DynamicTableLens({
             <p id={`list-cell-help-${project.id}`} className="sr-only">
                 {t('listCells.help')}
             </p>
-            <div className="overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)]">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)]">
                 <div
                     ref={scrollContainerRef}
-                    className="max-h-[68vh] overflow-auto [overflow-anchor:none]"
+                    className="min-h-0 flex-1 overflow-auto [overflow-anchor:none]"
                     data-testid="table-virtual-scroll"
                 >
                     <table
@@ -2068,23 +2675,26 @@ export function DynamicTableLens({
                             {table.getHeaderGroups().map((hg) => (
                                 <tr key={hg.id}>
                                     <th
-                                        style={{ width: treeWidth }}
-                                        className="sticky left-0 bg-[var(--bg-surface)] pl-3 text-left"
+                                        style={{ width: checkboxColumnWidth }}
+                                        className="border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] px-0 text-center"
                                     >
-                                        <Checkbox
-                                            aria-label={t('views.table.selectMatching')}
-                                            disabled={bulkBusy || !visibleIssues.length}
-                                            checked={allSelected ? true : selected.length ? 'indeterminate' : false}
-                                            onCheckedChange={(checked) =>
-                                                setSelectedIds(
-                                                    new Set(checked ? visibleIssues.map((row) => row.id) : []),
-                                                )
-                                            }
-                                        />
+                                        <div className="flex items-center justify-center">
+                                            <Checkbox
+                                                aria-label={t('views.table.selectMatching')}
+                                                disabled={bulkBusy || !visibleIssues.length}
+                                                checked={allSelected ? true : selected.length ? 'indeterminate' : false}
+                                                onCheckedChange={(checked) =>
+                                                    setSelectedIds(
+                                                        new Set(checked ? visibleIssues.map((row) => row.id) : []),
+                                                    )
+                                                }
+                                            />
+                                        </div>
                                     </th>
                                     {hg.headers.map((header) => {
                                         const canSort = header.column.getCanSort();
                                         const sorted = header.column.getIsSorted();
+                                        const minSize = header.column.columnDef.minSize ?? 80;
                                         const SortIcon =
                                             sorted === 'asc' ? ArrowUp : sorted === 'desc' ? ArrowDown : ArrowUpDown;
                                         return (
@@ -2128,7 +2738,7 @@ export function DynamicTableLens({
                                                     tabIndex={0}
                                                     aria-label={`${t('agile.board.columnWidthMode')}: ${typeof header.column.columnDef.header === 'string' ? header.column.columnDef.header : header.column.id}`}
                                                     aria-valuenow={header.getSize()}
-                                                    aria-valuemin={80}
+                                                    aria-valuemin={minSize}
                                                     aria-valuemax={800}
                                                     className="absolute inset-y-0 right-0 w-1.5 cursor-col-resize touch-none hover:bg-[var(--accent-fg)] focus:bg-[var(--accent-fg)]"
                                                     onMouseDown={header.getResizeHandler()}
@@ -2142,13 +2752,19 @@ export function DynamicTableLens({
                                                             header.getSize() + (event.key === 'ArrowLeft' ? -10 : 10);
                                                         setColumnSizing((prev) => ({
                                                             ...prev,
-                                                            [header.column.id]: Math.max(80, Math.min(800, width)),
+                                                            [header.column.id]: Math.max(minSize, Math.min(800, width)),
                                                         }));
                                                     }}
                                                 />
                                             </th>
                                         );
                                     })}
+                                    <th
+                                        aria-label={t('listCells.actions')}
+                                        data-testid="table-actions-header"
+                                        style={{ width: actionsColumnWidth }}
+                                        className="border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] px-0 text-center"
+                                    />
                                 </tr>
                             ))}
                         </thead>
@@ -2157,7 +2773,7 @@ export function DynamicTableLens({
                             {flatItems.length === 0 ? (
                                 <tr>
                                     <td
-                                        colSpan={visibleLeafColumns.length + 1}
+                                        colSpan={totalColSpan}
                                         className="px-4 py-12 text-center text-sm text-[var(--text-muted)]"
                                     >
                                         {t('views.table.emptyRows')}
@@ -2168,7 +2784,7 @@ export function DynamicTableLens({
                                     {paddingTop > 0 && (
                                         <tr>
                                             <td
-                                                colSpan={visibleLeafColumns.length + 1}
+                                                colSpan={totalColSpan}
                                                 style={{ height: paddingTop, padding: 0, border: 0 }}
                                             />
                                         </tr>
@@ -2185,7 +2801,7 @@ export function DynamicTableLens({
                                                     style={{ height: rowHeight }}
                                                     className="border-b border-[var(--border-default)] bg-[var(--bg-surface)] font-medium"
                                                 >
-                                                    <td colSpan={visibleLeafColumns.length + 1} className="px-3">
+                                                    <td colSpan={totalColSpan} className="px-3">
                                                         <button
                                                             type="button"
                                                             aria-expanded={!item.collapsed}
@@ -2231,6 +2847,17 @@ export function DynamicTableLens({
                                             formulaResultsByIssue.get(item.issue.id),
                                             rollupValuesByIssue.get(item.issue.id),
                                         );
+                                        const isSelected = selectedIds.has(item.issue.id);
+                                        const isSubtaskRow =
+                                            item.issue.issue_type.is_subtask ||
+                                            item.issue.issue_type.hierarchy_level === 0;
+                                        const isEpicRow = item.issue.issue_type.hierarchy_level >= 2;
+                                        const canAddChild =
+                                            Boolean(onOpenCreate) &&
+                                            !isSubtaskRow &&
+                                            Boolean(isEpicRow ? defaultChildIssueType : subtaskIssueType);
+                                        const menuOpen = openRowMenuId === item.issue.id;
+                                        const rowBusy = bulkBusy || rowActionBusyId === item.issue.id;
 
                                         return (
                                             <tr
@@ -2244,15 +2871,15 @@ export function DynamicTableLens({
                                                     color: styles.rowStyle?.textColor ?? undefined,
                                                 }}
                                                 className={cn(
-                                                    'border-b border-[var(--border-subtle)] transition-colors hover:bg-[var(--bg-surface)]',
+                                                    'group/row border-b border-[var(--border-subtle)] transition-colors hover:bg-[var(--bg-surface)]',
                                                     styles.rowStyle?.className,
                                                 )}
                                             >
-                                                <td className="sticky left-0 bg-[var(--bg-canvas)] pl-3">
-                                                    <div
-                                                        className="flex items-center gap-2"
-                                                        style={{ paddingLeft: Math.min(item.depth, 5) * 14 }}
-                                                    >
+                                                <td
+                                                    style={{ width: checkboxColumnWidth }}
+                                                    className="border-r border-[var(--border-subtle)] px-0 text-center align-middle"
+                                                >
+                                                    <div className="flex items-center justify-center">
                                                         <Checkbox
                                                             aria-label={t('ui.selectIssue', { key: item.issue.key })}
                                                             disabled={bulkBusy}
@@ -2266,23 +2893,6 @@ export function DynamicTableLens({
                                                                 })
                                                             }
                                                         />
-                                                        {toggleKey && (
-                                                            <button
-                                                                type="button"
-                                                                className="grid size-6 place-items-center rounded hover:bg-[var(--bg-subtle)]"
-                                                                aria-label={`${collapsed ? t('docs.editor.expand') : t('docs.editor.collapse')} ${item.issue.key}`}
-                                                                aria-expanded={!collapsed}
-                                                                onClick={() =>
-                                                                    setCollapsedIssues(toggleCollapsed(toggleKey))
-                                                                }
-                                                            >
-                                                                {collapsed ? (
-                                                                    <ChevronRight className="size-4" />
-                                                                ) : (
-                                                                    <ChevronDown className="size-4" />
-                                                                )}
-                                                            </button>
-                                                        )}
                                                     </div>
                                                 </td>
                                                 {rowModel.getVisibleCells().map((cell) => {
@@ -2305,6 +2915,12 @@ export function DynamicTableLens({
                                                                 address
                                                                     ? (event) => {
                                                                           if (event.button !== 0 || bulkBusy) return;
+                                                                          if (
+                                                                              (event.target as HTMLElement).closest(
+                                                                                  '[data-tree-toggle], [data-row-action], a[data-issue-preview]',
+                                                                              )
+                                                                          )
+                                                                              return;
                                                                           if (event.shiftKey) {
                                                                               event.preventDefault();
                                                                               event.stopPropagation();
@@ -2487,15 +3103,383 @@ export function DynamicTableLens({
                                                             }}
                                                             className={cn(
                                                                 'border-r border-[var(--border-subtle)] px-2 align-middle last:border-r-0',
+                                                                colId === 'summary' &&
+                                                                    !cell.column.getIsPinned() &&
+                                                                    'group/cell relative',
+                                                                colId === 'summary' &&
+                                                                    Boolean(cell.column.getIsPinned()) &&
+                                                                    'group/cell',
                                                                 cellRule?.className,
                                                                 inRange &&
                                                                     'relative outline -outline-offset-1 outline-[var(--accent-primary)]',
                                                             )}
                                                         >
-                                                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                                                            {colId === treeColumnId && hasHierarchy ? (
+                                                                <div
+                                                                    className="flex min-w-0 items-center gap-1"
+                                                                    style={
+                                                                        item.depth > 0
+                                                                            ? {
+                                                                                  paddingLeft:
+                                                                                      Math.min(item.depth, 6) * 20,
+                                                                              }
+                                                                            : undefined
+                                                                    }
+                                                                >
+                                                                    {toggleKey ? (
+                                                                        <button
+                                                                            type="button"
+                                                                            data-tree-toggle=""
+                                                                            className="grid size-5 shrink-0 place-items-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                                                                            aria-label={`${collapsed ? t('docs.editor.expand') : t('docs.editor.collapse')} ${item.issue.key}`}
+                                                                            aria-expanded={!collapsed}
+                                                                            onClick={() =>
+                                                                                setCollapsedIssues(
+                                                                                    toggleCollapsed(toggleKey),
+                                                                                )
+                                                                            }
+                                                                        >
+                                                                            {collapsed ? (
+                                                                                <ChevronRight className="size-3.5" />
+                                                                            ) : (
+                                                                                <ChevronDown className="size-3.5" />
+                                                                            )}
+                                                                        </button>
+                                                                    ) : (
+                                                                        <span
+                                                                            className="size-5 shrink-0"
+                                                                            aria-hidden="true"
+                                                                        />
+                                                                    )}
+                                                                    <div className="min-w-0 flex-1">
+                                                                        {flexRender(
+                                                                            cell.column.columnDef.cell,
+                                                                            cell.getContext(),
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+                                                            ) : (
+                                                                flexRender(
+                                                                    cell.column.columnDef.cell,
+                                                                    cell.getContext(),
+                                                                )
+                                                            )}
+                                                            {colId === 'summary' && (
+                                                                <div
+                                                                    data-row-action=""
+                                                                    className={cn(
+                                                                        'pointer-events-none absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-0.5 rounded-md pl-1 opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
+                                                                        'group-has-[input:focus]/cell:hidden',
+                                                                        isSelected
+                                                                            ? 'bg-[var(--accent-subtle)]'
+                                                                            : 'bg-[var(--bg-surface)]',
+                                                                    )}
+                                                                >
+                                                                    <Tooltip delayDuration={300}>
+                                                                        <TooltipTrigger asChild>
+                                                                            <Link
+                                                                                href={`/browse/${item.issue.key}`}
+                                                                                data-issue-preview={item.issue.id}
+                                                                                data-issue-preview-mode="modal"
+                                                                                data-testid={`row-open-modal-${item.issue.id}`}
+                                                                                aria-label={`${t('listCells.openIssue')} ${item.issue.key}`}
+                                                                                className="grid size-6 place-items-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                                                                            >
+                                                                                <ArrowUpRight className="size-3.5" />
+                                                                            </Link>
+                                                                        </TooltipTrigger>
+                                                                        <TooltipContent>
+                                                                            {t('listCells.openIssue')}
+                                                                        </TooltipContent>
+                                                                    </Tooltip>
+                                                                    {canAddChild && (
+                                                                        <Tooltip delayDuration={300}>
+                                                                            <TooltipTrigger asChild>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    disabled={rowBusy}
+                                                                                    data-testid={`row-add-subtask-${item.issue.id}`}
+                                                                                    aria-label={`${t('issues.addSubtask')} ${item.issue.key}`}
+                                                                                    onClick={() =>
+                                                                                        openAddChildIssue(
+                                                                                            item.issue,
+                                                                                            toggleKey,
+                                                                                        )
+                                                                                    }
+                                                                                    className="grid size-6 cursor-pointer place-items-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-50"
+                                                                                >
+                                                                                    <Plus className="size-3.5" />
+                                                                                </button>
+                                                                            </TooltipTrigger>
+                                                                            <TooltipContent>
+                                                                                {t('issues.addSubtask')}
+                                                                            </TooltipContent>
+                                                                        </Tooltip>
+                                                                    )}
+                                                                </div>
+                                                            )}
                                                         </td>
                                                     );
                                                 })}
+                                                <td
+                                                    style={{ width: actionsColumnWidth }}
+                                                    className="border-l border-[var(--border-subtle)] px-0 text-center align-middle"
+                                                >
+                                                    <div
+                                                        className="flex items-center justify-center"
+                                                        data-row-action=""
+                                                    >
+                                                        <DropdownMenu
+                                                            open={menuOpen}
+                                                            onOpenChange={(open) =>
+                                                                setOpenRowMenuId((prev) =>
+                                                                    open
+                                                                        ? item.issue.id
+                                                                        : prev === item.issue.id
+                                                                          ? null
+                                                                          : prev,
+                                                                )
+                                                            }
+                                                        >
+                                                            <DropdownMenuTrigger asChild>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={rowBusy}
+                                                                    data-testid={`row-more-btn-${item.issue.id}`}
+                                                                    aria-label={`${t('listCells.actions')} ${item.issue.key}`}
+                                                                    className={cn(
+                                                                        'grid size-7 cursor-pointer place-items-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-50',
+                                                                        menuOpen &&
+                                                                            'bg-[var(--bg-hover)] text-[var(--text-primary)]',
+                                                                    )}
+                                                                >
+                                                                    {rowActionBusyId === item.issue.id ? (
+                                                                        <Loader2 className="size-3.5 animate-spin" />
+                                                                    ) : (
+                                                                        <Ellipsis className="size-3.5" />
+                                                                    )}
+                                                                </button>
+                                                            </DropdownMenuTrigger>
+                                                            <DropdownMenuContent
+                                                                align="end"
+                                                                className="w-56 text-xs"
+                                                                data-testid={`row-more-menu-${item.issue.id}`}
+                                                            >
+                                                                <DropdownMenuItem
+                                                                    onSelect={() =>
+                                                                        openIssuePreview({
+                                                                            id: item.issue.id,
+                                                                            fullUrl: `/browse/${item.issue.key}`,
+                                                                            mode: 'modal',
+                                                                        })
+                                                                    }
+                                                                >
+                                                                    <ArrowUpRight className="size-3.5 text-[var(--text-muted)]" />
+                                                                    {t('listCells.openIssue')}
+                                                                </DropdownMenuItem>
+                                                                <DropdownMenuItem
+                                                                    onSelect={() =>
+                                                                        void handleCopyIssueKey(item.issue.key)
+                                                                    }
+                                                                >
+                                                                    <Copy className="size-3.5 text-[var(--text-muted)]" />
+                                                                    {t('issues.copyKey')}
+                                                                </DropdownMenuItem>
+                                                                <DropdownMenuItem asChild>
+                                                                    <Link
+                                                                        href={`/projects/${project.id}/board?q=${encodeURIComponent(item.issue.key)}`}
+                                                                    >
+                                                                        <KanbanSquare className="size-3.5 text-[var(--text-muted)]" />
+                                                                        {t('issues.openOnBoard')}
+                                                                    </Link>
+                                                                </DropdownMenuItem>
+
+                                                                {(canComment || canWork || canEdit || canLink) && (
+                                                                    <DropdownMenuSeparator />
+                                                                )}
+                                                                {canComment && (
+                                                                    <DropdownMenuItem
+                                                                        onSelect={() =>
+                                                                            openIssuePreview({
+                                                                                id: item.issue.id,
+                                                                                fullUrl: `/browse/${item.issue.key}`,
+                                                                                mode: 'modal',
+                                                                                action: 'comment',
+                                                                            })
+                                                                        }
+                                                                    >
+                                                                        <MessageSquare className="size-3.5 text-[var(--text-muted)]" />
+                                                                        {t('issues.tabComments')}
+                                                                    </DropdownMenuItem>
+                                                                )}
+                                                                {canWork && (
+                                                                    <DropdownMenuItem
+                                                                        onSelect={() =>
+                                                                            openIssuePreview({
+                                                                                id: item.issue.id,
+                                                                                fullUrl: `/browse/${item.issue.key}`,
+                                                                                mode: 'modal',
+                                                                                action: 'worklog',
+                                                                            })
+                                                                        }
+                                                                    >
+                                                                        <Clock className="size-3.5 text-[var(--text-muted)]" />
+                                                                        {t('issues.logWorkTitle')}
+                                                                    </DropdownMenuItem>
+                                                                )}
+                                                                {canEdit && (
+                                                                    <DropdownMenuItem
+                                                                        onSelect={() =>
+                                                                            openIssuePreview({
+                                                                                id: item.issue.id,
+                                                                                fullUrl: `/browse/${item.issue.key}`,
+                                                                                mode: 'modal',
+                                                                                action: 'attachment',
+                                                                            })
+                                                                        }
+                                                                    >
+                                                                        <Paperclip className="size-3.5 text-[var(--text-muted)]" />
+                                                                        {t('issues.uploadFile')}
+                                                                    </DropdownMenuItem>
+                                                                )}
+                                                                {canLink && (
+                                                                    <>
+                                                                        <DropdownMenuItem
+                                                                            onSelect={() =>
+                                                                                openIssuePreview({
+                                                                                    id: item.issue.id,
+                                                                                    fullUrl: `/browse/${item.issue.key}`,
+                                                                                    mode: 'modal',
+                                                                                    action: 'link',
+                                                                                })
+                                                                            }
+                                                                        >
+                                                                            <Link2 className="size-3.5 text-[var(--text-muted)]" />
+                                                                            {t('issues.addLink')}
+                                                                        </DropdownMenuItem>
+                                                                        <DropdownMenuItem
+                                                                            data-testid={`row-add-weblink-${item.issue.id}`}
+                                                                            onSelect={() =>
+                                                                                openWebLinkDialog(item.issue)
+                                                                            }
+                                                                        >
+                                                                            <Globe className="size-3.5 text-[var(--text-muted)]" />
+                                                                            {t('issues.addWebLink')}
+                                                                        </DropdownMenuItem>
+                                                                    </>
+                                                                )}
+
+                                                                {(canAddChild || Boolean(onOpenCreate) || canEdit) && (
+                                                                    <DropdownMenuSeparator />
+                                                                )}
+                                                                {canAddChild && (
+                                                                    <DropdownMenuItem
+                                                                        onSelect={() =>
+                                                                            openAddChildIssue(item.issue, toggleKey)
+                                                                        }
+                                                                    >
+                                                                        <Plus className="size-3.5 text-[var(--text-muted)]" />
+                                                                        {t('issues.addSubtask')}
+                                                                    </DropdownMenuItem>
+                                                                )}
+                                                                {Boolean(onOpenCreate) && (
+                                                                    <DropdownMenuItem
+                                                                        data-testid={`row-clone-${item.issue.id}`}
+                                                                        onSelect={() => openCloneDialog(item.issue)}
+                                                                    >
+                                                                        <CopyPlus className="size-3.5 text-[var(--text-muted)]" />
+                                                                        {t('issues.cloneIssue')}
+                                                                    </DropdownMenuItem>
+                                                                )}
+                                                                {canEdit && (
+                                                                    <>
+                                                                        <DropdownMenuItem
+                                                                            onSelect={() =>
+                                                                                openIssuePreview({
+                                                                                    id: item.issue.id,
+                                                                                    fullUrl: `/browse/${item.issue.key}`,
+                                                                                    mode: 'modal',
+                                                                                    action: 'move',
+                                                                                })
+                                                                            }
+                                                                        >
+                                                                            <ArrowRightLeft className="size-3.5 text-[var(--text-muted)]" />
+                                                                            {t('issues.moveIssue')}
+                                                                        </DropdownMenuItem>
+                                                                        <DropdownMenuItem
+                                                                            onSelect={() =>
+                                                                                void handleRankIssue(item.issue, 'top')
+                                                                            }
+                                                                        >
+                                                                            <ArrowUpToLine className="size-3.5 text-[var(--text-muted)]" />
+                                                                            {t('issues.rankToTop')}
+                                                                        </DropdownMenuItem>
+                                                                        <DropdownMenuItem
+                                                                            onSelect={() =>
+                                                                                void handleRankIssue(
+                                                                                    item.issue,
+                                                                                    'bottom',
+                                                                                )
+                                                                            }
+                                                                        >
+                                                                            <ArrowDownToLine className="size-3.5 text-[var(--text-muted)]" />
+                                                                            {t('issues.rankToBottom')}
+                                                                        </DropdownMenuItem>
+                                                                    </>
+                                                                )}
+
+                                                                <DropdownMenuSeparator />
+                                                                <DropdownMenuItem
+                                                                    onSelect={() => void handleToggleWatch(item.issue)}
+                                                                >
+                                                                    {item.issue.is_watching ? (
+                                                                        <EyeOff className="size-3.5 text-[var(--text-muted)]" />
+                                                                    ) : (
+                                                                        <Eye className="size-3.5 text-[var(--text-muted)]" />
+                                                                    )}
+                                                                    {t(
+                                                                        item.issue.is_watching
+                                                                            ? 'issues.unwatch'
+                                                                            : 'issues.watch',
+                                                                    )}
+                                                                </DropdownMenuItem>
+                                                                <DropdownMenuItem
+                                                                    onSelect={() => void handleToggleVote(item.issue)}
+                                                                >
+                                                                    <ThumbsUp className="size-3.5 text-[var(--text-muted)]" />
+                                                                    {t(
+                                                                        item.issue.has_voted
+                                                                            ? 'issues.unvote'
+                                                                            : 'issues.vote',
+                                                                    )}
+                                                                </DropdownMenuItem>
+
+                                                                {(canEdit || canDelete) && <DropdownMenuSeparator />}
+                                                                {canEdit && (
+                                                                    <DropdownMenuItem
+                                                                        onSelect={() =>
+                                                                            void handleArchiveIssue(item.issue)
+                                                                        }
+                                                                    >
+                                                                        <Archive className="size-3.5 text-[var(--text-muted)]" />
+                                                                        {t('issues.archive')}
+                                                                    </DropdownMenuItem>
+                                                                )}
+                                                                {canDelete && (
+                                                                    <DropdownMenuItem
+                                                                        className="text-[var(--danger-fg)] focus:text-[var(--danger-fg)]"
+                                                                        onSelect={() =>
+                                                                            setBulkDeleteConfirm([item.issue.id])
+                                                                        }
+                                                                    >
+                                                                        <Trash2 className="size-3.5" />
+                                                                        {t('issues.deleteIssue')}
+                                                                    </DropdownMenuItem>
+                                                                )}
+                                                            </DropdownMenuContent>
+                                                        </DropdownMenu>
+                                                    </div>
+                                                </td>
                                             </tr>
                                         );
                                     })}
@@ -2503,7 +3487,7 @@ export function DynamicTableLens({
                                     {paddingBottom > 0 && (
                                         <tr>
                                             <td
-                                                colSpan={visibleLeafColumns.length + 1}
+                                                colSpan={totalColSpan}
                                                 style={{ height: paddingBottom, padding: 0, border: 0 }}
                                             />
                                         </tr>
@@ -2523,7 +3507,7 @@ export function DynamicTableLens({
                         onClose={() => setInlineCreateOpen(false)}
                     />
                 ) : (
-                    <footer className="flex flex-wrap items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
+                    <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
                         {onOpenCreate && (
                             <Button
                                 type="button"
@@ -3509,6 +4493,163 @@ export function DynamicTableLens({
                     }
                 }}
             />
+
+            {/* Clone Issue Dialog */}
+            <Dialog
+                open={cloneTarget !== null}
+                onOpenChange={(open) => !open && !cloneSubmitting && setCloneTarget(null)}
+            >
+                <DialogContent className="max-w-md" data-testid="clone-issue-dialog" aria-describedby={undefined}>
+                    <DialogHeader>
+                        <DialogTitle>
+                            {cloneTarget ? t('issues.cloneDialogTitle', { key: cloneTarget.key }) : ''}
+                        </DialogTitle>
+                    </DialogHeader>
+                    <form className="space-y-4" onSubmit={(event) => void handleSubmitClone(event)}>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="clone-issue-summary">{t('issues.cloneSummaryLabel')}</Label>
+                            <Input
+                                id="clone-issue-summary"
+                                autoFocus
+                                maxLength={500}
+                                value={cloneSummary}
+                                onChange={(e) => setCloneSummary(e.target.value)}
+                                disabled={cloneSubmitting}
+                                data-testid="clone-summary-input"
+                                required
+                            />
+                        </div>
+                        <div className="space-y-2.5 text-xs">
+                            {canLink && (
+                                <label className="flex cursor-pointer items-center gap-2">
+                                    <Checkbox
+                                        checked={cloneLinkToSource}
+                                        disabled={cloneSubmitting}
+                                        onCheckedChange={(checked) => setCloneLinkToSource(Boolean(checked))}
+                                    />
+                                    <span>{t('issues.cloneLinkToSource')}</span>
+                                </label>
+                            )}
+                            {cloneTarget &&
+                                !cloneTarget.issue_type.is_subtask &&
+                                cloneTarget.issue_type.hierarchy_level !== 0 && (
+                                    <label className="flex cursor-pointer items-center gap-2">
+                                        <Checkbox
+                                            checked={cloneIncludeSubtasks}
+                                            disabled={cloneSubmitting}
+                                            onCheckedChange={(checked) => setCloneIncludeSubtasks(Boolean(checked))}
+                                        />
+                                        <span>{t('issues.cloneIncludeSubtasks')}</span>
+                                    </label>
+                                )}
+                            {canLink && (
+                                <label className="flex cursor-pointer items-center gap-2">
+                                    <Checkbox
+                                        checked={cloneIncludeLinks}
+                                        disabled={cloneSubmitting}
+                                        onCheckedChange={(checked) => setCloneIncludeLinks(Boolean(checked))}
+                                    />
+                                    <span>{t('issues.cloneIncludeLinks')}</span>
+                                </label>
+                            )}
+                        </div>
+                        {cloneError && (
+                            <p role="alert" className="text-xs text-[var(--danger-fg)]">
+                                {cloneError}
+                            </p>
+                        )}
+                        <div className="flex justify-end gap-2 pt-1">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={cloneSubmitting}
+                                onClick={() => setCloneTarget(null)}
+                            >
+                                {t('common.cancel')}
+                            </Button>
+                            <Button
+                                type="submit"
+                                size="sm"
+                                disabled={cloneSubmitting || !cloneSummary.trim()}
+                                data-testid="clone-submit-btn"
+                            >
+                                {cloneSubmitting && <Loader2 className="size-3.5 animate-spin" />}
+                                {cloneSubmitting ? t('issues.cloning') : t('issues.cloneButton')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            {/* Add Web Link Dialog */}
+            <Dialog
+                open={webLinkTarget !== null}
+                onOpenChange={(open) => !open && !webLinkSubmitting && setWebLinkTarget(null)}
+            >
+                <DialogContent className="max-w-md" data-testid="add-web-link-dialog" aria-describedby={undefined}>
+                    <DialogHeader>
+                        <DialogTitle>
+                            {t('issues.addWebLink')}
+                            {webLinkTarget ? ` · ${webLinkTarget.key}` : ''}
+                        </DialogTitle>
+                    </DialogHeader>
+                    <form className="space-y-4" onSubmit={(event) => void handleSubmitWebLink(event)}>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="web-link-url">{t('issues.webLinkUrlLabel')}</Label>
+                            <Input
+                                id="web-link-url"
+                                type="url"
+                                autoFocus
+                                maxLength={2048}
+                                placeholder="https://example.com/spec"
+                                value={webLinkUrl}
+                                onChange={(e) => setWebLinkUrl(e.target.value)}
+                                disabled={webLinkSubmitting}
+                                data-testid="dialog-web-link-url"
+                                required
+                            />
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="web-link-title">{t('issues.webLinkTitleLabel')}</Label>
+                            <Input
+                                id="web-link-title"
+                                maxLength={255}
+                                placeholder={t('issues.webLinkTitlePlaceholder')}
+                                value={webLinkTitle}
+                                onChange={(e) => setWebLinkTitle(e.target.value)}
+                                disabled={webLinkSubmitting}
+                                data-testid="dialog-web-link-title"
+                            />
+                        </div>
+                        {webLinkError && (
+                            <p role="alert" className="text-xs text-[var(--danger-fg)]">
+                                {webLinkError}
+                            </p>
+                        )}
+                        <div className="flex justify-end gap-2 pt-1">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={webLinkSubmitting}
+                                onClick={() => setWebLinkTarget(null)}
+                            >
+                                {t('common.cancel')}
+                            </Button>
+                            <Button
+                                type="submit"
+                                size="sm"
+                                disabled={webLinkSubmitting || !webLinkUrl.trim()}
+                                data-testid="dialog-web-link-submit"
+                            >
+                                {webLinkSubmitting && <Loader2 className="size-3.5 animate-spin" />}
+                                {t('common.add')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

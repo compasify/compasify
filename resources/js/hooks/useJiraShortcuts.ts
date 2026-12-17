@@ -8,7 +8,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
     const tag = el.tagName?.toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
     if (el.isContentEditable) return true;
-    if (el.closest('[contenteditable="true"], [role="textbox"], .ProseMirror')) return true;
+    if (el.closest?.('[contenteditable="true"], [role="textbox"], .ProseMirror')) return true;
     return false;
 }
 
@@ -38,6 +38,7 @@ export function useJiraShortcuts({
         if (!enabled) return;
 
         const handleKeyDown = (e: KeyboardEvent) => {
+            if (typeof e.key !== 'string') return;
             const keyLower = e.key.toLowerCase();
 
             // Cmd/Ctrl + K always opens Command Palette (even inside inputs)

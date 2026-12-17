@@ -259,11 +259,27 @@ async function serve() {
     await pending;
 }
 
+function runMigrate(args) {
+    try {
+        execFileSync(binary, ['migrate', ...args], { stdio: 'inherit' });
+    } catch (error) {
+        if (typeof error?.status === 'number') process.exit(error.status);
+        if (error?.signal) process.exit(1);
+        throw error;
+    }
+}
+
 mkdirSync(runtime, { recursive: true });
 if (mode === 'refresh') {
     build();
     writeFileSync(marker, String(Date.now()));
     console.log('Build succeeded. Notified local backend sessions.');
+} else if (mode === 'migrate') {
+    const extraArgs = process.argv.slice(3);
+    build();
+    runMigrate(extraArgs);
+    writeFileSync(marker, String(Date.now()));
+    console.log('Build and migrations succeeded. Notified local backend sessions.');
 } else {
     await serve();
 }

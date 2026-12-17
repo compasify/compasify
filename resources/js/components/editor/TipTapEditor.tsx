@@ -60,7 +60,9 @@ import { type TranslationKey, useTranslation } from '@/i18n';
 import { extractHeadings } from '@/lib/docsApi';
 import { buildUploadHeaders } from '@/lib/http';
 import { isSafeCssColor, isSafeUrl, isValidIsoDate, normalizeDocContent } from '@/lib/markdownAst';
+import { EditorAiMenu, EditorVoiceButton } from './EditorAssistControls';
 import { AnchorBadge } from './extensions/AnchorNode';
+import { BlockDragHandleExtension } from './extensions/BlockDragHandleExtension';
 import { normalizeTone } from './extensions/CalloutNode';
 import { CodeBlockEnhancedCard } from './extensions/CodeBlockEnhancedNode';
 import { DateInlinePill } from './extensions/DateInlineNode';
@@ -597,12 +599,26 @@ export function TipTapEditor({
     placeholder,
     minHeight = '140px',
     testId,
+    enableAi = false,
+    aiEnabled = false,
+    aiProjectId,
+    aiContextTitle,
+    aiLabel,
+    enableVoice = true,
+    enableBlockMenu = true,
 }: {
     value: Record<string, unknown> | null;
     onChange: (doc: Record<string, unknown>) => void;
     placeholder?: string;
     minHeight?: string;
     testId?: string;
+    enableAi?: boolean;
+    aiEnabled?: boolean;
+    aiProjectId?: number;
+    aiContextTitle?: string;
+    aiLabel?: string;
+    enableVoice?: boolean;
+    enableBlockMenu?: boolean;
 }) {
     const { t } = useTranslation();
     const tRef = useRef(t);
@@ -651,6 +667,19 @@ export function TipTapEditor({
             SlashCommandExtension.configure({
                 getTranslate: () => tRef.current,
             }),
+            ...(enableBlockMenu
+                ? [
+                      BlockDragHandleExtension.configure({
+                          getTranslate: () => tRef.current,
+                          canComment: () => false,
+                          gutterPlacement: 'inside',
+                          showAddButton: false,
+                          showCopyLink: false,
+                          showSyncBlock: false,
+                          showOnHoverOnly: true,
+                      }),
+                  ]
+                : []),
         ],
         content: normalizeDocContent(value),
         onUpdate: ({ editor: ed }) => {
@@ -658,7 +687,7 @@ export function TipTapEditor({
         },
         editorProps: {
             attributes: {
-                class: 'tiptap-prose focus:outline-none px-3 py-2.5 text-sm leading-relaxed',
+                class: `tiptap-prose focus:outline-none py-2.5 text-sm leading-relaxed ${enableBlockMenu ? 'pl-9 pr-3' : 'px-3'}`,
                 style: `min-height: ${minHeight}`,
             },
             handlePaste: (_view, event) => {
@@ -769,6 +798,18 @@ export function TipTapEditor({
             className="rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] focus-within:border-[var(--accent-primary)] focus-within:ring-1 focus-within:ring-[var(--accent-primary)]"
         >
             <div className="flex flex-wrap items-center gap-0.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1">
+                {enableAi && (
+                    <>
+                        <EditorAiMenu
+                            editor={editor}
+                            aiEnabled={aiEnabled}
+                            projectId={aiProjectId}
+                            contextTitle={aiContextTitle}
+                            label={aiLabel}
+                        />
+                        <span aria-hidden="true" className="mx-1 h-4 w-px bg-[var(--border-default)]" />
+                    </>
+                )}
                 {toolbarBtn(
                     editor.isActive('heading', { level: 1 }),
                     t('ui.cmdHeading1'),
@@ -847,10 +888,8 @@ export function TipTapEditor({
                     () => fileInputRef.current?.click(),
                     <ImagePlus className="h-3.5 w-3.5" />,
                 )}
+                {enableVoice && <EditorVoiceButton editor={editor} />}
                 <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleImagePick} />
-                <span className="ml-auto hidden pr-1 text-[10px] text-[var(--text-muted)] sm:inline">
-                    {t('ui.editorHint')}
-                </span>
             </div>
             <EditorContent editor={editor} />
         </div>
