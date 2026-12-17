@@ -1,5 +1,6 @@
 pub mod admin_overview;
 pub mod admin_user_suspensions;
+pub mod ai_ubiquity;
 pub mod api_tokens;
 pub mod api_v1;
 pub mod audit_logs;

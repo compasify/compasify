@@ -5,7 +5,7 @@ use laravel::time::ToSpan;
 
 use crate::http::handlers::{
     admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_org_domains, admin_overview,
-    admin_user_suspensions, agent_accounts, agent_runtime_settings, api_tokens, app_extensions, audit_logs, auth,
+    admin_user_suspensions, agent_accounts, agent_runtime_settings, ai_ubiquity, api_tokens, app_extensions, audit_logs, auth,
     automation_rules,
     backlog, board_columns, board_settings, boards, bulk_issues, calendar_sync, checklist_templates, collaboration_sync,
     comment_reactions, components, crm, custom_fields, cycle_cadences, dashboard_gadgets, dashboards, dev_integrations,
@@ -711,6 +711,25 @@ pub fn routes(route: &mut Router) {
                 enterprise_compliance::verify_backup_restore,
             );
             route.post("/issues/{issue}/cloud-links", enterprise_compliance::store_cloud_link);
+
+            // Workspace Semantic AI, AI Studio Guardrails, Agent Fleet v2, Whiteboards & PWA Offline Sync
+            route.post("/ai/semantic/index", ai_ubiquity::index_semantic_entity);
+            route.post("/ai/semantic/search", ai_ubiquity::semantic_search);
+            route.post("/projects/{project}/ai/duplicates", ai_ubiquity::detect_duplicates);
+            route.put("/projects/{project}/ai/budget", ai_ubiquity::upsert_ai_budget);
+            route.post("/projects/{project}/ai/evaluate", ai_ubiquity::evaluate_ai_step);
+            route.post("/issues/{issue}/ai/autofill", ai_ubiquity::run_ai_autofill);
+            route.post("/ai/writing-assist", ai_ubiquity::writing_assist);
+            route.post("/issues/{issue}/agent-sessions", ai_ubiquity::start_agent_session);
+            route.patch("/agent-sessions/{agent_session}", ai_ubiquity::update_agent_session);
+            route.post("/admin/mcp-servers", ai_ubiquity::store_external_mcp_server);
+            route.get("/admin/agent-fleet", ai_ubiquity::agent_fleet_console);
+            route.post("/projects/{project}/agentic-workflows", ai_ubiquity::store_agentic_workflow);
+            route.get("/projects/{project}/whiteboards", ai_ubiquity::project_whiteboards);
+            route.post("/projects/{project}/whiteboards", ai_ubiquity::store_whiteboard);
+            route.patch("/whiteboards/{whiteboard}", ai_ubiquity::update_whiteboard);
+            route.post("/whiteboards/{whiteboard}/sticky-to-issue", ai_ubiquity::sticky_to_issue);
+            route.post("/offline/sync", ai_ubiquity::replay_offline_sync);
             route.get("/projects/{project}/checklist-templates", checklist_templates::index);
             route.post("/projects/{project}/checklist-templates", checklist_templates::store);
             route.delete("/checklist-templates/{checklist_template}", checklist_templates::destroy);

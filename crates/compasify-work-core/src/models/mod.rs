@@ -1,3 +1,4 @@
+mod ai_ubiquity;
 mod board;
 mod bulk_calendar;
 mod collaboration;
@@ -23,6 +24,10 @@ mod sprint;
 mod triage;
 mod workflow;
 
+pub use ai_ubiquity::{
+    AgentSession, AgenticMarkdownWorkflow, AiAutofillResult, ExternalMcpServer, OfflineSyncReceipt, ProjectAiBudget,
+    Whiteboard, WorkspaceSemanticIndex, compute_local_embedding, cosine_similarity,
+};
 pub use board::{
     Board, BoardColumn, BoardColumnAxis, BoardFactory, BoardPolicy, BoardQuickFilter, BoardType, IssueStatusHistory,
     SwimlaneBy,

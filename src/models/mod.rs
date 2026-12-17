@@ -30,6 +30,8 @@ pub use compasify_work_core::models::{
     CloudStorageLink, CmdbAsset, IssueCmdbAsset, IssueSlaTimer, OrgBackupSnapshot, OrgRetentionPolicy, SamlProvider,
     ScimToken, ServicePortal, ServiceQueue, ServiceRequestType, SiemStream, SlaPolicy, UserPasskey, WorkItemShare,
     compute_business_minutes,
+    AgentSession, AgenticMarkdownWorkflow, AiAutofillResult, ExternalMcpServer, OfflineSyncReceipt, ProjectAiBudget,
+    Whiteboard, WorkspaceSemanticIndex, compute_local_embedding, cosine_similarity,
 };
 pub use compasify_work::models::{
     Dashboard, DashboardFactory, DashboardGadget, DashboardGadgetFactory, DashboardLayout, DashboardPolicy,

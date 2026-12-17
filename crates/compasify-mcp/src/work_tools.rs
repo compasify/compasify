@@ -12,8 +12,11 @@ pub struct WorkToolRequest {
 
 const READ_TOOLS: &[&str] = &[
     "project_docs",
+    "schedule_compute",
     "schedule_what_if",
     "schedule_explain_date",
+    "schedule_level_resources",
+    "schedule_monte_carlo",
     "agent_webhook",
 ];
 
@@ -62,6 +65,45 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "project_docs",
             "description": "List visible Native Docs pages in a project (read:projects)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": id,
+                    "dry_run": dry_run
+                },
+                "required": ["project"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "schedule_compute",
+            "description": "Compute deterministic CPM schedule dates and critical path for a project (read:projects)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": id,
+                    "dry_run": dry_run
+                },
+                "required": ["project"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "schedule_level_resources",
+            "description": "Run deterministic resource leveling simulation without hallucinated dates (read:projects)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": id,
+                    "dry_run": dry_run
+                },
+                "required": ["project"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "schedule_monte_carlo",
+            "description": "Compute Monte Carlo PERT P10/P50/P80/P90 schedule risk forecast (read:projects)",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -341,6 +383,18 @@ pub fn build_request(name: &str, base: &Url, args: &mut Map<String, Value>) -> R
         "project_docs" => {
             let project = args.remove("project").ok_or("Missing project")?;
             (Method::GET, format!("projects/{project}/docs"), false)
+        }
+        "schedule_compute" => {
+            let project = args.remove("project").ok_or("Missing project")?;
+            (Method::POST, format!("projects/{project}/schedule/compute"), true)
+        }
+        "schedule_level_resources" => {
+            let project = args.remove("project").ok_or("Missing project")?;
+            (Method::POST, format!("projects/{project}/schedule/level"), true)
+        }
+        "schedule_monte_carlo" => {
+            let project = args.remove("project").ok_or("Missing project")?;
+            (Method::GET, format!("projects/{project}/financials"), false)
         }
         "schedule_what_if" => {
             let project = args.remove("project").ok_or("Missing project")?;

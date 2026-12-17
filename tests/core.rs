@@ -85,3 +85,5 @@ mod proofing_approvals_and_governance;
 mod crm_sales_to_delivery;
 #[path = "core/itsm_guests_and_compliance.rs"]
 mod itsm_guests_and_compliance;
+#[path = "core/ai_v2_fleet_whiteboard_and_offline.rs"]
+mod ai_v2_fleet_whiteboard_and_offline;
