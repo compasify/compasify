@@ -1,13 +1,1 @@
-{
-    "manifest_version": 1,
-    "id": "http-probe",
-    "version": "1.0.0",
-    "targets": ["wasm"],
-    "contract": { "entry": "probe", "input": "probe-params", "output": "probe-result" },
-    "capabilities": ["http:outbound"],
-    "slot": null,
-    "config": [{ "key": "endpoint", "kind": "https_origin", "required": true }],
-    "secrets": [{ "key": "token", "required": true }],
-    "outbound": [{ "destination": { "config": { "key": "endpoint" } }, "secret_ref": "token" }],
-    "database": null
-}
+{"manifest_version":1,"id":"http-probe","version":"1.0.0","targets":["wasm"],"contract":{"entry":"probe","input":"probe-params","output":"probe-result"},"capabilities":["http:outbound"],"slot":null,"config":[{"key":"endpoint","kind":"https_origin","required":true}],"secrets":[{"key":"token","required":true}],"outbound":[{"destination":{"config":{"key":"endpoint"}},"secret_ref":"token"}],"database":null}

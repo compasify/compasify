@@ -92,6 +92,20 @@ pub struct ApiUpdateIssueInput {
     pub story_points: Sometimes<Option<f64>>,
     pub start_date: Sometimes<Option<Date>>,
     pub due_date: Sometimes<Option<Date>>,
+    pub scheduling_mode: Sometimes<crate::models::SchedulingMode>,
+    pub constraint_type: Sometimes<crate::models::ScheduleConstraintType>,
+    pub constraint_date: Sometimes<Option<Date>>,
+    pub deadline_date: Sometimes<Option<Date>>,
+    pub task_type: Sometimes<crate::models::ScheduleTaskType>,
+    pub effort_driven: Sometimes<bool>,
+    pub is_inactive: Sometimes<bool>,
+    pub percent_complete_mode: Sometimes<crate::models::PercentCompleteMode>,
+    pub manual_percent_complete: Sometimes<Option<i32>>,
+    pub duration_minutes: Sometimes<Option<i32>>,
+    pub duration_unit: Sometimes<crate::models::DurationUnit>,
+    pub duration_basis: Sometimes<crate::models::TimeBasis>,
+    pub is_milestone: Sometimes<bool>,
+    pub leveling_delay_minutes: Sometimes<i32>,
     pub labels: Sometimes<Vec<String>>,
     #[serde(default)]
     pub custom_fields: Sometimes<serde_json::Map<String, Value>>,
@@ -144,6 +158,11 @@ pub struct ApiStoreIssueLinkInput {
     pub target_issue_id: Option<u64>,
     pub target_key: Option<String>,
     pub link_type: IssueLinkType,
+    pub dependency_type: Option<crate::models::DependencyKind>,
+    pub lag_value: Option<f64>,
+    pub lag_unit: Option<crate::models::LagUnit>,
+    pub lag_basis: Option<crate::models::TimeBasis>,
+    pub delay_days: Option<i32>,
 }
 
 #[laravel::input]
@@ -369,6 +388,20 @@ pub async fn update_handler(
             story_points: form.story_points,
             start_date: form.start_date,
             due_date: form.due_date,
+            scheduling_mode: form.scheduling_mode,
+            constraint_type: form.constraint_type,
+            constraint_date: form.constraint_date,
+            deadline_date: form.deadline_date,
+            task_type: form.task_type,
+            effort_driven: form.effort_driven,
+            is_inactive: form.is_inactive,
+            percent_complete_mode: form.percent_complete_mode,
+            manual_percent_complete: form.manual_percent_complete,
+            duration_minutes: form.duration_minutes,
+            duration_unit: form.duration_unit,
+            duration_basis: form.duration_basis,
+            is_milestone: form.is_milestone,
+            leveling_delay_minutes: form.leveling_delay_minutes,
             labels: form.labels,
             custom_fields: form.custom_fields,
             ..Default::default()
@@ -511,12 +544,13 @@ pub async fn comments_index(
 ) -> laravel::Result<Json<Vec<Value>>> {
     let issue = resolve_issue_param(&mut user, &key).await?;
     user.authorize(IssuePolicy::view, &issue).await?;
-    let mut comments = Comment::query()
-        .filter(Comment::issue_id.eq(issue.id))
-        .with(Comment::author)
-        .order_by(Comment::id.asc())
-        .get()
-        .await?;
+    let project = Project::find_or_fail(issue.project_id).await?;
+    let can_view_internal = user.can(ProjectPolicy::view_internal_notes, &project).await?;
+    let mut query = Comment::query().filter(Comment::issue_id.eq(issue.id));
+    if !can_view_internal {
+        query = query.filter(Comment::is_internal.eq(false));
+    }
+    let mut comments = query.with(Comment::author).order_by(Comment::id.asc()).get().await?;
     let imported = crate::actions::sync::graph::content::Authors::for_issue(&issue).await?;
     if imported.has_journals() {
         comments.sort_by_cached_key(|c| (c.created_at, imported.source_order("comment", c.id)));
@@ -954,8 +988,49 @@ pub async fn links_store(
             invalid!(target_key => "This issue link already exists.");
         }
 
-        if matches!(form.link_type, IssueLinkType::Blocks | IssueLinkType::Precedes)
-            && crate::actions::issues::dependencies::closes_cycle(&issue, &target, false).await?
+        let is_schedule_link = matches!(form.link_type, IssueLinkType::Blocks | IssueLinkType::Precedes);
+        let dependency_type = if is_schedule_link {
+            form.dependency_type.unwrap_or(crate::models::DependencyKind::Fs)
+        } else {
+            crate::models::DependencyKind::Fs
+        };
+        let lag_unit = if is_schedule_link {
+            form.lag_unit.unwrap_or(crate::models::LagUnit::Day)
+        } else {
+            crate::models::LagUnit::Day
+        };
+        let lag_basis = if is_schedule_link {
+            form.lag_basis.unwrap_or(crate::models::TimeBasis::Working)
+        } else {
+            crate::models::TimeBasis::Working
+        };
+        let lag_value = if is_schedule_link {
+            form.lag_value.or_else(|| form.delay_days.map(f64::from)).unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        if !lag_value.is_finite() || lag_value.abs() > 525_600.0 {
+            invalid!(lag_value => "Lag exceeds the allowed range.");
+        }
+        let delay_days = if is_schedule_link {
+            match lag_unit {
+                crate::models::LagUnit::Day => lag_value.round() as i32,
+                crate::models::LagUnit::Week => (lag_value * 5.0).round() as i32,
+                _ => 0,
+            }
+        } else {
+            0
+        };
+
+        if is_schedule_link
+            && crate::actions::issues::dependencies::closes_cycle_for_kind(
+                &issue,
+                &target,
+                false,
+                dependency_type,
+                None,
+            )
+            .await?
         {
             invalid!(target_key => "This dependency would create a cycle.");
         }
@@ -964,6 +1039,11 @@ pub async fn links_store(
             source_issue_id: issue.id,
             target_issue_id: target.id,
             link_type: form.link_type,
+            delay_days,
+            dependency_type,
+            lag_value,
+            lag_unit,
+            lag_basis,
             created_by: user.id,
             created_at: laravel::now(),
         })

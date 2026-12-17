@@ -121,9 +121,8 @@ async fn project(ctx: &Context, input: &[Value], verified: bool) -> laravel::Res
     for raw in input {
         let row = Row::read(raw)?;
         abort_unless(seen.insert((row.kind, row.id)), 422)?;
-        match &row.entry {
-            Entry::Journal(j) => abort_unless(j.position >= 0 && positions.insert((j.issue_id, j.position)), 422)?,
-            _ => {}
+        if let Entry::Journal(j) = &row.entry {
+            abort_unless(j.position >= 0 && positions.insert((j.issue_id, j.position)), 422)?;
         }
         rows.push(row);
     }

@@ -516,11 +516,14 @@ async fn create_blueprint_board(
 ) -> laravel::Result<Board> {
     let board_name = format!("{} Board", project.key);
     let board = create!(Board {
-        project_id: project.id,
+        organization_id: project.organization_id,
+        project_id: Some(project.id),
         name: &board_name,
         board_type,
         swimlane_by: SwimlaneBy::None,
         swimlane_queries: json!([]),
+        is_default: true,
+        position: 0,
         card_layout: json!({
             "show_key": true,
             "show_assignee": true,

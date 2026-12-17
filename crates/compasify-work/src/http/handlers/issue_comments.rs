@@ -9,7 +9,12 @@ use serde_json::{Value, json};
 
 use crate::actions::issues::create::resolve_mentioned_targets;
 use crate::events::{IssueCommented, IssueUpdated};
-use crate::models::{ActivityAction, Comment, CommentPolicy, Issue, IssueActivity, IssuePolicy, IssueWatcher, User};
+use crate::http::handlers::issue_commands::apply_quick_actions;
+use crate::models::{
+    ActivityAction, Comment, CommentPolicy, Issue, IssueActivity, IssuePolicy, IssueWatcher, Project, ProjectPolicy,
+    User,
+};
+use crate::services::quick_actions::parse_quick_actions;
 use crate::services::tiptap;
 
 #[laravel::input]
@@ -17,6 +22,9 @@ use crate::services::tiptap;
 pub struct StoreCommentInput {
     pub body_json: Option<Value>,
     pub body_text: Option<String>,
+    pub parent_comment_id: Option<u64>,
+    #[serde(default)]
+    pub is_internal: bool,
 }
 
 #[laravel::input]
@@ -41,9 +49,55 @@ pub async fn store(
     user.authorize(IssuePolicy::comment, &issue).await?;
     let (form, request) = input.into_parts();
 
-    let (body_json, body_text) = normalize_comment_body(form.body_json, form.body_text)?;
+    if form.is_internal {
+        let project = Project::find_or_fail(issue.project_id).await?;
+        user.authorize(ProjectPolicy::view_internal_notes, &project).await?;
+    }
+    if let Some(pid) = form.parent_comment_id {
+        let parent = Comment::first_where(Comment::id.eq(pid) & Comment::issue_id.eq(issue.id))
+            .await?
+            .or_abort(404)?;
+        if parent.is_internal {
+            let project = Project::find_or_fail(issue.project_id).await?;
+            user.authorize(ProjectPolicy::view_internal_notes, &project).await?;
+        }
+    }
+
+    let (mut body_json, mut body_text) = normalize_comment_body(form.body_json, form.body_text)?;
+
+    let today = laravel::now()
+        .timestamp()
+        .in_tz("UTC")
+        .map(|z| z.date())
+        .unwrap_or(laravel::time::civil::Date::ZERO);
+    let parsed_actions = parse_quick_actions(&body_text, today);
+    let mut applied_actions: Vec<String> = Vec::new();
+    let is_silent = parsed_actions.silent;
+
+    if !parsed_actions.commands.is_empty() {
+        let outcome = apply_quick_actions(&user, issue.clone(), &parsed_actions, false).await?;
+        applied_actions = outcome.applied;
+        if parsed_actions.remaining_body.is_empty() {
+            if request.wants_json() && request.header("x-inertia").is_none() {
+                return Ok(Json(json!({
+                    "comment": null,
+                    "applied_actions": applied_actions,
+                    "silent": is_silent,
+                }))
+                .into_response());
+            }
+            return Ok(Redirect::back().into_response());
+        }
+        body_text = parsed_actions.remaining_body;
+        body_json = tiptap::plain_text_to_doc(&body_text);
+    }
+
     let mentions = tiptap::extract_mentions(&body_json);
-    let (mentioned_user_ids, mentioned_team_ids) = resolve_mentioned_targets(issue.organization_id, &mentions).await?;
+    let (mentioned_user_ids, mentioned_team_ids) = if is_silent {
+        (Vec::new(), Vec::new())
+    } else {
+        resolve_mentioned_targets(issue.organization_id, &mentions).await?
+    };
 
     let excerpt: String = body_text.chars().take(180).collect();
 
@@ -51,6 +105,8 @@ pub async fn store(
         let comment = create!(Comment {
             issue_id: issue.id,
             author_id: user.id,
+            parent_comment_id: form.parent_comment_id,
+            is_internal: form.is_internal,
             body_json: body_json.clone(),
             body_text: &body_text,
         })
@@ -65,37 +121,49 @@ pub async fn store(
             }
         }
 
-        create!(IssueActivity {
-            issue_id: issue.id,
-            actor_id: Some(user.id),
-            action: ActivityAction::Commented,
-            field_name: Some("comment"),
-            new_value: Some(json!(comment.id)),
-            new_display: Some(excerpt.clone()),
-            created_at: laravel::now(),
-        })
-        .await?;
+        if !form.is_internal {
+            create!(IssueActivity {
+                issue_id: issue.id,
+                actor_id: Some(user.id),
+                action: ActivityAction::Commented,
+                field_name: Some("comment"),
+                new_value: Some(json!(comment.id)),
+                new_display: Some(excerpt.clone()),
+                created_at: laravel::now(),
+            })
+            .await?;
+        }
 
         Ok(comment)
     })
     .await?;
 
-    let _ = broadcast::event(IssueCommented {
-        issue_id: issue.id,
-        comment_id: comment.id,
-        organization_id: issue.organization_id,
-        project_id: issue.project_id,
-        issue_key: issue.key.clone(),
-        actor_id: user.id,
-        excerpt,
-        mentioned_user_ids,
-        mentioned_team_ids,
-        automation_depth: 0,
-    })
-    .to_others()
-    .await;
+    if !is_silent && !form.is_internal {
+        let _ = broadcast::event(IssueCommented {
+            issue_id: issue.id,
+            comment_id: comment.id,
+            organization_id: issue.organization_id,
+            project_id: issue.project_id,
+            issue_key: issue.key.clone(),
+            actor_id: user.id,
+            excerpt,
+            mentioned_user_ids,
+            mentioned_team_ids,
+            automation_depth: 0,
+        })
+        .to_others()
+        .await;
+    }
 
     if request.wants_json() && request.header("x-inertia").is_none() {
+        if !applied_actions.is_empty() || is_silent {
+            let mut val = serde_json::to_value(&comment).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("applied_actions".into(), json!(applied_actions));
+                obj.insert("silent".into(), json!(is_silent));
+            }
+            return Ok(Created(val).into_response());
+        }
         return Ok(Created(comment).into_response());
     }
 
@@ -218,6 +286,56 @@ async fn perform_delete(user: User, issue: Issue, comment: Comment, request: &Re
         return Ok(Json(json!({ "deleted": true })).into_response());
     }
 
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn resolve(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+    mut comment: Comment,
+    request: Request,
+) -> laravel::Result<Response> {
+    if comment.issue_id != issue.id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(IssuePolicy::comment, &issue).await?;
+    if comment.is_internal {
+        let project = Project::find_or_fail(issue.project_id).await?;
+        user.authorize(ProjectPolicy::view_internal_notes, &project).await?;
+    }
+    update!(comment {
+        resolved_at: Some(laravel::now()),
+        resolved_by: Some(user.id),
+    })
+    .await?;
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(comment).into_response());
+    }
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn reopen(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+    mut comment: Comment,
+    request: Request,
+) -> laravel::Result<Response> {
+    if comment.issue_id != issue.id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(IssuePolicy::comment, &issue).await?;
+    if comment.is_internal {
+        let project = Project::find_or_fail(issue.project_id).await?;
+        user.authorize(ProjectPolicy::view_internal_notes, &project).await?;
+    }
+    update!(comment {
+        resolved_at: None::<laravel::time::Timestamp>,
+        resolved_by: None::<u64>,
+    })
+    .await?;
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(comment).into_response());
+    }
     Ok(Redirect::back().into_response())
 }
 

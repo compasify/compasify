@@ -32,6 +32,7 @@ interface VersionSummaryDto {
     name: string;
     description: string | null;
     status: 'unreleased' | 'released' | 'archived';
+    sharing_scope?: 'none' | 'descendants' | 'hierarchy' | 'tree' | 'system';
     start_date: string | null;
     release_date: string | null;
     released_at: string | null;
@@ -69,6 +70,7 @@ export default function ProjectReleases({
         start_date: '',
         release_date: '',
         lead_id: 'none',
+        sharing_scope: 'none' as 'none' | 'descendants' | 'hierarchy' | 'tree' | 'system',
     });
 
     const openEditor = (version?: VersionSummaryDto) => {
@@ -79,6 +81,7 @@ export default function ProjectReleases({
             start_date: version?.start_date ?? '',
             release_date: version?.release_date ?? '',
             lead_id: version?.lead_id == null ? 'none' : String(version.lead_id),
+            sharing_scope: version?.sharing_scope ?? 'none',
         });
         setEditingId(version?.id ?? null);
         setOpen(true);
@@ -170,13 +173,20 @@ export default function ProjectReleases({
                                         return (
                                             <tr key={v.id} className="hover:bg-[var(--bg-surface)]">
                                                 <td className="px-4 py-3">
-                                                    <Link
-                                                        href={`/projects/${project.id}/releases/${v.id}`}
-                                                        className="font-semibold text-[var(--accent-fg)] hover:underline"
-                                                        data-testid={`release-link-${v.id}`}
-                                                    >
-                                                        {v.name}
-                                                    </Link>
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <Link
+                                                            href={`/projects/${project.id}/releases/${v.id}`}
+                                                            className="font-semibold text-[var(--accent-fg)] hover:underline"
+                                                            data-testid={`release-link-${v.id}`}
+                                                        >
+                                                            {v.name}
+                                                        </Link>
+                                                        {v.sharing_scope && v.sharing_scope !== 'none' && (
+                                                            <Badge variant="outline" className="text-[10px]">
+                                                                {t(`releaseSharing.${v.sharing_scope}` as never)}
+                                                            </Badge>
+                                                        )}
+                                                    </div>
                                                     {v.description && (
                                                         <p className="text-xs text-[var(--text-muted)] line-clamp-1">
                                                             {v.description}
@@ -347,6 +357,29 @@ export default function ProjectReleases({
                                             {user.name}
                                         </SelectItem>
                                     ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="space-y-1">
+                            <Label htmlFor="version-sharing">{t('releaseSharing.label')}</Label>
+                            <Select
+                                value={form.data.sharing_scope}
+                                onValueChange={(scope) =>
+                                    form.setData(
+                                        'sharing_scope',
+                                        scope as 'none' | 'descendants' | 'hierarchy' | 'tree' | 'system',
+                                    )
+                                }
+                            >
+                                <SelectTrigger id="version-sharing" data-testid="version-sharing-select">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="none">{t('releaseSharing.none')}</SelectItem>
+                                    <SelectItem value="descendants">{t('releaseSharing.descendants')}</SelectItem>
+                                    <SelectItem value="hierarchy">{t('releaseSharing.hierarchy')}</SelectItem>
+                                    <SelectItem value="tree">{t('releaseSharing.tree')}</SelectItem>
+                                    <SelectItem value="system">{t('releaseSharing.system')}</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>

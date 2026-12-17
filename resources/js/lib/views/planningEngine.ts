@@ -4,6 +4,7 @@ import type { Explanation, Preview, ScheduleResult } from './scheduling';
 interface Results {
     schedule: ScheduleResult;
     explain_date: Explanation;
+    explain_finish: Explanation;
     what_if: Preview;
     level_resources: Preview;
 }
@@ -40,7 +41,7 @@ function fitsPreview(operation: keyof Results, document: string, candidate?: str
             project.tasks.length <= (operation === 'level_resources' ? 500 : 2000) &&
             project.assignments.length <= 2000 &&
             project.resources.length <= 2000 &&
-            project.calendars.length <= 3 &&
+            project.calendars.length <= 64 &&
             project.tasks.reduce((total, task) => total + task.predecessors.length, 0) <= 8000
         );
     });

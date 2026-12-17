@@ -138,6 +138,19 @@ pub fn routes(route: &mut Router) {
                     route.get("/projects/{project}/calendar", api_v1::forms::calendar_show);
 
                     route.get("/projects/{project}/timeline", api_v1::planning::timeline_show);
+                    route.get(
+                        "/projects/{project}/timeline/journal-snapshot",
+                        crate::http::handlers::planning::commits::journal_snapshot,
+                    );
+                    route.get(
+                        "/projects/{project}/boards",
+                        crate::http::handlers::project_boards::index,
+                    );
+                    route.get("/boards", crate::http::handlers::project_boards::org_index);
+                    route.get(
+                        "/organizations/hierarchy-levels",
+                        crate::http::handlers::hierarchy_levels::index,
+                    );
                     route.get("/projects/{project}/plans", api_v1::planning::plans_index);
                     route.get(
                         "/projects/{project}/plans/{portfolio_plan}",
@@ -159,6 +172,18 @@ pub fn routes(route: &mut Router) {
                     );
                     route.get("/projects/{project}/schedule/evm", api_v1::planning::schedule_evm_show);
                     route.post("/projects/{project}/schedule/evm", api_v1::planning::schedule_evm);
+                    route.post(
+                        "/projects/{project}/schedule/compute",
+                        crate::http::handlers::ai_ubiquity::api_schedule_compute,
+                    );
+                    route.post(
+                        "/projects/{project}/schedule/level",
+                        crate::http::handlers::ai_ubiquity::api_schedule_level,
+                    );
+                    route.get(
+                        "/projects/{project}/schedule/monte-carlo",
+                        crate::http::handlers::ai_ubiquity::api_schedule_monte_carlo,
+                    );
                 });
 
                 route.middleware(require_oauth_scope("write:projects")).group(|route| {
@@ -193,6 +218,43 @@ pub fn routes(route: &mut Router) {
                         api_v1::planning::plans_destroy,
                     );
                     route.post("/projects/{project}/baselines", api_v1::planning::baselines_store);
+                    route.patch(
+                        "/projects/{project}/scheduling-config",
+                        crate::http::handlers::planning::config::update,
+                    );
+                    route.post(
+                        "/projects/{project}/schedule-commits",
+                        crate::http::handlers::planning::commits::store,
+                    );
+                    route.post(
+                        "/projects/{project}/schedule-commits/{undo_token}/undo",
+                        crate::http::handlers::planning::commits::undo,
+                    );
+                    route.post(
+                        "/projects/{project}/schedule-imports",
+                        crate::http::handlers::planning::imports::store,
+                    );
+                    route.post(
+                        "/projects/{project}/boards",
+                        crate::http::handlers::project_boards::store,
+                    );
+                    route.patch(
+                        "/projects/{project}/boards/{board}",
+                        crate::http::handlers::project_boards::update_board,
+                    );
+                    route.delete(
+                        "/projects/{project}/boards/{board}",
+                        crate::http::handlers::project_boards::destroy,
+                    );
+                    route.post("/boards", crate::http::handlers::project_boards::org_store);
+                    route.post(
+                        "/boards/{board}/cards/{issue}/axis-move",
+                        crate::http::handlers::project_boards::axis_move,
+                    );
+                    route.post(
+                        "/organizations/hierarchy-levels",
+                        crate::http::handlers::hierarchy_levels::store,
+                    );
                     route.post(
                         "/projects/{project}/capacity/rates",
                         api_v1::planning::capacity_rates_store,

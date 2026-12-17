@@ -20,7 +20,10 @@ pub fn register_docs_host() {
     compasify_docs::register_host(Arc::new(AppDocsHost));
 }
 
-pub async fn resolve_issue_keys_models(organization_id: u64, keys: &[String]) -> laravel::Result<HashMap<String, Issue>> {
+pub async fn resolve_issue_keys_models(
+    organization_id: u64,
+    keys: &[String],
+) -> laravel::Result<HashMap<String, Issue>> {
     let mut resolved = HashMap::new();
     if keys.is_empty() {
         return Ok(resolved);
@@ -154,10 +157,12 @@ impl DocsHost for AppDocsHost {
     async fn create_issue_from_doc(&self, req: CreateIssueFromDocRequest) -> laravel::Result<CreatedIssueSummary> {
         let issue_type_id = match req.issue_type_id {
             Some(id) => id,
-            None => IssueType::default_for_project(&req.project, "task")
-                .await?
-                .or_abort(422)?
-                .id,
+            None => {
+                IssueType::default_for_project(&req.project, "task")
+                    .await?
+                    .or_abort(422)?
+                    .id
+            }
         };
         let issue = create_user_issue(CreateIssueParams {
             project: req.project,

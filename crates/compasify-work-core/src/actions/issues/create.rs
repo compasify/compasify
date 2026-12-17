@@ -589,18 +589,24 @@ async fn create_issue_with_options_inner(
         .await?;
 
         if !prepared_custom_fields.is_empty() {
+            let old_cf = issue.custom_fields.clone();
             let next_cf =
                 CustomFieldService::sync_values_in_tx(issue.id, &issue.custom_fields, &prepared_custom_fields).await?;
             issue.custom_fields = next_cf;
+            CustomFieldService::record_custom_field_activities_in_tx(
+                issue.id,
+                actor.map(|u| u.id),
+                ActivityAction::Created,
+                &old_cf,
+                &prepared_custom_fields,
+            )
+            .await?;
         }
 
         if !params.labels.is_empty() {
+            let normalized_labels = crate::services::quick_actions::normalize_scoped_labels(params.labels.clone());
             let mut label_ids = Vec::new();
-            for raw_name in &params.labels {
-                let name = raw_name.trim();
-                if name.is_empty() {
-                    continue;
-                }
+            for name in &normalized_labels {
                 let label = match Label::first_where(Label::organization_id.eq(org_id) & Label::name.eq(name)).await? {
                     Some(existing) => existing,
                     None => {
@@ -728,6 +734,57 @@ async fn create_issue_with_options_inner(
             .await?;
         }
 
+        if let Some(pid) = issue.parent_id {
+            crate::actions::issues::hierarchy::recalculate_ancestor_rollups(Some(pid)).await?;
+        }
+
+        let computed_cf = crate::services::formula_engine::recalculate_issue_computed_fields(&issue).await?;
+        issue.custom_fields = computed_cf;
+        if let Some(pid) = issue.parent_id
+            && let Some(parent_issue) = Issue::find(pid).await?
+        {
+            let _ = crate::services::formula_engine::recalculate_issue_computed_fields(&parent_issue).await?;
+        }
+
+        // Auto-apply matching checklist templates for this organization / project / issue type
+        let auto_templates = crate::models::ChecklistTemplate::query()
+            .filter(
+                crate::models::ChecklistTemplate::organization_id.eq(org_id)
+                    & crate::models::ChecklistTemplate::auto_apply.eq(true),
+            )
+            .order_by(crate::models::ChecklistTemplate::id.asc())
+            .get()
+            .await?;
+        let mut checklist_pos = 0_i32;
+        for tpl in auto_templates {
+            let proj_ok = tpl.project_id.is_none_or(|pid| pid == issue.project_id);
+            let type_ok = tpl.issue_type_id.is_none_or(|tid| tid == issue.issue_type_id);
+            if !proj_ok || !type_ok {
+                continue;
+            }
+            if let Some(arr) = tpl.items.as_array() {
+                for entry in arr {
+                    let title = entry
+                        .as_str()
+                        .or_else(|| entry.get("title").and_then(Value::as_str))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    if let Some(t) = title {
+                        create!(crate::models::IssueChecklistItem {
+                            issue_id: issue.id,
+                            title: t,
+                            is_completed: false,
+                            position: checklist_pos,
+                            assignee_id: entry.get("assignee_id").and_then(Value::as_u64),
+                            created_by: actor.map(|u| u.id),
+                        })
+                        .await?;
+                        checklist_pos += 1;
+                    }
+                }
+            }
+        }
+
         Ok(issue)
     })
     .await?;
@@ -760,7 +817,10 @@ async fn create_issue_with_options_inner(
             },
         )
         .await;
-        if let Err(error) = crate::host::current().recalculate_goal_rollups_for_issue(&rollup_issue).await {
+        if let Err(error) = crate::host::current()
+            .recalculate_goal_rollups_for_issue(&rollup_issue)
+            .await
+        {
             tracing::warn!(issue_id = rollup_issue.id, %error, "Could not recalculate goals after issue creation");
         }
         Ok(())
@@ -880,29 +940,42 @@ pub async fn resolve_hierarchy(
         let Some(parent) = Issue::first_where(Issue::id.eq(pid) & Issue::organization_id.eq(org_id)).await? else {
             invalid!(parent_id => "Parent issue not found in this organization.");
         };
+        crate::actions::issues::hierarchy::check_new_child_depth(parent.id, org_id).await?;
         return subtask_hierarchy(&parent).await;
     }
 
-    if issue_type.hierarchy_level >= 2 {
-        return Ok((None, None));
-    }
-
-    // Standard issue (Story / Task / Bug): epic_id or parent_id pointing to an Epic
-    let target_epic = epic_id.or(parent_id);
-    if let Some(eid) = target_epic {
-        let epic = if let Some(actor) = actor {
-            lock_visible_epic(org_id, actor, eid).await?
+    // N-level work item hierarchy (levels 1..=7):
+    // For standard level-1 items (Story/Task/Bug), prefer explicit `epic_id` over stale `parent_id`
+    // so workflow/board transitions moving an issue between Epics always update both fields.
+    let target_parent = if issue_type.hierarchy_level == 1 {
+        epic_id.or(parent_id)
+    } else {
+        parent_id.or(epic_id)
+    };
+    if let Some(pid) = target_parent {
+        let parent = if let Some(actor) = actor {
+            lock_visible_epic(org_id, actor, pid).await?
         } else {
-            let Some(epic) = Issue::first_where(Issue::id.eq(eid) & Issue::organization_id.eq(org_id)).await? else {
-                invalid!(epic_id => "Epic not found in this organization.");
+            let Some(parent) = Issue::first_where(Issue::id.eq(pid) & Issue::organization_id.eq(org_id)).await? else {
+                invalid!(epic_id => "Parent issue not found in this organization.");
             };
-            epic
+            parent
         };
-        let epic_type = IssueType::find(epic.issue_type_id).await?;
-        if !epic_type.is_some_and(|t| t.hierarchy_level >= 2) {
-            invalid!(epic_id => "Target parent/epic must be an Epic issue type.");
+        let parent_type = IssueType::find(parent.issue_type_id).await?;
+        let parent_level = parent_type.as_ref().map_or(0, |t| t.hierarchy_level);
+        if parent_level <= issue_type.hierarchy_level {
+            if issue_type.hierarchy_level == 1 {
+                invalid!(epic_id => "Target parent/epic must be a higher hierarchy level.");
+            }
+            invalid!(parent_id => "Target parent must be at a strictly higher hierarchy level.");
         }
-        return Ok((Some(epic.id), Some(epic.id)));
+        crate::actions::issues::hierarchy::check_new_child_depth(parent.id, org_id).await?;
+        let resolved_epic_id = if issue_type.hierarchy_level == 1 && parent_level >= 2 {
+            Some(parent.id)
+        } else {
+            None
+        };
+        return Ok((Some(parent.id), resolved_epic_id));
     }
 
     Ok((None, None))
@@ -922,9 +995,9 @@ async fn lock_visible_epic(org_id: u64, actor: &User, epic_id: u64) -> laravel::
         laravel::abort_unless(IssuePolicy::view(actor, &epic).await? == Access::allow(), 404)?;
         return Ok(epic);
     }
-    let current = Issue::first_where(Issue::id.eq(epic_id) & Issue::organization_id.eq(org_id))
-        .await?
-        .or_abort(404)?;
+    let Some(current) = Issue::first_where(Issue::id.eq(epic_id) & Issue::organization_id.eq(org_id)).await? else {
+        invalid!(epic_id => "Epic not found in this organization.");
+    };
     check_token_epic_project(current.project_id)?;
     laravel::abort_unless(IssuePolicy::view(actor, &current).await? == Access::allow(), 404)?;
     Err(laravel::abort_with(
@@ -933,11 +1006,7 @@ async fn lock_visible_epic(org_id: u64, actor: &User, epic_id: u64) -> laravel::
     ))
 }
 
-pub async fn lock_visible_subtask_parent(
-    project: &Project,
-    actor: &User,
-    parent_id: u64,
-) -> laravel::Result<Issue> {
+pub async fn lock_visible_subtask_parent(project: &Project, actor: &User, parent_id: u64) -> laravel::Result<Issue> {
     let parent = lock_subtask_parent(project, parent_id).await?;
     laravel::abort_unless(IssuePolicy::view(actor, &parent).await? == Access::allow(), 404)?;
     Ok(parent)

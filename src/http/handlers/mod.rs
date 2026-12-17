@@ -1,14 +1,19 @@
 pub mod admin_overview;
 pub mod admin_user_suspensions;
+pub mod ai_ubiquity;
 pub mod api_tokens;
 pub mod api_v1;
 pub mod audit_logs;
 pub mod auth;
 pub mod backlog;
 pub mod boards;
-pub use compasify_agents::http::handlers::{agent_accounts, agent_runtime_settings, project_memories};
+pub use compasify_crm::http::handlers::crm;
+pub mod enterprise_compliance;
+pub mod guest_sandbox;
+pub mod itsm_portal;
 #[cfg(feature = "agent-runtime")]
 pub use compasify_agents::http::handlers::agent_approvals;
+pub use compasify_agents::http::handlers::{agent_accounts, agent_runtime_settings, project_memories};
 pub use compasify_apps::http::handlers::{extensions as app_extensions, managed_apps, system_apps, wasm_apps};
 pub use compasify_automation::http::handlers::{automation_rules, automation_webhooks};
 pub use compasify_docs::http::handlers::{
@@ -22,15 +27,19 @@ pub use compasify_enterprise::http::handlers::{
     project_apps, redmine_sync, sync_wizard, webhooks,
 };
 pub use compasify_work::http::handlers::{
-    board_columns, board_settings, bulk_issues, comment_reactions, components, custom_fields, dashboard_gadgets,
-    dashboards, editor_uploads, field_screens, filter_subscriptions, goal_key_results, goal_links, goals,
-    issue_archives, issue_checklists, issue_clones, issue_comments, issue_descriptions, issue_flags, issue_links,
-    issue_moves, issue_navigator, issue_security_schemes, issue_templates, issue_transitions, issue_votes,
-    issue_watchers, issue_web_links, issue_worklogs, jql_autocomplete, my_tasks, notification_preferences, notification_schemes, notifications,
-    planning, project_archived_issues, project_archives, project_calendar, project_favorites, project_feedback,
-    project_forms, project_preferences, project_roles, project_settings, project_shares, project_shortcuts,
-    project_teams, project_view_configs, public_forms, reports, saved_filters, sprint_completions, sprint_starts,
-    table_views, workflow_schemes, workflows, your_work,
+    board_columns, board_settings, bulk_issues, calendar_sync, checklist_templates, comment_reactions, components,
+    custom_fields, cycle_cadences, dashboard_gadgets, dashboards, discovery, editor_uploads, field_screens,
+    filter_subscriptions, financials, goal_key_results, goal_links, goals, governance_bundles, health_pulse,
+    hierarchy_levels, issue_archives, issue_checklists, issue_clones, issue_commands, issue_comments,
+    issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_placements,
+    issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_web_links,
+    issue_worklogs, jql_autocomplete, my_tasks, notification_preferences, notification_schemes, notifications,
+    option_bundles, planning, pmo_governance, project_archived_issues, project_archives, project_blueprints,
+    project_boards, project_calendar, project_favorites, project_feedback, project_forms, project_inbox,
+    project_preferences, project_roles, project_settings, project_shares, project_shortcuts, project_teams,
+    project_view_configs, proofing_approvals, public_boards, public_forms, recurring_tasks, reports, resource_planner,
+    saved_filters, sprint_completions, sprint_starts, table_views, timesheets, workflow_field_rules, workflow_schemes,
+    workflows, your_work,
 };
 pub mod dev_mailbox;
 pub mod groups;

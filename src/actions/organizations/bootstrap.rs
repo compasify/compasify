@@ -435,6 +435,14 @@ async fn create_organization_with_defaults_inner(
         })
         .await?;
 
+        let contributor_role = create!(ProjectRole {
+            organization_id: org.id,
+            name: "Discovery Contributor",
+            description: "Lightweight product contributor who can view ideas, vote, and add customer requests",
+            is_system: true,
+        })
+        .await?;
+
         let scheme = create!(PermissionScheme {
             organization_id: org.id,
             name: "Default Software Scheme",
@@ -467,6 +475,7 @@ async fn create_organization_with_defaults_inner(
             ProjectPermission::WorkOnIssues,
             ProjectPermission::ManageWatchers,
             ProjectPermission::LinkIssues,
+            ProjectPermission::ViewInternalNotes,
         ];
         for perm in developer_perms {
             create!(PermissionSchemeGrant {
@@ -490,6 +499,13 @@ async fn create_organization_with_defaults_inner(
                 permission: perm,
                 grantee_type: GranteeType::ProjectRole,
                 grantee_id: Some(viewers_role.id),
+            })
+            .await?;
+            create!(PermissionSchemeGrant {
+                permission_scheme_id: scheme.id,
+                permission: perm,
+                grantee_type: GranteeType::ProjectRole,
+                grantee_id: Some(contributor_role.id),
             })
             .await?;
         }

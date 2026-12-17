@@ -131,9 +131,26 @@ impl PermissionService {
         let needs_role_lookup = grants.iter().any(|g| g.grantee_type == GranteeType::ProjectRole);
 
         if needs_role_lookup {
+            let mut role_project_ids = vec![project.id];
+            if project.inherit_members {
+                let mut cur_parent = project.parent_project_id;
+                let mut depth = 0_u8;
+                while let Some(pid) = cur_parent
+                    && depth < 8
+                    && !role_project_ids.contains(&pid)
+                {
+                    role_project_ids.push(pid);
+                    let parent = Project::find(pid).await?;
+                    cur_parent = parent
+                        .filter(|p| p.inherit_members || depth == 0)
+                        .and_then(|p| p.parent_project_id);
+                    depth += 1;
+                }
+            }
+
             let direct_roles = ProjectRoleAssignment::query()
                 .filter(
-                    ProjectRoleAssignment::project_id.eq(project.id)
+                    ProjectRoleAssignment::project_id.is_in(&role_project_ids)
                         & ProjectRoleAssignment::subject_type.eq(SubjectType::User)
                         & ProjectRoleAssignment::subject_id.eq(user.id),
                 )
@@ -145,7 +162,7 @@ impl PermissionService {
                 let group_id_vec: Vec<u64> = user_group_ids.iter().copied().collect();
                 let group_roles = ProjectRoleAssignment::query()
                     .filter(
-                        ProjectRoleAssignment::project_id.eq(project.id)
+                        ProjectRoleAssignment::project_id.is_in(&role_project_ids)
                             & ProjectRoleAssignment::subject_type.eq(SubjectType::Group)
                             & ProjectRoleAssignment::subject_id.is_in(group_id_vec),
                     )
@@ -305,6 +322,34 @@ impl PermissionService {
                         .entry(a.project_id)
                         .or_default()
                         .insert(a.project_role_id);
+                }
+            }
+
+            // Propagate inherited roles down parent -> child trees when inherit_members is enabled
+            let parent_map: HashMap<u64, (Option<u64>, bool)> = projects
+                .iter()
+                .map(|p| (p.id, (p.parent_project_id, p.inherit_members)))
+                .collect();
+            for p in &projects {
+                if !p.inherit_members {
+                    continue;
+                }
+                let mut inherited = HashSet::new();
+                let mut cur = p.parent_project_id;
+                let mut seen = HashSet::from([p.id]);
+                let mut depth = 0_u8;
+                while let Some(pid) = cur
+                    && depth < 8
+                    && seen.insert(pid)
+                {
+                    if let Some(rset) = roles_by_project.get(&pid) {
+                        inherited.extend(rset.iter().copied());
+                    }
+                    cur = parent_map.get(&pid).and_then(|(gp, inh)| if *inh { *gp } else { None });
+                    depth += 1;
+                }
+                if !inherited.is_empty() {
+                    roles_by_project.entry(p.id).or_default().extend(inherited);
                 }
             }
         }

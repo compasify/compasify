@@ -9,13 +9,12 @@ use crate::actions::organizations::bootstrap::ensure_organization_metadata_defau
 use crate::actions::projects::create::ensure_project_default_board;
 use crate::actions::sprints::complete::sprint_completion_counts;
 use crate::models::{
-    BoardColumn, BoardQuickFilter, BoardType, Component, CustomField, Issue, IssueDevLink, IssueLink, IssueLinkType,
-    IssueStatusHistory, IssueType, Label, Organization, OrganizationMember, OrganizationPolicy, Priority, Project,
-    ProjectPolicy, Resolution, Sprint, SprintState, Status, StatusCategory, SwimlaneBy, Team, User, UserSummary,
-    Version,
+    Board, BoardColumn, BoardQuickFilter, BoardType, Component, CustomField, Issue, IssueDevLink, IssueLink,
+    IssueLinkType, IssueStatusHistory, IssueType, Label, Organization, OrganizationMember, OrganizationPolicy,
+    Priority, Project, ProjectPolicy, Resolution, Sprint, SprintState, Status, StatusCategory, SwimlaneBy, Team, User,
+    UserSummary, Version,
 };
 use crate::services::board_filters::{BoardFilterContext, eval_jql_matching_ids, matches_filter_spec};
-use crate::services::issue_security::IssueSecurityService;
 use crate::services::jql_executor::{JqlExecError, JqlExecutor};
 use crate::services::workflow_engine::{AvailableTransitionDto, WorkflowEngine};
 
@@ -71,6 +70,9 @@ pub struct BoardIssueDto {
     pub epic: Option<EpicSummaryMini>,
     pub is_blocked: bool,
     pub is_flagged: bool,
+    pub is_on_hold: bool,
+    pub on_hold_reason: Option<String>,
+    pub custom_fields: serde_json::Value,
     pub subtask_count: usize,
     pub dev_links: Vec<IssueDevLink>,
     pub available_transitions: Vec<AvailableTransitionDto>,
@@ -106,6 +108,21 @@ pub async fn build_board_issue_dtos(
         }
     }
 
+    let mut home_projects: HashMap<u64, Project> = HashMap::new();
+    home_projects.insert(project.id, project.clone());
+    let extra_project_ids: Vec<u64> = issues
+        .iter()
+        .map(|i| i.project_id)
+        .filter(|pid| *pid != project.id)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    if !extra_project_ids.is_empty() {
+        for hp in Project::find_many(extra_project_ids).await? {
+            home_projects.insert(hp.id, hp);
+        }
+    }
+
     let mut out = Vec::with_capacity(issues.len());
     for mut iss in issues {
         iss.load((
@@ -120,7 +137,8 @@ pub async fn build_board_issue_dtos(
         ))
         .await?;
 
-        let transitions = WorkflowEngine::available_transitions(user, project, &iss).await?;
+        let home_project = home_projects.get(&iss.project_id).unwrap_or(project);
+        let transitions = WorkflowEngine::available_transitions(user, home_project, &iss).await?;
         let epic = iss.epic_id.and_then(|eid| epics_map.get(&eid).cloned());
         let is_blocked =
             blocked_ids.contains(&iss.id) || iss.labels.iter().any(|l| l.name.eq_ignore_ascii_case("blocked"));
@@ -159,6 +177,9 @@ pub async fn build_board_issue_dtos(
             epic,
             is_blocked,
             is_flagged: iss.is_flagged,
+            is_on_hold: iss.is_on_hold,
+            on_hold_reason: iss.on_hold_reason,
+            custom_fields: iss.custom_fields,
             subtask_count,
             dev_links: dev_links_by_issue.remove(&iss.id).unwrap_or_default(),
             available_transitions: transitions,
@@ -170,9 +191,97 @@ pub async fn build_board_issue_dtos(
 pub async fn show(
     Authenticated(user): Authenticated<User>,
     project: Project,
-    Query(mut query): Query<BoardShowQuery>,
+    Query(query): Query<BoardShowQuery>,
 ) -> laravel::Result<Page> {
     user.authorize(ProjectPolicy::browse, &project).await?;
+    ensure_organization_metadata_defaults(project.organization_id).await?;
+    let board = ensure_project_default_board(&project).await?;
+    Box::pin(render_project_board(user, project, board, query)).await
+}
+
+pub async fn show_for_board(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    board: Board,
+    Query(query): Query<BoardShowQuery>,
+) -> laravel::Result<Page> {
+    user.authorize(ProjectPolicy::browse, &project).await?;
+    if board.project_id != Some(project.id) {
+        return Err(laravel::abort(404));
+    }
+    ensure_organization_metadata_defaults(project.organization_id).await?;
+    Box::pin(render_project_board(user, project, board, query)).await
+}
+
+pub async fn show_cross_project(
+    Authenticated(user): Authenticated<User>,
+    board: Board,
+    request: Request,
+) -> laravel::Result<Response> {
+    if board.project_id.is_some() {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(crate::models::BoardPolicy::view, &board).await?;
+
+    let effective_jql = if let Some(fid) = board.saved_filter_id {
+        if let Some(sf) = crate::models::SavedFilter::find(fid).await?
+            && user.can(crate::models::SavedFilterPolicy::view, &sf).await?
+        {
+            sf.jql
+        } else {
+            board.filter_jql.clone().unwrap_or_default()
+        }
+    } else {
+        board.filter_jql.clone().unwrap_or_default()
+    };
+
+    let (issue_ids, _) = JqlExecutor::search_ids(&user, board.organization_id, None, &effective_jql, 500, 0, false)
+        .await
+        .map_err(|_| laravel::abort(422))?;
+
+    let issues = if issue_ids.is_empty() {
+        Vec::new()
+    } else {
+        Issue::query()
+            .filter(Issue::id.is_in(&issue_ids))
+            .with((
+                Issue::issue_type,
+                Issue::status,
+                Issue::priority,
+                Issue::assignee,
+                Issue::labels,
+            ))
+            .order_by(Issue::rank.asc())
+            .order_by(Issue::id.asc())
+            .get()
+            .await?
+    };
+
+    let columns = BoardColumn::query()
+        .filter(BoardColumn::board_id.eq(board.id))
+        .order_by(BoardColumn::position.asc())
+        .order_by(BoardColumn::id.asc())
+        .get()
+        .await?;
+
+    let payload = json!({
+        "board": board,
+        "columns": columns,
+        "issues": issues,
+        "jql": effective_jql,
+    });
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(payload).into_response());
+    }
+    Ok(inertia::render("Boards/CrossProject", props! { "boardData" => payload }).into_response())
+}
+
+async fn render_project_board(
+    user: User,
+    project: Project,
+    board: Board,
+    mut query: BoardShowQuery,
+) -> laravel::Result<Page> {
     if query.board_query.is_none()
         && query.qf.is_none()
         && query.q.is_none()
@@ -192,9 +301,14 @@ pub async fn show(
                 .map(|ids| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(","));
         }
     }
-    ensure_organization_metadata_defaults(project.organization_id).await?;
 
-    let board = ensure_project_default_board(&project).await?;
+    let project_boards = Board::query()
+        .filter(Board::project_id.eq(project.id))
+        .order_by(Board::is_default.desc())
+        .order_by(Board::position.asc())
+        .order_by(Board::id.asc())
+        .get()
+        .await?;
     let columns = BoardColumn::query()
         .filter(BoardColumn::board_id.eq(board.id))
         .order_by(BoardColumn::position.asc())
@@ -244,15 +358,28 @@ pub async fn show(
         .map(|t| t.id)
         .collect();
 
-    let raw_all_project_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
-        .with((Issue::issue_type, Issue::status, Issue::priority, Issue::labels))
-        .order_by(Issue::rank.asc())
-        .order_by(Issue::id.asc())
-        .get()
-        .await?;
-    let all_project_issues =
-        IssueSecurityService::filter_visible_issues(&user, project.organization_id, raw_all_project_issues).await?;
+    let mut all_project_issues =
+        crate::actions::issues::placements::visible_project_issues_with_placements(&user, &project).await?;
+
+    // Apply board-level SavedFilter or inline JQL scope if configured on this board.
+    let board_scope_jql = if let Some(fid) = board.saved_filter_id {
+        if let Some(sf) = crate::models::SavedFilter::find(fid).await?
+            && user.can(crate::models::SavedFilterPolicy::view, &sf).await?
+        {
+            Some(sf.jql)
+        } else {
+            board.filter_jql.clone()
+        }
+    } else {
+        board.filter_jql.clone()
+    };
+    if let Some(ref scope_jql) = board_scope_jql
+        && !scope_jql.trim().is_empty()
+        && let Ok(matched_ids) =
+            JqlExecutor::matching_issue_ids_in_set(&user, project.organization_id, project.id, scope_jql).await
+    {
+        all_project_issues.retain(|i| epic_type_ids.contains(&i.issue_type_id) || matched_ids.contains(&i.id));
+    }
 
     let mut epics_map: HashMap<u64, EpicSummaryMini> = HashMap::new();
     let mut subtask_counts: HashMap<u64, usize> = HashMap::new();
@@ -491,6 +618,7 @@ pub async fn show(
         props! {
             "project" => project,
             "board" => board,
+            "projectBoards" => project_boards,
             "columns" => columns,
             "columnsFingerprint" => columns_fingerprint,
             "quickFilters" => quick_filters,

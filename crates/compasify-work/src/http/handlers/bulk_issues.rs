@@ -1,14 +1,19 @@
 use laravel::http::StatusCode;
 use laravel::inertia;
+use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::ValidRequest;
 use serde_json::json;
 
 use crate::actions::issues::bulk::{
-    BulkEditPayload, BulkError, BulkInput, BulkMovePayload, BulkOperationKind, BulkTransitionPayload, execute_bulk,
+    BulkEditPayload, BulkError, BulkInput, BulkLinkPayload, BulkMovePayload, BulkOperationKind, BulkTransitionPayload,
+    execute_bulk,
 };
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
-use crate::models::User;
+use crate::jobs::ProcessBulkOperationJob;
+use crate::models::{BulkJobStatus, BulkOperationJob, BulkOperationJobPolicy, User};
+
+const ASYNC_BULK_THRESHOLD: usize = 100;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -20,6 +25,10 @@ pub struct BulkIssuesInput {
     pub transition: Option<BulkTransitionPayload>,
     #[serde(rename = "move")]
     pub move_payload: Option<BulkMovePayload>,
+    #[serde(rename = "link")]
+    pub link_payload: Option<BulkLinkPayload>,
+    #[serde(default, rename = "async")]
+    pub async_mode: bool,
 }
 
 pub async fn store(
@@ -30,6 +39,51 @@ pub async fn store(
     let (form, request) = input.into_parts();
     let wants_json = request.wants_json() && request.header("x-inertia").is_none();
 
+    if form.issue_ids.len() > ASYNC_BULK_THRESHOLD || form.async_mode {
+        let op_str = serde_json::to_value(form.operation)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "edit".into());
+        let payload = json!({
+            "issue_ids": form.issue_ids,
+            "edit": form.edit.as_ref().map(BulkEditPayload::to_json),
+            "transition": form.transition,
+            "move": form.move_payload,
+            "link": form.link_payload,
+        });
+        let job = create!(BulkOperationJob {
+            organization_id: org.id,
+            user_id: user.id,
+            operation: &op_str,
+            status: BulkJobStatus::Pending,
+            total_count: form.issue_ids.len() as i32,
+            processed_count: 0,
+            succeeded_count: 0,
+            failed_count: 0,
+            payload,
+        })
+        .await?;
+
+        ProcessBulkOperationJob { bulk_job_id: job.id }.dispatch().await?;
+
+        let refreshed = BulkOperationJob::find_or_fail(job.id).await?;
+        if wants_json {
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(json!({
+                    "async": true,
+                    "job": refreshed,
+                })),
+            )
+                .into_response());
+        }
+        inertia::flash(
+            "toast",
+            format!("Queued bulk operation for {} issues.", refreshed.total_count),
+        )?;
+        return Ok(Redirect::back().into_response());
+    }
+
     let res = execute_bulk(
         &user,
         org.id,
@@ -39,6 +93,7 @@ pub async fn store(
             edit: form.edit,
             transition: form.transition,
             move_payload: form.move_payload,
+            link_payload: form.link_payload,
         },
     )
     .await;
@@ -77,4 +132,12 @@ pub async fn store(
         }
         Err(BulkError::Internal(err)) => Err(err),
     }
+}
+
+pub async fn show_job(
+    Authenticated(user): Authenticated<User>,
+    bulk_job: BulkOperationJob,
+) -> laravel::Result<Response> {
+    user.authorize(BulkOperationJobPolicy::view, &bulk_job).await?;
+    Ok(Json(json!({ "job": bulk_job })).into_response())
 }

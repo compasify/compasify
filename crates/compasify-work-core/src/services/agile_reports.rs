@@ -105,6 +105,57 @@ pub struct CreatedVsResolvedReport {
     pub series: Vec<CreatedResolvedPoint>,
 }
 
+#[derive(Serialize)]
+pub struct BurnupPoint {
+    pub date: String,
+    pub total_scope: f64,
+    pub completed: Option<f64>,
+    pub ideal_completed: f64,
+}
+
+#[derive(Serialize)]
+pub struct BurnupReport {
+    pub sprint: Option<Sprint>,
+    pub sprints: Vec<Sprint>,
+    pub metric: String,
+    pub total_scope: f64,
+    pub completed_scope: f64,
+    pub series: Vec<BurnupPoint>,
+    pub scope_events: Vec<ScopeCreepItem>,
+}
+
+#[derive(Serialize)]
+pub struct ReleaseBurndownSprintRow {
+    pub sprint_id: u64,
+    pub sprint_name: String,
+    pub state: SprintState,
+    pub completed: f64,
+    pub remaining: f64,
+    pub added_scope: f64,
+}
+
+#[derive(Serialize)]
+pub struct ReleaseBurndownOption {
+    pub id: u64,
+    pub name: String,
+    pub key: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ReleaseBurndownReport {
+    pub target_kind: String,
+    pub target_id: Option<u64>,
+    pub target_name: Option<String>,
+    pub metric: String,
+    pub total_scope: f64,
+    pub completed_scope: f64,
+    pub remaining_scope: f64,
+    pub average_velocity: f64,
+    pub predicted_sprints_remaining: Option<f64>,
+    pub options: Vec<ReleaseBurndownOption>,
+    pub sprints: Vec<ReleaseBurndownSprintRow>,
+}
+
 fn ts_to_utc_date(ts: Timestamp) -> Date {
     ts.in_tz("UTC").map(|z| z.date()).unwrap_or(Date::ZERO)
 }
@@ -490,10 +541,13 @@ impl AgileReportService {
             .collect();
 
         let visible_ids: Option<HashSet<u64>> = if let Some(user) = viewer {
-            let all_proj_issues = Issue::query()
+            let all_proj_issues: Vec<Issue> = Issue::query()
                 .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
                 .get()
-                .await?;
+                .await?
+                .into_iter()
+                .filter(Issue::is_active_work_item)
+                .collect();
             let filtered =
                 IssueSecurityService::filter_visible_issues(user, project.organization_id, all_proj_issues).await?;
             Some(filtered.into_iter().map(|i| i.id).collect())
@@ -850,10 +904,13 @@ impl AgileReportService {
         project: &Project,
         days: i64,
     ) -> laravel::Result<CreatedVsResolvedReport> {
-        let raw_issues = Issue::query()
+        let raw_issues: Vec<Issue> = Issue::query()
             .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
             .get()
-            .await?;
+            .await?
+            .into_iter()
+            .filter(Issue::is_active_work_item)
+            .collect();
         let issues = if let Some(user) = viewer {
             IssueSecurityService::filter_visible_issues(user, project.organization_id, raw_issues).await?
         } else {
@@ -919,6 +976,328 @@ impl AgileReportService {
             total_resolved,
             series,
         }
+    }
+
+    /// Sprint Burnup chart: tracks total scope line vs completed work line day
+    /// by day so scope creep is visually separated from delivery progress.
+    pub async fn sprint_burnup(
+        project: &Project,
+        viewer: &User,
+        sprint_id: Option<u64>,
+        metric: &str,
+    ) -> laravel::Result<BurnupReport> {
+        let burndown = Self::burndown_for_user(viewer, project, sprint_id, metric).await?;
+        let metric_mode = burndown.metric.clone();
+
+        let Some(ref selected) = burndown.sprint else {
+            return Ok(BurnupReport {
+                sprint: None,
+                sprints: burndown.sprints,
+                metric: metric_mode,
+                total_scope: 0.0,
+                completed_scope: 0.0,
+                series: Vec::new(),
+                scope_events: Vec::new(),
+            });
+        };
+
+        let mut scope_delta_by_date: HashMap<String, f64> = HashMap::new();
+        for ev in &burndown.scope_events {
+            *scope_delta_by_date.entry(ev.date.clone()).or_default() += ev.delta_points;
+        }
+
+        let mut running_scope = burndown.initial_scope;
+        let total_days = burndown.series.len().saturating_sub(1).max(1) as f64;
+        let mut series = Vec::with_capacity(burndown.series.len());
+
+        for (idx, pt) in burndown.series.iter().enumerate() {
+            if let Some(&delta) = scope_delta_by_date.get(&pt.date) {
+                running_scope = (running_scope + delta).max(0.0);
+            }
+            let completed = pt.actual.map(|rem| (running_scope - rem).max(0.0));
+            let ideal_completed = running_scope * (idx as f64 / total_days);
+            series.push(BurnupPoint {
+                date: pt.date.clone(),
+                total_scope: (running_scope * 100.0).round() / 100.0,
+                completed: completed.map(|c| (c * 100.0).round() / 100.0),
+                ideal_completed: (ideal_completed * 100.0).round() / 100.0,
+            });
+        }
+
+        let final_scope = series.last().map_or(burndown.initial_scope, |p| p.total_scope);
+        let completed_scope = series
+            .iter()
+            .rev()
+            .find_map(|p| p.completed)
+            .unwrap_or((final_scope - burndown.remaining_scope).max(0.0));
+
+        Ok(BurnupReport {
+            sprint: Some(selected.clone()),
+            sprints: burndown.sprints,
+            metric: metric_mode,
+            total_scope: final_scope,
+            completed_scope,
+            series,
+            scope_events: burndown.scope_events,
+        })
+    }
+
+    /// Release Burndown chart across sprints for a Fix Version, including
+    /// velocity-based sprint forecast.
+    pub async fn release_burndown(
+        project: &Project,
+        viewer: &User,
+        version_id: Option<u64>,
+        metric: &str,
+    ) -> laravel::Result<ReleaseBurndownReport> {
+        let versions = crate::models::Version::query()
+            .filter(crate::models::Version::project_id.eq(project.id))
+            .order_by(crate::models::Version::release_date.asc())
+            .get()
+            .await?;
+
+        let options: Vec<ReleaseBurndownOption> = versions
+            .iter()
+            .map(|v| ReleaseBurndownOption {
+                id: v.id,
+                name: v.name.clone(),
+                key: None,
+            })
+            .collect();
+
+        let selected = version_id
+            .and_then(|id| versions.iter().find(|v| v.id == id))
+            .or_else(|| versions.first());
+
+        let Some(ver) = selected else {
+            return Ok(ReleaseBurndownReport {
+                target_kind: "release".into(),
+                target_id: None,
+                target_name: None,
+                metric: if metric == "count" { "count" } else { "points" }.into(),
+                total_scope: 0.0,
+                completed_scope: 0.0,
+                remaining_scope: 0.0,
+                average_velocity: 0.0,
+                predicted_sprints_remaining: None,
+                options,
+                sprints: Vec::new(),
+            });
+        };
+
+        let vid = ver.id as i64;
+        let pid = project.id as i64;
+        let raw_issues = laravel::db::query!(
+            "SELECT i.* FROM issues i
+             JOIN issue_fix_versions ifv ON ifv.issue_id = i.id
+             WHERE ifv.version_id = {vid} AND i.project_id = {pid} AND i.deleted_at IS NULL"
+        )
+        .select_as::<Issue>()
+        .await?;
+
+        let visible_issues =
+            IssueSecurityService::filter_visible_issues(viewer, project.organization_id, raw_issues).await?;
+        Self::build_scoped_burndown(
+            project,
+            "release",
+            ver.id,
+            ver.name.clone(),
+            metric,
+            options,
+            visible_issues,
+        )
+        .await
+    }
+
+    /// Epic Burndown chart across sprints for an Epic (including child issues
+    /// linked by `epic_id` or `parent_id`), with velocity-based forecast.
+    pub async fn epic_burndown(
+        project: &Project,
+        viewer: &User,
+        epic_id: Option<u64>,
+        metric: &str,
+    ) -> laravel::Result<ReleaseBurndownReport> {
+        let epic_type_ids: Vec<u64> = crate::models::IssueType::query()
+            .filter(
+                crate::models::IssueType::organization_id.eq(project.organization_id)
+                    & crate::models::IssueType::hierarchy_level.ge(2),
+            )
+            .get()
+            .await?
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+
+        let raw_epics = if epic_type_ids.is_empty() {
+            Vec::new()
+        } else {
+            Issue::query()
+                .filter(
+                    Issue::project_id.eq(project.id)
+                        & Issue::issue_type_id.is_in(epic_type_ids)
+                        & Issue::deleted_at.is_null(),
+                )
+                .order_by(Issue::created_at.desc())
+                .get()
+                .await?
+        };
+        let epics = IssueSecurityService::filter_visible_issues(viewer, project.organization_id, raw_epics).await?;
+
+        let options: Vec<ReleaseBurndownOption> = epics
+            .iter()
+            .map(|e| ReleaseBurndownOption {
+                id: e.id,
+                name: e.summary.clone(),
+                key: Some(e.key.clone()),
+            })
+            .collect();
+
+        let selected = epic_id
+            .and_then(|id| epics.iter().find(|e| e.id == id))
+            .or_else(|| epics.first());
+
+        let Some(epic) = selected else {
+            return Ok(ReleaseBurndownReport {
+                target_kind: "epic".into(),
+                target_id: None,
+                target_name: None,
+                metric: if metric == "count" { "count" } else { "points" }.into(),
+                total_scope: 0.0,
+                completed_scope: 0.0,
+                remaining_scope: 0.0,
+                average_velocity: 0.0,
+                predicted_sprints_remaining: None,
+                options,
+                sprints: Vec::new(),
+            });
+        };
+
+        let eid = epic.id as i64;
+        let org_id = project.organization_id as i64;
+        let raw_children = laravel::db::query!(
+            "SELECT * FROM issues
+             WHERE organization_id = {org_id}
+               AND deleted_at IS NULL
+               AND (epic_id = {eid} OR parent_id = {eid})"
+        )
+        .select_as::<Issue>()
+        .await?;
+
+        let visible_children =
+            IssueSecurityService::filter_visible_issues(viewer, project.organization_id, raw_children).await?;
+        Self::build_scoped_burndown(
+            project,
+            "epic",
+            epic.id,
+            format!("{} — {}", epic.key, epic.summary),
+            metric,
+            options,
+            visible_children,
+        )
+        .await
+    }
+
+    async fn build_scoped_burndown(
+        project: &Project,
+        target_kind: &str,
+        target_id: u64,
+        target_name: String,
+        metric: &str,
+        options: Vec<ReleaseBurndownOption>,
+        issues: Vec<Issue>,
+    ) -> laravel::Result<ReleaseBurndownReport> {
+        let metric_mode = if metric == "count" { "count" } else { "points" };
+        let done_ids: HashSet<u64> = Status::query()
+            .filter(Status::organization_id.eq(project.organization_id) & Status::category.eq(StatusCategory::Done))
+            .get()
+            .await?
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+
+        let weight = |i: &Issue| -> f64 {
+            if metric_mode == "count" {
+                1.0
+            } else {
+                i.story_points.unwrap_or(0.0)
+            }
+        };
+
+        let total_scope: f64 = issues.iter().map(weight).sum();
+        let completed_scope: f64 = issues
+            .iter()
+            .filter(|i| done_ids.contains(&i.status_id))
+            .map(weight)
+            .sum();
+        let remaining_scope = (total_scope - completed_scope).max(0.0);
+
+        let mut sprints = Sprint::query()
+            .filter(Sprint::project_id.eq(project.id))
+            .order_by(Sprint::start_date.asc())
+            .get()
+            .await?;
+        sprints.sort_by_key(|s| (s.start_date, s.position, s.id));
+
+        let mut rows = Vec::new();
+        let mut cumulative_done = 0.0_f64;
+        let mut closed_velocities = Vec::new();
+
+        for sp in sprints {
+            let sp_issues: Vec<&Issue> = issues.iter().filter(|i| i.sprint_id == Some(sp.id)).collect();
+            let sp_completed: f64 = sp_issues
+                .iter()
+                .filter(|i| done_ids.contains(&i.status_id))
+                .map(|i| weight(i))
+                .sum();
+            let sp_added: f64 = sp_issues.iter().map(|i| weight(i)).sum();
+            cumulative_done += sp_completed;
+            let sp_remaining = (total_scope - cumulative_done).max(0.0);
+            if sp.state == SprintState::Closed && sp_completed > 0.0 {
+                closed_velocities.push(sp_completed);
+            }
+            rows.push(ReleaseBurndownSprintRow {
+                sprint_id: sp.id,
+                sprint_name: sp.name,
+                state: sp.state,
+                completed: (sp_completed * 100.0).round() / 100.0,
+                remaining: (sp_remaining * 100.0).round() / 100.0,
+                added_scope: (sp_added * 100.0).round() / 100.0,
+            });
+        }
+
+        let avg_velocity = if closed_velocities.is_empty() {
+            let nonzero: Vec<f64> = rows.iter().map(|r| r.completed).filter(|v| *v > 0.0).collect();
+            if nonzero.is_empty() {
+                0.0
+            } else {
+                nonzero.iter().sum::<f64>() / (nonzero.len() as f64)
+            }
+        } else {
+            let recent: Vec<f64> = closed_velocities.into_iter().rev().take(3).collect();
+            recent.iter().sum::<f64>() / (recent.len() as f64)
+        };
+
+        let predicted_sprints_remaining = if remaining_scope <= 0.0 {
+            Some(0.0)
+        } else if avg_velocity > 0.0 {
+            Some(((remaining_scope / avg_velocity) * 10.0).ceil() / 10.0)
+        } else {
+            None
+        };
+
+        Ok(ReleaseBurndownReport {
+            target_kind: target_kind.into(),
+            target_id: Some(target_id),
+            target_name: Some(target_name),
+            metric: metric_mode.into(),
+            total_scope: (total_scope * 100.0).round() / 100.0,
+            completed_scope: (completed_scope * 100.0).round() / 100.0,
+            remaining_scope: (remaining_scope * 100.0).round() / 100.0,
+            average_velocity: (avg_velocity * 100.0).round() / 100.0,
+            predicted_sprints_remaining,
+            options,
+            sprints: rows,
+        })
     }
 }
 

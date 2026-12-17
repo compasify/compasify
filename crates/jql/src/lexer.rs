@@ -473,7 +473,7 @@ impl<'a> Lexer<'a> {
 }
 
 fn is_ident_start(c: char) -> bool {
-    c.is_alphabetic() || c == '_'
+    c.is_alphabetic() || c == '_' || c == '@'
 }
 
 fn is_ident_continue(c: char) -> bool {

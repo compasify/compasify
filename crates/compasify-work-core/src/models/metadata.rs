@@ -23,6 +23,56 @@ pub enum VersionStatus {
 }
 
 #[model]
+pub struct OrganizationHierarchyLevel {
+    pub id: u64,
+    pub organization_id: u64,
+    pub level: i32,
+    pub name: String,
+    pub slug: String,
+    #[default]
+    pub is_subtask_level: bool,
+    #[default]
+    pub color: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub organization: BelongsTo<Organization>,
+}
+
+impl OrganizationHierarchyLevel {
+    pub async fn ensure_defaults(organization_id: u64) -> laravel::Result<Vec<Self>> {
+        let existing = Self::query()
+            .filter(Self::organization_id.eq(organization_id))
+            .order_by(Self::level.asc())
+            .get()
+            .await?;
+        if !existing.is_empty() {
+            return Ok(existing);
+        }
+        for (level, name, slug, is_subtask, color) in [
+            (0, "Sub-task", "sub-task", true, "#4BADE8"),
+            (1, "Standard", "standard", false, "#0C66E4"),
+            (2, "Epic", "epic", false, "#8F7EE7"),
+        ] {
+            let org_id = organization_id as i64;
+            laravel::db::query!(
+                "INSERT INTO organization_hierarchy_levels (organization_id, level, name, slug, is_subtask_level, color)
+                 VALUES ({org_id}, {level}, {name}, {slug}, {is_subtask}, {color})
+                 ON CONFLICT (organization_id, level) DO NOTHING"
+            )
+            .statement()
+            .await?;
+        }
+        Self::query()
+            .filter(Self::organization_id.eq(organization_id))
+            .order_by(Self::level.asc())
+            .get()
+            .await
+    }
+}
+
+#[model]
 pub struct IssueType {
     pub id: u64,
     pub organization_id: u64,
@@ -185,6 +235,17 @@ pub struct Component {
     pub lead: BelongsTo<Option<User>>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum VersionSharingScope {
+    #[default]
+    None,
+    Descendants,
+    Hierarchy,
+    Tree,
+    System,
+}
+
 #[model]
 pub struct Version {
     pub id: u64,
@@ -193,6 +254,8 @@ pub struct Version {
     pub description: Option<String>,
     #[default]
     pub status: VersionStatus,
+    #[default]
+    pub sharing_scope: VersionSharingScope,
     pub start_date: Option<Date>,
     pub release_date: Option<Date>,
     pub released_at: Option<Timestamp>,

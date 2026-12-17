@@ -1,6 +1,8 @@
 use laravel::auth::{Access, policy};
 use laravel::model::{BelongsTo, BelongsToMany, Faker, HasMany, IntoCreate, create, factory, model};
+use laravel::prelude::*;
 use laravel::time::{Timestamp, civil::Date};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::{
@@ -9,6 +11,73 @@ use crate::models::{
 };
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::permissions::{PermissionContext, PermissionService};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum SchedulingMode {
+    #[default]
+    Auto,
+    Manual,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleConstraintType {
+    #[default]
+    Asap,
+    Alap,
+    Mso,
+    Mfo,
+    Snet,
+    Snlt,
+    Fnet,
+    Fnlt,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleTaskType {
+    #[default]
+    FixedUnits,
+    FixedDuration,
+    FixedWork,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum PercentCompleteMode {
+    WorkBased,
+    #[default]
+    StatusBased,
+    Manual,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum DurationUnit {
+    Minute,
+    Hour,
+    #[default]
+    Day,
+    Week,
+    Month,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeBasis {
+    #[default]
+    Working,
+    Elapsed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum RollupProgressMode {
+    #[default]
+    Weighted,
+    Average,
+}
 
 #[model]
 pub struct Issue {
@@ -43,10 +112,59 @@ pub struct Issue {
     pub due_date: Option<Date>,
     pub resolved_at: Option<Timestamp>,
     #[default]
+    pub scheduling_mode: SchedulingMode,
+    #[default]
+    pub constraint_type: ScheduleConstraintType,
+    pub constraint_date: Option<Date>,
+    pub deadline_date: Option<Date>,
+    #[default]
+    pub task_type: ScheduleTaskType,
+    #[default]
+    pub effort_driven: bool,
+    #[default]
+    pub is_inactive: bool,
+    #[default]
+    pub percent_complete_mode: PercentCompleteMode,
+    pub manual_percent_complete: Option<i32>,
+    pub duration_minutes: Option<i32>,
+    #[default]
+    pub duration_unit: DurationUnit,
+    #[default]
+    pub duration_basis: TimeBasis,
+    #[default]
+    pub is_milestone: bool,
+    #[default]
+    pub leveling_delay_minutes: i32,
+    pub rolled_up_start_date: Option<Date>,
+    pub rolled_up_due_date: Option<Date>,
+    pub rolled_up_estimate_minutes: Option<i32>,
+    pub rolled_up_spent_minutes: Option<i32>,
+    pub rolled_up_percent_done: Option<i32>,
+    #[default]
+    pub rollup_children_total: i32,
+    #[default]
+    pub rollup_children_done: i32,
+    #[default]
+    pub rollup_progress_mode: RollupProgressMode,
+    #[default]
     pub custom_fields: Value,
     pub security_level_id: Option<u64>,
     #[default]
     pub is_flagged: bool,
+    #[default]
+    pub is_on_hold: bool,
+    pub on_hold_reason: Option<String>,
+    pub intake_status: Option<IntakeStatus>,
+    pub intake_source: Option<String>,
+    pub snoozed_until: Option<Timestamp>,
+    pub declined_reason: Option<String>,
+    pub merged_into_issue_id: Option<u64>,
+    #[default]
+    pub intake_metadata: Value,
+    #[default]
+    pub client_visible: bool,
+    pub portal_requester_email: Option<String>,
+    pub itsm_kind: Option<String>,
     pub archived_at: Option<Timestamp>,
     pub archived_by: Option<u64>,
     pub deleted_at: Option<Timestamp>,
@@ -133,9 +251,41 @@ pub struct IssueKeyRedirect {
     pub issue: BelongsTo<Issue>,
 }
 
+#[model]
+pub struct IssueProjectPlacement {
+    pub id: u64,
+    pub issue_id: u64,
+    pub project_id: u64,
+    pub board_column_override: Option<u64>,
+    pub added_by: Option<u64>,
+    #[default]
+    pub created_at: Timestamp,
+
+    #[belongs_to]
+    pub issue: BelongsTo<Issue>,
+    #[belongs_to]
+    pub project: BelongsTo<Project>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum IntakeStatus {
+    Pending,
+    Snoozed,
+    Accepted,
+    Declined,
+    Merged,
+}
+
 impl Issue {
     pub fn is_deleted(&self) -> bool {
         self.deleted_at.is_some()
+    }
+
+    pub fn is_active_work_item(&self) -> bool {
+        !self.is_deleted()
+            && self.archived_at.is_none()
+            && matches!(self.intake_status, None | Some(IntakeStatus::Accepted))
     }
 }
 

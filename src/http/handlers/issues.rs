@@ -134,6 +134,10 @@ pub struct CommentReactionGroupDto {
 pub struct CommentDto {
     pub id: u64,
     pub issue_id: u64,
+    pub parent_comment_id: Option<u64>,
+    pub is_internal: bool,
+    pub resolved_at: Option<Timestamp>,
+    pub resolved_by: Option<u64>,
     pub author: UserSummary,
     pub body_json: Value,
     pub body_text: String,
@@ -185,6 +189,10 @@ pub struct IssueLinkDto {
     pub direction: &'static str,
     pub link_type: IssueLinkType,
     pub delay_days: i32,
+    pub dependency_type: crate::models::DependencyKind,
+    pub lag_value: f64,
+    pub lag_unit: crate::models::LagUnit,
+    pub lag_basis: crate::models::TimeBasis,
     pub label: &'static str,
     pub related_issue: IssueSummaryDto,
 }
@@ -255,6 +263,23 @@ pub struct UpdateIssueInput {
     pub due_date: Sometimes<Option<Date>>,
     pub expected_start_date: Sometimes<Option<Date>>,
     pub expected_due_date: Sometimes<Option<Date>>,
+    pub scheduling_mode: Sometimes<crate::models::SchedulingMode>,
+    pub constraint_type: Sometimes<crate::models::ScheduleConstraintType>,
+    pub constraint_date: Sometimes<Option<Date>>,
+    pub deadline_date: Sometimes<Option<Date>>,
+    pub task_type: Sometimes<crate::models::ScheduleTaskType>,
+    pub effort_driven: Sometimes<bool>,
+    pub is_inactive: Sometimes<bool>,
+    pub percent_complete_mode: Sometimes<crate::models::PercentCompleteMode>,
+    pub manual_percent_complete: Sometimes<Option<i32>>,
+    pub duration_minutes: Sometimes<Option<i32>>,
+    pub duration_unit: Sometimes<crate::models::DurationUnit>,
+    pub duration_basis: Sometimes<crate::models::TimeBasis>,
+    pub is_milestone: Sometimes<bool>,
+    pub leveling_delay_minutes: Sometimes<i32>,
+    pub rollup_progress_mode: Sometimes<crate::models::RollupProgressMode>,
+    pub is_on_hold: Sometimes<bool>,
+    pub on_hold_reason: Sometimes<Option<String>>,
     pub labels: Sometimes<Vec<String>>,
     pub component_ids: Sometimes<Vec<u64>>,
     pub fix_version_ids: Sometimes<Vec<u64>>,
@@ -795,6 +820,7 @@ pub async fn activity(
 
 async fn load_issue_activity(user: &User, issue: &Issue, project: &Project) -> laravel::Result<IssueActivityPanel> {
     let imported = crate::actions::sync::graph::content::Authors::for_issue(issue).await?;
+    let can_view_internal = user.can(ProjectPolicy::view_internal_notes, project).await?;
     let mut raw_comments = Comment::query()
         .filter(Comment::issue_id.eq(issue.id))
         .with((Comment::author, Comment::reactions))
@@ -802,6 +828,9 @@ async fn load_issue_activity(user: &User, issue: &Issue, project: &Project) -> l
         .order_by(Comment::id)
         .get()
         .await?;
+    if !can_view_internal {
+        raw_comments.retain(|c| !c.is_internal);
+    }
 
     if imported.has_journals() {
         raw_comments.sort_by_cached_key(|c| (c.created_at, imported.source_order("comment", c.id)));
@@ -857,6 +886,10 @@ async fn load_issue_activity(user: &User, issue: &Issue, project: &Project) -> l
             CommentDto {
                 id: c.id,
                 issue_id: c.issue_id,
+                parent_comment_id: c.parent_comment_id,
+                is_internal: c.is_internal,
+                resolved_at: c.resolved_at,
+                resolved_by: c.resolved_by,
                 author: imported.display("comment", c.id, &c.author),
                 body_json: c.body_json,
                 body_text: c.body_text,
@@ -1012,6 +1045,10 @@ async fn render_issue_relations(
                 direction: "outward",
                 link_type: l.link_type,
                 delay_days: l.delay_days,
+                dependency_type: l.dependency_type,
+                lag_value: l.lag_value,
+                lag_unit: l.lag_unit,
+                lag_basis: l.lag_basis,
                 label,
                 related_issue: to_summary_dto(target),
             });
@@ -1033,6 +1070,10 @@ async fn render_issue_relations(
                 direction: "inward",
                 link_type: l.link_type,
                 delay_days: l.delay_days,
+                dependency_type: l.dependency_type,
+                lag_value: l.lag_value,
+                lag_unit: l.lag_unit,
+                lag_basis: l.lag_basis,
                 label,
                 related_issue: to_summary_dto(source),
             });
@@ -1226,6 +1267,26 @@ async fn render_issue_relations(
         "fix_versions": *issue.fix_versions,
         "affects_versions": *issue.affects_versions,
     });
+    let hierarchy_levels = crate::models::OrganizationHierarchyLevel::ensure_defaults(org_id).await?;
+    let placement_rows = crate::models::IssueProjectPlacement::query()
+        .filter(crate::models::IssueProjectPlacement::issue_id.eq(issue.id))
+        .with(crate::models::IssueProjectPlacement::project)
+        .order_by(crate::models::IssueProjectPlacement::id.asc())
+        .get()
+        .await?;
+    let mut placements_dto = Vec::new();
+    for pr in placement_rows {
+        if user.can(ProjectPolicy::browse, &pr.project).await? {
+            placements_dto.push(json!({
+                "id": pr.id,
+                "project_id": pr.project_id,
+                "project_key": pr.project.key,
+                "project_name": pr.project.name,
+                "board_column_override": pr.board_column_override,
+            }));
+        }
+    }
+
     if let Some(obj) = issue_dto.as_object_mut() {
         obj.insert("sprint_id".to_owned(), json!(issue.sprint_id));
         obj.insert("sprint".to_owned(), json!(*issue.sprint));
@@ -1242,6 +1303,41 @@ async fn render_issue_relations(
                     .and_then(|lid| security_levels.iter().find(|l| l.id == lid).cloned())
             ),
         );
+        obj.insert("scheduling_mode".to_owned(), json!(issue.scheduling_mode));
+        obj.insert("constraint_type".to_owned(), json!(issue.constraint_type));
+        obj.insert("constraint_date".to_owned(), json!(issue.constraint_date));
+        obj.insert("deadline_date".to_owned(), json!(issue.deadline_date));
+        obj.insert("task_type".to_owned(), json!(issue.task_type));
+        obj.insert("effort_driven".to_owned(), json!(issue.effort_driven));
+        obj.insert("is_inactive".to_owned(), json!(issue.is_inactive));
+        obj.insert("percent_complete_mode".to_owned(), json!(issue.percent_complete_mode));
+        obj.insert(
+            "manual_percent_complete".to_owned(),
+            json!(issue.manual_percent_complete),
+        );
+        obj.insert("duration_minutes".to_owned(), json!(issue.duration_minutes));
+        obj.insert("duration_unit".to_owned(), json!(issue.duration_unit));
+        obj.insert("duration_basis".to_owned(), json!(issue.duration_basis));
+        obj.insert("is_milestone".to_owned(), json!(issue.is_milestone));
+        obj.insert("leveling_delay_minutes".to_owned(), json!(issue.leveling_delay_minutes));
+        obj.insert("rolled_up_start_date".to_owned(), json!(issue.rolled_up_start_date));
+        obj.insert("rolled_up_due_date".to_owned(), json!(issue.rolled_up_due_date));
+        obj.insert(
+            "rolled_up_estimate_minutes".to_owned(),
+            json!(issue.rolled_up_estimate_minutes),
+        );
+        obj.insert(
+            "rolled_up_spent_minutes".to_owned(),
+            json!(issue.rolled_up_spent_minutes),
+        );
+        obj.insert("rolled_up_percent_done".to_owned(), json!(issue.rolled_up_percent_done));
+        obj.insert("rollup_children_total".to_owned(), json!(issue.rollup_children_total));
+        obj.insert("rollup_children_done".to_owned(), json!(issue.rollup_children_done));
+        obj.insert("rollup_progress_mode".to_owned(), json!(issue.rollup_progress_mode));
+        obj.insert("is_on_hold".to_owned(), json!(issue.is_on_hold));
+        obj.insert("on_hold_reason".to_owned(), json!(issue.on_hold_reason));
+        obj.insert("placements".to_owned(), json!(placements_dto));
+        obj.insert("hierarchy_levels".to_owned(), json!(hierarchy_levels));
     }
 
     let is_watching = watchers.iter().any(|w| w.id == user.id);
@@ -1570,6 +1666,23 @@ async fn apply_update(user: User, issue: Issue, form: UpdateIssueInput, request:
             remaining_estimate_minutes: form.remaining_estimate_minutes,
             start_date: form.start_date,
             due_date: form.due_date,
+            scheduling_mode: form.scheduling_mode,
+            constraint_type: form.constraint_type,
+            constraint_date: form.constraint_date,
+            deadline_date: form.deadline_date,
+            task_type: form.task_type,
+            effort_driven: form.effort_driven,
+            is_inactive: form.is_inactive,
+            percent_complete_mode: form.percent_complete_mode,
+            manual_percent_complete: form.manual_percent_complete,
+            duration_minutes: form.duration_minutes,
+            duration_unit: form.duration_unit,
+            duration_basis: form.duration_basis,
+            is_milestone: form.is_milestone,
+            leveling_delay_minutes: form.leveling_delay_minutes,
+            rollup_progress_mode: form.rollup_progress_mode,
+            is_on_hold: form.is_on_hold,
+            on_hold_reason: form.on_hold_reason,
             labels: form.labels,
             component_ids: form.component_ids,
             fix_version_ids: form.fix_version_ids,
@@ -1726,22 +1839,39 @@ async fn query_project_table_rows(
     limit: u64,
     offset: u64,
 ) -> laravel::Result<(Vec<TableIssueRowDto>, u64)> {
+    let placed_ids = crate::actions::issues::placements::placed_issue_ids_for_project(project.id).await?;
     let mut prefix_binds: Vec<DbValue<'static>> = Vec::new();
     prefix_binds.push(DbValue::UnsignedInteger(Some(project.id)));
     prefix_binds.push(DbValue::UnsignedInteger(Some(project.organization_id)));
 
     let mut next_idx = 3_usize;
-    let (sec_sql, sec_binds) = IssueSecurityService::sql_filter_for_user(
-        user.id,
-        project.organization_id,
-        std::slice::from_ref(project),
-        &mut next_idx,
-    )
-    .await?;
+    let (project_scope_sql, sec_projects) = if placed_ids.is_empty() {
+        ("i.project_id = $1".to_owned(), vec![project.clone()])
+    } else {
+        let browsable = PermissionService::browsable_projects(user, project.organization_id).await?;
+        let mut placeholders = Vec::with_capacity(browsable.len());
+        for p in &browsable {
+            placeholders.push(format!("${next_idx}"));
+            prefix_binds.push(DbValue::UnsignedInteger(Some(p.id)));
+            next_idx += 1;
+        }
+        let csv = placeholders.join(", ");
+        let sql = if placeholders.is_empty() {
+            "FALSE".to_owned()
+        } else {
+            format!(
+                "(i.project_id = $1 OR (i.project_id IN ({csv}) AND EXISTS (SELECT 1 FROM issue_project_placements ipp WHERE ipp.issue_id = i.id AND ipp.project_id = $1)))"
+            )
+        };
+        (sql, browsable)
+    };
+    let (sec_sql, sec_binds) =
+        IssueSecurityService::sql_filter_for_user(user.id, project.organization_id, &sec_projects, &mut next_idx)
+            .await?;
     prefix_binds.extend(sec_binds);
 
     let mut where_sql = format!(
-        "i.project_id = $1 AND i.organization_id = $2 AND i.archived_at IS NULL AND i.deleted_at IS NULL AND {sec_sql}"
+        "{project_scope_sql} AND i.organization_id = $2 AND i.archived_at IS NULL AND i.deleted_at IS NULL AND (i.intake_status IS NULL OR i.intake_status = 'accepted') AND {sec_sql}"
     );
     if let Some(component_id) = filters.component_id {
         where_sql.push_str(&format!(" AND EXISTS (SELECT 1 FROM issue_components ic JOIN components c ON c.id = ic.component_id WHERE ic.issue_id = i.id AND c.project_id = i.project_id AND c.id = ${next_idx})"));
@@ -2014,7 +2144,11 @@ fn compute_sigma_progress_pct(
     } else if orig > 0 {
         Some(((spent as f64 / orig as f64) * 100.0).round().clamp(0.0, 100.0) as u8)
     } else if subtask_count > 0 {
-        Some(((subtask_done_count as f64 / subtask_count as f64) * 100.0).round().clamp(0.0, 100.0) as u8)
+        Some(
+            ((subtask_done_count as f64 / subtask_count as f64) * 100.0)
+                .round()
+                .clamp(0.0, 100.0) as u8,
+        )
     } else {
         None
     }

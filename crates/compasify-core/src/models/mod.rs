@@ -17,8 +17,9 @@ pub use api_idempotency_key::ApiIdempotencyKey;
 pub use audit_log::AuditLog;
 pub use group::{Group, GroupFactory, GroupMember, GroupMemberFactory};
 pub use notification::{
-    Notification, NotificationChannel, NotificationEventType, NotificationFactory, NotificationRecipientType,
-    NotificationScheme, NotificationSchemeFactory, NotificationSchemeRule, NotificationSchemeRuleFactory,
+    DeferredNotification, Notification, NotificationChannel, NotificationEventType, NotificationFactory,
+    NotificationRecipientType, NotificationScheme, NotificationSchemeFactory, NotificationSchemeRule,
+    NotificationSchemeRuleFactory,
 };
 pub use notification_preference::{NotificationEmailMode, NotificationPreference};
 pub use organization::{
@@ -41,7 +42,5 @@ pub use project::{
 };
 pub use project_memory::{MemoryRevision, ProjectMemory};
 pub use system_setting::SystemSetting;
-pub use team::{
-    Team, TeamFactory, TeamMember, TeamMemberDto, TeamMemberFactory, TeamPolicy, TeamRole, TeamSummaryDto,
-};
+pub use team::{Team, TeamFactory, TeamMember, TeamMemberDto, TeamMemberFactory, TeamPolicy, TeamRole, TeamSummaryDto};
 pub use user::{User, UserFactory, UserSession, UserSummary};

@@ -613,7 +613,8 @@ async fn seven_event_kinds_sse_stream_and_signed_push_webhook(app: Application) 
     // Start local HTTP receiver and configure webhook with explicit admin SSRF allowlist for 127.0.0.1.
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
-    let captured: Arc<Mutex<Vec<(String, String, Vec<u8>)>>> = Arc::new(Mutex::new(Vec::new()));
+    type CapturedDelivery = (String, String, Vec<u8>);
+    let captured: Arc<Mutex<Vec<CapturedDelivery>>> = Arc::new(Mutex::new(Vec::new()));
     let cap_clone = Arc::clone(&captured);
     let server_task = tokio::spawn(async move {
         for _ in 0..2 {
@@ -712,12 +713,14 @@ async fn seven_event_kinds_sse_stream_and_signed_push_webhook(app: Application) 
     AgentDelivery::enqueue_deal_won(org.id, project.id, 888, "Expansion Deal", 500_000, json!({})).await?;
     let _ = tokio::time::timeout(std::time::Duration::from_secs(5), server_task).await;
 
-    let deliveries = captured.lock().unwrap();
-    assert_eq!(deliveries.len(), 2);
-    assert_eq!(deliveries[0].0, "agent.webhook.ping");
-    assert_eq!(deliveries[0].1, agent_webhooks::sign_payload(&secret, &deliveries[0].2));
-    assert_eq!(deliveries[1].0, "deal.won");
-    assert_eq!(deliveries[1].1, agent_webhooks::sign_payload(&secret, &deliveries[1].2));
+    {
+        let deliveries = captured.lock().unwrap();
+        assert_eq!(deliveries.len(), 2);
+        assert_eq!(deliveries[0].0, "agent.webhook.ping");
+        assert_eq!(deliveries[0].1, agent_webhooks::sign_payload(&secret, &deliveries[0].2));
+        assert_eq!(deliveries[1].0, "deal.won");
+        assert_eq!(deliveries[1].1, agent_webhooks::sign_payload(&secret, &deliveries[1].2));
+    }
 
     // Delete webhook via API.
     app.delete("/api/v1/agent-events/webhook")

@@ -1,0 +1,10 @@
+{
+  "name": "Compasify Work OS",
+  "short_name": "Compasify",
+  "description": "Dual-Native Human + AI Agent Project Management, Docs, CRM & ITSM Work OS",
+  "start_url": "/home",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#2563eb",
+  "icons": []
+}

@@ -26,6 +26,14 @@ export interface UserSummary {
     is_super_admin?: boolean;
     two_factor_enabled?: boolean;
     two_factor_confirmed_at?: string | null;
+    work_hours_config?: {
+        enabled?: boolean;
+        start_hour?: number;
+        end_hour?: number;
+        days?: number[];
+    };
+    ooo_until?: string | null;
+    ooo_message?: string | null;
 }
 
 export interface OrgSummary {

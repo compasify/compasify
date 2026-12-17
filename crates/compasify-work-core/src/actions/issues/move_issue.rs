@@ -326,11 +326,9 @@ pub(super) async fn move_with_status(
     .await;
 
     let rollup = db::transaction(async |_| {
-        crate::host::current().recalculate_goal_rollups(
-            &[moved.id],
-            &[old_project_id, moved.project_id],
-        )
-        .await
+        crate::host::current()
+            .recalculate_goal_rollups(&[moved.id], &[old_project_id, moved.project_id])
+            .await
     })
     .await;
     if let Err(error) = rollup {

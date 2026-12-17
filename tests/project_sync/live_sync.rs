@@ -107,13 +107,8 @@ impl MockRedmineServer {
                                     st.status_id = status_id;
                                 }
                                 if let Some(notes) = parsed.pointer("/issue/notes").and_then(Value::as_str) {
-                                    let next_id = st
-                                        .journals
-                                        .iter()
-                                        .filter_map(|j| j["id"].as_i64())
-                                        .max()
-                                        .unwrap_or(100)
-                                        + 1;
+                                    let next_id =
+                                        st.journals.iter().filter_map(|j| j["id"].as_i64()).max().unwrap_or(100) + 1;
                                     st.journals.push(json!({
                                         "id": next_id,
                                         "user": { "id": 10, "name": "Alice Redmine" },
@@ -598,10 +593,7 @@ impl Writer for RecordingWriter {
         source_id: &str,
         change: &OutboundChange,
     ) -> laravel::Result<()> {
-        self.pushes
-            .lock()
-            .unwrap()
-            .push((source_id.to_owned(), change.clone()));
+        self.pushes.lock().unwrap().push((source_id.to_owned(), change.clone()));
         Ok(())
     }
 }
@@ -798,11 +790,13 @@ async fn db_connector_profiles_and_collaboration_bidirectional_sync() -> laravel
         )]);
         let cycle = conn.sync_bidirectional(&writer, "compasify_wins", &remote_snap).await?;
         assert_eq!(cycle["pushed"], 1);
-        let recorded = writer.pushes.lock().unwrap();
-        assert_eq!(recorded.len(), 1);
-        assert_eq!(recorded[0].0, "LIN-101");
-        assert_eq!(recorded[0].1.status.as_deref(), Some("state-done"));
-        assert_eq!(recorded[0].1.comment.as_deref(), Some("Synced back to Linear"));
+        {
+            let recorded = writer.pushes.lock().unwrap();
+            assert_eq!(recorded.len(), 1);
+            assert_eq!(recorded[0].0, "LIN-101");
+            assert_eq!(recorded[0].1.status.as_deref(), Some("state-done"));
+            assert_eq!(recorded[0].1.comment.as_deref(), Some("Synced back to Linear"));
+        }
 
         // Delete DB profile cleanly
         app.delete("/admin/sync/profiles/linear/eng-linear")

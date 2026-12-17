@@ -17,9 +17,10 @@ use crate::actions::issues::create::{
 };
 use crate::events::{BoardCardMoved, IssueCommented, IssueUpdated};
 use crate::models::{
-    ActivityAction, Component, Issue, IssueActivity, IssuePolicy, IssueSecurityLevel,
-    IssueStatusHistory, IssueType, IssueWatcher, Label, OrganizationMember, Priority, Project, ProjectPolicy,
-    Resolution, Sprint, SprintEvent, SprintEventType, SprintState, Team, User, Version,
+    ActivityAction, Component, DurationUnit, Issue, IssueActivity, IssuePolicy, IssueSecurityLevel, IssueStatusHistory,
+    IssueType, IssueWatcher, Label, OrganizationMember, PercentCompleteMode, Priority, Project, ProjectPolicy,
+    Resolution, RollupProgressMode, ScheduleConstraintType, ScheduleTaskType, SchedulingMode, Sprint, SprintEvent,
+    SprintEventType, SprintState, Team, TimeBasis, User, Version,
 };
 use crate::services::custom_fields::CustomFieldService;
 use crate::services::permissions::PermissionService;
@@ -43,6 +44,23 @@ pub struct UpdateIssueParams {
     pub remaining_estimate_minutes: Sometimes<Option<i32>>,
     pub start_date: Sometimes<Option<Date>>,
     pub due_date: Sometimes<Option<Date>>,
+    pub scheduling_mode: Sometimes<SchedulingMode>,
+    pub constraint_type: Sometimes<ScheduleConstraintType>,
+    pub constraint_date: Sometimes<Option<Date>>,
+    pub deadline_date: Sometimes<Option<Date>>,
+    pub task_type: Sometimes<ScheduleTaskType>,
+    pub effort_driven: Sometimes<bool>,
+    pub is_inactive: Sometimes<bool>,
+    pub percent_complete_mode: Sometimes<PercentCompleteMode>,
+    pub manual_percent_complete: Sometimes<Option<i32>>,
+    pub duration_minutes: Sometimes<Option<i32>>,
+    pub duration_unit: Sometimes<DurationUnit>,
+    pub duration_basis: Sometimes<TimeBasis>,
+    pub is_milestone: Sometimes<bool>,
+    pub leveling_delay_minutes: Sometimes<i32>,
+    pub rollup_progress_mode: Sometimes<RollupProgressMode>,
+    pub is_on_hold: Sometimes<bool>,
+    pub on_hold_reason: Sometimes<Option<String>>,
     pub labels: Sometimes<Vec<String>>,
     pub component_ids: Sometimes<Vec<u64>>,
     pub fix_version_ids: Sometimes<Vec<u64>>,
@@ -103,19 +121,11 @@ pub async fn update_issue(
     .await
 }
 
-pub async fn update_issue_as_user(
-    issue: Issue,
-    actor: &User,
-    params: UpdateIssueParams,
-) -> laravel::Result<Issue> {
+pub async fn update_issue_as_user(issue: Issue, actor: &User, params: UpdateIssueParams) -> laravel::Result<Issue> {
     Box::pin(update_issue_inner(issue, actor, params, 0, IssueEditSource::Web)).await
 }
 
-pub async fn update_issue_from_api(
-    issue: Issue,
-    actor: &User,
-    params: UpdateIssueParams,
-) -> laravel::Result<Issue> {
+pub async fn update_issue_from_api(issue: Issue, actor: &User, params: UpdateIssueParams) -> laravel::Result<Issue> {
     Box::pin(update_issue_inner(issue, actor, params, 0, IssueEditSource::Api)).await
 }
 
@@ -221,6 +231,26 @@ async fn update_issue_inner(
             .await?;
             if source == IssueEditSource::Api && !params.status_id.is_missing() {
                 actor.authorize(IssuePolicy::transition, &issue).await?;
+            }
+            if matches!(source, IssueEditSource::Web | IssueEditSource::Api | IssueEditSource::Bulk) {
+                let mut touched: Vec<String> = Vec::new();
+                if !params.summary.is_missing() { touched.push("summary".into()); }
+                if !params.priority_id.is_missing() { touched.push("priority_id".into()); }
+                if !params.assignee_id.is_missing() { touched.push("assignee_id".into()); }
+                if !params.due_date.is_missing() { touched.push("due_date".into()); }
+                if !params.start_date.is_missing() { touched.push("start_date".into()); }
+                if !params.story_points.is_missing() { touched.push("story_points".into()); }
+                if !params.original_estimate_minutes.is_missing() { touched.push("original_estimate_minutes".into()); }
+                if !params.labels.is_missing() { touched.push("labels".into()); }
+                if let Some(cf_map) = params.custom_fields.present() {
+                    for k in cf_map.keys() {
+                        touched.push(k.clone());
+                    }
+                }
+                if !touched.is_empty() {
+                    let proj = Project::find_or_fail(issue.project_id).await?;
+                    crate::services::field_rules::enforce_field_rules_on_update(actor, &proj, &issue, &touched).await?;
+                }
             }
         }
         if (source != IssueEditSource::Internal || !params.sprint_id.is_missing()) && issue.project_id != expected.0 {
@@ -456,13 +486,22 @@ async fn update_issue_inner(
             if becomes_epic {
                 let requested_parent = params.parent_id.present().copied().flatten();
                 let requested_epic = params.epic_id.present().copied().flatten();
-                let retains_epic = !changes_parent_or_epic && !was_subtask
+                let retains_epic = !changes_parent_or_epic
+                    && !was_subtask
                     && (next_parent.is_some() || next_epic.is_some());
-                if requested_parent.is_some() || requested_epic.is_some() || retains_epic {
+                if let Some(pid) = requested_parent {
+                    crate::actions::issues::hierarchy::check_hierarchy_cycle_and_depth(issue.id, pid, org_id).await?;
+                    let hierarchy_actor = (source != IssueEditSource::Internal).then_some(actor);
+                    Some(resolve_hierarchy(org_id, hierarchy_actor, issue_type, Some(pid), None).await?)
+                } else if requested_epic.is_some() || retains_epic {
                     invalid!(issue_type_id => "Remove the parent Epic before changing this issue to an Epic.");
+                } else {
+                    Some((None, None))
                 }
-                Some((None, None))
             } else if is_subtask && source != IssueEditSource::Internal {
+                if let Some(pid) = next_parent {
+                    crate::actions::issues::hierarchy::check_hierarchy_cycle_and_depth(issue.id, pid, org_id).await?;
+                }
                 Some(resolve_user_subtask_hierarchy(&project, &issue, actor, next_parent, next_security).await?)
             } else if changes_parent_or_epic || leaving_subtask {
                 let hierarchy_actor = (source != IssueEditSource::Internal).then_some(actor);
@@ -472,6 +511,9 @@ async fn update_issue_inner(
                 } else {
                     (next_parent, next_epic)
                 };
+                if let Some(pid) = parent.or(epic) {
+                    crate::actions::issues::hierarchy::check_hierarchy_cycle_and_depth(issue.id, pid, org_id).await?;
+                }
                 Some(resolve_hierarchy(org_id, hierarchy_actor, issue_type, parent, epic).await?)
             } else {
                 None
@@ -921,13 +963,301 @@ async fn update_issue_inner(
             updated_fields.push("due_date".into());
         }
 
+        if let Sometimes::Present(scheduling_mode) = params.scheduling_mode
+            && scheduling_mode != issue.scheduling_mode
+        {
+            let old = issue.scheduling_mode;
+            update!(issue { scheduling_mode }).await?;
+            record_activity(
+                issue.id,
+                actor_id,
+                "scheduling_mode",
+                Some(json!(old)),
+                Some(json!(scheduling_mode)),
+                Some(format!("{old:?}")),
+                Some(format!("{scheduling_mode:?}")),
+            )
+            .await?;
+            updated_fields.push("scheduling_mode".into());
+        }
+
+        if let Sometimes::Present(constraint_type) = params.constraint_type
+            && constraint_type != issue.constraint_type
+        {
+            let old = issue.constraint_type;
+            let clear_date = matches!(
+                constraint_type,
+                ScheduleConstraintType::Asap | ScheduleConstraintType::Alap
+            );
+            if clear_date {
+                update!(issue {
+                    constraint_type,
+                    constraint_date: None,
+                })
+                .await?;
+            } else {
+                update!(issue { constraint_type }).await?;
+            }
+            record_activity(
+                issue.id,
+                actor_id,
+                "constraint_type",
+                Some(json!(old)),
+                Some(json!(constraint_type)),
+                Some(format!("{old:?}")),
+                Some(format!("{constraint_type:?}")),
+            )
+            .await?;
+            updated_fields.push("constraint_type".into());
+        }
+
+        if let Sometimes::Present(constraint_date) = params.constraint_date
+            && constraint_date != issue.constraint_date
+        {
+            let old = issue.constraint_date;
+            update!(issue { constraint_date }).await?;
+            record_activity(
+                issue.id,
+                actor_id,
+                "constraint_date",
+                old.map(|d| json!(d.to_string())),
+                constraint_date.map(|d| json!(d.to_string())),
+                old.map(|d| d.to_string()),
+                constraint_date.map(|d| d.to_string()),
+            )
+            .await?;
+            updated_fields.push("constraint_date".into());
+        }
+
+        if let Sometimes::Present(deadline_date) = params.deadline_date
+            && deadline_date != issue.deadline_date
+        {
+            let old = issue.deadline_date;
+            update!(issue { deadline_date }).await?;
+            record_activity(
+                issue.id,
+                actor_id,
+                "deadline_date",
+                old.map(|d| json!(d.to_string())),
+                deadline_date.map(|d| json!(d.to_string())),
+                old.map(|d| d.to_string()),
+                deadline_date.map(|d| d.to_string()),
+            )
+            .await?;
+            updated_fields.push("deadline_date".into());
+        }
+
+        if let Sometimes::Present(task_type) = params.task_type
+            && task_type != issue.task_type
+        {
+            let old = issue.task_type;
+            update!(issue { task_type }).await?;
+            record_activity(
+                issue.id,
+                actor_id,
+                "task_type",
+                Some(json!(old)),
+                Some(json!(task_type)),
+                Some(format!("{old:?}")),
+                Some(format!("{task_type:?}")),
+            )
+            .await?;
+            updated_fields.push("task_type".into());
+        }
+
+        if let Sometimes::Present(effort_driven) = params.effort_driven
+            && effort_driven != issue.effort_driven
+        {
+            let old = issue.effort_driven;
+            update!(issue { effort_driven }).await?;
+            record_activity(
+                issue.id,
+                actor_id,
+                "effort_driven",
+                Some(json!(old)),
+                Some(json!(effort_driven)),
+                Some(old.to_string()),
+                Some(effort_driven.to_string()),
+            )
+            .await?;
+            updated_fields.push("effort_driven".into());
+        }
+
+        if let Sometimes::Present(is_inactive) = params.is_inactive
+            && is_inactive != issue.is_inactive
+        {
+            let old = issue.is_inactive;
+            update!(issue { is_inactive }).await?;
+            record_activity(
+                issue.id,
+                actor_id,
+                "is_inactive",
+                Some(json!(old)),
+                Some(json!(is_inactive)),
+                Some(old.to_string()),
+                Some(is_inactive.to_string()),
+            )
+            .await?;
+            updated_fields.push("is_inactive".into());
+        }
+
+        if let Sometimes::Present(percent_complete_mode) = params.percent_complete_mode
+            && percent_complete_mode != issue.percent_complete_mode
+        {
+            let old = issue.percent_complete_mode;
+            update!(issue { percent_complete_mode }).await?;
+            record_activity(
+                issue.id,
+                actor_id,
+                "percent_complete_mode",
+                Some(json!(old)),
+                Some(json!(percent_complete_mode)),
+                Some(format!("{old:?}")),
+                Some(format!("{percent_complete_mode:?}")),
+            )
+            .await?;
+            updated_fields.push("percent_complete_mode".into());
+        }
+
+        if let Sometimes::Present(manual_percent_complete) = params.manual_percent_complete {
+            if let Some(pct) = manual_percent_complete
+                && !(0..=100).contains(&pct)
+            {
+                invalid!(manual_percent_complete => "Percent complete must be between 0 and 100.");
+            }
+            if manual_percent_complete != issue.manual_percent_complete {
+                let old = issue.manual_percent_complete;
+                update!(issue { manual_percent_complete }).await?;
+                record_activity(
+                    issue.id,
+                    actor_id,
+                    "manual_percent_complete",
+                    old.map(|v| json!(v)),
+                    manual_percent_complete.map(|v| json!(v)),
+                    old.map(|v| format!("{v}%")),
+                    manual_percent_complete.map(|v| format!("{v}%")),
+                )
+                .await?;
+                updated_fields.push("manual_percent_complete".into());
+            }
+        }
+
+        if let Sometimes::Present(duration_minutes) = params.duration_minutes {
+            if let Some(mins) = duration_minutes
+                && mins < 0
+            {
+                invalid!(duration_minutes => "Duration cannot be negative.");
+            }
+            if duration_minutes != issue.duration_minutes {
+                let old = issue.duration_minutes;
+                update!(issue { duration_minutes }).await?;
+                record_activity(
+                    issue.id,
+                    actor_id,
+                    "duration_minutes",
+                    old.map(|v| json!(v)),
+                    duration_minutes.map(|v| json!(v)),
+                    old.map(|v| format!("{v}m")),
+                    duration_minutes.map(|v| format!("{v}m")),
+                )
+                .await?;
+                updated_fields.push("duration_minutes".into());
+            }
+        }
+
+        if let Sometimes::Present(duration_unit) = params.duration_unit
+            && duration_unit != issue.duration_unit
+        {
+            update!(issue { duration_unit }).await?;
+            updated_fields.push("duration_unit".into());
+        }
+
+        if let Sometimes::Present(duration_basis) = params.duration_basis
+            && duration_basis != issue.duration_basis
+        {
+            update!(issue { duration_basis }).await?;
+            updated_fields.push("duration_basis".into());
+        }
+
+        if let Sometimes::Present(is_milestone) = params.is_milestone
+            && is_milestone != issue.is_milestone
+        {
+            let old = issue.is_milestone;
+            update!(issue { is_milestone }).await?;
+            record_activity(
+                issue.id,
+                actor_id,
+                "is_milestone",
+                Some(json!(old)),
+                Some(json!(is_milestone)),
+                Some(old.to_string()),
+                Some(is_milestone.to_string()),
+            )
+            .await?;
+            updated_fields.push("is_milestone".into());
+        }
+
+        if let Sometimes::Present(leveling_delay_minutes) = params.leveling_delay_minutes {
+            if leveling_delay_minutes < 0 {
+                invalid!(leveling_delay_minutes => "Leveling delay cannot be negative.");
+            }
+            if leveling_delay_minutes != issue.leveling_delay_minutes {
+                let old = issue.leveling_delay_minutes;
+                update!(issue { leveling_delay_minutes }).await?;
+                record_activity(
+                    issue.id,
+                    actor_id,
+                    "leveling_delay_minutes",
+                    Some(json!(old)),
+                    Some(json!(leveling_delay_minutes)),
+                    Some(format!("{old}m")),
+                    Some(format!("{leveling_delay_minutes}m")),
+                )
+                .await?;
+                updated_fields.push("leveling_delay_minutes".into());
+            }
+        }
+
+        if let Sometimes::Present(rollup_progress_mode) = params.rollup_progress_mode
+            && rollup_progress_mode != issue.rollup_progress_mode
+        {
+            update!(issue { rollup_progress_mode }).await?;
+            crate::actions::issues::hierarchy::recalculate_single_parent_rollup(issue.id).await?;
+            updated_fields.push("rollup_progress_mode".into());
+        }
+
+        if let Sometimes::Present(is_on_hold) = params.is_on_hold
+            && is_on_hold != issue.is_on_hold
+        {
+            let old = issue.is_on_hold;
+            update!(issue { is_on_hold }).await?;
+            record_activity(
+                issue.id,
+                actor_id,
+                "is_on_hold",
+                Some(json!(old)),
+                Some(json!(is_on_hold)),
+                Some(old.to_string()),
+                Some(is_on_hold.to_string()),
+            )
+            .await?;
+            updated_fields.push("is_on_hold".into());
+        }
+
+        if let Sometimes::Present(on_hold_reason) = params.on_hold_reason {
+            let clean = on_hold_reason
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            if clean != issue.on_hold_reason {
+                update!(issue { on_hold_reason: clean }).await?;
+                updated_fields.push("on_hold_reason".into());
+            }
+        }
+
         if let Sometimes::Present(label_names) = params.labels {
+            let normalized_labels = crate::services::quick_actions::normalize_scoped_labels(label_names);
             let mut label_ids = Vec::new();
-            for raw in label_names {
-                let name = raw.trim().to_owned();
-                if name.is_empty() {
-                    continue;
-                }
+            for name in normalized_labels {
                 let label = match Label::first_where(Label::organization_id.eq(org_id) & Label::name.eq(&name)).await? {
                     Some(existing) => existing,
                     None => {
@@ -982,9 +1312,32 @@ async fn update_issue_inner(
         if !prepared_custom_fields.is_empty()
             && (api_transition || !updated_fields.iter().any(|field| field == "custom_fields"))
         {
+            if let Some(raw_cf) = params.custom_fields.present()
+                && !matches!(source, IssueEditSource::Internal | IssueEditSource::Automation(_))
+            {
+                let proj_for_sm = Project::find_or_fail(issue.project_id).await?;
+                crate::services::field_rules::validate_custom_field_state_machines(
+                    actor,
+                    &proj_for_sm,
+                    &issue,
+                    &issue.custom_fields,
+                    raw_cf,
+                    false,
+                )
+                .await?;
+            }
+            let old_cf = issue.custom_fields.clone();
             let next_cf =
                 CustomFieldService::sync_values_in_tx(issue.id, &issue.custom_fields, &prepared_custom_fields).await?;
             issue.custom_fields = next_cf;
+            CustomFieldService::record_custom_field_activities_in_tx(
+                issue.id,
+                Some(actor_id),
+                ActivityAction::Updated,
+                &old_cf,
+                &prepared_custom_fields,
+            )
+            .await?;
             record_activity(
                 issue.id,
                 actor_id,
@@ -997,6 +1350,35 @@ async fn update_issue_inner(
             .await?;
             if !updated_fields.iter().any(|field| field == "custom_fields") {
                 updated_fields.push("custom_fields".into());
+            }
+        }
+
+        if old_parent_id != issue.parent_id {
+            crate::actions::issues::hierarchy::recalculate_ancestor_rollups(old_parent_id).await?;
+            crate::actions::issues::hierarchy::recalculate_ancestor_rollups(issue.parent_id).await?;
+        } else if issue.parent_id.is_some()
+            && updated_fields.iter().any(|f| {
+                matches!(
+                    f.as_str(),
+                    "status_id"
+                        | "start_date"
+                        | "due_date"
+                        | "original_estimate_minutes"
+                        | "manual_percent_complete"
+                        | "time_spent_minutes"
+                )
+            })
+        {
+            crate::actions::issues::hierarchy::recalculate_ancestor_rollups(issue.parent_id).await?;
+        }
+
+        if !updated_fields.is_empty() {
+            let computed_cf = crate::services::formula_engine::recalculate_issue_computed_fields(&issue).await?;
+            issue.custom_fields = computed_cf;
+            if let Some(pid) = issue.parent_id
+                && let Some(parent_issue) = Issue::find(pid).await?
+            {
+                let _ = crate::services::formula_engine::recalculate_issue_computed_fields(&parent_issue).await?;
             }
         }
 
@@ -1077,9 +1459,13 @@ async fn update_issue_inner(
             let _ = broadcast::event(event).to_others().await;
         }
         let rollup = db::transaction(async |_| {
-            crate::host::current().recalculate_goal_rollups_for_issue(&rollup_issue).await?;
+            crate::host::current()
+                .recalculate_goal_rollups_for_issue(&rollup_issue)
+                .await?;
             if !old_target_ids.is_empty() {
-                crate::host::current().recalculate_goal_rollups(&old_target_ids, &[]).await?;
+                crate::host::current()
+                    .recalculate_goal_rollups(&old_target_ids, &[])
+                    .await?;
             }
             Ok(())
         })

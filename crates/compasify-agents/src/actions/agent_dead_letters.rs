@@ -120,13 +120,7 @@ pub async fn list(
     Ok((visible, None))
 }
 
-pub async fn redrive(
-    user: &User,
-    project: &Project,
-    id: i64,
-    attempts: i32,
-    reason: &str,
-) -> laravel::Result<()> {
+pub async fn redrive(user: &User, project: &Project, id: i64, attempts: i32, reason: &str) -> laravel::Result<()> {
     require_admin(user, project, false).await?;
     laravel::abort_unless(attempts >= 0 && (1..=500).contains(&reason.chars().count()), 422)?;
     let project_id = project.id as i64;

@@ -1122,7 +1122,7 @@ async fn internal_and_public_form_submissions_enforce_toggles_validation_attachm
         .assert_created()
         .json();
 
-    assert_eq!(internal_res["routed_to"], "backlog");
+    assert_eq!(internal_res["routed_to"], "inbox");
     let internal_issue_id = internal_res["issue"]["id"].as_u64().unwrap();
     let internal_issue = Issue::find_or_fail(internal_issue_id).await?;
     assert_eq!(internal_issue.project_id, f.project.id);
@@ -1142,7 +1142,7 @@ async fn internal_and_public_form_submissions_enforce_toggles_validation_attachm
     let internal_sub_id = internal_res["submission_id"].as_u64().unwrap();
     let internal_sub = FormSubmission::find_or_fail(internal_sub_id).await?;
     assert_eq!(internal_sub.channel, FormChannel::Internal);
-    assert_eq!(internal_sub.routed_to, FormSubmissionRoute::Backlog);
+    assert_eq!(internal_sub.routed_to, FormSubmissionRoute::Inbox);
     assert_eq!(internal_sub.attachment_count, 1);
 
     // =========================================================================
@@ -1209,7 +1209,7 @@ async fn internal_and_public_form_submissions_enforce_toggles_validation_attachm
         .assert_created()
         .json();
 
-    assert_eq!(public_res["routed_to"], "backlog");
+    assert_eq!(public_res["routed_to"], "inbox");
     let pub_issue_id = public_res["issue"]["id"].as_u64().unwrap();
     let pub_issue = Issue::find_or_fail(pub_issue_id).await?;
     assert_eq!(pub_issue.project_id, f.project.id);
@@ -1249,7 +1249,7 @@ async fn internal_and_public_form_submissions_enforce_toggles_validation_attachm
     assert_eq!(pub_sub.submitted_by, None);
     assert_eq!(pub_sub.submitter_name.as_deref(), Some("External Alice"));
     assert_eq!(pub_sub.submitter_email.as_deref(), Some("alice@customer.example"));
-    assert_eq!(pub_sub.routed_to, FormSubmissionRoute::Backlog);
+    assert_eq!(pub_sub.routed_to, FormSubmissionRoute::Inbox);
 
     // Alias check: submitter_name / submitter_email also accepted when reporter_name / reporter_email configured
     let alias_res = app

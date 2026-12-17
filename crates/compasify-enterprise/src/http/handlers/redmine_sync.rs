@@ -128,9 +128,7 @@ pub async fn update(
         clear_custom_ca: input.clear_custom_ca,
         acknowledge_http: input.acknowledge_http,
     };
-    Ok(Json(
-        Box::pin(redmine::update(actor(&user).await?, id, payload)).await?,
-    ))
+    Ok(Json(Box::pin(redmine::update(actor(&user).await?, id, payload)).await?))
 }
 
 pub async fn update_projects(

@@ -59,5 +59,31 @@ mod system_customization;
 #[path = "core/welcome.rs"]
 mod welcome;
 
+#[path = "core/ai_v2_fleet_whiteboard_and_offline.rs"]
+mod ai_v2_fleet_whiteboard_and_offline;
+#[path = "core/automation_v2_recurring_and_governance.rs"]
+mod automation_v2_recurring_and_governance;
 #[path = "core/bulk_authorization.rs"]
 mod bulk_authorization;
+#[path = "core/crm_sales_to_delivery.rs"]
+mod crm_sales_to_delivery;
+#[path = "core/discovery_health_and_public_boards.rs"]
+mod discovery_health_and_public_boards;
+#[path = "core/formulas_jql_v2_and_cycles.rs"]
+mod formulas_jql_v2_and_cycles;
+#[path = "core/hierarchy_placements_and_boards.rs"]
+mod hierarchy_placements_and_boards;
+#[path = "core/inbox_triage_and_dynamic_forms.rs"]
+mod inbox_triage_and_dynamic_forms;
+#[path = "core/itsm_guests_and_compliance.rs"]
+mod itsm_guests_and_compliance;
+#[path = "core/power_ux_bulk_and_calendar.rs"]
+mod power_ux_bulk_and_calendar;
+#[path = "core/proofing_approvals_and_governance.rs"]
+mod proofing_approvals_and_governance;
+#[path = "core/redmine_parity_and_field_rules.rs"]
+mod redmine_parity_and_field_rules;
+#[path = "core/scheduling_unlock.rs"]
+mod scheduling_unlock;
+#[path = "core/timesheets_resources_and_financials.rs"]
+mod timesheets_resources_and_financials;

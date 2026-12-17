@@ -11,10 +11,10 @@ use laravel::validation::Valid;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use compasify_core::services::org_context::ensure_user_has_organization;
 use crate::events::PageCrdtDeltaBroadcast;
 use crate::models::{Page, PagePolicy, User, space_requires_change_requests};
 use crate::services::{docs, docs_collab, docs_git_sync, docs_macros, tiptap};
+use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::query]
 pub struct ExcerptMacroQuery {

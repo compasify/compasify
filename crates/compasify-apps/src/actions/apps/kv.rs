@@ -18,7 +18,12 @@ fn valid_kv_key(key: &str) -> bool {
         && !key.contains("..")
 }
 
-pub async fn get(organization_id: u64, app_id: &str, project_id: Option<u64>, key: &str) -> laravel::Result<Option<Value>> {
+pub async fn get(
+    organization_id: u64,
+    app_id: &str,
+    project_id: Option<u64>,
+    key: &str,
+) -> laravel::Result<Option<Value>> {
     abort_unless(canonical_id(app_id).as_deref() == Ok(app_id) && valid_kv_key(key), 422)?;
     let org = organization_id as i64;
     let scope = project_id.unwrap_or(0) as i64;

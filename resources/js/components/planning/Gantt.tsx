@@ -6,13 +6,16 @@ import type { TableIssueRowDto } from '@/types/views';
 import { StatusBadge } from '@/components/icons/JiraIcons';
 import { useTranslation } from '@/i18n';
 import {
+    dateVarianceDays,
     day,
-    delayLabel,
     draggedDateRange,
+    formatDependencyLabel,
     iso,
     moveDates,
+    type BaselineRow,
     type DateAction,
     type Dependency,
+    type JournalSnapshotRow,
     type OutlineTask,
     type TaskDates,
 } from '@/lib/views/scheduling';
@@ -24,6 +27,9 @@ export const timelineColumns = {
     assignee: 'views.table.columnsAssignee',
     start: 'issues.startDate',
     end: 'issues.dueDate',
+    startVar: 'planning.startVar',
+    finishVar: 'planning.finishVar',
+    durationVar: 'planning.durationVar',
 } as const;
 export type TimelineColumn = keyof typeof timelineColumns;
 export type TimelineColorBy = 'epic' | 'status' | 'priority' | 'type';
@@ -40,7 +46,8 @@ interface Props {
     colorBy?: TimelineColorBy;
     links: Dependency[];
     critical: Set<number>;
-    baseline: Map<number, TaskDates>;
+    baseline: Map<number, BaselineRow | TaskDates>;
+    journalSnapshot?: Map<number, JournalSnapshotRow>;
     canExplain: boolean;
     saving: boolean;
     explaining?: number;
@@ -94,6 +101,7 @@ export function Gantt({
     links,
     critical,
     baseline,
+    journalSnapshot,
     canExplain,
     saving,
     explaining,
@@ -293,9 +301,14 @@ export function Gantt({
                             const a = bars.get(edge.from),
                                 b = bars.get(edge.to);
                             if (!a || !b) return null;
-                            const x = a.left + a.width,
-                                mid = a.y + (a.y < b.y ? 21 : -21);
-                            const path = `M${x} ${a.y}h12V${mid}H${b.left - 12}V${b.y}H${b.left}`;
+                            const dep = edge.dependencyType ?? 'fs';
+                            const srcX = dep === 'ss' || dep === 'sf' ? a.left : a.left + a.width;
+                            const dstX = dep === 'ff' || dep === 'sf' ? b.left + b.width : b.left;
+                            const srcOut = dep === 'ss' || dep === 'sf' ? srcX - 12 : srcX + 12;
+                            const dstIn = dep === 'ff' || dep === 'sf' ? dstX + 12 : dstX - 12;
+                            const mid = a.y + (a.y < b.y ? 21 : -21);
+                            const path = `M${srcX} ${a.y}H${srcOut}V${mid}H${dstIn}V${b.y}H${dstX}`;
+                            const badgeText = formatDependencyLabel(edge);
                             return (
                                 <g key={edge.id}>
                                     <path
@@ -303,20 +316,21 @@ export function Gantt({
                                         markerEnd="url(#arrow)"
                                         fill="none"
                                         stroke="currentColor"
-                                        opacity="0.55"
+                                        strokeDasharray={dep === 'fs' ? undefined : '4 2'}
+                                        opacity="0.6"
                                     />
-                                    {edge.delayDays ? (
+                                    {badgeText ? (
                                         <text
-                                            x={Math.max(20, (x + b.left) / 2)}
+                                            x={Math.max(20, (srcOut + dstIn) / 2)}
                                             y={mid + 4}
                                             textAnchor="middle"
                                             fill="currentColor"
                                             stroke="var(--bg-canvas)"
                                             strokeWidth={4}
                                             paintOrder="stroke"
-                                            className="font-mono text-xs font-semibold"
+                                            className="font-mono text-[10px] font-semibold"
                                         >
-                                            {delayLabel(edge.delayDays)}
+                                            {badgeText}
                                         </text>
                                     ) : null}
                                     {onRemoveLink && !saving && (
@@ -432,6 +446,19 @@ export function Gantt({
                                     </Tooltip>
                                 </div>
                                 {details.map((column) => {
+                                    const sVar = dateVarianceDays(row.start, snapshot?.start);
+                                    const eVar = dateVarianceDays(row.end, snapshot?.end);
+                                    const actualDur =
+                                        row.start && row.end
+                                            ? Math.max(0, Math.round(day(row.end) - day(row.start)) + 1)
+                                            : null;
+                                    const baseDur =
+                                        snapshot?.start && snapshot?.end
+                                            ? Math.max(0, Math.round(day(snapshot.end) - day(snapshot.start)) + 1)
+                                            : null;
+                                    const dVar = actualDur !== null && baseDur !== null ? actualDur - baseDur : null;
+                                    const fmtVar = (v: number | null) =>
+                                        v === null ? '—' : `${v > 0 ? '+' : ''}${v}d`;
                                     const value =
                                         column === 'status'
                                             ? item?.status.name
@@ -439,13 +466,27 @@ export function Gantt({
                                               ? (item?.assignee?.name ?? (item && t('agile.board.unassigned')))
                                               : column === 'start'
                                                 ? row.start
-                                                : row.end;
+                                                : column === 'end'
+                                                  ? row.end
+                                                  : column === 'startVar'
+                                                    ? fmtVar(sVar)
+                                                    : column === 'finishVar'
+                                                      ? fmtVar(eVar)
+                                                      : fmtVar(dVar);
+                                    const isLateVar =
+                                        (column === 'startVar' && sVar !== null && sVar > 0) ||
+                                        (column === 'finishVar' && eVar !== null && eVar > 0) ||
+                                        (column === 'durationVar' && dVar !== null && dVar > 0);
                                     return (
                                         <span
                                             key={column}
                                             style={{ width: columnWidth }}
                                             title={value ?? undefined}
-                                            className="shrink-0 truncate border-l border-[var(--border-subtle)] px-2 leading-[44px]"
+                                            className={`shrink-0 truncate border-l border-[var(--border-subtle)] px-2 leading-[44px] ${
+                                                isLateVar
+                                                    ? 'font-mono font-semibold text-rose-600 dark:text-rose-400'
+                                                    : ''
+                                            }`}
                                         >
                                             {column === 'status' && item ? (
                                                 <StatusBadge name={item.status.name} category={item.status.category} />
@@ -500,11 +541,29 @@ export function Gantt({
                                     <div
                                         title={`${t('planning.baseline')}: ${snapshot.start ?? '—'} → ${snapshot.end ?? '—'}`}
                                         style={bounds(snapshot)}
-                                        className="absolute bottom-1 h-1.5 rounded bg-slate-400"
+                                        className="absolute bottom-1 h-1.5 rounded bg-slate-400/90"
+                                    />
+                                )}
+                                {(() => {
+                                    const hist = journalSnapshot?.get(row.id);
+                                    if (!hist || !hist.existed || (!hist.start && !hist.end)) return null;
+                                    return (
+                                        <div
+                                            title={`${t('planning.journalCompare')}: ${hist.start ?? '—'} → ${hist.end ?? '—'} (${hist.statusName ?? ''})`}
+                                            style={bounds(hist)}
+                                            className="pointer-events-none absolute top-1 h-1.5 rounded border border-amber-500 bg-amber-400/50"
+                                        />
+                                    );
+                                })()}
+                                {row.deadlineDate && (
+                                    <div
+                                        title={`${t('planning.deadlineDate')}: ${row.deadlineDate}`}
+                                        style={{ left: (day(row.deadlineDate) - start) * px + px / 2 - 5 }}
+                                        className="pointer-events-none absolute top-1.5 z-10 size-2.5 rotate-45 border border-rose-600 bg-rose-500/80"
                                     />
                                 )}
                                 <div
-                                    className={`absolute top-2.5 flex h-[22px] rounded ${color} ${!bar.dates.start && !bar.dates.end ? 'opacity-40' : ''}`}
+                                    className={`absolute top-2.5 flex h-[22px] rounded ${color} ${!bar.dates.start && !bar.dates.end ? 'opacity-40' : ''} ${row.isInactive ? 'opacity-45 line-through ring-1 ring-dashed ring-slate-400' : ''} ${row.isMilestone ? 'rounded-none' : ''}`}
                                     style={{ left: bar.left, width: bar.width }}
                                     title={label}
                                 >

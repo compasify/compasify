@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde_json::json;
 
 use crate::events::IssueUpdated;
-use crate::models::{ActivityAction, Issue, IssueActivity, User, Worklog};
+use crate::models::{ActivityAction, CapacityRate, Issue, IssueActivity, JobRole, TimesheetPeriod, User, Worklog};
 
 pub fn parse_jira_duration(input: &str) -> Option<i32> {
     let trimmed = input.trim().to_lowercase();
@@ -78,14 +78,150 @@ pub fn format_minutes(minutes: i32) -> String {
     parts.join(" ")
 }
 
+pub struct LogWorkOptions {
+    pub activity_type_id: Option<u64>,
+    pub is_billable: bool,
+}
+
+impl Default for LogWorkOptions {
+    fn default() -> Self {
+        Self {
+            activity_type_id: None,
+            is_billable: true,
+        }
+    }
+}
+
+/// Resolve effective-dated `(cost_rate_cents, bill_rate_cents, currency_code)` for an author on a project at `date`.
+pub async fn resolve_effective_dual_rate(
+    project_id: u64,
+    author_id: u64,
+    team_id: Option<u64>,
+    started_at: Timestamp,
+) -> laravel::Result<(Option<i32>, Option<i32>, String)> {
+    let date = started_at
+        .in_tz("UTC")
+        .map(|z| z.date())
+        .unwrap_or_else(|_| laravel::now().date());
+    let member_key = format!("member:{author_id}");
+
+    let member_rate = CapacityRate::query()
+        .filter(
+            CapacityRate::project_id.eq(project_id)
+                & CapacityRate::resource.eq(&member_key)
+                & CapacityRate::effective_from.le(date),
+        )
+        .order_by(CapacityRate::effective_from.desc())
+        .first()
+        .await?;
+
+    let chosen = match member_rate {
+        Some(r) => Some(r),
+        None => {
+            if let Some(tid) = team_id {
+                let team_key = format!("team:{tid}");
+                CapacityRate::query()
+                    .filter(
+                        CapacityRate::project_id.eq(project_id)
+                            & CapacityRate::resource.eq(&team_key)
+                            & CapacityRate::effective_from.le(date),
+                    )
+                    .order_by(CapacityRate::effective_from.desc())
+                    .first()
+                    .await?
+            } else {
+                None
+            }
+        }
+    };
+
+    if let Some(rate) = chosen {
+        let mut cost = rate.cost_rate_cents.or(rate.hourly_cents);
+        let mut bill = rate.bill_rate_cents.or(rate.hourly_cents);
+        let mut currency = rate.currency_code.clone();
+        if (cost.is_none() || bill.is_none())
+            && let Some(role_id) = rate.job_role_id
+            && let Some(role) = JobRole::find(role_id).await?
+        {
+            if cost.is_none() {
+                cost = Some(role.default_cost_rate_cents as i32);
+            }
+            if bill.is_none() {
+                bill = Some(role.default_bill_rate_cents as i32);
+            }
+            if currency.is_empty() {
+                currency = role.currency_code;
+            }
+        }
+        return Ok((
+            cost,
+            bill,
+            if currency.is_empty() {
+                "USD".to_owned()
+            } else {
+                currency
+            },
+        ));
+    }
+
+    Ok((None, None, "USD".to_owned()))
+}
+
 pub async fn log_work(
-    mut issue: Issue,
+    issue: Issue,
     author: &User,
     time_spent_minutes: i32,
     started_at: Timestamp,
     description: Option<String>,
     remaining_estimate_minutes: Option<i32>,
 ) -> laravel::Result<(Issue, Worklog)> {
+    log_work_with_options(
+        issue,
+        author,
+        time_spent_minutes,
+        started_at,
+        description,
+        remaining_estimate_minutes,
+        LogWorkOptions::default(),
+    )
+    .await
+}
+
+pub async fn log_work_with_options(
+    mut issue: Issue,
+    author: &User,
+    time_spent_minutes: i32,
+    started_at: Timestamp,
+    description: Option<String>,
+    remaining_estimate_minutes: Option<i32>,
+    options: LogWorkOptions,
+) -> laravel::Result<(Issue, Worklog)> {
+    let entry_date = started_at
+        .in_tz("UTC")
+        .map(|z| z.date())
+        .unwrap_or_else(|_| laravel::now().date());
+
+    // Prevent retroactive worklogs inside an already-locked timesheet period.
+    let locked_period = TimesheetPeriod::query()
+        .filter(
+            TimesheetPeriod::organization_id.eq(issue.organization_id)
+                & TimesheetPeriod::user_id.eq(author.id)
+                & TimesheetPeriod::period_start.le(entry_date)
+                & TimesheetPeriod::period_end.ge(entry_date)
+                & TimesheetPeriod::status.eq("locked"),
+        )
+        .first()
+        .await?;
+    if locked_period.is_some() {
+        return Err(laravel::abort_with(
+            422,
+            "Timesheet period is locked and cannot accept new worklogs.",
+        ));
+    }
+
+    let (cost_rate_cents, bill_rate_cents, currency_code) =
+        resolve_effective_dual_rate(issue.project_id, author.id, issue.team_id, started_at).await?;
+
     let (issue, worklog) = db::transaction(async |_| {
         let worklog = create!(Worklog {
             issue_id: issue.id,
@@ -93,6 +229,12 @@ pub async fn log_work(
             time_spent_minutes,
             started_at,
             description: description.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            activity_type_id: options.activity_type_id,
+            is_billable: options.is_billable,
+            approval_status: "draft",
+            cost_rate_cents,
+            bill_rate_cents,
+            currency_code: &currency_code,
         })
         .await?;
 
@@ -109,6 +251,10 @@ pub async fn log_work(
             remaining_estimate_minutes: new_remaining,
         })
         .await?;
+
+        if issue.parent_id.is_some() {
+            crate::actions::issues::hierarchy::recalculate_ancestor_rollups(issue.parent_id).await?;
+        }
 
         create!(IssueActivity {
             issue_id: issue.id,
@@ -151,6 +297,12 @@ pub async fn log_work(
 }
 
 pub async fn delete_worklog(mut issue: Issue, worklog: Worklog, actor: &User) -> laravel::Result<Issue> {
+    if worklog.approval_status == "locked" || worklog.approval_status == "approved" {
+        return Err(laravel::abort_with(
+            422,
+            "Approved or locked worklogs cannot be deleted.",
+        ));
+    }
     let removed_minutes = worklog.time_spent_minutes;
 
     let issue = db::transaction(async |_| {
@@ -166,6 +318,10 @@ pub async fn delete_worklog(mut issue: Issue, worklog: Worklog, actor: &User) ->
             remaining_estimate_minutes: new_remaining,
         })
         .await?;
+
+        if issue.parent_id.is_some() {
+            crate::actions::issues::hierarchy::recalculate_ancestor_rollups(issue.parent_id).await?;
+        }
 
         create!(IssueActivity {
             issue_id: issue.id,

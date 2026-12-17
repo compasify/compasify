@@ -4,11 +4,11 @@ use laravel::validation::{ValidRequest, Validate};
 use serde::Deserialize;
 use serde_json::json;
 
-use compasify_core::services::org_context::ensure_user_has_organization;
 use crate::http::handlers::pages::wants_json;
 use crate::models::{Page, PageSpace, User};
 use crate::services::docs::{self, DuplicatePageOptions};
 use crate::services::docs_spaces;
+use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::input]
 #[validate(authenticated)]

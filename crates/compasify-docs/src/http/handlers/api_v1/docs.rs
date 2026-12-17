@@ -10,7 +10,6 @@ use laravel::validation::{Sometimes, Valid, ValidRequest, Validate, invalid};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use compasify_core::services::org_context::ensure_user_has_organization;
 use crate::events::{PageCommentChanged, PageCommented, PageMetadataUpdated};
 use crate::http::guards;
 use crate::http::handlers::page_approvals::{self, DecideApprovalInput, StoreApprovalInput, VerifyPageInput};
@@ -23,10 +22,10 @@ use crate::http::handlers::pages::{
     self, build_import_link_context, comment_dto, comments_for, version_summary, versions_for, watchers_for,
 };
 use crate::models::{
-    OrganizationMember, Page, PageAccess, PageApprovalStatus, PageComment, PageCommentPolicy,
-    PageCommentReaction, PageContentType, PageImportBatch, PageLog, PageLogEntityType, PageMute, PagePolicy,
-    PagePublicLink, PageSpace, PageSpacePolicy, PageTemplate, PageTemplatePolicy, PageVerificationStatus, PageVersion,
-    PageVersionReason, PageViewSource, PageWatcher, Project, ProjectPolicy, User, space_requires_change_requests,
+    OrganizationMember, Page, PageAccess, PageApprovalStatus, PageComment, PageCommentPolicy, PageCommentReaction,
+    PageContentType, PageImportBatch, PageLog, PageLogEntityType, PageMute, PagePolicy, PagePublicLink, PageSpace,
+    PageSpacePolicy, PageTemplate, PageTemplatePolicy, PageVerificationStatus, PageVersion, PageVersionReason,
+    PageViewSource, PageWatcher, Project, ProjectPolicy, User, space_requires_change_requests,
 };
 use crate::services::docs::{self, DuplicatePageOptions, NewSpacePage};
 use crate::services::docs_spaces::{CreateSpaceParams, UpdateSpaceParams};
@@ -36,6 +35,7 @@ use crate::services::{
     docs_spaces, docs_templates, tiptap,
 };
 use crate::support::provenance::{self, ActorType};
+use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::query]
 pub struct ApiDocsIndexQuery {
@@ -247,11 +247,7 @@ pub fn redact_guest_email_fields(dto: &mut Value) {
     }
 }
 
-pub async fn build_redacted_page_dto(
-    page: &Page,
-    user: &User,
-    project: Option<&Project>,
-) -> laravel::Result<Value> {
+pub async fn build_redacted_page_dto(page: &Page, user: &User, project: Option<&Project>) -> laravel::Result<Value> {
     let mut dto = docs::page_dto(page, user, project).await?;
     let is_guest = PagePolicy::membership(user, page.organization_id)
         .await?
@@ -1081,7 +1077,9 @@ pub async fn comments_store(
     .await?;
 
     let mentions = tiptap::extract_mentions(&body_json);
-    let (mentioned_user_ids, _) = crate::host::current().resolve_mentioned_targets(page.organization_id, &mentions).await?;
+    let (mentioned_user_ids, _) = crate::host::current()
+        .resolve_mentioned_targets(page.organization_id, &mentions)
+        .await?;
     let excerpt: String = body_text.chars().take(180).collect();
     docs_notifications::dispatch_page_mentions(&page, &user, &mentioned_user_ids, &excerpt).await?;
     docs_notifications::dispatch_page_commented(&page, &user, &excerpt, &mentioned_user_ids).await?;
@@ -1152,8 +1150,12 @@ pub async fn comments_update(
 
     let prev_mentions = tiptap::extract_mentions(&prev_body_json);
     let new_mentions = tiptap::extract_mentions(&body_json);
-    let (prev_user_ids, _) = crate::host::current().resolve_mentioned_targets(page.organization_id, &prev_mentions).await?;
-    let (new_user_ids, _) = crate::host::current().resolve_mentioned_targets(page.organization_id, &new_mentions).await?;
+    let (prev_user_ids, _) = crate::host::current()
+        .resolve_mentioned_targets(page.organization_id, &prev_mentions)
+        .await?;
+    let (new_user_ids, _) = crate::host::current()
+        .resolve_mentioned_targets(page.organization_id, &new_mentions)
+        .await?;
     let prev_set: HashSet<u64> = prev_user_ids.into_iter().collect();
     let delta_user_ids: Vec<u64> = new_user_ids.into_iter().filter(|uid| !prev_set.contains(uid)).collect();
     if !delta_user_ids.is_empty() {
@@ -1260,7 +1262,8 @@ pub async fn convert_to_issue(
 
     let issue_id = issue.id;
     let key = issue.key.clone();
-    let preview = crate::host::current().issue_preview(&user, issue.id)
+    let preview = crate::host::current()
+        .issue_preview(&user, issue.id)
         .await?
         .unwrap_or_else(|| json!({ "id": issue_id, "key": key, "restricted": true }));
     Ok(Created(json!({

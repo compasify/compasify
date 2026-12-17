@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::models::{
-    Group, GroupMember, Organization, OrganizationMember, Page, Project, ProjectPermission,
-    ProjectRoleAssignment, SubjectType, User,
+    Group, GroupMember, Organization, OrganizationMember, Page, Project, ProjectPermission, ProjectRoleAssignment,
+    SubjectType, User,
 };
 use crate::services::permissions::{PermissionService, agent_scope_for_user};
 

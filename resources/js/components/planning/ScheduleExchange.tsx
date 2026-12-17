@@ -1,4 +1,6 @@
+import { router } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
@@ -129,6 +131,22 @@ export function ScheduleExchange(props: Props) {
 function Panel({ projectId, scheduleDocument, today, canImport, canAnalyzeCosts = false, baselineSlots = [] }: Props) {
     const { t } = useTranslation();
     const [preview, setPreview] = useState<Preview>();
+    const [uploadedPayload, setUploadedPayload] = useState<{
+        format: string;
+        document: string;
+        filename: string;
+    } | null>(null);
+    const [importBaselines, setImportBaselines] = useState(true);
+    const [importCalendar, setImportCalendar] = useState(true);
+    const [importReport, setImportReport] = useState<{
+        issuesCreated: number;
+        linksCreated: number;
+        linksSkipped: number;
+        baselinesCaptured: number;
+        calendarHolidaysImported: number;
+        unmappedResources: string[];
+        createdIssueKeys: string[];
+    } | null>(null);
     const [strict, setStrict] = useState(false);
     const [pdfOrder, setPdfOrder] = useState<'day' | 'month'>(
         t('planning.exchange.defaultPdfDateOrder') === 'day' ? 'day' : 'month',
@@ -161,15 +179,50 @@ function Panel({ projectId, scheduleDocument, today, canImport, canAnalyzeCosts 
         const bytes = new Uint8Array(await file.arrayBuffer());
         let data = '';
         for (let i = 0; i < bytes.length; i += 8192) data += String.fromCharCode(...bytes.subarray(i, i + 8192));
-        const format = file.name.split('.').pop()?.toLowerCase();
+        const format = file.name.split('.').pop()?.toLowerCase() ?? '';
+        const b64 = btoa(data);
         const response = await request(projectId, {
             operation: 'import',
             format,
             strict: strict && format === 'xml',
-            document: btoa(data),
+            document: b64,
             day_first: pdfOrder === 'day',
         });
+        setUploadedPayload({ format, document: b64, filename: file.name });
+        setImportReport(null);
         setPreview(await response.json());
+    }
+
+    async function commitImportToProject() {
+        if (!uploadedPayload) return;
+        const response = await fetch(`/projects/${projectId}/schedule-imports`, {
+            method: 'POST',
+            headers: buildJsonHeaders(),
+            body: JSON.stringify({
+                format: uploadedPayload.format,
+                document: uploadedPayload.document,
+                filename: uploadedPayload.filename,
+                day_first: pdfOrder === 'day',
+                strict: strict && uploadedPayload.format === 'xml',
+                import_baselines: importBaselines,
+                import_calendar: importCalendar,
+            }),
+        });
+        const body = await response.json().catch(() => null);
+        if (!response.ok) {
+            throw new Error(body?.errors?.document?.[0] ?? body?.message ?? response.statusText);
+        }
+        const report = body?.report;
+        if (report) {
+            setImportReport(report);
+            toast.success(
+                t('planning.commitImportSuccess', {
+                    issues: report.issuesCreated ?? 0,
+                    links: report.linksCreated ?? 0,
+                }),
+            );
+            router.reload({ only: ['schedule'] });
+        }
     }
 
     async function calculateProjectEvm() {
@@ -284,17 +337,72 @@ function Panel({ projectId, scheduleDocument, today, canImport, canAnalyzeCosts 
                             </tbody>
                         </table>
                     </div>
-                    <Button type="button" size="sm" variant="outline" onClick={() => setPreview(undefined)}>
-                        {t('planning.exchange.returnToTimeline')}
-                    </Button>
-                    <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => save(new Blob([source], { type: 'application/json' }), 'json')}
-                    >
-                        PlannerCraft JSON ↓
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        {uploadedPayload && canImport && (
+                            <div className="flex flex-wrap items-center gap-3 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-xs">
+                                <strong className="text-[var(--text-primary)]">
+                                    {t('planning.commitImportTitle')}
+                                </strong>
+                                <label className="flex items-center gap-1.5">
+                                    <input
+                                        type="checkbox"
+                                        checked={importBaselines}
+                                        onChange={(e) => setImportBaselines(e.target.checked)}
+                                    />
+                                    {t('planning.importBaselines')}
+                                </label>
+                                <label className="flex items-center gap-1.5">
+                                    <input
+                                        type="checkbox"
+                                        checked={importCalendar}
+                                        onChange={(e) => setImportCalendar(e.target.checked)}
+                                    />
+                                    {t('planning.importCalendar')}
+                                </label>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    className="h-7 text-xs"
+                                    onClick={() => void run(commitImportToProject)}
+                                >
+                                    {t('planning.commitImportAction')}
+                                </Button>
+                            </div>
+                        )}
+                        <Button type="button" size="sm" variant="outline" onClick={() => setPreview(undefined)}>
+                            {t('planning.exchange.returnToTimeline')}
+                        </Button>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => save(new Blob([source], { type: 'application/json' }), 'json')}
+                        >
+                            PlannerCraft JSON ↓
+                        </Button>
+                    </div>
+                    {importReport && (
+                        <div className="space-y-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/5 p-3 text-xs">
+                            <p className="font-semibold text-emerald-700 dark:text-emerald-300">
+                                {t('planning.reconciliationTitle')}
+                            </p>
+                            <p>
+                                {t('planning.commitImportSuccess', {
+                                    issues: importReport.issuesCreated,
+                                    links: importReport.linksCreated,
+                                })}
+                                {importReport.baselinesCaptured > 0 &&
+                                    ` · Baselines: ${importReport.baselinesCaptured}`}
+                                {importReport.calendarHolidaysImported > 0 &&
+                                    ` · Holidays: ${importReport.calendarHolidaysImported}`}
+                            </p>
+                            {importReport.unmappedResources.length > 0 && (
+                                <p className="text-[var(--text-muted)]">
+                                    {t('planning.unmappedResources')}: {importReport.unmappedResources.join(', ')}
+                                </p>
+                            )}
+                        </div>
+                    )}
                 </>
             )}
             <div className="flex flex-wrap items-center gap-2">

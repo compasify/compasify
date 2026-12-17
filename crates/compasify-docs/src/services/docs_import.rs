@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::models::{
-    Page, PageAccess, PageImportBatch, PagePolicy, PageScope, PageSpace, PageSpaceKind,
-    PageSpacePolicy, PageVersionReason, Project, ProjectPage, User,
+    Page, PageAccess, PageImportBatch, PagePolicy, PageScope, PageSpace, PageSpaceKind, PageSpacePolicy,
+    PageVersionReason, Project, ProjectPage, User,
 };
 use crate::services::file_storage::{self, UploadPolicy};
 use crate::services::tiptap::{self, ImportLinkContext, MarkdownImportResult, UnresolvedDocLink, UnresolvedLinkKind};

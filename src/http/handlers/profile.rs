@@ -129,6 +129,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, session: Session) ->
         "Profile/Settings",
         props! {
             "profile" => user.to_summary(),
+            "workHoursConfig" => &user.work_hours_config,
             "agentRuntime" => agent_runtime,
             "sessions" => active_sessions,
             "apiTokens" => api_tokens,
@@ -242,4 +243,45 @@ pub async fn avatar(Authenticated(viewer): Authenticated<User>, target: User) ->
 
     let path = target.avatar_path.or_abort(404)?;
     storage::disk("local")?.response(&path)
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateAvailabilityInput {
+    pub work_hours_config: Sometimes<serde_json::Value>,
+    pub ooo_until: Sometimes<Option<laravel::time::Timestamp>>,
+    #[validate(max_length(300))]
+    pub ooo_message: Sometimes<Option<String>>,
+}
+
+pub async fn update_availability(
+    Authenticated(mut user): Authenticated<User>,
+    input: laravel::validation::ValidRequest<UpdateAvailabilityInput>,
+) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
+    if let Sometimes::Present(cfg) = form.work_hours_config {
+        update!(user { work_hours_config: cfg }).await?;
+    }
+    if let Sometimes::Present(ooo_until) = form.ooo_until {
+        update!(user { ooo_until }).await?;
+    }
+    if let Sometimes::Present(ooo_msg) = form.ooo_message {
+        let cleaned = ooo_msg
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        update!(user { ooo_message: cleaned }).await?;
+    }
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(serde_json::json!({
+            "work_hours_config": user.work_hours_config,
+            "ooo_until": user.ooo_until,
+            "ooo_message": user.ooo_message,
+        }))
+        .into_response());
+    }
+    inertia::flash("toast", "Availability settings updated.")?;
+    Ok(Redirect::back().into_response())
 }

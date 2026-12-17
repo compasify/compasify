@@ -249,10 +249,7 @@ impl Client {
             return Err(Failure::Configuration);
         }
         let (body, _) = self
-            .json(
-                &format!("issues/{issue_id}.json"),
-                &[("include", "journals".into())],
-            )
+            .json(&format!("issues/{issue_id}.json"), &[("include", "journals".into())])
             .await?;
         let raw = body.get("issue").ok_or(Failure::InvalidResponse)?;
         let id = positive(&raw["id"])?;
@@ -360,11 +357,9 @@ impl Client {
         };
         let mut pages = Vec::new();
         for entry in entries.iter().take(500) {
-            let Some(title) = entry["title"]
-                .as_str()
-                .map(str::trim)
-                .filter(|t| !t.is_empty() && t.len() <= 255 && !t.contains('/') && !t.contains('\\') && !t.contains(".."))
-            else {
+            let Some(title) = entry["title"].as_str().map(str::trim).filter(|t| {
+                !t.is_empty() && t.len() <= 255 && !t.contains('/') && !t.contains('\\') && !t.contains("..")
+            }) else {
                 continue;
             };
             let encoded = encode_path_segment(title);
@@ -421,7 +416,10 @@ impl Client {
         };
         let mut out = Vec::with_capacity(rows.len());
         for (id, row) in rows {
-            let Some(hours) = row["hours"].as_f64().filter(|h| h.is_finite() && *h > 0.0 && *h <= 10_000.0) else {
+            let Some(hours) = row["hours"]
+                .as_f64()
+                .filter(|h| h.is_finite() && *h > 0.0 && *h <= 10_000.0)
+            else {
                 continue;
             };
             let issue_id = row.pointer("/issue/id").and_then(Value::as_i64).filter(|n| *n > 0);

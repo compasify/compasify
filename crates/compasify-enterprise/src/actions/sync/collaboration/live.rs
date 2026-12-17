@@ -100,12 +100,7 @@ struct ConflictRow {
 
 fn labels_set(val: &Value) -> BTreeSet<String> {
     val.as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
+        .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_owned).collect())
         .unwrap_or_default()
 }
 
@@ -141,12 +136,11 @@ impl Connection {
                 }));
             };
             let conn_id = catalog.state.connection;
-            let enrolled = db::query!(
-                "SELECT count(*) FROM sync_collab_exchange_state WHERE connection_id = {conn_id}"
-            )
-            .scalar::<i64>()
-            .await?
-            .unwrap_or(0);
+            let enrolled =
+                db::query!("SELECT count(*) FROM sync_collab_exchange_state WHERE connection_id = {conn_id}")
+                    .scalar::<i64>()
+                    .await?
+                    .unwrap_or(0);
             let conflicts = db::query!(
                 "SELECT c.id, c.issue_id, c.source_id, i.key AS issue_key,
                         c.field, c.source_value, c.local_value, c.seal
@@ -383,15 +377,7 @@ impl Connection {
                 .collect();
                 let base_labels = labels_set(&row.labels_json);
                 let mut next_labels = base_labels.clone();
-                let labels_res = choose(
-                    strategy,
-                    &base_labels,
-                    &remote_labels,
-                    &local_labels,
-                    None,
-                    None,
-                    false,
-                );
+                let labels_res = choose(strategy, &base_labels, &remote_labels, &local_labels, None, None, false);
                 match labels_res {
                     Resolution::Equal => next_labels = local_labels,
                     Resolution::Source => {
@@ -444,11 +430,9 @@ impl Connection {
                 struct CommentRow {
                     body_text: String,
                 }
-                let comments = db::query!(
-                    "SELECT body_text FROM comments WHERE issue_id = {issue_id} ORDER BY id ASC"
-                )
-                .select_as::<CommentRow>()
-                .await?;
+                let comments = db::query!("SELECT body_text FROM comments WHERE issue_id = {issue_id} ORDER BY id ASC")
+                    .select_as::<CommentRow>()
+                    .await?;
                 let mut new_hashes = Vec::new();
                 for c in comments {
                     let h = hash(&c.body_text);
@@ -469,9 +453,8 @@ impl Connection {
             .await?;
 
             // Push outbound OUTSIDE DB transaction
-            let has_outbound = plan.outbound.status.is_some()
-                || plan.outbound.labels.is_some()
-                || plan.outbound.comment.is_some();
+            let has_outbound =
+                plan.outbound.status.is_some() || plan.outbound.labels.is_some() || plan.outbound.comment.is_some();
             if has_outbound {
                 writer.push(&fence, &row.source_id, &plan.outbound).await?;
                 pushed += 1;

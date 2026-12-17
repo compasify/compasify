@@ -96,7 +96,10 @@ async fn select(user: &User, id: i64) -> laravel::Result<(IssueAccessRef, Option
         .or_abort(404)?;
     let org = issue.organization_id as i64;
     let project = issue.project_id as i64;
-    abort_unless(actor.active_organization_id == Some(issue.organization_id) && issue.can_view, 404)?;
+    abort_unless(
+        actor.active_organization_id == Some(issue.organization_id) && issue.can_view,
+        404,
+    )?;
     // Never filter out a disabled override before resolving inheritance.
     let selected = db::query!(
         "SELECT b.installation,b.generation,b.release,b.region,b.org,

@@ -4,8 +4,8 @@ use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
     Board, BoardQuickFilter, CustomField, CustomFieldContext, CustomFieldType, Issue, IssueCustomFieldValue, IssueLink,
     IssueLinkType, IssueSecurityLevel, IssueSecurityLevelMember, IssueSecurityScheme, IssueType, IssueWebLink, OrgRole,
-    Organization, OrganizationMember, Priority, Project, ProjectRole, ProjectRoleAssignment, SecurityMemberType, Sprint,
-    SprintState, Status, StatusCategory, SubjectType, TableView, Team, User, Workflow, WorkflowTransition,
+    Organization, OrganizationMember, Priority, Project, ProjectRole, ProjectRoleAssignment, SecurityMemberType,
+    Sprint, SprintState, Status, StatusCategory, SubjectType, TableView, Team, User, Workflow, WorkflowTransition,
 };
 use laravel::db::{self, AssertSqlSafe, Value as DbValue};
 use laravel::model::{create, update};
@@ -1409,10 +1409,18 @@ async fn issue_row_actions_clone_web_links_rank_and_flags(app: Application) -> l
 
     // Move Alpha away from initial status so we verify clone resets to default initial status
     let mut alpha_model = Issue::find_or_fail(alpha_id).await?;
-    update!(alpha_model { status_id: f.done_status.id }).await?;
+    update!(alpha_model {
+        status_id: f.done_status.id
+    })
+    .await?;
 
     // 1. Web links: validation, authorization, Inertia show props, and scoped delete
-    for bad_url in ["javascript:alert(1)", "data:text/html,hi", "https://exa mple.com", "ftp://example.com"] {
+    for bad_url in [
+        "javascript:alert(1)",
+        "data:text/html,hi",
+        "https://exa mple.com",
+        "ftp://example.com",
+    ] {
         app.post(format!("/issues/{alpha_id}/web-links"))
             .acting_as(&f.dev)
             .header("Accept", "application/json")
@@ -1530,7 +1538,10 @@ async fn issue_row_actions_clone_web_links_rank_and_flags(app: Application) -> l
             .await?
     );
     assert_eq!(
-        IssueWebLink::query().filter(IssueWebLink::issue_id.eq(clone1_id)).count().await?,
+        IssueWebLink::query()
+            .filter(IssueWebLink::issue_id.eq(clone1_id))
+            .count()
+            .await?,
         0
     );
 
@@ -1566,10 +1577,7 @@ async fn issue_row_actions_clone_web_links_rank_and_flags(app: Application) -> l
         .await?;
     assert_eq!(clone2_web_links.len(), 1);
     assert_eq!(clone2_web_links[0].title, "Spec Doc");
-    let clone2_subtasks = Issue::query()
-        .filter(Issue::parent_id.eq(clone2_id))
-        .get()
-        .await?;
+    let clone2_subtasks = Issue::query().filter(Issue::parent_id.eq(clone2_id)).get().await?;
     assert_eq!(clone2_subtasks.len(), 1);
     assert_eq!(clone2_subtasks[0].summary, "Alpha Subtask");
 
@@ -1584,7 +1592,10 @@ async fn issue_row_actions_clone_web_links_rank_and_flags(app: Application) -> l
         .json();
     let imported_child_id = imported_child["id"].as_u64().unwrap();
     let mut imported_child_model = Issue::find_or_fail(imported_child_id).await?;
-    update!(imported_child_model { parent_id: Some(beta_id) }).await?;
+    update!(imported_child_model {
+        parent_id: Some(beta_id)
+    })
+    .await?;
     let cloned_imported = app
         .post(format!("/issues/{imported_child_id}/clone"))
         .acting_as(&f.dev)
@@ -1634,7 +1645,10 @@ async fn issue_row_actions_clone_web_links_rank_and_flags(app: Application) -> l
         .filter(Issue::project_id.eq(f.project.id) & Issue::id.ne(gamma_id) & Issue::deleted_at.is_null())
         .get()
         .await?;
-    assert!(others_after.iter().all(|o| gamma_bottom > o.rank), "gamma_bottom={gamma_bottom}");
+    assert!(
+        others_after.iter().all(|o| gamma_bottom > o.rank),
+        "gamma_bottom={gamma_bottom}"
+    );
 
     // 4. Table rows & index permissions (is_watching, has_voted, rank, canLink/canComment/canWork)
     app.post(format!("/issues/{alpha_id}/watchers"))
@@ -1740,8 +1754,8 @@ async fn issue_row_actions_clone_web_links_rank_and_flags(app: Application) -> l
     let excel_res = app
         .get(format!("/issues/export?jql=project%20%3D%20{pid}&format=excel_csv"))
         .acting_as(&f.dev)
-        .await
-        .assert_ok();
+        .await;
+    excel_res.assert_ok();
     let excel_text = excel_res.text();
     assert!(
         excel_text.as_bytes().starts_with(b"\xEF\xBB\xBF"),
@@ -1757,8 +1771,8 @@ async fn issue_row_actions_clone_web_links_rank_and_flags(app: Application) -> l
     let plain_res = app
         .get(format!("/issues/export?jql=project%20%3D%20{pid}&format=csv"))
         .acting_as(&f.dev)
-        .await
-        .assert_ok();
+        .await;
+    plain_res.assert_ok();
     let plain_csv = plain_res.text();
     assert!(
         !plain_csv.as_bytes().starts_with(b"\xEF\xBB\xBF"),
@@ -1770,19 +1784,25 @@ async fn issue_row_actions_clone_web_links_rank_and_flags(app: Application) -> l
             "/issues/export?jql=project%20%3D%20{pid}&format=excel_csv&columns=key,summary,status_id,status,start_date,unknown_col,summary"
         ))
         .acting_as(&f.dev)
-        .await
-        .assert_ok();
+        .await;
+    filtered_res.assert_ok();
     let filtered_cols = filtered_res.text();
     assert!(filtered_cols.as_bytes().starts_with(b"\xEF\xBB\xBF"));
-    let filtered_header = filtered_cols.trim_start_matches('\u{FEFF}').lines().next().unwrap_or("");
+    let filtered_header = filtered_cols
+        .trim_start_matches('\u{FEFF}')
+        .lines()
+        .next()
+        .unwrap_or("");
     assert_eq!(filtered_header, "Key,Summary,Status,Start Date");
     assert!(filtered_cols.contains("2026-12-20"));
 
     let fallback_res = app
-        .get(format!("/issues/export?jql=project%20%3D%20{pid}&format=csv&columns=bogus_only"))
+        .get(format!(
+            "/issues/export?jql=project%20%3D%20{pid}&format=csv&columns=bogus_only"
+        ))
         .acting_as(&f.dev)
-        .await
-        .assert_ok();
+        .await;
+    fallback_res.assert_ok();
     let fallback_cols = fallback_res.text();
     let fallback_header = fallback_cols.lines().next().unwrap_or("");
     assert!(

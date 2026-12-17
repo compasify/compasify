@@ -1257,6 +1257,7 @@ dependencies = [
  "compasify-apps",
  "compasify-automation",
  "compasify-core",
+ "compasify-crm",
  "compasify-docs",
  "compasify-docs-export",
  "compasify-enterprise",
@@ -1420,6 +1421,20 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "compasify-crm"
+version = "0.1.0"
+dependencies = [
+ "compasify-agents",
+ "compasify-core",
+ "compasify-docs",
+ "compasify-richtext",
+ "compasify-work-core",
+ "laravel-rust",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1591,11 +1606,14 @@ dependencies = [
  "hex",
  "jql",
  "laravel-rust",
+ "rand 0.10.5",
  "serde",
  "serde_json",
+ "serde_yml",
  "sha2 0.11.3",
  "tokio",
  "tracing",
+ "zip",
 ]
 
 [[package]]

@@ -72,7 +72,7 @@ fn calculate(input: Preview) -> Result<Value, String> {
         if project.tasks.len() > 2000
             || project.tasks.iter().map(|task| task.predecessors.len()).sum::<usize>() > 8000
             || project.assignments.len() > 2000
-            || project.calendars.len() > 3
+            || project.calendars.len() > 64
             || project.resources.len() > 2000
         {
             return Err("Schedule exceeds preview limits.".into());
@@ -88,6 +88,10 @@ fn calculate(input: Preview) -> Result<Value, String> {
         )?)),
         "level_resources" if project.tasks.len() <= 500 => Ok(json!(compasify_sched::level_resources(&project)?)),
         "explain_date" => Ok(json!(compasify_sched::explain_date(
+            &project,
+            TaskUid::new(input.task.ok_or("Missing task")?)
+        )?)),
+        "explain_finish" => Ok(json!(compasify_sched::explain_finish(
             &project,
             TaskUid::new(input.task.ok_or("Missing task")?)
         )?)),

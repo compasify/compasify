@@ -101,7 +101,7 @@ pub async fn store_issue_type(
     let hierarchy_level = if input.is_subtask {
         0
     } else {
-        input.hierarchy_level.clamp(0, 2)
+        input.hierarchy_level.clamp(0, 7)
     };
 
     create!(IssueType {

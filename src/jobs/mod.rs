@@ -7,4 +7,6 @@ pub use compasify_enterprise::jobs::{
     DeliverWebhook, ImportJiraArchive, PollMailIngestJob, SyncDirectoryJob, deliver_webhook, exchange_redmine,
     import_jira_archive, poll_mail_ingest, scan_redmine, snapshot_cutover, sync_directory, sync_stream, sync_wizard,
 };
-pub use compasify_work::jobs::{SendFilterSubscription, send_filter_subscription};
+pub use compasify_work::jobs::{
+    ProcessBulkOperationJob, SendFilterSubscription, process_bulk_operation, send_filter_subscription,
+};

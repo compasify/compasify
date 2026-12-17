@@ -3,13 +3,13 @@ use laravel::prelude::*;
 use laravel::validation::ValidRequest;
 use serde_json::{Value, json};
 
-use compasify_core::services::org_context::ensure_user_has_organization;
+use crate::config::services::decrypt_enterprise_secret;
 use crate::models::{GitSyncProvider, PageSpace, SpaceGitSyncConfig, SpaceGitSyncPolicy, SpaceGitSyncRun, User};
 use crate::services::docs_git_sync::{self, UpsertGitSyncParams};
-use crate::config::services::decrypt_enterprise_secret;
 use crate::services::docs_spaces;
-use crate::support::webhook_signatures;
 use crate::support::provenance::{self, ActorType};
+use crate::support::webhook_signatures;
+use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -202,7 +202,9 @@ pub async fn webhook(Params(config_id): Params<u64>, request: Request) -> larave
     let raw_body = request.content().or_abort(400)?.to_vec();
 
     let sig_valid = match config.provider {
-        GitSyncProvider::Github => webhook_signatures::verify_github_signature(&secret, &raw_body, github_sig.as_deref()),
+        GitSyncProvider::Github => {
+            webhook_signatures::verify_github_signature(&secret, &raw_body, github_sig.as_deref())
+        }
         GitSyncProvider::Gitlab => webhook_signatures::verify_gitlab_token(&secret, gitlab_token.as_deref()),
     };
     if !sig_valid {

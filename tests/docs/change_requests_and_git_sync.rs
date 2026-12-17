@@ -365,7 +365,12 @@ async fn change_requests_block_direct_published_writes_and_merge_atomically(app:
         .assert_ok()
         .json();
     assert_eq!(detail["change_request"]["diff"]["title_changed"], true);
-    assert!(detail["change_request"]["diff"]["blocks"].as_array().unwrap().len() >= 1);
+    assert!(
+        !detail["change_request"]["diff"]["blocks"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(detail["change_request"]["comments"].as_array().unwrap().len(), 1);
 
     // 3. External Guest Editor can create/update own CR, CANNOT approve or merge (403)

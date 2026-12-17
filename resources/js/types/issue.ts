@@ -69,12 +69,15 @@ export interface ComponentDto {
     issue_count?: number;
 }
 
+export type VersionSharingScope = 'none' | 'descendants' | 'hierarchy' | 'tree' | 'system';
+
 export interface VersionDto {
     id: number;
     project_id: number;
     name: string;
     description: string | null;
     status: 'unreleased' | 'released' | 'archived';
+    sharing_scope?: VersionSharingScope;
     start_date?: string | null;
     release_date?: string | null;
     released_at?: string | null;
@@ -121,6 +124,35 @@ export interface IssueSummaryDto {
     labels?: LabelDto[];
 }
 
+export type SchedulingMode = 'auto' | 'manual';
+export type ScheduleConstraintType = 'asap' | 'alap' | 'mso' | 'mfo' | 'snet' | 'snlt' | 'fnet' | 'fnlt';
+export type ScheduleTaskType = 'fixed_units' | 'fixed_duration' | 'fixed_work';
+export type PercentCompleteMode = 'work_based' | 'status_based' | 'manual';
+export type DurationUnit = 'minute' | 'hour' | 'day' | 'week' | 'month';
+export type TimeBasis = 'working' | 'elapsed';
+export type DependencyKind = 'fs' | 'ss' | 'ff' | 'sf';
+export type LagUnit = 'minute' | 'hour' | 'day' | 'week' | 'percent';
+
+export type RollupProgressMode = 'weighted' | 'average';
+
+export interface OrganizationHierarchyLevelDto {
+    id: number;
+    organization_id: number;
+    level: number;
+    name: string;
+    slug: string;
+    is_subtask_level: boolean;
+    color: string;
+}
+
+export interface IssuePlacementDto {
+    id: number;
+    project_id: number;
+    project_key: string;
+    project_name: string;
+    board_column_override?: number | null;
+}
+
 export interface IssueDetailDto {
     id: number;
     organization_id: number;
@@ -148,6 +180,32 @@ export interface IssueDetailDto {
     start_date: string | null;
     due_date: string | null;
     resolved_at: string | null;
+    scheduling_mode?: SchedulingMode;
+    constraint_type?: ScheduleConstraintType;
+    constraint_date?: string | null;
+    deadline_date?: string | null;
+    task_type?: ScheduleTaskType;
+    effort_driven?: boolean;
+    is_inactive?: boolean;
+    percent_complete_mode?: PercentCompleteMode;
+    manual_percent_complete?: number | null;
+    duration_minutes?: number | null;
+    duration_unit?: DurationUnit;
+    duration_basis?: TimeBasis;
+    is_milestone?: boolean;
+    leveling_delay_minutes?: number;
+    rolled_up_start_date?: string | null;
+    rolled_up_due_date?: string | null;
+    rolled_up_estimate_minutes?: number | null;
+    rolled_up_spent_minutes?: number | null;
+    rolled_up_percent_done?: number | null;
+    rollup_children_total?: number;
+    rollup_children_done?: number;
+    rollup_progress_mode?: RollupProgressMode;
+    is_on_hold?: boolean;
+    on_hold_reason?: string | null;
+    placements?: IssuePlacementDto[];
+    hierarchy_levels?: OrganizationHierarchyLevelDto[];
     archived_at?: string | null;
     archived_by?: number | null;
     is_flagged?: boolean;
@@ -183,6 +241,10 @@ export interface CommentReactionGroupDto {
 export interface CommentDto {
     id: number;
     issue_id: number;
+    parent_comment_id?: number | null;
+    is_internal?: boolean;
+    resolved_at?: string | null;
+    resolved_by?: number | null;
     author: UserSummary;
     body_json: Record<string, unknown>;
     body_text: string;
@@ -222,6 +284,10 @@ export interface IssueLinkDto {
     direction: 'inward' | 'outward';
     link_type: IssueLinkType;
     delay_days?: number;
+    dependency_type?: DependencyKind;
+    lag_value?: number;
+    lag_unit?: LagUnit;
+    lag_basis?: TimeBasis;
     label: string;
     related_issue: IssueSummaryDto;
 }
@@ -354,6 +420,7 @@ export interface ChecklistItemDto {
     position: number;
     assignee_id: number | null;
     assignee: UserSummary | null;
+    due_date?: string | null;
     converted_issue_id: number | null;
     converted_issue: ConvertedSubtaskDto | null;
     created_at: string;

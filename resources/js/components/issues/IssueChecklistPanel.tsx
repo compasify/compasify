@@ -84,6 +84,7 @@ function SortableChecklistRow({
     onToggle,
     onSaveTitle,
     onAssign,
+    onSetDueDate: _onSetDueDate,
     onDelete,
     onMove,
     onConvert,
@@ -99,6 +100,7 @@ function SortableChecklistRow({
     onToggle: (item: ChecklistItemDto, checked: boolean) => void;
     onSaveTitle: (item: ChecklistItemDto, title: string) => Promise<void>;
     onAssign: (item: ChecklistItemDto, assigneeId: number | null) => void;
+    onSetDueDate: (item: ChecklistItemDto, dueDate: string | null) => void;
     onDelete: (item: ChecklistItemDto) => void;
     onMove: (index: number, delta: -1 | 1) => void;
     onConvert: (item: ChecklistItemDto) => void;
@@ -427,6 +429,7 @@ export function IssueChecklistPanel({
     const [loading, setLoading] = useState(initialItems === undefined);
     const [newTitle, setNewTitle] = useState('');
     const [newAssigneeId, setNewAssigneeId] = useState<string>('unassigned');
+    const [newDueDate, setNewDueDate] = useState<string>('');
     const [submitting, setSubmitting] = useState(false);
     const [busyId, setBusyId] = useState<number | null>(null);
 
@@ -474,6 +477,7 @@ export function IssueChecklistPanel({
                 body: JSON.stringify({
                     title: trimmed,
                     assignee_id: newAssigneeId !== 'unassigned' ? Number(newAssigneeId) : null,
+                    due_date: newDueDate || null,
                 }),
             });
             if (!res.ok) {
@@ -484,6 +488,7 @@ export function IssueChecklistPanel({
             setItems((prev) => [...prev, data.item]);
             setNewTitle('');
             setNewAssigneeId('unassigned');
+            setNewDueDate('');
             toast.success(t('checklists.addedToast'));
         } finally {
             setSubmitting(false);
@@ -538,6 +543,25 @@ export function IssueChecklistPanel({
                 method: 'PATCH',
                 headers: buildJsonHeaders(),
                 body: JSON.stringify({ assignee_id: assigneeId }),
+            });
+            if (!res.ok) {
+                toast.error(t('checklists.errorAction'));
+                return;
+            }
+            const data = (await res.json()) as ChecklistMutateResponse;
+            setItems((prev) => prev.map((row) => (row.id === item.id ? data.item : row)));
+        } finally {
+            setBusyId(null);
+        }
+    };
+
+    const handleSetDueDate = async (item: ChecklistItemDto, dueDate: string | null) => {
+        setBusyId(item.id);
+        try {
+            const res = await fetch(`/issues/${issueId}/checklists/${item.id}`, {
+                method: 'PATCH',
+                headers: buildJsonHeaders(),
+                body: JSON.stringify({ due_date: dueDate }),
             });
             if (!res.ok) {
                 toast.error(t('checklists.errorAction'));
@@ -668,6 +692,7 @@ export function IssueChecklistPanel({
                                     onToggle={(row, checked) => void handleToggle(row, checked)}
                                     onSaveTitle={handleSaveTitle}
                                     onAssign={(row, uid) => void handleAssign(row, uid)}
+                                    onSetDueDate={(row, date) => void handleSetDueDate(row, date)}
                                     onDelete={(row) => void handleDelete(row)}
                                     onMove={handleMove}
                                     onConvert={(row) => void handleConvert(row)}
@@ -701,6 +726,15 @@ export function IssueChecklistPanel({
                                 ))}
                             </SelectContent>
                         </Select>
+                    )}
+                    {!compact && (
+                        <Input
+                            type="date"
+                            value={newDueDate}
+                            onChange={(e) => setNewDueDate(e.target.value)}
+                            className="h-8 w-36 text-xs"
+                            aria-label={t('issues.dueDate')}
+                        />
                     )}
                     <Button
                         type="submit"

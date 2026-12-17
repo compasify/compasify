@@ -34,11 +34,37 @@ pub enum IssueLinkType {
     Causes,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum DependencyKind {
+    #[default]
+    Fs,
+    Ss,
+    Ff,
+    Sf,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum LagUnit {
+    Minute,
+    Hour,
+    #[default]
+    Day,
+    Week,
+    Percent,
+}
+
 #[model]
 pub struct Comment {
     pub id: u64,
     pub issue_id: u64,
     pub author_id: u64,
+    pub parent_comment_id: Option<u64>,
+    #[default]
+    pub is_internal: bool,
+    pub resolved_at: Option<Timestamp>,
+    pub resolved_by: Option<u64>,
     pub body_json: Value,
     pub body_text: String,
     pub edited_at: Option<Timestamp>,
@@ -214,6 +240,14 @@ pub struct IssueLink {
     pub link_type: IssueLinkType,
     #[default]
     pub delay_days: i32,
+    #[default]
+    pub dependency_type: DependencyKind,
+    #[default]
+    pub lag_value: f64,
+    #[default]
+    pub lag_unit: LagUnit,
+    #[default]
+    pub lag_basis: crate::models::TimeBasis,
     pub created_by: u64,
     #[default]
     pub created_at: Timestamp,
@@ -234,6 +268,16 @@ pub struct Worklog {
     pub time_spent_minutes: i32,
     pub started_at: Timestamp,
     pub description: Option<String>,
+    pub activity_type_id: Option<u64>,
+    #[default]
+    pub is_billable: bool,
+    pub timesheet_period_id: Option<u64>,
+    #[default]
+    pub approval_status: String,
+    pub cost_rate_cents: Option<i32>,
+    pub bill_rate_cents: Option<i32>,
+    #[default]
+    pub currency_code: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

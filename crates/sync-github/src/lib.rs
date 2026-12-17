@@ -116,7 +116,11 @@ impl Client {
                 .query(self, gate, payload.to_string().into_bytes(), 256 * 1024)
                 .await?;
             let body: serde_json::Value = serde_json::from_slice(&resp).map_err(|_| Failure::Invalid)?;
-            if body.get("errors").and_then(|v| v.as_array()).is_some_and(|e| !e.is_empty()) {
+            if body
+                .get("errors")
+                .and_then(|v| v.as_array())
+                .is_some_and(|e| !e.is_empty())
+            {
                 return Err(Failure::Invalid);
             }
         }
@@ -132,7 +136,11 @@ impl Client {
                 .query(self, gate, payload.to_string().into_bytes(), 256 * 1024)
                 .await?;
             let body: serde_json::Value = serde_json::from_slice(&resp).map_err(|_| Failure::Invalid)?;
-            if body.get("errors").and_then(|v| v.as_array()).is_some_and(|e| !e.is_empty()) {
+            if body
+                .get("errors")
+                .and_then(|v| v.as_array())
+                .is_some_and(|e| !e.is_empty())
+            {
                 return Err(Failure::Invalid);
             }
         }

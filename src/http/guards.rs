@@ -157,7 +157,7 @@ async fn check_project_scope_from_route(
     if let Some(raw_board) = request.route("board")
         && let Ok(board_id) = raw_board.parse::<u64>()
         && let Some(board) = Board::find(board_id).await?
-        && !allowed.contains(&board.project_id)
+        && board.project_id.is_none_or(|pid| !allowed.contains(&pid))
     {
         return Err(laravel::abort_with(
             403,

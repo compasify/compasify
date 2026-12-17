@@ -479,6 +479,7 @@ fn suggest_operators_for_field(field_name: &str, dict: &AutocompleteSchema) -> V
                     | FieldKind::Resolution
                     | FieldKind::User
                     | FieldKind::Sprint
+                    | FieldKind::Custom
             ) {
                 ops.push(op_suggestion("WAS", "Previously had value"));
                 ops.push(op_suggestion("WAS NOT", "Never had value"));
@@ -505,6 +506,9 @@ fn suggest_values_for_field(field_name: &str, dict: &AutocompleteSchema, inside_
         FieldKind::Team => list_values(&dict.teams, "Team", inside_quotes),
         FieldKind::Sprint => {
             let mut out = vec![
+                fn_suggestion("@current", "Active cycle / current sprint"),
+                fn_suggestion("@next", "Next upcoming cycle / sprint"),
+                fn_suggestion("@previous", "Most recently closed cycle / sprint"),
                 fn_suggestion("openSprints()", "Currently active sprints"),
                 fn_suggestion("futureSprints()", "Planned future sprints"),
                 fn_suggestion("closedSprints()", "Completed sprints"),
@@ -538,7 +542,11 @@ fn suggest_values_for_field(field_name: &str, dict: &AutocompleteSchema, inside_
             }
             Vec::new()
         }
-        FieldKind::Text | FieldKind::Key | FieldKind::Number => Vec::new(),
+        FieldKind::Key => vec![
+            fn_suggestion("linkedIssues(\"KEY\")", "Issues linked to the given key"),
+            fn_suggestion("childIssuesOf(\"KEY\")", "All descendants of the given issue key"),
+        ],
+        FieldKind::Text | FieldKind::Number => Vec::new(),
     }
 }
 

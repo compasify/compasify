@@ -16,11 +16,15 @@ struct UnregisteredAgentsHost;
 #[async_trait]
 impl AgentsHost for UnregisteredAgentsHost {
     async fn oauth_access_token_scopes(&self, _token_hash: &str) -> laravel::Result<Vec<String>> {
-        Err(laravel::Error::msg("compasify-agents: AgentsHost bridge not registered"))
+        Err(laravel::Error::msg(
+            "compasify-agents: AgentsHost bridge not registered",
+        ))
     }
 
     async fn render_issue_show(&self, _user: &User, _issue: Issue) -> laravel::Result<Page> {
-        Err(laravel::Error::msg("compasify-agents: AgentsHost bridge not registered"))
+        Err(laravel::Error::msg(
+            "compasify-agents: AgentsHost bridge not registered",
+        ))
     }
 }
 

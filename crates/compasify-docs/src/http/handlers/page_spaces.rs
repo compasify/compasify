@@ -6,11 +6,11 @@ use laravel::prelude::*;
 use laravel::validation::{Sometimes, ValidRequest};
 use serde_json::{Value, json};
 
-use compasify_core::services::org_context::ensure_user_has_organization;
 use crate::http::handlers::pages::{build_space_index_payload, render_index, wants_json};
 use crate::models::{Group, OrganizationMember, PagePolicy, PageSpacePolicy, Project, ProjectRole, User};
 use crate::services::docs;
 use crate::services::docs_spaces::{self, CreateSpaceParams, SpacePermissionGrantInput, UpdateSpaceParams};
+use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::query]
 pub struct SpaceIndexQuery {

@@ -1,19 +1,25 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+    Activity,
     Archive,
     BarChart3,
     CalendarDays,
     ClipboardList,
     Columns3,
+    DollarSign,
     FileText,
     GitBranch,
+    Inbox,
     LayoutDashboard,
+    Lightbulb,
     Link2,
     List,
     ListTodo,
     Package,
     Paperclip,
+    PenTool,
     Rocket,
+    ShieldCheck,
     Tag,
     Target,
     UsersRound,
@@ -24,12 +30,18 @@ import type { Project, ProjectViewConfig } from '@/types/org';
 
 export type ProjectViewKey =
     | 'summary'
+    | 'inbox'
     | 'backlog'
     | 'board'
     | 'issues'
     | 'calendar'
     | 'timeline'
     | 'capacity'
+    | 'discovery'
+    | 'health'
+    | 'financials'
+    | 'governance'
+    | 'whiteboard'
     | 'goals'
     | 'forms'
     | 'releases'
@@ -66,6 +78,12 @@ export const ALL_PROJECT_VIEWS: readonly ProjectViewDefinition[] = [
         href: (id) => `/projects/${id}/summary`,
     },
     {
+        key: 'inbox',
+        defaultLabelKey: 'projects.views.inbox',
+        icon: Inbox,
+        href: (id) => `/projects/${id}/inbox`,
+    },
+    {
         key: 'backlog',
         defaultLabelKey: 'projects.views.backlog',
         icon: ListTodo,
@@ -90,6 +108,36 @@ export const ALL_PROJECT_VIEWS: readonly ProjectViewDefinition[] = [
         defaultLabelKey: 'projects.views.capacity',
         icon: UsersRound,
         href: (id) => `/projects/${id}/capacity`,
+    },
+    {
+        key: 'discovery',
+        defaultLabelKey: 'projects.views.discovery',
+        icon: Lightbulb,
+        href: (id) => `/projects/${id}/discovery`,
+    },
+    {
+        key: 'health',
+        defaultLabelKey: 'projects.views.health',
+        icon: Activity,
+        href: (id) => `/projects/${id}/health`,
+    },
+    {
+        key: 'financials',
+        defaultLabelKey: 'projects.views.financials',
+        icon: DollarSign,
+        href: (id) => `/projects/${id}/financials`,
+    },
+    {
+        key: 'governance',
+        defaultLabelKey: 'projects.views.governance',
+        icon: ShieldCheck,
+        href: (id) => `/projects/${id}/governance`,
+    },
+    {
+        key: 'whiteboard',
+        defaultLabelKey: 'projects.views.whiteboard',
+        icon: PenTool,
+        href: (id) => `/projects/${id}/whiteboards`,
     },
     { key: 'goals', defaultLabelKey: 'projects.views.goals', icon: Target, href: (id) => `/projects/${id}/goals` },
     {

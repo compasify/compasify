@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use laravel::db;
+use laravel::model::create;
 use laravel::time::civil::{Date, DateTime};
 use laravel::time::{Timestamp, tz::TimeZone};
 use laravel::validation::invalid;
@@ -8,8 +9,8 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::models::{
-    CustomField, CustomFieldContext, CustomFieldType, FieldScreen, FieldScreenScheme, Issue, OrganizationMember,
-    Project,
+    ActivityAction, CustomField, CustomFieldContext, CustomFieldEntityScope, CustomFieldOptionBundle, CustomFieldType,
+    EntityCustomFieldValue, FieldScreen, FieldScreenScheme, Issue, IssueActivity, OrganizationMember, Project,
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -21,6 +22,8 @@ pub struct ResolvedCustomFieldDto {
     pub field_type: CustomFieldType,
     pub description: Option<String>,
     pub options: Vec<String>,
+    pub formula_config: Value,
+    pub is_computed: bool,
     pub is_required: bool,
     pub default_value: Option<Value>,
 }
@@ -55,16 +58,39 @@ impl CustomFieldService {
         issue_type_id: u64,
     ) -> laravel::Result<Vec<ResolvedCustomFieldDto>> {
         let fields = CustomField::query()
-            .filter(CustomField::organization_id.eq(organization_id))
+            .filter(
+                CustomField::organization_id.eq(organization_id)
+                    & CustomField::entity_scope.eq(CustomFieldEntityScope::Issue),
+            )
             .with(CustomField::contexts)
             .order_by(CustomField::id)
             .get()
             .await?;
 
+        let bundle_ids: Vec<u64> = fields
+            .iter()
+            .filter_map(|f| f.option_bundle_id)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let bundles_map: HashMap<u64, Value> = if bundle_ids.is_empty() {
+            HashMap::new()
+        } else {
+            CustomFieldOptionBundle::find_many(bundle_ids)
+                .await?
+                .into_iter()
+                .map(|b| (b.id, b.options))
+                .collect()
+        };
+
         let mut resolved = Vec::new();
         for cf in fields {
             if let Some((is_required, default_value)) = match_context(&cf.contexts, project_id, issue_type_id) {
-                let options = parse_string_options(&cf.options);
+                let effective_opts_val = cf
+                    .option_bundle_id
+                    .and_then(|bid| bundles_map.get(&bid))
+                    .unwrap_or(&cf.options);
+                let options = parse_string_options(effective_opts_val);
                 resolved.push(ResolvedCustomFieldDto {
                     id: cf.id,
                     organization_id,
@@ -73,6 +99,9 @@ impl CustomFieldService {
                     field_type: cf.field_type,
                     description: cf.description,
                     options,
+                    formula_config: cf.formula_config,
+                    is_computed: cf.is_computed
+                        || matches!(cf.field_type, CustomFieldType::Formula | CustomFieldType::Rollup),
                     is_required,
                     default_value,
                 });
@@ -208,6 +237,9 @@ impl CustomFieldService {
         let mut prepared = HashMap::new();
 
         for cf in applicable {
+            if cf.is_computed || matches!(cf.field_type, CustomFieldType::Formula | CustomFieldType::Rollup) {
+                continue;
+            }
             if let Some(val) = find_raw_value(raw_values, cf.id, &cf.field_key) {
                 let required = cf.is_required;
                 if val.is_null() {
@@ -315,6 +347,183 @@ impl CustomFieldService {
         }
 
         Ok(next_json)
+    }
+
+    /// Writes per-custom-field `IssueActivity` rows (`field_name = "cf_<id>"`)
+    /// so JQL v2 `WAS` / `WAS NOT` / `CHANGED` history queries work natively on
+    /// every custom field alongside standard fields.
+    pub async fn record_custom_field_activities_in_tx(
+        issue_id: u64,
+        actor_id: Option<u64>,
+        action: ActivityAction,
+        old_json: &Value,
+        updates: &HashMap<u64, NormalizedCustomValue>,
+    ) -> laravel::Result<()> {
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let now = laravel::now();
+        let old_map = old_json.as_object();
+        let mut cf_ids: Vec<u64> = updates.keys().copied().collect();
+        cf_ids.sort_unstable();
+
+        for cf_id in cf_ids {
+            let norm = &updates[&cf_id];
+            let cf_key = format!("cf_{cf_id}");
+            let old_val = old_map.and_then(|m| m.get(&cf_key)).cloned().filter(|v| !v.is_null());
+            let new_val = if norm.is_empty() {
+                None
+            } else {
+                Some(norm.value_json.clone())
+            };
+            if action != ActivityAction::Created && old_val == new_val {
+                continue;
+            }
+            let old_display = old_val.as_ref().and_then(format_cf_display);
+            let new_display = norm
+                .value_text
+                .clone()
+                .or_else(|| new_val.as_ref().and_then(format_cf_display));
+            create!(IssueActivity {
+                issue_id,
+                actor_id,
+                action,
+                field_name: Some(cf_key),
+                old_value: if action == ActivityAction::Created {
+                    None
+                } else {
+                    old_val
+                },
+                new_value: new_val,
+                old_display: if action == ActivityAction::Created {
+                    None
+                } else {
+                    old_display
+                },
+                new_display,
+                created_at: &now,
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Loads custom field values attached to a non-issue entity (`project`, `version`, `worklog`).
+    pub async fn load_entity_values(entity_type: &str, entity_id: u64) -> laravel::Result<Map<String, Value>> {
+        let rows = EntityCustomFieldValue::query()
+            .filter(
+                EntityCustomFieldValue::entity_type.eq(entity_type) & EntityCustomFieldValue::entity_id.eq(entity_id),
+            )
+            .get()
+            .await?;
+        let mut out = Map::new();
+        for row in rows {
+            if let Some(v) = row.value_json {
+                out.insert(format!("cf_{}", row.custom_field_id), v);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Validates and persists custom field values for `project`, `version`, or `worklog` entities.
+    pub async fn sync_entity_values(
+        organization_id: u64,
+        entity_type: &str,
+        entity_id: u64,
+        raw_values: &Map<String, Value>,
+    ) -> laravel::Result<Map<String, Value>> {
+        let scope = match entity_type {
+            "project" => CustomFieldEntityScope::Project,
+            "version" => CustomFieldEntityScope::Version,
+            "worklog" => CustomFieldEntityScope::Worklog,
+            _ => return Ok(Map::new()),
+        };
+        let fields = CustomField::query()
+            .filter(CustomField::organization_id.eq(organization_id) & CustomField::entity_scope.eq(scope))
+            .order_by(CustomField::id)
+            .get()
+            .await?;
+        if fields.is_empty() || raw_values.is_empty() {
+            return Self::load_entity_values(entity_type, entity_id).await;
+        }
+
+        let org_users = load_org_user_names(organization_id).await?;
+        let now = laravel::now();
+        let org_i64 = organization_id as i64;
+        let eid = entity_id as i64;
+
+        for cf in fields {
+            let dto = ResolvedCustomFieldDto {
+                id: cf.id,
+                organization_id,
+                name: cf.name.clone(),
+                field_key: cf.field_key.clone(),
+                field_type: cf.field_type,
+                description: cf.description.clone(),
+                options: parse_string_options(&cf.options),
+                formula_config: cf.formula_config.clone(),
+                is_computed: cf.is_computed,
+                is_required: false,
+                default_value: None,
+            };
+            let Some(raw) = find_raw_value(raw_values, cf.id, &cf.field_key) else {
+                continue;
+            };
+            let cf_i64 = cf.id as i64;
+            if raw.is_null() {
+                db::query!(
+                    "DELETE FROM entity_custom_field_values
+                     WHERE entity_type = {entity_type} AND entity_id = {eid} AND custom_field_id = {cf_i64}"
+                )
+                .delete()
+                .await?;
+                continue;
+            }
+            let norm = normalize_value(&dto, raw.clone(), &org_users)?;
+            if norm.is_empty() {
+                db::query!(
+                    "DELETE FROM entity_custom_field_values
+                     WHERE entity_type = {entity_type} AND entity_id = {eid} AND custom_field_id = {cf_i64}"
+                )
+                .delete()
+                .await?;
+            } else {
+                let vj = norm.value_json;
+                let vt = norm.value_text;
+                let vn = norm.value_number;
+                let vd = norm.value_date;
+                db::query!(
+                    "INSERT INTO entity_custom_field_values
+                        (organization_id, entity_type, entity_id, custom_field_id, value_json, value_text, value_number, value_date, created_at, updated_at)
+                     VALUES
+                        ({org_i64}, {entity_type}, {eid}, {cf_i64}, {vj}, {vt}, {vn}, {vd}, {now}, {now})
+                     ON CONFLICT (entity_type, entity_id, custom_field_id) DO UPDATE SET
+                        value_json = EXCLUDED.value_json,
+                        value_text = EXCLUDED.value_text,
+                        value_number = EXCLUDED.value_number,
+                        value_date = EXCLUDED.value_date,
+                        updated_at = EXCLUDED.updated_at"
+                )
+                .insert()
+                .await?;
+            }
+        }
+
+        Self::load_entity_values(entity_type, entity_id).await
+    }
+}
+
+fn format_cf_display(val: &Value) -> Option<String> {
+    match val {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        Value::Bool(b) => Some(b.to_string()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Array(arr) => {
+            let parts: Vec<String> = arr.iter().filter_map(format_cf_display).collect();
+            if parts.is_empty() { None } else { Some(parts.join(", ")) }
+        }
+        Value::Object(_) => Some(val.to_string()),
     }
 }
 
@@ -715,5 +924,148 @@ fn normalize_value(
                 cleared: false,
             })
         }
+        CustomFieldType::Currency => {
+            let (amount, currency) = match raw {
+                Value::Number(n) => (n.as_f64().unwrap_or(0.0), "USD".to_owned()),
+                Value::String(ref s) => {
+                    let t = s.trim();
+                    if t.is_empty() {
+                        return Ok(NormalizedCustomValue::empty());
+                    }
+                    let num =
+                        t.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| {
+                            laravel::Error::msg(format!("Invalid currency amount for '{}'.", cf.name))
+                        })?;
+                    (num, "USD".to_owned())
+                }
+                Value::Object(ref obj) => {
+                    let amt = obj
+                        .get("amount")
+                        .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok())))
+                        .filter(|v| v.is_finite())
+                        .ok_or_else(|| laravel::Error::msg(format!("Invalid currency amount for '{}'.", cf.name)))?;
+                    let cur = obj
+                        .get("currency")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("USD")
+                        .to_ascii_uppercase();
+                    (amt, cur)
+                }
+                _ => invalid!(custom_fields => format!("Invalid currency value for '{}'.", cf.name)),
+            };
+            Ok(NormalizedCustomValue {
+                value_json: json!({ "amount": amount, "currency": currency }),
+                value_text: Some(format!("{amount:.2} {currency}")),
+                value_number: Some(amount),
+                value_date: None,
+                cleared: false,
+            })
+        }
+        CustomFieldType::ProgressBar => {
+            let pct = match raw {
+                Value::Number(n) => n.as_f64().unwrap_or(0.0),
+                Value::String(ref s) if !s.trim().is_empty() => {
+                    s.trim().trim_end_matches('%').parse::<f64>().unwrap_or(-1.0)
+                }
+                Value::String(_) => return Ok(NormalizedCustomValue::empty()),
+                _ => invalid!(custom_fields => format!("Expected 0..100 progress value for '{}'.", cf.name)),
+            };
+            if !pct.is_finite() || !(0.0..=100.0).contains(&pct) {
+                invalid!(custom_fields => format!("Progress for '{}' must be between 0 and 100.", cf.name));
+            }
+            Ok(NormalizedCustomValue {
+                value_json: json!(pct),
+                value_text: Some(format!("{}%", pct.round() as i64)),
+                value_number: Some(pct),
+                value_date: None,
+                cleared: false,
+            })
+        }
+        CustomFieldType::IssueRelation => {
+            let s = match raw {
+                Value::String(s) => s.trim().to_ascii_uppercase(),
+                Value::Number(n) => n.to_string(),
+                _ => invalid!(custom_fields => format!("Expected issue key or ID for '{}'.", cf.name)),
+            };
+            if s.is_empty() {
+                return Ok(NormalizedCustomValue::empty());
+            }
+            Ok(NormalizedCustomValue {
+                value_json: Value::String(s.clone()),
+                value_text: Some(s),
+                value_number: None,
+                value_date: None,
+                cleared: false,
+            })
+        }
+        CustomFieldType::CascadingSelect => match raw {
+            Value::Object(obj) => {
+                let parent = obj
+                    .get("parent")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_owned();
+                let child = obj
+                    .get("child")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                if parent.is_empty() {
+                    return Ok(NormalizedCustomValue::empty());
+                }
+                let text = match &child {
+                    Some(c) => format!("{parent} > {c}"),
+                    None => parent.clone(),
+                };
+                Ok(NormalizedCustomValue {
+                    value_json: json!({ "parent": parent, "child": child }),
+                    value_text: Some(text),
+                    value_number: None,
+                    value_date: None,
+                    cleared: false,
+                })
+            }
+            Value::String(s) => {
+                let trimmed = s.trim().to_owned();
+                if trimmed.is_empty() {
+                    return Ok(NormalizedCustomValue::empty());
+                }
+                Ok(NormalizedCustomValue {
+                    value_json: Value::String(trimmed.clone()),
+                    value_text: Some(trimmed),
+                    value_number: None,
+                    value_date: None,
+                    cleared: false,
+                })
+            }
+            _ => invalid!(custom_fields => format!("Invalid cascading select value for '{}'.", cf.name)),
+        },
+        CustomFieldType::KeyValueList => {
+            let key = match raw {
+                Value::String(s) => s.trim().to_owned(),
+                Value::Object(ref obj) => obj
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_owned(),
+                _ => invalid!(custom_fields => format!("Invalid key/value entry for '{}'.", cf.name)),
+            };
+            if key.is_empty() {
+                return Ok(NormalizedCustomValue::empty());
+            }
+            Ok(NormalizedCustomValue {
+                value_json: Value::String(key.clone()),
+                value_text: Some(key),
+                value_number: None,
+                value_date: None,
+                cleared: false,
+            })
+        }
+        CustomFieldType::Formula | CustomFieldType::Rollup => Ok(NormalizedCustomValue::empty()),
     }
 }

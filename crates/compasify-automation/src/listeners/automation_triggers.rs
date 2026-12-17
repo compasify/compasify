@@ -760,6 +760,18 @@ pub fn valid_trigger_config(trigger_type: &str, config: &Value) -> bool {
                     .is_none_or(|value| value.as_str().is_some_and(|jql| jql.len() <= MAX_JQL_BYTES))
         }
         "issue_created" | "comment_added" | "sprint_started" | "sprint_completed" | "incoming_webhook" => true,
+        "manual_button" => {
+            config.get("button_label").is_none_or(|value| {
+                value
+                    .as_str()
+                    .is_some_and(|label| !label.trim().is_empty() && label.len() <= 80)
+            }) && config
+                .get("placement")
+                .is_none_or(|value| matches!(value.as_str(), Some("issue_card" | "board" | "both")))
+                && config
+                    .get("jql_condition")
+                    .is_none_or(|value| value.as_str().is_some_and(|j| j.len() <= MAX_JQL_BYTES))
+        }
         "page.created"
         | "page.updated"
         | "page.published"

@@ -67,6 +67,9 @@ pub struct ProjectCategory {
 pub struct Project {
     pub id: u64,
     pub organization_id: u64,
+    pub parent_project_id: Option<u64>,
+    #[default]
+    pub inherit_members: bool,
     pub key: String,
     pub name: String,
     pub description: Option<String>,
@@ -244,6 +247,10 @@ impl ProjectPolicy {
 
     pub async fn link_issues(user: &User, project: &Project) -> laravel::Result<Access> {
         PermissionService::authorize_project(user, project, ProjectPermission::LinkIssues).await
+    }
+
+    pub async fn view_internal_notes(user: &User, project: &Project) -> laravel::Result<Access> {
+        PermissionService::authorize_project(user, project, ProjectPermission::ViewInternalNotes).await
     }
 
     pub async fn administer(user: &User, project: &Project) -> laravel::Result<Access> {

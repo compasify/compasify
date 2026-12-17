@@ -26,7 +26,7 @@ impl HandoffContract {
         let field = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
         for rule in list {
             match rule["type"].as_str() {
-                Some("handoff" | "required_comment" | "require_comment") => (),
+                Some("handoff" | "required_comment" | "require_comment" | "no_unresolved_blockers") => (),
                 Some("required_field") if field(&rule["field"]) => (),
                 Some("required_fields")
                     if rule["fields"]
@@ -133,16 +133,15 @@ impl HandoffContract {
                 return Err(invalid());
             }
         }
-        if let Some(link_id) = pr_link_id {
-            if db::query!(
+        if let Some(link_id) = pr_link_id
+            && db::query!(
                 "SELECT id FROM issue_dev_links WHERE issue_id = {iid} AND id = {link_id} AND kind = 'pull_request' FOR SHARE"
             )
             .scalar::<i64>()
             .await?
             .is_none()
-            {
-                return Err(invalid());
-            }
+        {
+            return Err(invalid());
         }
         if let Some(page_id) = doc_link_id {
             let org_id = issue.organization_id as i64;

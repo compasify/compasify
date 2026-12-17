@@ -274,7 +274,7 @@ async fn snapshot_rest_history_recovery_after_interruption_and_sealed_replay() -
             let api: serde_json::Value = s
                 .app
                 .get(format!("/api/v1/issues/{key}/comments"))
-                .header("Authorization", &format!("Bearer {raw}"))
+                .header("Authorization", format!("Bearer {raw}"))
                 .await
                 .assert_ok()
                 .json();

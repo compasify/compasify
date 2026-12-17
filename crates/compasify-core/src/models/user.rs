@@ -48,6 +48,10 @@ pub struct User {
     pub two_factor_confirmed_at: Option<Timestamp>,
     #[serde(skip)]
     pub two_factor_recovery_codes: Option<Json<Vec<String>>>,
+    #[default]
+    pub work_hours_config: Value,
+    pub ooo_until: Option<Timestamp>,
+    pub ooo_message: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -83,6 +87,8 @@ pub struct UserSummary {
     pub is_super_admin: bool,
     pub two_factor_enabled: bool,
     pub two_factor_confirmed_at: Option<Timestamp>,
+    pub ooo_until: Option<Timestamp>,
+    pub ooo_message: Option<String>,
 }
 
 impl User {
@@ -120,6 +126,8 @@ impl User {
             is_super_admin: self.is_super_admin,
             two_factor_enabled: self.has_two_factor_enabled(),
             two_factor_confirmed_at: self.two_factor_confirmed_at,
+            ooo_until: self.ooo_until,
+            ooo_message: self.ooo_message.clone(),
         }
     }
 }

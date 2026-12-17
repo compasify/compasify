@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use laravel::auth::Access;
 use laravel::db;
 use laravel::http::StatusCode;
+use laravel::model::{create, update};
 use laravel::prelude::{Enum, OrAbort};
 use laravel::validation::Sometimes;
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,10 @@ use serde_json::{Map, Value};
 
 use crate::actions::issues::move_issue::move_with_status;
 use crate::actions::issues::update::{UpdateIssueParams, update_bulk_issue};
-use crate::models::{Issue, IssuePolicy, IssueWatcher, Project, ProjectPermission, ProjectPolicy, Status, User};
+use crate::models::{
+    DependencyKind, Issue, IssueLink, IssueLinkType, IssuePolicy, IssueWatcher, Project, ProjectPermission,
+    ProjectPolicy, Status, User,
+};
 use crate::services::permissions::{PermissionContext, PermissionService};
 use crate::services::workflow_engine::{TransitionError, TransitionInput, WorkflowEngine};
 
@@ -23,6 +27,9 @@ pub enum BulkOperationKind {
     Watch,
     Unwatch,
     Delete,
+    Clone,
+    Archive,
+    Link,
 }
 
 #[laravel::input]
@@ -46,8 +53,39 @@ pub struct BulkEditPayload {
     pub custom_fields: Sometimes<Map<String, Value>>,
 }
 
+impl BulkEditPayload {
+    pub fn to_json(&self) -> Value {
+        let mut map = Map::new();
+        if let Sometimes::Present(v) = self.priority_id {
+            map.insert("priority_id".into(), serde_json::json!(v));
+        }
+        if let Sometimes::Present(v) = self.assignee_id {
+            map.insert("assignee_id".into(), serde_json::json!(v));
+        }
+        if let Sometimes::Present(v) = self.team_id {
+            map.insert("team_id".into(), serde_json::json!(v));
+        }
+        if let Sometimes::Present(v) = self.sprint_id {
+            map.insert("sprint_id".into(), serde_json::json!(v));
+        }
+        if let Sometimes::Present(v) = self.story_points {
+            map.insert("story_points".into(), serde_json::json!(v));
+        }
+        if let Sometimes::Present(ref v) = self.labels {
+            map.insert("labels".into(), serde_json::json!(v));
+        }
+        if let Sometimes::Present(v) = self.security_level_id {
+            map.insert("security_level_id".into(), serde_json::json!(v));
+        }
+        if let Sometimes::Present(ref v) = self.custom_fields {
+            map.insert("custom_fields".into(), Value::Object(v.clone()));
+        }
+        Value::Object(map)
+    }
+}
+
 #[laravel::input]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct BulkTransitionPayload {
     pub transition_id: Option<u64>,
     pub to_status_id: Option<u64>,
@@ -58,12 +96,24 @@ pub struct BulkTransitionPayload {
 }
 
 #[laravel::input]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct BulkMovePayload {
     pub target_project_id: u64,
     pub target_issue_type_id: Option<u64>,
     #[serde(default)]
     pub status_mapping: HashMap<u64, u64>,
+}
+
+#[laravel::input]
+#[derive(Clone, Debug, Serialize)]
+pub struct BulkLinkPayload {
+    pub target_issue_id: u64,
+    #[serde(default = "default_bulk_link_type")]
+    pub link_type: IssueLinkType,
+}
+
+fn default_bulk_link_type() -> IssueLinkType {
+    IssueLinkType::RelatesTo
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -101,6 +151,7 @@ pub struct BulkInput {
     pub edit: Option<BulkEditPayload>,
     pub transition: Option<BulkTransitionPayload>,
     pub move_payload: Option<BulkMovePayload>,
+    pub link_payload: Option<BulkLinkPayload>,
 }
 
 pub async fn execute_bulk(actor: &User, org_id: u64, input: BulkInput) -> Result<BulkResult, BulkError> {
@@ -151,6 +202,14 @@ pub async fn execute_bulk(actor: &User, org_id: u64, input: BulkInput) -> Result
         BulkOperationKind::Watch => Box::pin(run_bulk_watch(actor, issues, true)).await?,
         BulkOperationKind::Unwatch => Box::pin(run_bulk_watch(actor, issues, false)).await?,
         BulkOperationKind::Delete => Box::pin(run_bulk_delete(actor, issues)).await?,
+        BulkOperationKind::Clone => Box::pin(run_bulk_clone(actor, issues)).await?,
+        BulkOperationKind::Archive => Box::pin(run_bulk_archive(actor, issues)).await?,
+        BulkOperationKind::Link => {
+            let link = input
+                .link_payload
+                .ok_or_else(|| BulkError::Validation("Missing link payload.".to_owned()))?;
+            Box::pin(run_bulk_link(actor, org_id, issues, link)).await?
+        }
     };
 
     Ok(BulkResult {
@@ -202,7 +261,11 @@ pub async fn load_and_authorize_bulk_issues(
         };
 
         let required_perm = match operation {
-            BulkOperationKind::Edit | BulkOperationKind::Move => Some(ProjectPermission::EditIssues),
+            BulkOperationKind::Edit
+            | BulkOperationKind::Move
+            | BulkOperationKind::Archive
+            | BulkOperationKind::Link => Some(ProjectPermission::EditIssues),
+            BulkOperationKind::Clone => Some(ProjectPermission::CreateIssues),
             BulkOperationKind::Transition => Some(ProjectPermission::TransitionIssues),
             BulkOperationKind::Delete => Some(ProjectPermission::DeleteIssues),
             BulkOperationKind::Watch | BulkOperationKind::Unwatch => None,
@@ -258,7 +321,11 @@ pub async fn load_and_authorize_bulk_issues(
 }
 
 #[doc(hidden)]
-pub async fn run_bulk_edit(actor: &User, issues: Vec<Issue>, edit: BulkEditPayload) -> (Vec<u64>, Vec<BulkFailureItem>) {
+pub async fn run_bulk_edit(
+    actor: &User,
+    issues: Vec<Issue>,
+    edit: BulkEditPayload,
+) -> (Vec<u64>, Vec<BulkFailureItem>) {
     let mut succeeded_ids = Vec::new();
     let mut failed = Vec::new();
     for issue in issues {
@@ -486,7 +553,9 @@ pub async fn run_bulk_delete(actor: &User, issues: Vec<Issue>) -> Result<(Vec<u6
             current_issues.push(issue);
         }
 
-        let goal_ids = crate::host::current().cleanup_goal_links_for_issues(&deleted_ids).await?;
+        let goal_ids = crate::host::current()
+            .cleanup_goal_links_for_issues(&deleted_ids)
+            .await?;
         for issue in current_issues {
             issue.delete().await?;
         }
@@ -498,16 +567,147 @@ pub async fn run_bulk_delete(actor: &User, issues: Vec<Issue>) -> Result<(Vec<u6
     if let Err(error) = crate::host::current().recalculate_goal_ids(&affected_goal_ids).await {
         tracing::warn!(?affected_goal_ids, %error, "Could not recalculate linked goals after bulk issue deletion");
     }
-    if let Err(error) = crate::host::current().recalculate_goal_rollups(
-        &affected_parent_ids,
-        &affected_project_ids,
-    )
-    .await
+    if let Err(error) = crate::host::current()
+        .recalculate_goal_rollups(&affected_parent_ids, &affected_project_ids)
+        .await
     {
         tracing::warn!(?deleted_ids, %error, "Could not recalculate related goals after bulk issue deletion");
     }
 
     Ok((deleted_ids, Vec::new()))
+}
+
+async fn run_bulk_clone(actor: &User, issues: Vec<Issue>) -> Result<(Vec<u64>, Vec<BulkFailureItem>), BulkError> {
+    let mut succeeded = Vec::new();
+    let mut failed = Vec::new();
+
+    for issue in issues {
+        let Some(project) = Project::find(issue.project_id).await? else {
+            failed.push(BulkFailureItem {
+                issue_id: issue.id,
+                key: issue.key.clone(),
+                error: "Project not found.".into(),
+            });
+            continue;
+        };
+        let params = super::create::CreateIssueParams {
+            project,
+            reporter: actor.clone(),
+            issue_type_id: issue.issue_type_id,
+            status_id: None,
+            priority_id: Some(issue.priority_id),
+            summary: format!("Clone of {}", issue.summary),
+            description_json: issue.description_json.clone(),
+            assignee_id: issue.assignee_id,
+            team_id: issue.team_id,
+            parent_id: issue.parent_id,
+            epic_id: issue.epic_id,
+            story_points: issue.story_points,
+            original_estimate_minutes: issue.original_estimate_minutes,
+            start_date: issue.start_date,
+            due_date: issue.due_date,
+            labels: Vec::new(),
+            component_ids: Vec::new(),
+            fix_version_ids: Vec::new(),
+            affects_version_ids: Vec::new(),
+            automation_depth: 0,
+        };
+        match super::create::create_issue(params).await {
+            Ok(cloned) => succeeded.push(cloned.id),
+            Err(err) => failed.push(BulkFailureItem {
+                issue_id: issue.id,
+                key: issue.key.clone(),
+                error: err.to_string(),
+            }),
+        }
+    }
+
+    Ok((succeeded, failed))
+}
+
+async fn run_bulk_archive(actor: &User, issues: Vec<Issue>) -> Result<(Vec<u64>, Vec<BulkFailureItem>), BulkError> {
+    let mut succeeded = Vec::new();
+    let mut failed = Vec::new();
+    let now = laravel::now();
+
+    for mut issue in issues {
+        if issue.archived_at.is_some() {
+            succeeded.push(issue.id);
+            continue;
+        }
+        match update!(issue {
+            archived_at: Some(now.clone()),
+            archived_by: Some(actor.id),
+        })
+        .await
+        {
+            Ok(_) => succeeded.push(issue.id),
+            Err(err) => failed.push(BulkFailureItem {
+                issue_id: issue.id,
+                key: issue.key.clone(),
+                error: err.to_string(),
+            }),
+        }
+    }
+
+    Ok((succeeded, failed))
+}
+
+async fn run_bulk_link(
+    actor: &User,
+    org_id: u64,
+    issues: Vec<Issue>,
+    payload: BulkLinkPayload,
+) -> Result<(Vec<u64>, Vec<BulkFailureItem>), BulkError> {
+    let Some(target) =
+        Issue::first_where(Issue::id.eq(payload.target_issue_id) & Issue::organization_id.eq(org_id)).await?
+    else {
+        return Err(BulkError::NotFound);
+    };
+    if IssuePolicy::view(actor, &target).await? != Access::allow() {
+        return Err(BulkError::NotFound);
+    }
+
+    let mut succeeded = Vec::new();
+    let mut failed = Vec::new();
+    for issue in issues {
+        if issue.id == target.id {
+            failed.push(BulkFailureItem {
+                issue_id: issue.id,
+                key: issue.key.clone(),
+                error: "Cannot link an issue to itself.".into(),
+            });
+            continue;
+        }
+        let existing = IssueLink::first_where(
+            IssueLink::source_issue_id.eq(issue.id)
+                & IssueLink::target_issue_id.eq(target.id)
+                & IssueLink::link_type.eq(payload.link_type),
+        )
+        .await?;
+        if existing.is_some() {
+            succeeded.push(issue.id);
+            continue;
+        }
+        match create!(IssueLink {
+            source_issue_id: issue.id,
+            target_issue_id: target.id,
+            link_type: payload.link_type,
+            created_by: actor.id,
+            dependency_type: DependencyKind::Fs,
+        })
+        .await
+        {
+            Ok(_) => succeeded.push(issue.id),
+            Err(err) => failed.push(BulkFailureItem {
+                issue_id: issue.id,
+                key: issue.key.clone(),
+                error: err.to_string(),
+            }),
+        }
+    }
+
+    Ok((succeeded, failed))
 }
 
 async fn lock_bulk_projects(issues: &[Issue]) -> laravel::Result<()> {

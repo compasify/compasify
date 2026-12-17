@@ -1,7 +1,7 @@
-pub use compasify_agents::services::{agent_limits, agent_runtime_settings, project_memory_sources};
 #[cfg(feature = "agent-runtime")]
 pub use compasify_agents::services::agent_runner;
-pub use compasify_automation::services::docs_automation;
+pub use compasify_agents::services::{agent_limits, agent_runtime_settings, project_memory_sources};
+pub use compasify_automation::services::{docs_automation, smart_values};
 pub use compasify_core::services::{audit_logger, dev_mailbox, url_safety};
 pub use compasify_docs::services::{
     docs_analytics, docs_archive_export, docs_asset_text, docs_change_requests, docs_collab, docs_cql, docs_git_sync,
@@ -15,7 +15,8 @@ pub use compasify_enterprise::services::{
 pub use compasify_openapi as openapi;
 pub use compasify_richtext::{diff as docs_diff, tiptap};
 pub use compasify_work_core::services::{
-    agile_reports, board_filters, custom_fields, issue_security, jql_executor, workflow_engine,
+    agile_reports, board_filters, custom_fields, field_rules, issue_security, jql_executor, project_hierarchy,
+    work_hours, workflow_engine,
 };
 pub mod docs;
 pub mod docs_jql;

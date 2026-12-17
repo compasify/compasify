@@ -6,11 +6,11 @@ use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use compasify_core::services::org_context::ensure_user_has_organization;
 use crate::http::handlers::pages::wants_json;
 use crate::models::{PageLabel, PagePolicy, PageSpace, PageSpacePolicy, Project, User};
 use crate::services::docs_spaces;
 use crate::services::page_search::{DocsVisibility, PageSearchHit, SearchCandidate, hydrate_search_hits};
+use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::query]
 pub struct LabelsQuery {

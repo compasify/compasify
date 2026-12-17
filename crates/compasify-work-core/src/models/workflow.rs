@@ -1,5 +1,7 @@
 use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
+use laravel::prelude::Enum;
 use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::models::{FieldScreen, IssueType, Organization, Status};
@@ -101,6 +103,38 @@ pub struct WorkflowSchemeEntry {
     pub issue_type: BelongsTo<Option<IssueType>>,
     #[belongs_to]
     pub workflow: BelongsTo<Workflow>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldRuleMode {
+    #[default]
+    Default,
+    Required,
+    ReadOnly,
+    Hidden,
+}
+
+#[model]
+pub struct WorkflowFieldRule {
+    pub id: u64,
+    pub organization_id: u64,
+    pub workflow_id: u64,
+    pub project_role_id: Option<u64>,
+    pub issue_type_id: Option<u64>,
+    pub status_id: u64,
+    pub field_key: String,
+    #[default]
+    pub rule_mode: FieldRuleMode,
+    pub author_exception_mode: Option<FieldRuleMode>,
+    pub assignee_exception_mode: Option<FieldRuleMode>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub workflow: BelongsTo<Workflow>,
+    #[belongs_to(foreign_key = "status_id")]
+    pub status: BelongsTo<Status>,
 }
 
 #[factory(Workflow)]

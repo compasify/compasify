@@ -6,7 +6,6 @@ use laravel::prelude::*;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::{Value, json};
 
-use compasify_core::services::org_context::ensure_user_has_organization;
 use crate::http::guards;
 use crate::http::handlers::api_v1::docs::{
     ApiDocsIndexQuery, build_redacted_page_dto, enforce_agent_docs_write, ensure_api_page_token_scope, parse_access,
@@ -30,6 +29,7 @@ use crate::services::docs_collab::{self, SectionPatchError};
 use crate::services::file_storage::{self, UploadPolicy};
 use crate::services::{docs_permissions, docs_spaces, docs_templates, tiptap};
 use crate::support::provenance::{self, ActorType};
+use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::input]
 #[validate(authenticated)]

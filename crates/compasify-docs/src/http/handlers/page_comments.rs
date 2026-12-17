@@ -10,8 +10,7 @@ use serde_json::{Value, json};
 use crate::events::{PageCommentChanged, PageCommented};
 use crate::http::handlers::pages::{comment_dto, comments_for, wants_json};
 use crate::models::{
-    Page, PageComment, PageCommentPolicy, PageCommentReaction, PagePolicy, PageSpace, ProjectPage,
-    User,
+    Page, PageComment, PageCommentPolicy, PageCommentReaction, PagePolicy, PageSpace, ProjectPage, User,
 };
 use crate::services::{docs_notifications, tiptap};
 use crate::support::provenance::{self, ActorType};
@@ -80,7 +79,9 @@ pub async fn store(
     .await?;
 
     let mentions = tiptap::extract_mentions(&body_json);
-    let (mentioned_user_ids, _) = crate::host::current().resolve_mentioned_targets(page.organization_id, &mentions).await?;
+    let (mentioned_user_ids, _) = crate::host::current()
+        .resolve_mentioned_targets(page.organization_id, &mentions)
+        .await?;
     let excerpt: String = body_text.chars().take(180).collect();
     docs_notifications::dispatch_page_mentions(&page, &user, &mentioned_user_ids, &excerpt).await?;
     docs_notifications::dispatch_page_commented(&page, &user, &excerpt, &mentioned_user_ids).await?;
@@ -144,8 +145,12 @@ pub async fn update(
 
     let prev_mentions = tiptap::extract_mentions(&prev_body_json);
     let new_mentions = tiptap::extract_mentions(&body_json);
-    let (prev_user_ids, _) = crate::host::current().resolve_mentioned_targets(page.organization_id, &prev_mentions).await?;
-    let (new_user_ids, _) = crate::host::current().resolve_mentioned_targets(page.organization_id, &new_mentions).await?;
+    let (prev_user_ids, _) = crate::host::current()
+        .resolve_mentioned_targets(page.organization_id, &prev_mentions)
+        .await?;
+    let (new_user_ids, _) = crate::host::current()
+        .resolve_mentioned_targets(page.organization_id, &new_mentions)
+        .await?;
     let prev_set: HashSet<u64> = prev_user_ids.into_iter().collect();
     let delta_user_ids: Vec<u64> = new_user_ids.into_iter().filter(|uid| !prev_set.contains(uid)).collect();
     if !delta_user_ids.is_empty() {

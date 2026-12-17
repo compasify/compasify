@@ -109,17 +109,12 @@ async fn require_org_admin(user: &User, organization_id: u64) -> laravel::Result
 }
 
 async fn check_org_capability_policy(organization_id: i64, caps: &[Capability]) -> laravel::Result<()> {
-    let blocked = db::query!(
-        "SELECT blocked_capabilities FROM app_org_policies WHERE organization_id = {organization_id}"
-    )
-    .scalar::<Value>()
-    .await?;
+    let blocked =
+        db::query!("SELECT blocked_capabilities FROM app_org_policies WHERE organization_id = {organization_id}")
+            .scalar::<Value>()
+            .await?;
     if let Some(arr) = blocked.as_ref().and_then(Value::as_array) {
-        let blocked_set: BTreeSet<String> = arr
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
+        let blocked_set: BTreeSet<String> = arr.iter().filter_map(Value::as_str).map(str::to_owned).collect();
         for cap in caps {
             let cap_name = serde_json::to_value(cap)
                 .ok()
@@ -152,21 +147,19 @@ pub async fn list(user: &User, organization_id: u64) -> laravel::Result<Value> {
     Ok(json!({ "companion_apps": rows }))
 }
 
-pub async fn register(
-    user: &User,
-    organization_id: u64,
-    input: RegisterCompanionInput,
-) -> laravel::Result<Value> {
+pub async fn register(user: &User, organization_id: u64, input: RegisterCompanionInput) -> laravel::Result<Value> {
     require_org_admin(user, organization_id).await?;
     let app_id = canonical_id(&input.app_id).map_err(|_| laravel::abort(422))?;
-    abort_unless(
-        app_id == input.app_id && !super::namespace::reserved(&app_id),
-        422,
-    )?;
+    abort_unless(app_id == input.app_id && !super::namespace::reserved(&app_id), 422)?;
     let display_name = input.display_name.trim();
     abort_unless(!display_name.is_empty() && display_name.chars().count() <= 80, 422)?;
     let base_url = validate_endpoint_url(&input.base_url)?;
-    let mcp_url = match input.mcp_endpoint_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let mcp_url = match input
+        .mcp_endpoint_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(url) => Some(validate_endpoint_url(url)?),
         None => None,
     };
@@ -252,10 +245,7 @@ pub async fn transition_status(
     next_status: &str,
 ) -> laravel::Result<Value> {
     require_org_admin(user, organization_id).await?;
-    abort_unless(
-        matches!(next_status, "pending_review" | "approved" | "disabled"),
-        422,
-    )?;
+    abort_unless(matches!(next_status, "pending_review" | "approved" | "disabled"), 422)?;
     let org = organization_id as i64;
     let actor = user.id as i64;
 
@@ -276,7 +266,11 @@ pub async fn transition_status(
             let caps: Vec<Capability> = serde_json::from_value(existing.capabilities.clone()).unwrap_or_default();
             check_org_capability_policy(org, &caps).await?;
         }
-        let approver = if next_status == "approved" { Some(actor) } else { existing.approved_by };
+        let approver = if next_status == "approved" {
+            Some(actor)
+        } else {
+            existing.approved_by
+        };
         let rec = db::query!(
             "UPDATE remote_companion_apps
              SET status = {next_status}, approved_by = {approver}, updated_at = clock_timestamp()

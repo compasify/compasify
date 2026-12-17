@@ -295,6 +295,21 @@ pub async fn dispatch_notifications(
             continue;
         }
 
+        let now_ts: Timestamp = laravel::now().into();
+        if let Some(deliver_after) = crate::services::work_hours::deferred_delivery_time(&recipient, now_ts) {
+            let _ = crate::services::work_hours::queue_deferred_notification(
+                issue.organization_id,
+                uid,
+                Some(issue.id),
+                event_type.as_str(),
+                &title,
+                Some(&body),
+                deliver_after,
+            )
+            .await;
+            continue;
+        }
+
         if allow_in_app {
             let notif = create!(Notification {
                 organization_id: issue.organization_id,

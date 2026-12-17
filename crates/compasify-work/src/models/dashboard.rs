@@ -65,6 +65,8 @@ pub struct Dashboard {
     #[default]
     pub layout: DashboardLayout,
     #[default]
+    pub grid_mode: String,
+    #[default]
     pub share_scope: DashboardShareScope,
     pub share_target_id: Option<u64>,
     #[default]
@@ -88,6 +90,14 @@ pub struct DashboardGadget {
     pub column_index: i32,
     #[default]
     pub position: i32,
+    #[default]
+    pub grid_x: i32,
+    #[default]
+    pub grid_y: i32,
+    #[default]
+    pub grid_w: i32,
+    #[default]
+    pub grid_h: i32,
     pub gadget_type: GadgetType,
     pub title: String,
     #[default]

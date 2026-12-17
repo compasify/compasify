@@ -559,5 +559,7 @@ fn fallback_user_summary(user_id: u64) -> UserSummary {
         is_super_admin: false,
         two_factor_enabled: false,
         two_factor_confirmed_at: None,
+        ooo_until: None,
+        ooo_message: None,
     }
 }

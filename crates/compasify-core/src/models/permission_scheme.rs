@@ -24,6 +24,7 @@ pub enum ProjectPermission {
     WorkOnIssues,
     ManageWatchers,
     LinkIssues,
+    ViewInternalNotes,
     AdministerProjects,
 }
 
@@ -45,6 +46,7 @@ impl ProjectPermission {
         Self::WorkOnIssues,
         Self::ManageWatchers,
         Self::LinkIssues,
+        Self::ViewInternalNotes,
         Self::AdministerProjects,
     ];
 
@@ -66,6 +68,7 @@ impl ProjectPermission {
             Self::WorkOnIssues => "work_on_issues",
             Self::ManageWatchers => "manage_watchers",
             Self::LinkIssues => "link_issues",
+            Self::ViewInternalNotes => "view_internal_notes",
             Self::AdministerProjects => "administer_projects",
         }
     }

@@ -26,9 +26,11 @@ import {
     ListChecks,
     Lock,
     Paperclip,
+    PauseCircle,
     Plus,
     Printer,
     Settings2,
+    Terminal,
     ThumbsUp,
     Trash2,
 } from 'lucide-react';
@@ -36,7 +38,9 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { TransitionScreenModal, type TransitionSubmitPayload } from '@/components/boards/TransitionScreenModal';
 import { TipTapEditor, TipTapRenderer } from '@/components/editor/TipTapEditor';
+import { ManualTriggerBar } from '@/components/automation/ManualTriggerBar';
 import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
+import { CommandWindowModal } from '@/components/issues/CommandWindowModal';
 import { PluginIssueActionItems, PluginIssueDetailPanels } from '@/components/integrations/PluginUiSlotRenderer';
 import {
     AlertDialog,
@@ -227,6 +231,7 @@ export function IssueDetailView({
     const resolvedPluginSlots = pluginSlots ?? (pageProps.pluginSlots as UiSlotPayload[] | undefined) ?? [];
 
     const [copied, setCopied] = useState(false);
+    const [commandWindowOpen, setCommandWindowOpen] = useState(false);
     const [editingSummary, setEditingSummary] = useState(false);
     const [summaryDraft, setSummaryDraft] = useState(issue.summary);
 
@@ -1320,6 +1325,39 @@ export function IssueDetailView({
                 <div className="flex flex-wrap items-center gap-1.5 print:hidden">
                     <PresenceBar issueId={issue.id} />
                     <PluginIssueActionItems slots={resolvedPluginSlots} />
+                    <ManualTriggerBar
+                        projectId={issue.project_id}
+                        placement="issue_card"
+                        issueId={issue.id}
+                        onTriggered={() => router.reload()}
+                    />
+                    {permissions.canEdit && (
+                        <>
+                            <Button
+                                type="button"
+                                variant={issue.is_on_hold ? 'secondary' : 'ghost'}
+                                size="sm"
+                                onClick={() => patchIssue({ is_on_hold: !issue.is_on_hold })}
+                                data-testid="toggle-on-hold-btn"
+                                className="h-8 gap-1 text-xs"
+                            >
+                                <PauseCircle className="h-3.5 w-3.5" />
+                                <span>{issue.is_on_hold ? t('powerUx.resume') : t('powerUx.onHold')}</span>
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => setCommandWindowOpen(true)}
+                                data-testid="open-command-window-btn"
+                                aria-label={t('powerUx.commandWindowTitle')}
+                                title={`${t('powerUx.commandWindowTitle')} (Ctrl+Alt+J)`}
+                                className="h-8 w-8"
+                            >
+                                <Terminal className="h-4 w-4" />
+                            </Button>
+                        </>
+                    )}
                     {headerControls}
                 </div>
             </div>
@@ -1914,6 +1952,7 @@ export function IssueDetailView({
                             >
                                 <div className="grid grid-cols-3 items-start gap-2">
                                     <span className="pt-1.5 text-[var(--text-muted)]">{t('issues.assignee')}</span>
+
                                     <div className="col-span-2">
                                         <Select
                                             disabled={!permissions.canAssign}
@@ -2031,6 +2070,72 @@ export function IssueDetailView({
                                                     ))}
                                                 </SelectContent>
                                             </Select>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {metadata.projects.length > 1 && (
+                                    <div className="space-y-1.5">
+                                        <span className="text-[var(--text-muted)]">
+                                            {t('planning.multiHomingProjects')}
+                                        </span>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            {(issue.placements ?? []).map((pl) => (
+                                                <Badge key={pl.id} variant="outline" className="gap-1 text-[11px]">
+                                                    <span>
+                                                        {pl.project_key} · {pl.project_name}
+                                                    </span>
+                                                    {permissions.canEdit && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                router.delete(
+                                                                    `/issues/${issue.id}/placements/${pl.project_id}`,
+                                                                    {
+                                                                        preserveScroll: true,
+                                                                    },
+                                                                )
+                                                            }
+                                                            className="cursor-pointer text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                                                            aria-label={t('common.remove')}
+                                                        >
+                                                            ×
+                                                        </button>
+                                                    )}
+                                                </Badge>
+                                            ))}
+                                            {permissions.canEdit && (
+                                                <Select
+                                                    value=""
+                                                    onValueChange={(val) => {
+                                                        if (!val) return;
+                                                        router.post(
+                                                            `/issues/${issue.id}/placements`,
+                                                            { project_id: Number(val) },
+                                                            { preserveScroll: true },
+                                                        );
+                                                    }}
+                                                >
+                                                    <SelectTrigger className="h-7 w-40 text-xs">
+                                                        <SelectValue placeholder={t('planning.addPlacement')} />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        {metadata.projects
+                                                            .filter(
+                                                                (p) =>
+                                                                    p.id !== issue.project_id &&
+                                                                    !(issue.placements ?? []).some(
+                                                                        (pl) => pl.project_id === p.id,
+                                                                    ),
+                                                            )
+                                                            .map((p) => (
+                                                                <SelectItem key={p.id} value={String(p.id)}>
+                                                                    {p.key} · {p.name}
+                                                                </SelectItem>
+                                                            ))}
+                                                    </SelectContent>
+                                                </Select>
+                                            )}
                                         </div>
                                     </div>
                                 )}
@@ -2232,6 +2337,146 @@ export function IssueDetailView({
                                         />
                                     </div>
                                 </div>
+
+                                <details className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 px-2.5 py-2">
+                                    <summary className="cursor-pointer text-[11px] font-semibold text-[var(--text-secondary)]">
+                                        {t('planning.advancedScheduling')}
+                                    </summary>
+                                    <div className="mt-2.5 space-y-2.5 text-xs">
+                                        <div className="grid grid-cols-3 items-center gap-2">
+                                            <span className="text-[var(--text-muted)]">
+                                                {t('planning.schedulingMode')}
+                                            </span>
+                                            <div className="col-span-2">
+                                                <Select
+                                                    disabled={!permissions.canEdit}
+                                                    value={issue.scheduling_mode ?? 'auto'}
+                                                    onValueChange={(val) => patchIssue({ scheduling_mode: val })}
+                                                >
+                                                    <SelectTrigger className="h-7 text-xs">
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="auto">{t('planning.modeAuto')}</SelectItem>
+                                                        <SelectItem value="manual">
+                                                            {t('planning.modeManual')}
+                                                        </SelectItem>
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+                                        </div>
+                                        <div className="grid grid-cols-3 items-center gap-2">
+                                            <span className="text-[var(--text-muted)]">
+                                                {t('planning.constraintType')}
+                                            </span>
+                                            <div className="col-span-2">
+                                                <Select
+                                                    disabled={!permissions.canEdit}
+                                                    value={issue.constraint_type ?? 'asap'}
+                                                    onValueChange={(val) => patchIssue({ constraint_type: val })}
+                                                >
+                                                    <SelectTrigger className="h-7 text-xs">
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="asap">ASAP</SelectItem>
+                                                        <SelectItem value="alap">ALAP</SelectItem>
+                                                        <SelectItem value="snet">SNET</SelectItem>
+                                                        <SelectItem value="snlt">SNLT</SelectItem>
+                                                        <SelectItem value="fnet">FNET</SelectItem>
+                                                        <SelectItem value="fnlt">FNLT</SelectItem>
+                                                        <SelectItem value="mso">MSO</SelectItem>
+                                                        <SelectItem value="mfo">MFO</SelectItem>
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+                                        </div>
+                                        {issue.constraint_type &&
+                                            issue.constraint_type !== 'asap' &&
+                                            issue.constraint_type !== 'alap' && (
+                                                <div className="grid grid-cols-3 items-center gap-2">
+                                                    <span className="text-[var(--text-muted)]">
+                                                        {t('planning.constraintDate')}
+                                                    </span>
+                                                    <div className="col-span-2">
+                                                        <Input
+                                                            type="date"
+                                                            disabled={!permissions.canEdit}
+                                                            value={issue.constraint_date ?? ''}
+                                                            onChange={(e) =>
+                                                                patchIssue({ constraint_date: e.target.value || null })
+                                                            }
+                                                            className="h-7 text-xs"
+                                                        />
+                                                    </div>
+                                                </div>
+                                            )}
+                                        <div className="grid grid-cols-3 items-center gap-2">
+                                            <span className="text-[var(--text-muted)]">
+                                                {t('planning.deadlineDate')}
+                                            </span>
+                                            <div className="col-span-2">
+                                                <Input
+                                                    type="date"
+                                                    disabled={!permissions.canEdit}
+                                                    value={issue.deadline_date ?? ''}
+                                                    onChange={(e) =>
+                                                        patchIssue({ deadline_date: e.target.value || null })
+                                                    }
+                                                    className="h-7 text-xs"
+                                                />
+                                            </div>
+                                        </div>
+                                        <div className="grid grid-cols-3 items-center gap-2">
+                                            <span className="text-[var(--text-muted)]">{t('planning.taskType')}</span>
+                                            <div className="col-span-2">
+                                                <Select
+                                                    disabled={!permissions.canEdit}
+                                                    value={issue.task_type ?? 'fixed_units'}
+                                                    onValueChange={(val) => patchIssue({ task_type: val })}
+                                                >
+                                                    <SelectTrigger className="h-7 text-xs">
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="fixed_units">Fixed Units</SelectItem>
+                                                        <SelectItem value="fixed_duration">Fixed Duration</SelectItem>
+                                                        <SelectItem value="fixed_work">Fixed Work</SelectItem>
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+                                        </div>
+                                        <div className="flex flex-wrap gap-3 pt-1">
+                                            <label className="flex items-center gap-1.5 text-[11px]">
+                                                <input
+                                                    type="checkbox"
+                                                    disabled={!permissions.canEdit}
+                                                    checked={Boolean(issue.is_milestone)}
+                                                    onChange={(e) => patchIssue({ is_milestone: e.target.checked })}
+                                                />
+                                                {t('planning.milestoneTask')}
+                                            </label>
+                                            <label className="flex items-center gap-1.5 text-[11px]">
+                                                <input
+                                                    type="checkbox"
+                                                    disabled={!permissions.canEdit}
+                                                    checked={Boolean(issue.effort_driven)}
+                                                    onChange={(e) => patchIssue({ effort_driven: e.target.checked })}
+                                                />
+                                                {t('planning.effortDriven')}
+                                            </label>
+                                            <label className="flex items-center gap-1.5 text-[11px]">
+                                                <input
+                                                    type="checkbox"
+                                                    disabled={!permissions.canEdit}
+                                                    checked={Boolean(issue.is_inactive)}
+                                                    onChange={(e) => patchIssue({ is_inactive: e.target.checked })}
+                                                />
+                                                {t('planning.inactiveTask')}
+                                            </label>
+                                        </div>
+                                    </div>
+                                </details>
 
                                 {metadata.securityLevels && metadata.securityLevels.length > 0 && (
                                     <div
@@ -2471,6 +2716,13 @@ export function IssueDetailView({
                     </form>
                 </DialogContent>
             </Dialog>
+
+            <CommandWindowModal
+                issueId={issue.id}
+                issueKey={issue.key}
+                open={commandWindowOpen}
+                onOpenChange={setCommandWindowOpen}
+            />
 
             <Dialog open={cloneOpen} onOpenChange={(open) => !cloneSubmitting && setCloneOpen(open)}>
                 <DialogContent className="max-w-md" data-testid="clone-issue-dialog">

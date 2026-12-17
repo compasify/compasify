@@ -148,6 +148,24 @@ pub struct AutomationRuleRun {
     pub trigger_page: BelongsTo<Option<Page>>,
 }
 
+#[model]
+pub struct AutomationDelayedStep {
+    pub id: u64,
+    pub automation_rule_id: u64,
+    pub automation_rule_run_id: Option<u64>,
+    pub organization_id: u64,
+    pub issue_id: Option<u64>,
+    pub resume_at: Timestamp,
+    #[default]
+    pub remaining_steps: Value,
+    #[default]
+    pub context_json: Value,
+    pub status: String,
+    pub executed_at: Option<Timestamp>,
+    pub error_message: Option<String>,
+    pub created_at: Timestamp,
+}
+
 pub struct AutomationRulePolicy;
 
 #[policy]

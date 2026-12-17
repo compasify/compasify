@@ -27,6 +27,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ScheduleExchange } from '@/components/planning/ScheduleExchange';
+import {
+    ScheduleCommitDialog,
+    UndoCommitBanner,
+    type ProposedScheduleChange,
+} from '@/components/planning/ScheduleCommitDialog';
+import { TaskExplainPanel } from '@/components/planning/TaskExplainPanel';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { ProjectSearch, useProjectSearch } from '@/components/shell/ProjectSearch';
@@ -36,11 +42,17 @@ import { calculate } from '@/lib/views/planningEngine';
 import { timelineDaysOff } from '@/lib/views/portfolio';
 import {
     dateChanges,
-    delayLabel,
+    day,
+    formatDependencyLabel,
+    iso,
     outline,
     previewLinks,
     projectDocument,
+    type AutoShiftMode,
+    type BaselineRow,
     type DateAction,
+    type Explanation,
+    type JournalSnapshotRow,
     type PlanningData,
     type Preview,
     type ScheduleResult,
@@ -54,7 +66,7 @@ interface Filters {
     epics: number[];
 }
 interface TimelineData extends PlanningData {
-    baselines: (TaskDates & { slot: number; id: number })[];
+    baselines: BaselineRow[];
     capture: boolean;
     canAnalyzeCosts?: boolean;
     releases: { id: number; name: string; date: string | null }[];
@@ -120,7 +132,9 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
         timelineWeekends = true,
         timelineColor = 'epic' as TimelineColorBy,
     } = { ...(plan || pin ? {} : { scale: preferences.scale }), ...(plan ? {} : viewSettings), ...display };
-    const availableColumns: TimelineColumn[] = plan ? ['start', 'end'] : ['status', 'assignee', 'start', 'end'];
+    const availableColumns: TimelineColumn[] = plan
+        ? ['start', 'end', 'startVar', 'finishVar', 'durationVar']
+        : ['status', 'assignee', 'start', 'end', 'startVar', 'finishVar', 'durationVar'];
     const columns = selectedColumns.filter((column) => availableColumns.includes(column));
     const changeScale = (next: Scale) => void changeDisplay('scale', next);
     const setOrder = (next: TimelineOrder) => void changeDisplay('order', next);
@@ -139,10 +153,30 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
     const [changes, setChanges] = useState<Preview['changes']>([]);
     const [error, setError] = useState('');
     const request = useRef<AbortController | null>(null);
-    const [tip, setTip] = useState<{ id: number; text?: string }>();
+    const [tip, setTip] = useState<{
+        id: number;
+        loading: boolean;
+        start?: Explanation;
+        finish?: Explanation;
+        error?: string;
+    }>();
+    const [commitDialogOpen, setCommitDialogOpen] = useState(false);
+    const [commitSourceKind, setCommitSourceKind] = useState<'what_if' | 'auto_shift'>('what_if');
+    const [autoShiftProposed, setAutoShiftProposed] = useState<ProposedScheduleChange[]>([]);
+    const [activeUndo, setActiveUndo] = useState<{ undoToken: string; summary: string } | null>(() => {
+        const first = schedule.recentCommits?.[0];
+        return first ? { undoToken: first.undoToken, summary: first.summary ?? '' } : null;
+    });
+    const [journalDate, setJournalDate] = useState('');
+    const [journalMap, setJournalMap] = useState<Map<number, JournalSnapshotRow>>();
+    const [loadingJournal, setLoadingJournal] = useState(false);
+    const [autoShiftMode, setAutoShiftMode] = useState<AutoShiftMode>(
+        schedule.schedulingConfig?.autoShiftMode ?? 'manual_warning',
+    );
     const [pending, setPending] = useState(false);
     const original = useMemo(() => outline(tasks), [tasks]);
     const rows = useMemo(() => original.map((r) => ({ ...r, ...scenario?.[r.id] })), [original, scenario]);
+    const activeRows = useMemo(() => rows.filter((r) => !r.isInactive), [rows]);
     const { active, ignored } = useMemo(() => previewLinks(links), [links]);
     const name = plan?.name ?? project.name;
     const previewData = useMemo(() => ({ ...schedule, links: active, name }), [schedule, active, name]);
@@ -158,7 +192,9 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
         () => (ignored.size ? projectDocument({ ...schedule, name }, rows, undefined, daysOff) : candidate),
         [ignored, schedule, name, rows, candidate, daysOff],
     );
-    const index = new Map(rows.map((r, i) => [r.id, i + 1]));
+    const index = useMemo(() => new Map(activeRows.map((r, i) => [r.id, i + 1])), [activeRows]);
+    const rowsByUid = useMemo(() => new Map(activeRows.map((r, i) => [i + 1, r])), [activeRows]);
+    const rowsById = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
     useEffect(() => {
         const controller = new AbortController();
         const { signal } = controller;
@@ -188,22 +224,90 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
     }, [doc, candidate, project.id, original]);
 
     async function explain(id: number) {
-        if (!result) return;
+        const uid = index.get(id);
+        if (!result || !uid) return;
         request.current?.abort();
         const controller = new AbortController();
         request.current = controller;
-        setTip({ id });
+        setTip({ id, loading: true });
         try {
-            const info = await calculate(project.id, 'explain_date', candidate, index.get(id), controller.signal);
+            const [startInfo, finishInfo] = await Promise.all([
+                calculate(project.id, 'explain_date', candidate, uid, controller.signal),
+                calculate(project.id, 'explain_finish', candidate, uid, controller.signal).catch(() => undefined),
+            ]);
             if (controller.signal.aborted) return;
-            const drivers = info.chain
-                .map((c) => `${rows[c.uid - 1]?.key}: ${c.start} · ${t(`planning.driver.${c.driver.kind}`)}`)
-                .join(' ← ');
-            setTip({ id, text: `${info.date} · ${t('planning.slack')}: ${info.late.total_slack} min · ${drivers}` });
+            setTip({ id, loading: false, start: startInfo, finish: finishInfo });
         } catch (e) {
-            if (!controller.signal.aborted) setTip({ id, text: String(e) });
+            if (!controller.signal.aborted) setTip({ id, loading: false, error: String(e) });
         }
     }
+    async function loadJournalSnapshot(atDate: string) {
+        setJournalDate(atDate);
+        if (!atDate) {
+            setJournalMap(undefined);
+            return;
+        }
+        setLoadingJournal(true);
+        try {
+            const res = await fetch(`${base}/timeline/journal-snapshot?at=${encodeURIComponent(atDate)}`, {
+                headers: { Accept: 'application/json' },
+            });
+            const body = (await res.json()) as { snapshots?: JournalSnapshotRow[]; message?: string };
+            if (!res.ok) {
+                toast.error(body.message ?? res.statusText);
+                return;
+            }
+            setJournalMap(new Map((body.snapshots ?? []).map((row) => [row.id, row])));
+        } finally {
+            setLoadingJournal(false);
+        }
+    }
+    async function saveAutoShiftMode(mode: AutoShiftMode) {
+        setAutoShiftMode(mode);
+        if (plan || !schedule.capture) return;
+        const res = await fetch(`${base}/scheduling-config`, {
+            method: 'PATCH',
+            headers: buildJsonHeaders(),
+            body: JSON.stringify({ auto_shift_mode: mode }),
+        });
+        if (!res.ok) toast.error(t('planning.failed'));
+    }
+    const scenarioProposedChanges: ProposedScheduleChange[] = useMemo(() => {
+        if (commitSourceKind === 'auto_shift' && autoShiftProposed.length > 0) return autoShiftProposed;
+        const byIssue = new Map<number, ProposedScheduleChange>();
+        for (const c of changes) {
+            const task = rowsByUid.get(c.task);
+            if (!task || !task.edit) continue;
+            byIssue.set(task.id, {
+                issueId: task.id,
+                key: task.key,
+                summary: task.summary,
+                beforeStart: task.start,
+                beforeEnd: task.end,
+                afterStart: c.after?.start?.slice(0, 10) ?? task.start,
+                afterEnd: c.after?.finish?.slice(0, 10) ?? task.end,
+            });
+        }
+        if (scenario) {
+            for (const [idStr, dates] of Object.entries(scenario)) {
+                const taskId = Number(idStr);
+                const task = original.find((r) => r.id === taskId);
+                if (!task || !task.edit) continue;
+                if (!byIssue.has(taskId) && (dates.start !== task.start || dates.end !== task.end)) {
+                    byIssue.set(taskId, {
+                        issueId: task.id,
+                        key: task.key,
+                        summary: task.summary,
+                        beforeStart: task.start,
+                        beforeEnd: task.end,
+                        afterStart: dates.start,
+                        afterEnd: dates.end,
+                    });
+                }
+            }
+        }
+        return [...byIssue.values()];
+    }, [commitSourceKind, autoShiftProposed, changes, rowsByUid, scenario, original]);
     async function mutate(path: string, method: string, body: object) {
         if (pending || scenario || (plan && !plan.owner)) return;
         setPending(true);
@@ -221,12 +325,61 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
         }
     }
     function change(id: number, dates: TaskDates, action: DateAction) {
-        if (scenario) setScenario({ ...scenario, [id]: dates });
-        else {
-            const task = original[index.get(id)! - 1];
-            const patch = dateChanges(task, dates, action);
-            if (Object.keys(patch).length) void mutate(`/issues/${id}`, 'PATCH', patch);
+        if (scenario) {
+            setScenario({ ...scenario, [id]: dates });
+            return;
         }
+        const task = original.find((r) => r.id === id);
+        if (!task) return;
+        const patch = dateChanges(task, dates, action);
+        if (!Object.keys(patch).length) return;
+
+        if (!plan && autoShiftMode !== 'manual_warning' && dates.end) {
+            const outgoing = active.filter((e) => e.from === id);
+            if (outgoing.length > 0) {
+                const movedEnd = day(dates.end);
+                const cascaded: ProposedScheduleChange[] = [
+                    {
+                        issueId: task.id,
+                        key: task.key,
+                        summary: task.summary,
+                        beforeStart: task.start,
+                        beforeEnd: task.end,
+                        afterStart: dates.start,
+                        afterEnd: dates.end,
+                    },
+                ];
+                for (const edge of outgoing) {
+                    const succ = original.find((r) => r.id === edge.to);
+                    if (!succ || !succ.edit || !succ.start) continue;
+                    const lagDays = edge.delayDays ?? 0;
+                    const minSuccStart = movedEnd + 1 + lagDays;
+                    const curSuccStart = day(succ.start);
+                    const needsShift =
+                        autoShiftMode === 'strict' ? curSuccStart !== minSuccStart : curSuccStart < minSuccStart;
+                    if (needsShift) {
+                        const shiftDelta = minSuccStart - curSuccStart;
+                        const curSuccEnd = day(succ.end ?? succ.start);
+                        cascaded.push({
+                            issueId: succ.id,
+                            key: succ.key,
+                            summary: succ.summary,
+                            beforeStart: succ.start,
+                            beforeEnd: succ.end,
+                            afterStart: iso(curSuccStart + shiftDelta),
+                            afterEnd: iso(curSuccEnd + shiftDelta),
+                        });
+                    }
+                }
+                if (cascaded.length > 1) {
+                    setCommitSourceKind('auto_shift');
+                    setAutoShiftProposed(cascaded);
+                    setCommitDialogOpen(true);
+                    return;
+                }
+            }
+        }
+        void mutate(`/issues/${id}`, 'PATCH', patch);
     }
     async function connect(from: number, to: number) {
         try {
@@ -534,6 +687,61 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                                         {t('projectScheduling.dependencies')} ({links.length})
                                     </Button>
                                 </div>
+                                {!plan && (
+                                    <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
+                                        <label className="grid gap-1">
+                                            <span className="font-semibold text-[var(--text-secondary)]">
+                                                {t('planning.journalCompare')}
+                                            </span>
+                                            <div className="flex items-center gap-1.5">
+                                                <Input
+                                                    type="date"
+                                                    className="h-7 text-xs"
+                                                    value={journalDate}
+                                                    disabled={loadingJournal}
+                                                    onChange={(e) => void loadJournalSnapshot(e.target.value)}
+                                                />
+                                                {journalDate && (
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="ghost"
+                                                        className="h-7 px-2 text-xs"
+                                                        onClick={() => void loadJournalSnapshot('')}
+                                                    >
+                                                        {t('planning.journalClear')}
+                                                    </Button>
+                                                )}
+                                            </div>
+                                        </label>
+                                        {schedule.capture && (
+                                            <label className="grid gap-1">
+                                                <span className="font-semibold text-[var(--text-secondary)]">
+                                                    {t('planning.autoShiftMode')}
+                                                </span>
+                                                <Select
+                                                    value={autoShiftMode}
+                                                    onValueChange={(v) => void saveAutoShiftMode(v as AutoShiftMode)}
+                                                >
+                                                    <SelectTrigger className="h-7 text-xs">
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="manual_warning">
+                                                            {t('planning.autoShiftManual')}
+                                                        </SelectItem>
+                                                        <SelectItem value="shift_on_overlap">
+                                                            {t('planning.autoShiftOverlap')}
+                                                        </SelectItem>
+                                                        <SelectItem value="strict">
+                                                            {t('planning.autoShiftStrict')}
+                                                        </SelectItem>
+                                                    </SelectContent>
+                                                </Select>
+                                            </label>
+                                        )}
+                                    </div>
+                                )}
                             </div>
                         </ViewSettingsPanel>
                     </div>
@@ -686,18 +894,44 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                         <span>
                             {t('planning.sandbox')} {t('planning.keyboard')}
                         </span>
-                        <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 text-xs"
-                            onClick={() => {
-                                setComputed(false);
-                                setScenario(null);
-                            }}
-                        >
-                            {t('planning.discard')}
-                        </Button>
+                        <div className="flex items-center gap-1.5">
+                            {!plan && scenarioProposedChanges.length > 0 && (
+                                <Button
+                                    size="sm"
+                                    className="h-7 text-xs"
+                                    onClick={() => {
+                                        setCommitSourceKind('what_if');
+                                        setAutoShiftProposed([]);
+                                        setCommitDialogOpen(true);
+                                    }}
+                                >
+                                    {t('planning.applyScenario')} ({scenarioProposedChanges.length})
+                                </Button>
+                            )}
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-xs"
+                                onClick={() => {
+                                    setComputed(false);
+                                    setScenario(null);
+                                }}
+                            >
+                                {t('planning.discard')}
+                            </Button>
+                        </div>
                     </div>
+                )}
+                {!plan && activeUndo && (
+                    <UndoCommitBanner
+                        projectId={project.id}
+                        undoToken={activeUndo.undoToken}
+                        summary={activeUndo.summary}
+                        onUndone={() => {
+                            setActiveUndo(null);
+                            router.reload({ only: ['schedule'] });
+                        }}
+                    />
                 )}
                 {ignored.size > 0 && <p role="alert">{t('planning.cycles', { n: ignored.size })}</p>}
                 {error && (
@@ -705,9 +939,28 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                         {t('planning.failed')} {error}
                     </p>
                 )}
-                <p role="status" className="break-words text-xs empty:hidden">
-                    {tip && `${rows[index.get(tip.id)! - 1]?.key}: ${tip.text ?? t('common.loading')}`}
-                </p>
+                {tip && rowsById.get(tip.id) && (
+                    <TaskExplainPanel
+                        task={rowsById.get(tip.id)!}
+                        startExplanation={tip.start}
+                        finishExplanation={tip.finish}
+                        loading={tip.loading}
+                        rowsByUid={rowsByUid}
+                        onClose={() => setTip(undefined)}
+                        onResetConstraint={(taskId) => {
+                            void mutate(`/issues/${taskId}`, 'PATCH', {
+                                constraint_type: 'asap',
+                                constraint_date: null,
+                            });
+                            setTip(undefined);
+                        }}
+                    />
+                )}
+                {tip?.error && (
+                    <p role="alert" className="text-xs text-rose-600">
+                        {tip.error}
+                    </p>
+                )}
                 {plan && (
                     <>
                         <p className="text-xs text-[var(--text-muted)]">{t('planning.portfolioCalendarNote')}</p>
@@ -734,6 +987,7 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                         colorBy={timelineColor}
                         critical={path}
                         baseline={baseline}
+                        journalSnapshot={journalMap}
                         links={dependencies ? edges : []}
                         onRemoveLink={
                             !plan
@@ -743,7 +997,7 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                         }
                         canExplain={!!result}
                         saving={pending}
-                        explaining={tip && !tip.text ? tip.id : undefined}
+                        explaining={tip?.loading ? tip.id : undefined}
                         onChange={change}
                         onLink={connect}
                         onExplain={explain}
@@ -778,19 +1032,38 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                     <TableCreateRow projectId={project.id} issueTypes={creationTypes} disabled={pending} />
                 )}
                 {changes.map((c) => (
-                    <p key={c.task}>
-                        {rows[c.task - 1]?.key}: {c.before?.start} – {c.before?.finish} → {c.after?.start} –{' '}
+                    <p key={c.task} className="text-xs">
+                        {rowsByUid.get(c.task)?.key}: {c.before?.start} – {c.before?.finish} → {c.after?.start} –{' '}
                         {c.after?.finish}
                     </p>
                 ))}
+                {!plan && (
+                    <ScheduleCommitDialog
+                        open={commitDialogOpen}
+                        onOpenChange={setCommitDialogOpen}
+                        projectId={project.id}
+                        sourceKind={commitSourceKind}
+                        changes={scenarioProposedChanges}
+                        onApplied={(res) => {
+                            setActiveUndo({ undoToken: res.undoToken, summary: res.summary });
+                            setScenario(null);
+                            setAutoShiftProposed([]);
+                            setComputed(false);
+                            router.reload({ only: ['schedule'] });
+                        }}
+                    />
+                )}
                 {settings &&
                     edges.map((e) => {
-                        const from = rows[index.get(e.from)! - 1],
-                            to = rows[index.get(e.to)! - 1];
+                        const from = rowsById.get(e.from),
+                            to = rowsById.get(e.to);
+                        if (!from || !to) return null;
                         return (
-                            <div key={e.id}>
-                                {from.key} → {to.key} {delayLabel(e.delayDays)}{' '}
-                                {ignored.has(e) && <span>{t('planning.cycle')}</span>}
+                            <div key={e.id} className="flex items-center gap-2 text-xs">
+                                <span>
+                                    {from.key} → {to.key} {formatDependencyLabel(e)}
+                                </span>
+                                {ignored.has(e) && <span className="text-rose-600">{t('planning.cycle')}</span>}
                                 {from.link && !scenario && (!plan || plan.owner) && (
                                     <Button
                                         size="sm"

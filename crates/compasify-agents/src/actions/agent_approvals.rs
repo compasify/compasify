@@ -332,12 +332,7 @@ pub async fn propose(
     Ok(id)
 }
 
-pub async fn can_review(
-    user: &User,
-    issue: &Issue,
-    row: &ApprovalRow,
-    sponsor: Option<u64>,
-) -> laravel::Result<bool> {
+pub async fn can_review(user: &User, issue: &Issue, row: &ApprovalRow, sponsor: Option<u64>) -> laravel::Result<bool> {
     if user.id as i64 == row.requesting_user_id || user.id as i64 == row.sponsor_id || sponsor == Some(user.id) {
         return Ok(false);
     }

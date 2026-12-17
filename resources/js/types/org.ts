@@ -329,6 +329,8 @@ export interface ProjectFeedbackDto {
 export interface Project {
     id: number;
     organization_id: number;
+    parent_project_id?: number | null;
+    inherit_members?: boolean;
     key: string;
     name: string;
     description: string | null;
@@ -356,6 +358,8 @@ export interface Project {
 
 export interface ProjectListItem {
     id: number;
+    parent_project_id?: number | null;
+    inherit_members?: boolean;
     key: string;
     name: string;
     description: string | null;

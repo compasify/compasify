@@ -19,7 +19,18 @@ pub const ALLOWED_JQL_COLUMNS: &[&str] = &[
     "assignee",
     "story_points",
     "due_date",
+    "labels",
+    "sprint",
+    "issue_type",
 ];
+
+fn is_allowed_jql_column(key: &str) -> bool {
+    if ALLOWED_JQL_COLUMNS.contains(&key) {
+        return true;
+    }
+    key.strip_prefix("cf_")
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+}
 
 pub const DEFAULT_JQL_COLUMNS: &[&str] = &["key", "summary", "status", "priority", "assignee"];
 pub const MAX_JQL_QUERY_LEN: usize = 1_000;
@@ -49,7 +60,7 @@ pub fn normalize_columns(raw: Option<&str>) -> Vec<String> {
     let mut out = Vec::new();
     for part in raw.split(',') {
         let key = part.trim().to_ascii_lowercase();
-        if ALLOWED_JQL_COLUMNS.contains(&key.as_str()) && !out.contains(&key) {
+        if is_allowed_jql_column(&key) && !out.contains(&key) {
             out.push(key);
         }
     }
@@ -66,7 +77,7 @@ pub fn normalize_columns_from_value(raw: &Value) -> Vec<String> {
         for item in arr {
             if let Some(s) = item.as_str() {
                 let key = s.trim().to_ascii_lowercase();
-                if ALLOWED_JQL_COLUMNS.contains(&key.as_str()) && !out.contains(&key) {
+                if is_allowed_jql_column(&key) && !out.contains(&key) {
                     out.push(key);
                 }
             }
@@ -128,6 +139,17 @@ pub fn project_issue_dto(dto: &NavigatorIssueDto) -> Value {
             "slug": dto.issue_type.slug,
             "color": dto.issue_type.color,
         },
+        "labels": dto.labels.iter().map(|l| json!({
+            "id": l.id,
+            "name": l.name,
+            "color": l.color,
+        })).collect::<Vec<_>>(),
+        "sprint": dto.sprint.as_ref().map(|s| json!({
+            "id": s.id,
+            "name": s.name,
+            "state": s.state,
+        })),
+        "custom_fields": dto.custom_fields,
     })
 }
 

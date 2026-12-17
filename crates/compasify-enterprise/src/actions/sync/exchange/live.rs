@@ -113,12 +113,12 @@ fn conflict_seal(
 }
 
 pub async fn has_config(connection_id: i64) -> laravel::Result<bool> {
-    Ok(db::query!(
-        "SELECT EXISTS(SELECT 1 FROM sync_live_exchange_configs WHERE connection_id = {connection_id})"
+    Ok(
+        db::query!("SELECT EXISTS(SELECT 1 FROM sync_live_exchange_configs WHERE connection_id = {connection_id})")
+            .scalar::<bool>()
+            .await?
+            .unwrap_or(false),
     )
-    .scalar::<bool>()
-    .await?
-    .unwrap_or(false))
 }
 
 /// Seeds or updates the status & project mapping for live bi-directional Redmine sync.
@@ -185,12 +185,10 @@ pub async fn status(actor: Actor, id: i64) -> laravel::Result<Value> {
         )
         .select_as::<LiveConflictRow>()
         .await?;
-        let enrolled = db::query!(
-            "SELECT count(*) FROM sync_live_exchange_baselines WHERE connection_id = {id}"
-        )
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0);
+        let enrolled = db::query!("SELECT count(*) FROM sync_live_exchange_baselines WHERE connection_id = {id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0);
         let conflict_items: Vec<Value> = conflicts
             .into_iter()
             .map(|c| {
@@ -220,13 +218,7 @@ pub async fn status(actor: Actor, id: i64) -> laravel::Result<Value> {
     .await
 }
 
-pub async fn configure(
-    actor: Actor,
-    id: i64,
-    generation: i64,
-    next_mode: &str,
-    strategy: &str,
-) -> laravel::Result<()> {
+pub async fn configure(actor: Actor, id: i64, generation: i64, next_mode: &str, strategy: &str) -> laravel::Result<()> {
     abort_unless(matches!(next_mode, "mirror" | "paused" | "bidirectional"), 422)?;
     parse_strategy(strategy)?;
 
@@ -410,7 +402,10 @@ pub async fn cycle(actor: Actor, id: i64, generation: i64) -> laravel::Result<Va
 
         let pending_push = db::transaction(async |_| {
             let live_cfg = load_config(actor, id).await?;
-            abort_unless(live_cfg.mode == "bidirectional" && live_cfg.generation == generation, 409)?;
+            abort_unless(
+                live_cfg.mode == "bidirectional" && live_cfg.generation == generation,
+                409,
+            )?;
 
             let mut issue = Issue::find_or_fail(baseline.issue_id as u64).await?;
             let user = User::find_or_fail(actor.user as u64).await?;
@@ -489,9 +484,12 @@ pub async fn cycle(actor: Actor, id: i64, generation: i64) -> laravel::Result<Va
                                 to_status_id: Some(remote_as_local as u64),
                                 ..Default::default()
                             };
-                            if let Ok(outcome) =
-                                Box::pin(WorkflowEngine::execute_transition_in_tx(issue.clone(), &user, transition))
-                                    .await
+                            if let Ok(outcome) = Box::pin(WorkflowEngine::execute_transition_in_tx(
+                                issue.clone(),
+                                &user,
+                                transition,
+                            ))
+                            .await
                             {
                                 issue = outcome.issue;
                                 new_status_hash = remote_st_h;
@@ -569,11 +567,10 @@ pub async fn cycle(actor: Actor, id: i64, generation: i64) -> laravel::Result<Va
                 id: i64,
                 body_text: String,
             }
-            let local_comments = db::query!(
-                "SELECT id, body_text FROM comments WHERE issue_id = {issue_id_i64} ORDER BY id ASC"
-            )
-            .select_as::<LocalCommentRow>()
-            .await?;
+            let local_comments =
+                db::query!("SELECT id, body_text FROM comments WHERE issue_id = {issue_id_i64} ORDER BY id ASC")
+                    .select_as::<LocalCommentRow>()
+                    .await?;
             let mut new_comments = Vec::new();
             for c in local_comments {
                 if !synced_comments.contains(&c.id) && !c.body_text.trim().is_empty() {
@@ -701,9 +698,7 @@ pub async fn cycle(actor: Actor, id: i64, generation: i64) -> laravel::Result<Va
             };
             if client.update_issue(baseline.source_id, &note_update).await.is_ok() {
                 let refreshed = client.live_issue(baseline.source_id).await.ok();
-                let max_jid = refreshed
-                    .as_ref()
-                    .and_then(|r| r.journals.iter().map(|j| j.id).max());
+                let max_jid = refreshed.as_ref().and_then(|r| r.journals.iter().map(|j| j.id).max());
                 db::transaction(async |_| {
                     let issue_id_i64 = baseline.issue_id;
                     let existing = db::query!(
@@ -849,7 +844,10 @@ pub async fn resolve(
     .await?;
 
     if choice == "compasify" {
-        let latest = client.live_issue(conflict.source_id).await.map_err(|_| laravel::abort(502))?;
+        let latest = client
+            .live_issue(conflict.source_id)
+            .await
+            .map_err(|_| laravel::abort(502))?;
         let update = match conflict.field.as_str() {
             "subject" => LiveIssueUpdate {
                 subject: Some(conflict.local_value.clone()),

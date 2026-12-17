@@ -12,7 +12,6 @@ use laravel::validation::{Sometimes, ValidRequest, invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use compasify_core::services::org_context::ensure_user_has_organization;
 use crate::events::page_events::PageDatabaseUpdated;
 use crate::models::{
     OrganizationMember, Page, PageContentType, PageDatabase, PageDatabaseColumnType, PageDatabaseEntry,
@@ -20,6 +19,7 @@ use crate::models::{
 };
 use crate::services::{docs, docs_spaces, tiptap};
 use crate::support::lexorank;
+use compasify_core::services::org_context::ensure_user_has_organization;
 
 const MAX_COLUMNS: usize = 50;
 const MAX_OPTIONS: usize = 50;

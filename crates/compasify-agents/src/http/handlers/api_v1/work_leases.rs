@@ -5,10 +5,10 @@ use laravel::prelude::*;
 use laravel::validation::{ValidRequest, invalid};
 use sha2::{Digest, Sha256};
 
-use compasify_core::services::org_context::ensure_user_has_organization;
 use crate::http::guards::token_allowed_project_ids;
 use crate::models::{Issue, IssueKeyRedirect, IssuePolicy, User, WorkLease};
 use crate::services::audit_logger::AuditLogger;
+use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[middleware]
 pub async fn authorize_work(

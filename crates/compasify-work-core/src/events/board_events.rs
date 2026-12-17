@@ -43,3 +43,14 @@ pub struct ReleasePublished {
     pub correlation_id: Option<String>,
     pub automation_depth: u8,
 }
+
+#[derive(Clone, Debug, Event, Queueable)]
+#[event(broadcast(private = "bulk-jobs.{job_id}"))]
+pub struct BulkJobProgressUpdated {
+    pub job_id: u64,
+    pub status: String,
+    pub total_count: i32,
+    pub processed_count: i32,
+    pub succeeded_count: i32,
+    pub failed_count: i32,
+}

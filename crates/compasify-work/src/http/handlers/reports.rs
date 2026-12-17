@@ -9,6 +9,8 @@ use crate::services::issue_security::IssueSecurityService;
 #[laravel::query]
 pub struct ReportQuery {
     pub sprint_id: Option<u64>,
+    pub version_id: Option<u64>,
+    pub epic_id: Option<u64>,
     #[default = "points".to_owned()]
     pub metric: String,
     #[default = 30]
@@ -67,6 +69,48 @@ pub async fn show(
             }
             Ok(inertia::render(
                 "Projects/Reports/Burndown",
+                props! {
+                    "project" => project,
+                    "report" => report,
+                },
+            )
+            .into_response())
+        }
+        "burnup" => {
+            let report = AgileReportService::sprint_burnup(&project, &user, query.sprint_id, &query.metric).await?;
+            if wants_json {
+                return Ok(Json(report).into_response());
+            }
+            Ok(inertia::render(
+                "Projects/Reports/Burnup",
+                props! {
+                    "project" => project,
+                    "report" => report,
+                },
+            )
+            .into_response())
+        }
+        "release-burndown" => {
+            let report = AgileReportService::release_burndown(&project, &user, query.version_id, &query.metric).await?;
+            if wants_json {
+                return Ok(Json(report).into_response());
+            }
+            Ok(inertia::render(
+                "Projects/Reports/ReleaseBurndown",
+                props! {
+                    "project" => project,
+                    "report" => report,
+                },
+            )
+            .into_response())
+        }
+        "epic-burndown" => {
+            let report = AgileReportService::epic_burndown(&project, &user, query.epic_id, &query.metric).await?;
+            if wants_json {
+                return Ok(Json(report).into_response());
+            }
+            Ok(inertia::render(
+                "Projects/Reports/EpicBurndown",
                 props! {
                     "project" => project,
                     "report" => report,

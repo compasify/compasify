@@ -15,6 +15,7 @@ use crate::models::{
     Issue, IssueChecklistItem, IssuePolicy, IssueType, OrganizationMember, ProjectPolicy, User, UserSummary,
 };
 use crate::services::issue_security::IssueSecurityService;
+use laravel::time::civil::Date;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -22,6 +23,7 @@ pub struct StoreChecklistItemInput {
     #[validate(required, max_length(500))]
     pub title: String,
     pub assignee_id: Option<u64>,
+    pub due_date: Option<Date>,
     pub position: Option<i32>,
 }
 
@@ -32,6 +34,7 @@ pub struct UpdateChecklistItemInput {
     pub title: Sometimes<String>,
     pub is_completed: Sometimes<bool>,
     pub assignee_id: Sometimes<Option<u64>>,
+    pub due_date: Sometimes<Option<Date>>,
     pub position: Sometimes<i32>,
 }
 
@@ -121,6 +124,7 @@ async fn serialize_items(
                 "position": item.position,
                 "assignee_id": item.assignee_id,
                 "assignee": assignee,
+                "due_date": item.due_date,
                 "converted_issue_id": item.converted_issue_id,
                 "converted_issue": converted_issue,
                 "created_at": item.created_at,
@@ -184,6 +188,7 @@ pub async fn store(
         is_completed: false,
         position,
         assignee_id: form.assignee_id,
+        due_date: form.due_date,
         created_by: Some(user.id),
     })
     .await?;
@@ -232,6 +237,9 @@ pub async fn update(
     }
     if let Sometimes::Present(assignee_id) = form.assignee_id {
         update!(checklist_item { assignee_id }).await?;
+    }
+    if let Sometimes::Present(due_date) = form.due_date {
+        update!(checklist_item { due_date }).await?;
     }
     if let Sometimes::Present(position) = form.position {
         update!(checklist_item { position }).await?;

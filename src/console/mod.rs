@@ -60,6 +60,51 @@ fn schedule(schedule: &mut Schedule) {
         .call(process_docs_stale_pages)
         .name("process-docs-stale-pages")
         .hourly();
+    schedule
+        .call(process_automated_cycle_cadences)
+        .name("process-automated-cycle-cadences")
+        .hourly();
+    schedule
+        .call(process_deferred_notifications)
+        .name("process-deferred-notifications")
+        .every_five_minutes();
+    schedule
+        .call(process_delayed_automation_steps)
+        .name("process-delayed-automation-steps")
+        .every_minute();
+    schedule
+        .call(process_recurring_tasks)
+        .name("process-recurring-tasks")
+        .every_minute();
+    schedule
+        .call(process_snoozed_inbox_items)
+        .name("process-snoozed-inbox-items")
+        .every_minute();
+}
+
+pub async fn process_snoozed_inbox_items() -> laravel::Result<()> {
+    let _ = crate::http::handlers::project_inbox::process_due_snoozed_inbox_items(None).await?;
+    Ok(())
+}
+
+pub async fn process_delayed_automation_steps() -> laravel::Result<()> {
+    let _ = crate::workflows::automation_run::process_due_delayed_automation_steps().await?;
+    Ok(())
+}
+
+pub async fn process_recurring_tasks() -> laravel::Result<()> {
+    let _ = crate::actions::issues::recurring::process_due_recurring_tasks(None).await?;
+    Ok(())
+}
+
+pub async fn process_deferred_notifications() -> laravel::Result<()> {
+    let _ = crate::services::work_hours::flush_due_deferred_notifications().await?;
+    Ok(())
+}
+
+pub async fn process_automated_cycle_cadences() -> laravel::Result<()> {
+    let _ = crate::actions::sprints::cadence::process_cycle_cadences(None).await?;
+    Ok(())
 }
 
 pub async fn process_docs_verification_expiry() -> laravel::Result<()> {

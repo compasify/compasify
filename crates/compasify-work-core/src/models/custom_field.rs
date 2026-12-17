@@ -22,6 +22,23 @@ pub enum CustomFieldType {
     MultiUserPicker,
     Url,
     Labels,
+    Formula,
+    Rollup,
+    Currency,
+    IssueRelation,
+    CascadingSelect,
+    KeyValueList,
+    ProgressBar,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum CustomFieldEntityScope {
+    #[default]
+    Issue,
+    Project,
+    Version,
+    Worklog,
 }
 
 impl From<CustomFieldType> for jql::CustomFieldType {
@@ -40,6 +57,13 @@ impl From<CustomFieldType> for jql::CustomFieldType {
             CustomFieldType::MultiUserPicker => Self::MultiUserPicker,
             CustomFieldType::Url => Self::Url,
             CustomFieldType::Labels => Self::Labels,
+            CustomFieldType::Formula => Self::Formula,
+            CustomFieldType::Rollup => Self::Rollup,
+            CustomFieldType::Currency => Self::Currency,
+            CustomFieldType::IssueRelation => Self::IssueRelation,
+            CustomFieldType::CascadingSelect => Self::CascadingSelect,
+            CustomFieldType::KeyValueList => Self::KeyValueList,
+            CustomFieldType::ProgressBar => Self::ProgressBar,
         }
     }
 }
@@ -54,6 +78,13 @@ pub struct CustomField {
     pub description: Option<String>,
     #[default]
     pub options: Value,
+    #[default]
+    pub formula_config: Value,
+    #[default]
+    pub is_computed: bool,
+    pub option_bundle_id: Option<u64>,
+    #[default]
+    pub entity_scope: CustomFieldEntityScope,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -93,6 +124,58 @@ pub struct IssueCustomFieldValue {
 
     #[belongs_to]
     pub issue: BelongsTo<Issue>,
+    #[belongs_to]
+    pub custom_field: BelongsTo<CustomField>,
+}
+
+#[model]
+pub struct CustomFieldOptionBundle {
+    pub id: u64,
+    pub organization_id: u64,
+    pub name: String,
+    pub description: Option<String>,
+    #[default]
+    pub options: Value,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub organization: BelongsTo<Organization>,
+}
+
+#[model]
+pub struct EntityCustomFieldValue {
+    pub id: u64,
+    pub organization_id: u64,
+    pub entity_type: String,
+    pub entity_id: u64,
+    pub custom_field_id: u64,
+    pub value_json: Option<Value>,
+    pub value_text: Option<String>,
+    pub value_number: Option<f64>,
+    pub value_date: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub custom_field: BelongsTo<CustomField>,
+}
+
+#[model]
+pub struct CustomFieldStateMachine {
+    pub id: u64,
+    pub organization_id: u64,
+    pub custom_field_id: u64,
+    pub from_value: Option<String>,
+    pub to_value: String,
+    #[default]
+    pub allowed_role_ids: Value,
+    pub guard_jql: Option<String>,
+    #[default]
+    pub require_comment: bool,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
     #[belongs_to]
     pub custom_field: BelongsTo<CustomField>,
 }
