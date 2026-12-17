@@ -81,7 +81,7 @@ export default function EnterpriseCompliance({ compliance }: { compliance: Compl
                         <CardHeader>
                             <CardTitle className="flex items-center gap-2 text-base">
                                 <KeyRound className="h-4 w-4" />
-                                <span>SCIM 2.0 Provisioning Tokens</span>
+                                <span>{t('complianceHub.scimSectionTitle')}</span>
                             </CardTitle>
                         </CardHeader>
                         <CardContent className="space-y-3">
@@ -89,7 +89,7 @@ export default function EnterpriseCompliance({ compliance }: { compliance: Compl
                                 <Input
                                     value={tokenName}
                                     onChange={(e) => setTokenName(e.target.value)}
-                                    placeholder="e.g. Okta / Entra ID SCIM"
+                                    placeholder={t('complianceHub.scimPlaceholder')}
                                 />
                                 <Button disabled={busy || !tokenName.trim()} onClick={createScim}>
                                     {t('complianceHub.createScimToken')}
@@ -106,7 +106,11 @@ export default function EnterpriseCompliance({ compliance }: { compliance: Compl
                                     className="flex items-center justify-between rounded-md border border-[var(--border-subtle)] px-3 py-2 text-sm"
                                 >
                                     <span>{tok.name}</span>
-                                    <Badge variant="outline">{tok.is_active ? 'Active' : 'Revoked'}</Badge>
+                                    <Badge variant="outline">
+                                        {tok.is_active
+                                            ? t('complianceHub.statusActive')
+                                            : t('complianceHub.statusRevoked')}
+                                    </Badge>
                                 </div>
                             ))}
                         </CardContent>
@@ -116,7 +120,7 @@ export default function EnterpriseCompliance({ compliance }: { compliance: Compl
                         <CardHeader className="flex flex-row items-center justify-between">
                             <CardTitle className="flex items-center gap-2 text-base">
                                 <DatabaseBackup className="h-4 w-4" />
-                                <span>Organization Backup Snapshots</span>
+                                <span>{t('complianceHub.backupSectionTitle')}</span>
                             </CardTitle>
                             <Button size="sm" disabled={busy} onClick={createBackup}>
                                 {t('complianceHub.createBackup')}
@@ -130,8 +134,8 @@ export default function EnterpriseCompliance({ compliance }: { compliance: Compl
                                 >
                                     <div className="font-mono truncate">SHA-256: {b.checksum_sha256}</div>
                                     <div className="text-[var(--text-muted)]">
-                                        Projects: {b.entity_counts.projects ?? 0} · Issues:{' '}
-                                        {b.entity_counts.issues ?? 0}
+                                        {t('complianceHub.projectsCount')}: {b.entity_counts.projects ?? 0} ·{' '}
+                                        {t('complianceHub.issuesCount')}: {b.entity_counts.issues ?? 0}
                                     </div>
                                 </div>
                             ))}
@@ -141,7 +145,7 @@ export default function EnterpriseCompliance({ compliance }: { compliance: Compl
 
                 <Card>
                     <CardHeader>
-                        <CardTitle className="text-base">Data Retention & Legal Hold</CardTitle>
+                        <CardTitle className="text-base">{t('complianceHub.retentionSectionTitle')}</CardTitle>
                     </CardHeader>
                     <CardContent className="flex flex-wrap gap-3">
                         {compliance.retention_policies.map((pol) => (
@@ -151,7 +155,11 @@ export default function EnterpriseCompliance({ compliance }: { compliance: Compl
                             >
                                 <div className="font-medium">{pol.entity_scope}</div>
                                 <div className="flex items-center gap-2 text-xs">
-                                    <span>{pol.retention_days ? `${pol.retention_days}d` : 'Indefinite'}</span>
+                                    <span>
+                                        {pol.retention_days
+                                            ? `${pol.retention_days}d`
+                                            : t('complianceHub.indefinite')}
+                                    </span>
                                     {pol.legal_hold_enabled && (
                                         <Badge variant="danger">{t('complianceHub.legalHoldActive')}</Badge>
                                     )}

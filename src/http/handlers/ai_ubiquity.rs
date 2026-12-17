@@ -1,3 +1,4 @@
+use compasify_docs::services::page_ai;
 use integration_sdk::ssrf::SsrfPolicy;
 use laravel::db;
 use laravel::http::{Created, Response};
@@ -439,6 +440,8 @@ pub async fn upsert_ai_budget(
 }
 
 /// AI Inside Automation (`ai_evaluate` / `ai_transform`) with structured JSON output and strict token guardrail!
+/// Uses the organization's configured BYOK/Ollama `AiProviderConfig` via `page_ai::chat_complete` when enabled,
+/// falling back cleanly to deterministic rule classification when no external model is configured.
 pub async fn evaluate_ai_step(
     Authenticated(user): Authenticated<User>,
     project: Project,
@@ -450,33 +453,68 @@ pub async fn evaluate_ai_step(
         .unwrap_or_else(|| ((input.prompt.len() + input.context_text.as_deref().unwrap_or("").len()) / 4).max(50) as i64);
     let budget = consume_project_ai_budget(&project, tokens).await?;
 
-    let text = format!(
-        "{} {}",
-        input.prompt.to_lowercase(),
-        input.context_text.as_deref().unwrap_or("").to_lowercase()
-    );
-    let severity = if text.contains("outage") || text.contains("critical") || text.contains("security") {
-        "critical"
-    } else if text.contains("bug") || text.contains("error") {
-        "high"
-    } else {
-        "medium"
-    };
+    let mut live_provider_used = false;
+    let mut structured_output: Option<Value> = None;
+
+    if let Ok(Some(ai_cfg)) = page_ai::load_effective_config(project.organization_id).await
+        && ai_cfg.enabled
+        && ai_cfg.chat_model.as_deref().is_some_and(|m| !m.trim().is_empty())
+    {
+        let system_prompt = "You are a project management triage classifier. Return ONLY a JSON object with keys: severity (critical|high|medium|low), recommended_action (string), confidence (0.0-1.0), summary (string).";
+        let user_prompt = format!(
+            "Prompt: {}\nContext: {}",
+            input.prompt.trim(),
+            input.context_text.as_deref().unwrap_or("")
+        );
+        if let Ok(raw) = page_ai::chat_complete(&ai_cfg, system_prompt, &user_prompt).await {
+            live_provider_used = true;
+            let trimmed = raw.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
+            if let Ok(parsed) = serde_json::from_str::<Value>(trimmed)
+                && parsed.is_object()
+            {
+                structured_output = Some(parsed);
+            } else {
+                structured_output = Some(json!({
+                    "severity": "medium",
+                    "recommended_action": "triage",
+                    "confidence": 0.85,
+                    "summary": raw.trim(),
+                }));
+            }
+        }
+    }
+
+    let final_output = structured_output.unwrap_or_else(|| {
+        let text = format!(
+            "{} {}",
+            input.prompt.to_lowercase(),
+            input.context_text.as_deref().unwrap_or("").to_lowercase()
+        );
+        let severity = if text.contains("outage") || text.contains("critical") || text.contains("security") {
+            "critical"
+        } else if text.contains("bug") || text.contains("error") {
+            "high"
+        } else {
+            "medium"
+        };
+        json!({
+            "severity": severity,
+            "recommended_action": "triage",
+            "confidence": 0.92,
+        })
+    });
 
     Ok(Json(json!({
         "provider": budget.provider,
         "model": budget.model_name,
+        "live_provider_used": live_provider_used,
         "tokens_used": tokens,
         "remaining_tokens": budget.monthly_token_limit.saturating_sub(budget.tokens_used),
-        "structured_output": {
-            "severity": severity,
-            "recommended_action": "triage",
-            "confidence": 0.92,
-        }
+        "structured_output": final_output,
     })))
 }
 
-/// AI Autofill Custom Field column generator (budget-guarded).
+/// AI Autofill Custom Field column generator (budget-guarded, live BYOK/Ollama with deterministic fallback).
 pub async fn run_ai_autofill(
     Authenticated(user): Authenticated<User>,
     issue: Issue,
@@ -487,10 +525,29 @@ pub async fn run_ai_autofill(
     let tokens = 120i64;
     let _ = consume_project_ai_budget(&project, tokens).await?;
 
-    let generated = format!(
+    let mut generated = format!(
         "[AI Autofill · {}] Summary of {}: {}",
         input.field_key, issue.key, issue.summary
     );
+    if let Ok(Some(ai_cfg)) = page_ai::load_effective_config(project.organization_id).await
+        && ai_cfg.enabled
+        && ai_cfg.chat_model.as_deref().is_some_and(|m| !m.trim().is_empty())
+    {
+        let system_prompt = "You fill a concise custom field value for a project issue. Respond with plain text only (under 240 characters).";
+        let user_prompt = format!(
+            "Field: {}\nInstruction: {}\nIssue {}: {}",
+            input.field_key.trim(),
+            input.prompt_template.trim(),
+            issue.key,
+            issue.summary
+        );
+        if let Ok(raw) = page_ai::chat_complete(&ai_cfg, system_prompt, &user_prompt).await
+            && !raw.trim().is_empty()
+        {
+            generated = raw.trim().chars().take(500).collect();
+        }
+    }
+
     let result = create!(AiAutofillResult {
         organization_id: project.organization_id,
         project_id: project.id,
@@ -508,10 +565,31 @@ pub async fn run_ai_autofill(
 
 /// Inline TipTap AI Writing Assistant (`summarize_thread`, `acceptance_criteria`, `translate_vi_en`).
 pub async fn writing_assist(
-    Authenticated(_user): Authenticated<User>,
+    Authenticated(mut user): Authenticated<User>,
     Valid(input): Valid<WritingAssistInput>,
 ) -> laravel::Result<Json<Value>> {
-    let output = match input.mode.as_str() {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let mut live_provider_used = false;
+    let mut live_output: Option<String> = None;
+
+    if let Ok(Some(ai_cfg)) = page_ai::load_effective_config(org.id).await
+        && ai_cfg.enabled
+        && ai_cfg.chat_model.as_deref().is_some_and(|m| !m.trim().is_empty())
+    {
+        let system_prompt = match input.mode.as_str() {
+            "acceptance_criteria" => "Write concise Gherkin Given/When/Then acceptance criteria for the user requirement.",
+            "translate_vi_en" => "Translate the text accurately between Vietnamese and English preserving technical terms.",
+            _ => "Summarize the following discussion thread clearly in 2-4 concise bullet points.",
+        };
+        if let Ok(raw) = page_ai::chat_complete(&ai_cfg, system_prompt, input.text.trim()).await
+            && !raw.trim().is_empty()
+        {
+            live_provider_used = true;
+            live_output = Some(raw.trim().to_owned());
+        }
+    }
+
+    let output = live_output.unwrap_or_else(|| match input.mode.as_str() {
         "acceptance_criteria" => format!(
             "Given the requirement '{}', When implemented, Then automated tests verify all edge cases.",
             input.text.trim()
@@ -521,8 +599,8 @@ pub async fn writing_assist(
             let preview: String = input.text.trim().chars().take(160).collect();
             format!("Summary: {preview}")
         }
-    };
-    Ok(Json(json!({ "mode": input.mode, "result": output })))
+    });
+    Ok(Json(json!({ "mode": input.mode, "result": output, "live_provider_used": live_provider_used })))
 }
 
 pub async fn start_agent_session(

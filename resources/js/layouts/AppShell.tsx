@@ -10,6 +10,8 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { useDensity } from '@/hooks/useDensity';
 import { useJiraShortcuts } from '@/hooks/useJiraShortcuts';
 import { useTheme } from '@/hooks/useTheme';
+import { useTranslation } from '@/i18n';
+import { flushOfflineQueue } from '@/lib/offlineQueue';
 import type { SharedPageProps } from '@/types/auth';
 import type { Project } from '@/types/org';
 
@@ -59,6 +61,7 @@ export function AppShell({
 }) {
     useTheme();
     useDensity();
+    const { t } = useTranslation();
     const page = usePage<SharedPageProps>();
     const flashToast = typeof page.flash?.toast === 'string' ? page.flash.toast : null;
     const status = typeof page.props.status === 'string' ? page.props.status : null;
@@ -96,6 +99,23 @@ export function AppShell({
             toast.info(status);
         }
     }, [status, flashToast]);
+
+    useEffect(() => {
+        const syncOffline = () => {
+            void flushOfflineQueue()
+                .then((count) => {
+                    if (count > 0) {
+                        toast.success(t('workspaceNav.offlineSynced', { count }));
+                    }
+                })
+                .catch(() => {
+                    // Keep queued items for the next reconnect event.
+                });
+        };
+        syncOffline();
+        window.addEventListener('online', syncOffline);
+        return () => window.removeEventListener('online', syncOffline);
+    }, [t]);
 
     useJiraShortcuts({
         onOpenCommandPalette: () => setSearchOpen(true),

@@ -122,7 +122,7 @@ export default function Whiteboard({
                         <Input
                             value={boardTitle}
                             onChange={(e) => setBoardTitle(e.target.value)}
-                            placeholder="Whiteboard title"
+                            placeholder={t('whiteboardHub.boardTitlePlaceholder')}
                             className="w-52"
                         />
                         <Button disabled={busy || !boardTitle.trim()} onClick={createBoard}>
@@ -142,7 +142,7 @@ export default function Whiteboard({
                                 <Input
                                     value={stickyText}
                                     onChange={(e) => setStickyText(e.target.value)}
-                                    placeholder="Sticky note idea…"
+                                    placeholder={t('whiteboardHub.stickyPlaceholder')}
                                     className="w-64"
                                 />
                                 <Button size="sm" disabled={busy || !stickyText.trim()} onClick={addSticky}>

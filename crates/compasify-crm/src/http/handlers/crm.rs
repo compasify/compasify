@@ -4,17 +4,18 @@ use compasify_agents::models::AgentDelivery;
 use compasify_core::services::org_context::ensure_user_has_organization;
 use compasify_docs::models::{Page, PageAccess, PageScope, ProjectPage};
 use compasify_richtext::tiptap;
+use compasify_work_core::actions::issues::create::{CreateIssueParams, create_issue};
 use compasify_work_core::actions::projects::create::{CreateProjectParams, create_project};
 use compasify_work_core::models::{
-    CustomerAccount, DefaultAssignee, OrganizationMember, Project, ProjectBlueprint, ProjectBudget, ProjectMemory,
-    ProjectTemplate, User,
+    CustomerAccount, DefaultAssignee, Issue, IssueType, OrganizationMember, Priority, Project, ProjectBlueprint,
+    ProjectBudget, ProjectMemory, ProjectTemplate, User,
 };
 use laravel::db;
 use laravel::http::{Created, Response};
 use laravel::inertia::{self, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::time::{Timestamp, civil::Date};
+use laravel::time::{Timestamp, ToSpan, civil::Date};
 use laravel::validation::Sometimes;
 use serde_json::{Value, json};
 
@@ -916,7 +917,7 @@ pub async fn win_deal(
         laravel::abort_unless(bp.organization_id == org.id, 404)?;
     }
 
-    let (deal_out, project, budget, memory_id, handoff_page_id) = db::transaction(async |_| {
+    let (deal_out, project, budget, memory_id, handoff_page_id, blueprint_tasks_created) = db::transaction(async |_| {
         let project = match deal.delivery_project_id {
             Some(pid) => Project::find_or_fail(pid).await?,
             None => {
@@ -953,10 +954,93 @@ pub async fn win_deal(
             }
         };
 
-        let blueprint_name = match blueprint_id {
-            Some(bid) => ProjectBlueprint::find(bid).await?.map(|b| b.name),
+        let blueprint = match blueprint_id {
+            Some(bid) => ProjectBlueprint::find(bid).await?,
             None => None,
         };
+        let blueprint_name = blueprint.as_ref().map(|b| b.name.clone());
+
+        // Instantiate blueprint tasks into the newly created Delivery Project when a blueprint is linked!
+        let mut blueprint_tasks_created = 0usize;
+        if let Some(ref bp) = blueprint
+            && let Some(tasks_arr) = bp.staging_data.get("tasks").and_then(Value::as_array)
+            && !tasks_arr.is_empty()
+        {
+            let issue_types = IssueType::query()
+                .filter(IssueType::organization_id.eq(org.id))
+                .order_by(IssueType::id.asc())
+                .get()
+                .await?;
+            let priorities = Priority::query()
+                .filter(Priority::organization_id.eq(org.id))
+                .get()
+                .await?;
+            let default_type_id = issue_types
+                .iter()
+                .find(|t| !t.is_subtask)
+                .or_else(|| issue_types.first())
+                .map(|t| t.id);
+            if let Some(default_tid) = default_type_id {
+                let launch_date = laravel::now().date();
+                let mut ref_to_issue: HashMap<String, Issue> = HashMap::new();
+                for task_val in tasks_arr.iter().take(100) {
+                    let Some(summary) = task_val.get("summary").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
+                    let issue_type_id = task_val
+                        .get("issue_type_slug")
+                        .and_then(Value::as_str)
+                        .and_then(|slug| issue_types.iter().find(|t| t.slug.eq_ignore_ascii_case(slug)).map(|t| t.id))
+                        .unwrap_or(default_tid);
+                    let priority_id = task_val
+                        .get("priority_slug")
+                        .and_then(Value::as_str)
+                        .and_then(|slug| priorities.iter().find(|p| p.slug.eq_ignore_ascii_case(slug)).map(|p| p.id));
+                    let offset_days = task_val.get("offset_days").and_then(Value::as_i64).unwrap_or(0);
+                    let start_date = launch_date.checked_add(offset_days.days()).ok();
+                    let due_date = match (start_date, task_val.get("duration_days").and_then(Value::as_i64)) {
+                        (Some(s), Some(dur)) if dur >= 0 => s.checked_add(dur.days()).ok(),
+                        (Some(s), None) => Some(s),
+                        _ => None,
+                    };
+                    let parent_id = task_val
+                        .get("parent_ref")
+                        .and_then(Value::as_str)
+                        .and_then(|pref| ref_to_issue.get(pref).map(|i| i.id));
+                    let description_json = task_val
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .map(tiptap::plain_text_to_doc);
+                    let created = create_issue(CreateIssueParams {
+                        project: project.clone(),
+                        reporter: user.clone(),
+                        issue_type_id,
+                        status_id: None,
+                        priority_id,
+                        summary: summary.to_owned(),
+                        description_json,
+                        assignee_id: None,
+                        team_id: None,
+                        parent_id,
+                        epic_id: None,
+                        story_points: None,
+                        original_estimate_minutes: None,
+                        start_date,
+                        due_date,
+                        labels: Vec::new(),
+                        component_ids: Vec::new(),
+                        fix_version_ids: Vec::new(),
+                        affects_version_ids: Vec::new(),
+                        automation_depth: 0,
+                    })
+                    .await?;
+                    if let Some(ref_key) = task_val.get("ref_key").and_then(Value::as_str) {
+                        ref_to_issue.insert(ref_key.to_owned(), created);
+                    }
+                    blueprint_tasks_created += 1;
+                }
+            }
+        }
 
         let mut handoff_page_id = deal.smart_doc_page_id;
         if let Some(pid) = handoff_page_id {
@@ -1052,7 +1136,7 @@ pub async fn win_deal(
         })
         .await?;
 
-        Ok::<_, laravel::Error>((deal, project, budget, memory.id, handoff_page_id))
+        Ok::<_, laravel::Error>((deal, project, budget, memory.id, handoff_page_id, blueprint_tasks_created))
     })
     .await?;
 
@@ -1068,6 +1152,7 @@ pub async fn win_deal(
             "budget_id": budget.id,
             "memory_id": memory_id,
             "smart_doc_page_id": handoff_page_id,
+            "blueprint_tasks_created": blueprint_tasks_created,
         }),
     )
     .await;
@@ -1078,6 +1163,7 @@ pub async fn win_deal(
         "budget": budget,
         "memory_id": memory_id,
         "smart_doc_page_id": handoff_page_id,
+        "blueprint_tasks_created": blueprint_tasks_created,
         "already_handed_off": false,
     })))
 }

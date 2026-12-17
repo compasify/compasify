@@ -1,10 +1,15 @@
 import { router } from '@inertiajs/react';
-import { Download, FileText, Paperclip, Trash2, Upload } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { Download, FileText, MapPin, Paperclip, Trash2, Upload } from 'lucide-react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import type { ProofingAnnotation } from '@/components/proofing/ProofingLightbox';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useTranslation } from '@/i18n';
 import type { AttachmentDto } from '@/types/issue';
+
+const ProofingLightbox = lazy(() =>
+    import('@/components/proofing/ProofingLightbox').then((m) => ({ default: m.ProofingLightbox })),
+);
 
 function formatBytes(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
@@ -27,6 +32,24 @@ export function AttachmentLightbox({
     const inputRef = useRef<HTMLInputElement>(null);
     const [uploading, setUploading] = useState(false);
     const [active, setActive] = useState<AttachmentDto | null>(null);
+    const [proofingMode, setProofingMode] = useState(false);
+    const [proofingAnnotations, setProofingAnnotations] = useState<ProofingAnnotation[]>([]);
+
+    useEffect(() => {
+        if (!active || !proofingMode) return;
+        let cancelled = false;
+        void fetch(`/attachments/${active.id}/proofing`, { headers: { Accept: 'application/json' } })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                if (!cancelled && data && Array.isArray(data.annotations)) {
+                    setProofingAnnotations(data.annotations);
+                }
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [active, proofingMode]);
 
     const uploadFile = (file: File) => {
         setUploading(true);
@@ -135,46 +158,90 @@ export function AttachmentLightbox({
                 </div>
             )}
 
-            <Dialog open={Boolean(active)} onOpenChange={(o) => !o && setActive(null)}>
-                <DialogContent className="max-w-3xl" data-testid="attachment-lightbox">
+            <Dialog
+                open={Boolean(active)}
+                onOpenChange={(o) => {
+                    if (!o) {
+                        setActive(null);
+                        setProofingMode(false);
+                        setProofingAnnotations([]);
+                    }
+                }}
+            >
+                <DialogContent className={proofingMode ? 'max-w-5xl' : 'max-w-3xl'} data-testid="attachment-lightbox">
                     {active && (
                         <>
                             <DialogHeader>
                                 <DialogTitle className="flex items-center justify-between gap-3 pr-6">
                                     <span className="truncate text-sm">{active.filename}</span>
-                                    <Button asChild size="sm" variant="outline" className="h-7 gap-1 text-xs shrink-0">
-                                        <a href={active.download_url}>
-                                            <Download className="h-3.5 w-3.5" />
-                                            <span>{t('common.download')}</span>
-                                        </a>
-                                    </Button>
-                                </DialogTitle>
-                            </DialogHeader>
-                            <div className="flex max-h-[70vh] items-center justify-center overflow-auto rounded-md bg-[var(--bg-subtle)] p-2">
-                                {active.mime_type.startsWith('image/') ? (
-                                    <img
-                                        src={active.url}
-                                        alt={active.filename}
-                                        className="max-h-[65vh] object-contain"
-                                    />
-                                ) : active.mime_type === 'application/pdf' ? (
-                                    <iframe
-                                        src={active.url}
-                                        title={active.filename}
-                                        className="h-[65vh] w-full rounded"
-                                    />
-                                ) : (
-                                    <div className="py-12 text-center space-y-3">
-                                        <FileText className="mx-auto h-12 w-12 text-[var(--text-muted)]" />
-                                        <p className="text-sm text-[var(--text-secondary)]">
-                                            {active.filename} ({formatBytes(active.size_bytes)})
-                                        </p>
-                                        <Button asChild size="sm">
-                                            <a href={active.download_url}>{t('common.download')}</a>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                        {active.mime_type.startsWith('image/') && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant={proofingMode ? 'default' : 'outline'}
+                                                className="h-7 gap-1 text-xs"
+                                                onClick={() => setProofingMode((prev) => !prev)}
+                                            >
+                                                <MapPin className="h-3.5 w-3.5" />
+                                                <span>
+                                                    {proofingMode
+                                                        ? t('proofingHub.previewTab')
+                                                        : t('proofingHub.proofingTab')}
+                                                </span>
+                                            </Button>
+                                        )}
+                                        <Button asChild size="sm" variant="outline" className="h-7 gap-1 text-xs">
+                                            <a href={active.download_url}>
+                                                <Download className="h-3.5 w-3.5" />
+                                                <span>{t('common.download')}</span>
+                                            </a>
                                         </Button>
                                     </div>
-                                )}
-                            </div>
+                                </DialogTitle>
+                            </DialogHeader>
+                            {proofingMode && active.mime_type.startsWith('image/') ? (
+                                <Suspense
+                                    fallback={
+                                        <div className="py-12 text-center text-xs text-[var(--text-muted)]">
+                                            {t('common.loading')}
+                                        </div>
+                                    }
+                                >
+                                    <ProofingLightbox
+                                        attachmentId={active.id}
+                                        assetUrl={active.url}
+                                        filename={active.filename}
+                                        annotations={proofingAnnotations}
+                                    />
+                                </Suspense>
+                            ) : (
+                                <div className="flex max-h-[70vh] items-center justify-center overflow-auto rounded-md bg-[var(--bg-subtle)] p-2">
+                                    {active.mime_type.startsWith('image/') ? (
+                                        <img
+                                            src={active.url}
+                                            alt={active.filename}
+                                            className="max-h-[65vh] object-contain"
+                                        />
+                                    ) : active.mime_type === 'application/pdf' ? (
+                                        <iframe
+                                            src={active.url}
+                                            title={active.filename}
+                                            className="h-[65vh] w-full rounded"
+                                        />
+                                    ) : (
+                                        <div className="py-12 text-center space-y-3">
+                                            <FileText className="mx-auto h-12 w-12 text-[var(--text-muted)]" />
+                                            <p className="text-sm text-[var(--text-secondary)]">
+                                                {active.filename} ({formatBytes(active.size_bytes)})
+                                            </p>
+                                            <Button asChild size="sm">
+                                                <a href={active.download_url}>{t('common.download')}</a>
+                                            </Button>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </>
                     )}
                 </DialogContent>

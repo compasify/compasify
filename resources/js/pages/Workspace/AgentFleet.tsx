@@ -135,7 +135,7 @@ export default function AgentFleet({
                         <CardHeader>
                             <CardTitle className="flex items-center gap-2 text-base">
                                 <Server className="h-4 w-4" />
-                                <span>Bidirectional External MCP Servers</span>
+                                <span>{t('agentFleetHub.mcpSectionTitle')}</span>
                             </CardTitle>
                         </CardHeader>
                         <CardContent className="space-y-3">
@@ -143,12 +143,12 @@ export default function AgentFleet({
                                 <Input
                                     value={mcpName}
                                     onChange={(e) => setMcpName(e.target.value)}
-                                    placeholder="Server name"
+                                    placeholder={t('agentFleetHub.mcpNamePlaceholder')}
                                 />
                                 <Input
                                     value={mcpUrl}
                                     onChange={(e) => setMcpUrl(e.target.value)}
-                                    placeholder="https://mcp.example.com"
+                                    placeholder={t('agentFleetHub.mcpUrlPlaceholder')}
                                 />
                                 <Button disabled={busy || !mcpName.trim() || !mcpUrl.trim()} onClick={registerMcp}>
                                     <Plus className="mr-1 h-4 w-4" />

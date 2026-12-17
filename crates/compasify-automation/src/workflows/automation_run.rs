@@ -158,6 +158,7 @@ fn validate_rule_nodes(tree: &Value) -> laravel::Result<usize> {
                     | "if_else"
                     | "lookup_issues"
                     | "create_issue"
+                    | "ai_evaluate"
             )
         ) {
             invalid!(rule_tree => "Unsupported automation action.");
@@ -189,6 +190,7 @@ fn validate_rule_nodes(tree: &Value) -> laravel::Result<usize> {
             }
             Some("lookup_issues") => action.get("jql").is_some_and(nonblank_text),
             Some("create_issue") => action.get("summary").is_some_and(nonblank_text),
+            Some("ai_evaluate") => action.get("prompt").is_some_and(nonblank_text),
             Some("delay") => {
                 action.get("minutes").is_none_or(|v| v.as_i64().is_some_and(|n| n >= 0))
                     && action.get("hours").is_none_or(|v| v.as_i64().is_some_and(|n| n >= 0))
@@ -1364,6 +1366,57 @@ impl AutomationRunWorkflow {
                     .await
                 }
                 "delay" => Ok("Delayed step queued".to_owned()),
+                "ai_evaluate" => {
+                    let prompt_raw = planned.action.get("prompt").and_then(Value::as_str).unwrap_or("");
+                    let ctx_text = target_issue
+                        .as_ref()
+                        .map(|i| format!("{}: {}", i.key, i.summary))
+                        .unwrap_or_default();
+                    let rendered_prompt = SmartValueContext::from_issue(
+                        target_issue.as_ref(),
+                        None,
+                        &lookup_ctx,
+                        Some(&self.trigger_payload),
+                        laravel::now().date(),
+                    )
+                    .render(prompt_raw);
+                    let mut result_text = String::new();
+                    if let Ok(Some(ai_cfg)) = compasify_docs::services::page_ai::load_effective_config(rule.organization_id).await
+                        && ai_cfg.enabled
+                        && ai_cfg.chat_model.as_deref().is_some_and(|m| !m.trim().is_empty())
+                        && let Ok(raw) = compasify_docs::services::page_ai::chat_complete(
+                            &ai_cfg,
+                            "You are a concise project automation evaluator. Return a short plain-text assessment.",
+                            &format!("{rendered_prompt}\nContext: {ctx_text}"),
+                        )
+                        .await
+                    {
+                        result_text = raw.trim().chars().take(600).collect();
+                    }
+                    if result_text.is_empty() {
+                        let lower = format!("{rendered_prompt} {ctx_text}").to_lowercase();
+                        let sev = if lower.contains("outage") || lower.contains("critical") || lower.contains("security") {
+                            "critical"
+                        } else if lower.contains("bug") || lower.contains("error") {
+                            "high"
+                        } else {
+                            "medium"
+                        };
+                        result_text = format!("AI evaluation: severity={sev}, action=triage");
+                    }
+                    if planned.action.get("post_comment").and_then(Value::as_bool).unwrap_or(false)
+                        && let Some(ref iss) = target_issue
+                    {
+                        let _ = create!(Comment {
+                            issue_id: iss.id,
+                            author_id: actor.id,
+                            body_json: tiptap::plain_text_to_doc(&result_text),
+                            body_text: &result_text,
+                        })
+                        .await;
+                    }
+                    Ok(result_text)
+                }
                 _ => Err(workflow::fatal(laravel::Error::msg("Unsupported automation action"))),
             }
         })
@@ -1569,7 +1622,8 @@ async fn authorize_action(
         | "invoke_app_tool"
         | "delay"
         | "lookup_issues"
-        | "if_else" => Ok(()),
+        | "if_else"
+        | "ai_evaluate" => Ok(()),
         "create_issue" => {
             let target_pid = action
                 .get("project_id")

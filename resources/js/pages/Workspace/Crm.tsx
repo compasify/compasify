@@ -166,17 +166,17 @@ export default function Crm({
                         <Input
                             value={dealTitle}
                             onChange={(e) => setDealTitle(e.target.value)}
-                            placeholder="Deal title (e.g. Acme Annual Rollout)"
+                            placeholder={t('crmHub.dealTitlePlaceholder')}
                         />
                         <Input
                             type="number"
                             value={dealValue}
                             onChange={(e) => setDealValue(e.target.value)}
-                            placeholder="Value in cents"
+                            placeholder={t('crmHub.valueCentsPlaceholder')}
                         />
                         <Select value={dealAccount} onValueChange={setDealAccount}>
                             <SelectTrigger>
-                                <SelectValue placeholder="Customer account" />
+                                <SelectValue placeholder={t('crmHub.customerAccountPlaceholder')} />
                             </SelectTrigger>
                             <SelectContent>
                                 {crm.accounts.map((a) => (

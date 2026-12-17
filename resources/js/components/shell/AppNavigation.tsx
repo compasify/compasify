@@ -5,18 +5,28 @@ import {
     Blocks,
     BookOpen,
     Bot,
+    Briefcase,
     ChevronRight,
+    Clock,
+    Compass,
+    DollarSign,
     FileText,
     Files,
     Filter,
     FolderKanban,
     GitFork,
     House,
+    Inbox,
+    Kanban,
+    Layers,
     LayoutDashboard,
+    Lightbulb,
     ListChecks,
     ListTodo,
     Palette,
+    PenTool,
     Plus,
+    Scale,
     Settings,
     Shield,
     SlidersHorizontal,
@@ -24,6 +34,7 @@ import {
     Tag,
     Target,
     Trash2,
+    UserCheck,
     Users,
     Zap,
 } from 'lucide-react';
@@ -72,6 +83,14 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
         { href: '/goals', icon: Target, label: t('nav.goals') },
         { href: '/docs', icon: Files, label: t('docs.nav') },
         { href: '/teams', icon: Users, label: t('nav.teams') },
+    ];
+    const workspaceOpsLinks = [
+        { href: '/boards', icon: Kanban, label: t('workspaceNav.crossProjectBoards') },
+        { href: '/timesheets', icon: Clock, label: t('workspaceNav.timesheets') },
+        { href: '/resource-planner', icon: UserCheck, label: t('workspaceNav.resourcePlanner') },
+        { href: '/mission-control', icon: Compass, label: t('workspaceNav.missionControl') },
+        { href: '/blueprints', icon: Layers, label: t('workspaceNav.blueprints') },
+        { href: '/crm', icon: Briefcase, label: t('workspaceNav.crm') },
     ];
     const base = `/projects/${project?.id}`;
     const onProjectSettings = Boolean(project) && path === `${base}/settings`;
@@ -127,6 +146,11 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
 
     const tools = project
         ? [
+              { href: `${base}/inbox`, icon: Inbox, label: t('workspaceNav.projectInbox') },
+              { href: `${base}/discovery`, icon: Lightbulb, label: t('workspaceNav.projectDiscovery') },
+              { href: `${base}/financials`, icon: DollarSign, label: t('workspaceNav.projectFinancials') },
+              { href: `${base}/governance`, icon: Scale, label: t('workspaceNav.projectGovernance') },
+              { href: `${base}/whiteboards`, icon: PenTool, label: t('workspaceNav.projectWhiteboards') },
               { href: `${base}/board/settings`, icon: SlidersHorizontal, label: t('agile.board.boardSettings') },
               {
                   href: `/organizations/workflows?project_id=${project.id}`,
@@ -161,6 +185,31 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
                     </Link>
                 ))}
             </div>
+            <details
+                className="group border-t border-[var(--border-subtle)] pt-2"
+                open={workspaceOpsLinks.some((item) => path === item.href || path.startsWith(`${item.href}/`))}
+            >
+                <summary className={`${linkClass} cursor-pointer list-none font-medium`}>
+                    <Compass className="size-4 shrink-0" />
+                    <span className="truncate">{t('workspaceNav.operationsSection')}</span>
+                    <ChevronRight className="ml-auto size-4 shrink-0 group-open:rotate-90" />
+                </summary>
+                <div className="mt-0.5 space-y-0.5">
+                    {workspaceOpsLinks.map(({ href, icon: Icon, label }) => (
+                        <Link
+                            key={href}
+                            href={href}
+                            onClick={onNavigate}
+                            data-testid={`${onNavigate ? 'mobile-' : ''}nav-${href.slice(1)}`}
+                            aria-current={path === href || path.startsWith(`${href}/`) ? 'page' : undefined}
+                            className={linkClass}
+                        >
+                            <Icon className="size-4 shrink-0" />
+                            {label}
+                        </Link>
+                    ))}
+                </div>
+            </details>
             <div className="border-t border-[var(--border-subtle)] pt-2">
                 <div className="flex items-center">
                     <Link
