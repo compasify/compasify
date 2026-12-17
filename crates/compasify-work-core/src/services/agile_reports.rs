@@ -541,10 +541,13 @@ impl AgileReportService {
             .collect();
 
         let visible_ids: Option<HashSet<u64>> = if let Some(user) = viewer {
-            let all_proj_issues = Issue::query()
+            let all_proj_issues: Vec<Issue> = Issue::query()
                 .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
                 .get()
-                .await?;
+                .await?
+                .into_iter()
+                .filter(Issue::is_active_work_item)
+                .collect();
             let filtered =
                 IssueSecurityService::filter_visible_issues(user, project.organization_id, all_proj_issues).await?;
             Some(filtered.into_iter().map(|i| i.id).collect())
@@ -901,10 +904,13 @@ impl AgileReportService {
         project: &Project,
         days: i64,
     ) -> laravel::Result<CreatedVsResolvedReport> {
-        let raw_issues = Issue::query()
+        let raw_issues: Vec<Issue> = Issue::query()
             .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
             .get()
-            .await?;
+            .await?
+            .into_iter()
+            .filter(Issue::is_active_work_item)
+            .collect();
         let issues = if let Some(user) = viewer {
             IssueSecurityService::filter_visible_issues(user, project.organization_id, raw_issues).await?
         } else {

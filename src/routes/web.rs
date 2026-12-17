@@ -23,7 +23,7 @@ use crate::http::handlers::{
     page_public_links, page_spaces, page_synced_blocks, page_tree, page_versions, page_watchers, pages,
     permission_schemes, planning, profile, profile_locales, project_apps, project_archived_issues, project_archives,
     project_blueprints, project_boards, project_calendar, project_favorites,
-    project_feedback, project_forms, project_memories, project_roles, project_settings, project_shares,
+    project_feedback, project_forms, project_inbox, project_memories, project_roles, project_settings, project_shares,
     project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects, public_forms,
     quick_search, recurring_tasks, redmine_sync, releases, reports, saved_filters, setup, space_git_sync,
     space_guests,
@@ -1401,6 +1401,25 @@ pub fn routes(route: &mut Router) {
             route.post(
                 "/projects/{project}/forms/{project_form}/submit",
                 project_forms::submit_internal,
+            );
+            route.get(
+                "/projects/{project}/forms/{project_form}/export-yaml",
+                project_forms::export_yaml,
+            );
+            route.post("/projects/{project}/forms/import-yaml", project_forms::import_yaml);
+
+            // Project Inbox Triage Queue
+            route.get("/projects/{project}/inbox", project_inbox::index);
+            route.post("/projects/{project}/inbox", project_inbox::ingest);
+            route.post("/projects/{project}/inbox/{issue}/accept", project_inbox::accept);
+            route.post("/projects/{project}/inbox/{issue}/merge", project_inbox::merge);
+            route.post("/projects/{project}/inbox/{issue}/snooze", project_inbox::snooze);
+            route.post("/projects/{project}/inbox/{issue}/decline", project_inbox::decline);
+            route.post("/projects/{project}/inbox/unsnooze-due", project_inbox::unsnooze_due);
+            route.post("/projects/{project}/inbox/rules", project_inbox::store_rule);
+            route.delete(
+                "/projects/{project}/inbox/rules/{project_triage_rule}",
+                project_inbox::destroy_rule,
             );
 
             // Manual Trigger Buttons (Automation v2)

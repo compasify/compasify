@@ -73,3 +73,5 @@ mod power_ux_bulk_and_calendar;
 mod redmine_parity_and_field_rules;
 #[path = "core/automation_v2_recurring_and_governance.rs"]
 mod automation_v2_recurring_and_governance;
+#[path = "core/inbox_triage_and_dynamic_forms.rs"]
+mod inbox_triage_and_dynamic_forms;

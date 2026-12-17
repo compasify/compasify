@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+    Activity,
     Archive,
     BarChart3,
     CalendarDays,
@@ -7,7 +8,9 @@ import {
     Columns3,
     FileText,
     GitBranch,
+    Inbox,
     LayoutDashboard,
+    Lightbulb,
     Link2,
     List,
     ListTodo,
@@ -24,12 +27,15 @@ import type { Project, ProjectViewConfig } from '@/types/org';
 
 export type ProjectViewKey =
     | 'summary'
+    | 'inbox'
     | 'backlog'
     | 'board'
     | 'issues'
     | 'calendar'
     | 'timeline'
     | 'capacity'
+    | 'discovery'
+    | 'health'
     | 'goals'
     | 'forms'
     | 'releases'
@@ -66,6 +72,12 @@ export const ALL_PROJECT_VIEWS: readonly ProjectViewDefinition[] = [
         href: (id) => `/projects/${id}/summary`,
     },
     {
+        key: 'inbox',
+        defaultLabelKey: 'projects.views.inbox',
+        icon: Inbox,
+        href: (id) => `/projects/${id}/inbox`,
+    },
+    {
         key: 'backlog',
         defaultLabelKey: 'projects.views.backlog',
         icon: ListTodo,
@@ -90,6 +102,18 @@ export const ALL_PROJECT_VIEWS: readonly ProjectViewDefinition[] = [
         defaultLabelKey: 'projects.views.capacity',
         icon: UsersRound,
         href: (id) => `/projects/${id}/capacity`,
+    },
+    {
+        key: 'discovery',
+        defaultLabelKey: 'projects.views.discovery',
+        icon: Lightbulb,
+        href: (id) => `/projects/${id}/discovery`,
+    },
+    {
+        key: 'health',
+        defaultLabelKey: 'projects.views.health',
+        icon: Activity,
+        href: (id) => `/projects/${id}/health`,
     },
     { key: 'goals', defaultLabelKey: 'projects.views.goals', icon: Target, href: (id) => `/projects/${id}/goals` },
     {

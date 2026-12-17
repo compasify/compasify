@@ -11,12 +11,15 @@ use crate::services::audit_logger::AuditLogger;
 
 pub const VALID_PROJECT_VIEWS: &[&str] = &[
     "summary",
+    "inbox",
     "backlog",
     "board",
     "issues",
     "calendar",
     "timeline",
     "capacity",
+    "discovery",
+    "health",
     "goals",
     "forms",
     "releases",

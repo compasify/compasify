@@ -51,12 +51,76 @@ pub struct FormSubmitOutcome {
     pub submission: FormSubmission,
     pub routed_to: FormSubmissionRoute,
     pub confirmation_message: Option<String>,
+    pub launched_issue_keys: Vec<String>,
 }
 
-/// M7 `Inbox` triage does not exist in this codebase; when `route_to_inbox` is set,
-/// check Inbox availability and fall back cleanly to Project & Backlog (`backlog`).
-pub fn resolve_submission_route(_form: &ProjectForm) -> FormSubmissionRoute {
-    FormSubmissionRoute::Backlog
+/// Resolves whether a form submission routes to the Project Inbox Triage Queue or Backlog.
+pub fn resolve_submission_route(form: &ProjectForm) -> FormSubmissionRoute {
+    if form.route_to_inbox {
+        FormSubmissionRoute::Inbox
+    } else {
+        FormSubmissionRoute::Backlog
+    }
+}
+
+fn evaluate_branching_rules(
+    rules: &Value,
+    payload: &Map<String, Value>,
+    priority_id: &mut Option<u64>,
+    labels: &mut Vec<String>,
+    route_to_inbox: &mut bool,
+) {
+    let Some(arr) = rules.as_array() else {
+        return;
+    };
+    for rule in arr {
+        let match_mode = rule.get("match_mode").and_then(Value::as_str).unwrap_or("all");
+        let Some(conds) = rule.get("conditions").and_then(Value::as_array) else {
+            continue;
+        };
+        if conds.is_empty() {
+            continue;
+        }
+        let check = |c: &Value| -> bool {
+            let field = c.get("field").and_then(Value::as_str).unwrap_or("");
+            let op = c.get("operator").and_then(Value::as_str).unwrap_or("eq");
+            let expected = c.get("value").and_then(Value::as_str).unwrap_or("");
+            let actual_val = payload.get(field);
+            let actual = actual_val
+                .and_then(|v| v.as_str().map(str::to_owned).or_else(|| Some(v.to_string())))
+                .unwrap_or_default();
+            match op {
+                "eq" => actual.eq_ignore_ascii_case(expected),
+                "ne" => !actual.eq_ignore_ascii_case(expected),
+                "contains" => actual.to_lowercase().contains(&expected.to_lowercase()),
+                "not_empty" => !actual.trim().is_empty(),
+                "is_empty" => actual.trim().is_empty(),
+                _ => false,
+            }
+        };
+        let matched = if match_mode == "any" {
+            conds.iter().any(check)
+        } else {
+            conds.iter().all(check)
+        };
+        if !matched {
+            continue;
+        }
+        if let Some(pid) = rule.get("set_priority_id").and_then(Value::as_u64) {
+            *priority_id = Some(pid);
+        }
+        if let Some(lbls) = rule.get("set_labels").and_then(Value::as_array) {
+            for l in lbls.iter().filter_map(Value::as_str) {
+                let s = l.trim().to_owned();
+                if !s.is_empty() && !labels.contains(&s) {
+                    labels.push(s);
+                }
+            }
+        }
+        if let Some(r) = rule.get("route_to_inbox").and_then(Value::as_bool) {
+            *route_to_inbox = r;
+        }
+    }
 }
 
 pub async fn submit_form(
@@ -83,6 +147,7 @@ pub async fn submit_form(
             },
             "submission_id": outcome.submission.id,
             "routed_to": routed_str,
+            "launched_issue_keys": outcome.launched_issue_keys,
             "confirmation_message": outcome.confirmation_message,
         }))
         .into_response());
@@ -170,7 +235,27 @@ pub async fn execute_form_submission(
         invalid!(reporter_email => "The reporter email must be a valid email address.");
     }
 
-    let priority_id = parse_optional_u64(resolved_standard.get("priority_id"), "priority_id")?;
+    if channel == FormChannel::Public
+        && let Some(domains) = project_form.allowed_email_domains.as_array()
+        && !domains.is_empty()
+    {
+        let allowed: Vec<String> = domains
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|d| d.trim().trim_start_matches('@').to_lowercase())
+            .filter(|d| !d.is_empty())
+            .collect();
+        if !allowed.is_empty() {
+            let email_domain = submitter_email
+                .as_deref()
+                .and_then(|e| e.rsplit_once('@').map(|(_, d)| d.trim().to_lowercase()));
+            if !email_domain.is_some_and(|d| allowed.contains(&d)) {
+                invalid!(reporter_email => "Your email domain is not allowed to submit this form.");
+            }
+        }
+    }
+
+    let mut priority_id = parse_optional_u64(resolved_standard.get("priority_id"), "priority_id")?;
     let assignee_id = if channel == FormChannel::Internal {
         parse_optional_u64(resolved_standard.get("assignee_id"), "assignee_id")?
     } else {
@@ -179,9 +264,17 @@ pub async fn execute_form_submission(
     let start_date = parse_optional_date(resolved_standard.get("start_date"), "start_date")?;
     let due_date = parse_optional_date(resolved_standard.get("due_date"), "due_date")?;
     let story_points = parse_optional_story_points(resolved_standard.get("story_points"))?;
-    let labels = parse_string_list(resolved_standard.get("labels"));
+    let mut labels = parse_string_list(resolved_standard.get("labels"));
     let component_ids = parse_u64_list(resolved_standard.get("component_ids"), "component_ids")?;
     let fix_version_ids = parse_u64_list(resolved_standard.get("fix_version_ids"), "fix_version_ids")?;
+    let mut effective_route_to_inbox = project_form.route_to_inbox;
+    evaluate_branching_rules(
+        &project_form.branching_rules,
+        &sanitized_payload,
+        &mut priority_id,
+        &mut labels,
+        &mut effective_route_to_inbox,
+    );
 
     let reporter = match channel {
         FormChannel::Internal => match auth_user {
@@ -226,7 +319,7 @@ pub async fn execute_form_submission(
             affects_version_ids: Vec::new(),
             automation_depth: 0,
         };
-        let issue = if channel == FormChannel::Public {
+        let mut issue = if channel == FormChannel::Public {
             create_public_intake_issue(params, whitelisted_custom_fields).await?
         } else {
             create_user_issue_with_assignment_source(params, whitelisted_custom_fields, assignment_is_explicit).await?
@@ -234,7 +327,47 @@ pub async fn execute_form_submission(
 
         persist_attachments(&issue, &reporter, &files, &mut stored_paths).await?;
 
-        let routed_to = resolve_submission_route(project_form);
+        let routed_to = if effective_route_to_inbox {
+            FormSubmissionRoute::Inbox
+        } else {
+            FormSubmissionRoute::Backlog
+        };
+        if routed_to == FormSubmissionRoute::Inbox {
+            let src = if channel == FormChannel::Public {
+                "public_form"
+            } else {
+                "form"
+            };
+            laravel::model::update!(issue {
+                intake_status: Some(crate::models::IntakeStatus::Pending),
+                intake_source: Some(src),
+            })
+            .await?;
+            let _ = crate::http::handlers::project_inbox::apply_triage_rules_to_issue(project, &mut issue).await?;
+        }
+
+        let mut launched_issue_keys = Vec::new();
+        if let Some(bp_id) = project_form.blueprint_id
+            && let Some(bp) = crate::models::ProjectBlueprint::find(bp_id).await?
+            && bp.organization_id == project.organization_id
+        {
+            let launch_date = project_form
+                .blueprint_launch_date_field
+                .as_deref()
+                .and_then(|field| sanitized_payload.get(field))
+                .and_then(Value::as_str)
+                .and_then(|s| s.parse::<laravel::time::civil::Date>().ok())
+                .or(start_date)
+                .unwrap_or_else(|| laravel::now().date());
+            launched_issue_keys = crate::http::handlers::project_blueprints::deploy_blueprint_into_project(
+                &bp,
+                project,
+                &reporter,
+                launch_date,
+                &std::collections::HashMap::new(),
+            )
+            .await?;
+        }
         let (recorded_name, recorded_email) = match channel {
             FormChannel::Internal => (
                 submitter_name.or_else(|| Some(reporter.name.clone())),
@@ -267,6 +400,7 @@ pub async fn execute_form_submission(
             submission,
             routed_to,
             confirmation_message: project_form.confirmation_message.clone(),
+            launched_issue_keys,
         })
     })
     .await;

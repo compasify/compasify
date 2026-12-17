@@ -49,6 +49,7 @@ pub mod project_calendar;
 pub mod project_favorites;
 pub mod project_feedback;
 pub mod project_forms;
+pub mod project_inbox;
 pub mod project_preferences;
 pub mod project_roles;
 pub mod project_settings;

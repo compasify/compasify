@@ -13,8 +13,9 @@ pub use compasify_work_core::models::{
     CalendarSyncDirection, ChecklistTemplate, CustomFieldEntityScope, CustomFieldOptionBundle,
     CustomFieldStateMachine, DependencyKind, DurationUnit, EntityCustomFieldValue, ExternalCalendarConnection,
     ExternalCalendarConnectionPolicy, FieldRuleMode, GovernanceBundle, GovernanceBundleProject,
-    GovernanceBundleSyncRun, GovernanceSyncStatus, IssueProjectPlacement, LagUnit, OrganizationHierarchyLevel,
-    PercentCompleteMode, ProjectBlueprint, ProjectCycleCadence, ProjectSchedulingConfig, RecurrenceScheduleMode,
+    GovernanceBundleSyncRun, GovernanceSyncStatus, IntakeStatus, IssueProjectPlacement, LagUnit,
+    OrganizationHierarchyLevel, PercentCompleteMode, ProjectBlueprint, ProjectCycleCadence, ProjectSchedulingConfig,
+    ProjectTriageRule, RecurrenceScheduleMode,
     RecurringTaskRule, RollupProgressMode, ScheduleCommitBatch, ScheduleCommitSource, ScheduleConstraintType,
     ScheduleImportRun, ScheduleTaskType, SchedulingMode, TimeBasis, VersionSharingScope, WorkflowFieldRule,
 };

@@ -14,6 +14,7 @@ mod project_blueprint;
 mod recurring_task;
 mod security_scheme;
 mod sprint;
+mod triage;
 mod workflow;
 
 pub use board::{
@@ -43,8 +44,8 @@ pub use governance_bundle::{
     GovernanceBundle, GovernanceBundleProject, GovernanceBundleSyncRun, GovernanceSyncStatus,
 };
 pub use issue::{
-    DurationUnit, Issue, IssueFactory, IssueKeyRedirect, IssuePolicy, IssueProjectPlacement, PercentCompleteMode,
-    RollupProgressMode, ScheduleConstraintType, ScheduleTaskType, SchedulingMode, TimeBasis,
+    DurationUnit, IntakeStatus, Issue, IssueFactory, IssueKeyRedirect, IssuePolicy, IssueProjectPlacement,
+    PercentCompleteMode, RollupProgressMode, ScheduleConstraintType, ScheduleTaskType, SchedulingMode, TimeBasis,
 };
 pub use issue_checklist::{
     ChecklistTemplate, IssueChecklistItem, IssueChecklistItemFactory, IssueChecklistItemPolicy,
@@ -69,6 +70,7 @@ pub use security_scheme::{
 pub use sprint::{
     ProjectCycleCadence, Sprint, SprintEvent, SprintEventType, SprintFactory, SprintPolicy, SprintState,
 };
+pub use triage::ProjectTriageRule;
 pub use workflow::{
     FieldRuleMode, Workflow, WorkflowFactory, WorkflowFieldRule, WorkflowScheme, WorkflowSchemeEntry,
     WorkflowSchemeFactory, WorkflowStatus, WorkflowTransition, WorkflowTransitionFactory,

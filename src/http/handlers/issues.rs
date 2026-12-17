@@ -1811,7 +1811,7 @@ async fn query_project_table_rows(
     prefix_binds.extend(sec_binds);
 
     let mut where_sql = format!(
-        "{project_scope_sql} AND i.organization_id = $2 AND i.archived_at IS NULL AND i.deleted_at IS NULL AND {sec_sql}"
+        "{project_scope_sql} AND i.organization_id = $2 AND i.archived_at IS NULL AND i.deleted_at IS NULL AND (i.intake_status IS NULL OR i.intake_status = 'accepted') AND {sec_sql}"
     );
     if let Some(component_id) = filters.component_id {
         where_sql.push_str(&format!(" AND EXISTS (SELECT 1 FROM issue_components ic JOIN components c ON c.id = ic.component_id WHERE ic.issue_id = i.id AND c.project_id = i.project_id AND c.id = ${next_idx})"));

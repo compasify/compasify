@@ -457,7 +457,7 @@ impl JqlExecutor {
                         .await?;
                 binds.extend(sec_binds);
                 let prefix_sql = format!(
-                    "(i.organization_id = $1) AND {scope_clause} AND {sec_sql} AND (i.archived_at IS NULL) AND (i.deleted_at IS NULL)"
+                    "(i.organization_id = $1) AND {scope_clause} AND {sec_sql} AND (i.archived_at IS NULL) AND (i.deleted_at IS NULL) AND (i.intake_status IS NULL OR i.intake_status = 'accepted')"
                 );
                 Ok::<_, laravel::Error>((prefix_sql, binds, idx))
             }

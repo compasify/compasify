@@ -1594,6 +1594,7 @@ dependencies = [
  "rand 0.10.5",
  "serde",
  "serde_json",
+ "serde_yml",
  "sha2 0.11.3",
  "tokio",
  "tracing",

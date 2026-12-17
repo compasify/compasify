@@ -68,10 +68,10 @@ pub async fn visible_project_issues_with_placements(
             .await?
     };
 
-    // Enforce Home Project BrowseProjects before IssueSecurityService!
+    // Enforce Home Project BrowseProjects & active-intake isolation before IssueSecurityService!
     let home_authorized: Vec<Issue> = raw
         .into_iter()
-        .filter(|i| browsable_ids.contains(&i.project_id))
+        .filter(|i| browsable_ids.contains(&i.project_id) && i.is_active_work_item())
         .collect();
 
     IssueSecurityService::filter_visible_issues(user, project.organization_id, home_authorized).await

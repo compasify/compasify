@@ -154,6 +154,13 @@ pub struct Issue {
     #[default]
     pub is_on_hold: bool,
     pub on_hold_reason: Option<String>,
+    pub intake_status: Option<IntakeStatus>,
+    pub intake_source: Option<String>,
+    pub snoozed_until: Option<Timestamp>,
+    pub declined_reason: Option<String>,
+    pub merged_into_issue_id: Option<u64>,
+    #[default]
+    pub intake_metadata: Value,
     pub archived_at: Option<Timestamp>,
     pub archived_by: Option<u64>,
     pub deleted_at: Option<Timestamp>,
@@ -256,9 +263,25 @@ pub struct IssueProjectPlacement {
     pub project: BelongsTo<Project>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum IntakeStatus {
+    Pending,
+    Snoozed,
+    Accepted,
+    Declined,
+    Merged,
+}
+
 impl Issue {
     pub fn is_deleted(&self) -> bool {
         self.deleted_at.is_some()
+    }
+
+    pub fn is_active_work_item(&self) -> bool {
+        !self.is_deleted()
+            && self.archived_at.is_none()
+            && matches!(self.intake_status, None | Some(IntakeStatus::Accepted))
     }
 }
 

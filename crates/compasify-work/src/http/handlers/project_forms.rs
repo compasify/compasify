@@ -51,6 +51,15 @@ pub struct StoreProjectFormInput {
     pub public_enabled: bool,
     #[serde(default)]
     pub route_to_inbox: bool,
+    pub blueprint_id: Option<u64>,
+    #[validate(max_length(120))]
+    pub blueprint_launch_date_field: Option<String>,
+    #[serde(default = "empty_array")]
+    pub allowed_email_domains: Value,
+    #[serde(default)]
+    pub branding_config: Value,
+    #[serde(default = "empty_array")]
+    pub branching_rules: Value,
     #[serde(default = "default_true")]
     pub is_active: bool,
     #[validate(max_length(2000))]
@@ -71,6 +80,11 @@ pub struct UpdateProjectFormInput {
     pub internal_enabled: Sometimes<bool>,
     pub public_enabled: Sometimes<bool>,
     pub route_to_inbox: Sometimes<bool>,
+    pub blueprint_id: Sometimes<Option<u64>>,
+    pub blueprint_launch_date_field: Sometimes<Option<String>>,
+    pub allowed_email_domains: Sometimes<Value>,
+    pub branding_config: Sometimes<Value>,
+    pub branching_rules: Sometimes<Value>,
     pub is_active: Sometimes<bool>,
     #[validate(max_length(2000))]
     pub confirmation_message: Sometimes<Option<String>>,
@@ -255,6 +269,27 @@ pub async fn store(
         internal_enabled: input.internal_enabled,
         public_enabled: input.public_enabled,
         route_to_inbox: input.route_to_inbox,
+        blueprint_id: input.blueprint_id,
+        blueprint_launch_date_field: input
+            .blueprint_launch_date_field
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+        allowed_email_domains: if input.allowed_email_domains.is_array() {
+            input.allowed_email_domains
+        } else {
+            json!([])
+        },
+        branding_config: if input.branding_config.is_object() {
+            input.branding_config
+        } else {
+            json!({})
+        },
+        branching_rules: if input.branching_rules.is_array() {
+            input.branching_rules
+        } else {
+            json!([])
+        },
         is_active: input.is_active,
         confirmation_message,
     })
@@ -393,6 +428,24 @@ pub async fn update(
         }
         if let Sometimes::Present(route_to_inbox) = input.route_to_inbox {
             update!(project_form { route_to_inbox }).await?;
+        }
+        if let Sometimes::Present(blueprint_id) = input.blueprint_id {
+            update!(project_form { blueprint_id }).await?;
+        }
+        if let Sometimes::Present(blueprint_launch_date_field) = input.blueprint_launch_date_field {
+            update!(project_form {
+                blueprint_launch_date_field,
+            })
+            .await?;
+        }
+        if let Sometimes::Present(allowed_email_domains) = input.allowed_email_domains {
+            update!(project_form { allowed_email_domains }).await?;
+        }
+        if let Sometimes::Present(branding_config) = input.branding_config {
+            update!(project_form { branding_config }).await?;
+        }
+        if let Sometimes::Present(branching_rules) = input.branching_rules {
+            update!(project_form { branching_rules }).await?;
         }
         if let Sometimes::Present(is_active) = input.is_active {
             update!(project_form { is_active }).await?;
@@ -587,4 +640,134 @@ pub async fn submit_internal(
 
     crate::actions::forms::submit::submit_form(&project, &project_form, FormChannel::Internal, Some(&user), request)
         .await
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct FormYamlSpec {
+    title: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    issue_type_slug: Option<String>,
+    #[serde(default)]
+    route_to_inbox: bool,
+    #[serde(default = "default_true")]
+    allow_attachments: bool,
+    #[serde(default = "default_true")]
+    internal_enabled: bool,
+    #[serde(default)]
+    public_enabled: bool,
+    #[serde(default)]
+    allowed_email_domains: Vec<String>,
+    #[serde(default)]
+    blueprint_id: Option<u64>,
+    #[serde(default)]
+    blueprint_launch_date_field: Option<String>,
+    #[serde(default)]
+    fields_config: Value,
+    #[serde(default)]
+    branching_rules: Value,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ImportFormYamlInput {
+    #[validate(required)]
+    pub yaml: String,
+}
+
+pub async fn export_yaml(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    project_form: ProjectForm,
+) -> laravel::Result<Json<Value>> {
+    if project_form.project_id != project.id || project_form.organization_id != project.organization_id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(ProjectPolicy::browse, &project).await?;
+    let issue_type_slug = IssueType::find(project_form.issue_type_id).await?.map(|t| t.slug);
+    let domains: Vec<String> = project_form
+        .allowed_email_domains
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
+    let spec = FormYamlSpec {
+        title: project_form.title,
+        description: project_form.description,
+        issue_type_slug,
+        route_to_inbox: project_form.route_to_inbox,
+        allow_attachments: project_form.allow_attachments,
+        internal_enabled: project_form.internal_enabled,
+        public_enabled: project_form.public_enabled,
+        allowed_email_domains: domains,
+        blueprint_id: project_form.blueprint_id,
+        blueprint_launch_date_field: project_form.blueprint_launch_date_field,
+        fields_config: project_form.fields_config,
+        branching_rules: project_form.branching_rules,
+    };
+    let yaml = serde_yml::to_string(&spec).map_err(|e| laravel::Error::msg(format!("YAML encode error: {e}")))?;
+    Ok(Json(json!({ "yaml": yaml })))
+}
+
+pub async fn import_yaml(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    Valid(input): Valid<ImportFormYamlInput>,
+) -> laravel::Result<Created<Value>> {
+    user.authorize(ProjectPolicy::administer, &project).await?;
+    let spec: FormYamlSpec = serde_yml::from_str(&input.yaml)
+        .map_err(|e| laravel::abort_with(422, format!("Invalid form YAML: {e}")))?;
+    let title = spec.title.trim().to_owned();
+    if title.is_empty() {
+        return Err(laravel::abort_with(422, "YAML form title is required."));
+    }
+    let issue_types = IssueType::query()
+        .filter(IssueType::organization_id.eq(project.organization_id))
+        .order_by(IssueType::id.asc())
+        .get()
+        .await?;
+    let issue_type = spec
+        .issue_type_slug
+        .as_deref()
+        .and_then(|slug| issue_types.iter().find(|t| t.slug.eq_ignore_ascii_case(slug)))
+        .or_else(|| issue_types.iter().find(|t| !t.is_subtask))
+        .or_else(|| issue_types.first())
+        .cloned()
+        .or_abort(404)?;
+
+    let slug = generate_unique_slug(project.id, &title, None).await?;
+    let public_token = generate_public_token();
+    let created = create!(ProjectForm {
+        organization_id: project.organization_id,
+        project_id: project.id,
+        created_by: user.id,
+        issue_type_id: issue_type.id,
+        title: &title,
+        description: spec.description,
+        slug: &slug,
+        public_token: &public_token,
+        fields_config: if spec.fields_config.is_array() {
+            spec.fields_config
+        } else {
+            json!([])
+        },
+        allow_attachments: spec.allow_attachments,
+        internal_enabled: spec.internal_enabled,
+        public_enabled: spec.public_enabled,
+        route_to_inbox: spec.route_to_inbox,
+        blueprint_id: spec.blueprint_id,
+        blueprint_launch_date_field: spec.blueprint_launch_date_field,
+        allowed_email_domains: json!(spec.allowed_email_domains),
+        branding_config: json!({}),
+        branching_rules: if spec.branching_rules.is_array() {
+            spec.branching_rules
+        } else {
+            json!([])
+        },
+        is_active: true,
+    })
+    .await?;
+
+    let dto = project_form_to_dto(created, Some(issue_type), 0);
+    Ok(Created(json!({ "form": dto })))
 }

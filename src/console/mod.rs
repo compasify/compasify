@@ -76,6 +76,15 @@ fn schedule(schedule: &mut Schedule) {
         .call(process_recurring_tasks)
         .name("process-recurring-tasks")
         .every_minute();
+    schedule
+        .call(process_snoozed_inbox_items)
+        .name("process-snoozed-inbox-items")
+        .every_minute();
+}
+
+pub async fn process_snoozed_inbox_items() -> laravel::Result<()> {
+    let _ = crate::http::handlers::project_inbox::process_due_snoozed_inbox_items(None).await?;
+    Ok(())
 }
 
 pub async fn process_delayed_automation_steps() -> laravel::Result<()> {

@@ -368,3 +368,125 @@ pub async fn launch(
         "created_links_count": created_links,
     })))
 }
+
+/// Helper reused by Form → Blueprint Launch (`PM-P3`) to deploy a staging blueprint's
+/// tasks, relative dates, checklists, and links into an existing project.
+pub async fn deploy_blueprint_into_project(
+    blueprint: &ProjectBlueprint,
+    project: &Project,
+    reporter: &User,
+    launch_date: Date,
+    role_mappings: &HashMap<String, u64>,
+) -> laravel::Result<Vec<String>> {
+    let spec: StagingDataSpec = serde_json::from_value(blueprint.staging_data.clone()).unwrap_or_default();
+    let issue_types = IssueType::query()
+        .filter(IssueType::organization_id.eq(project.organization_id))
+        .order_by(IssueType::id.asc())
+        .get()
+        .await?;
+    let default_type_id = issue_types
+        .iter()
+        .find(|t| !t.is_subtask)
+        .or_else(|| issue_types.first())
+        .map(|t| t.id)
+        .or_abort(404)?;
+    let priorities = Priority::query()
+        .filter(Priority::organization_id.eq(project.organization_id))
+        .get()
+        .await?;
+
+    let mut ref_to_issue: HashMap<String, Issue> = HashMap::new();
+    let mut keys: Vec<String> = Vec::new();
+
+    for task in &spec.tasks {
+        let issue_type_id = task
+            .issue_type_slug
+            .as_deref()
+            .and_then(|slug| issue_types.iter().find(|t| t.slug.eq_ignore_ascii_case(slug)).map(|t| t.id))
+            .unwrap_or(default_type_id);
+        let priority_id = task
+            .priority_slug
+            .as_deref()
+            .and_then(|slug| priorities.iter().find(|p| p.slug.eq_ignore_ascii_case(slug)).map(|p| p.id));
+        let start_date = launch_date.checked_add(task.offset_days.days()).ok();
+        let due_date = match (start_date, task.duration_days) {
+            (Some(s), Some(dur)) if dur >= 0 => s.checked_add(dur.days()).ok(),
+            (Some(s), None) => Some(s),
+            _ => None,
+        };
+        let assignee_id = task
+            .role_placeholder
+            .as_deref()
+            .and_then(|role| role_mappings.get(role).copied());
+        let parent_id = task
+            .parent_ref
+            .as_deref()
+            .and_then(|pref| ref_to_issue.get(pref).map(|i| i.id));
+        let description_json = task
+            .description
+            .as_deref()
+            .map(crate::services::tiptap::plain_text_to_doc);
+
+        let created = create_issue(CreateIssueParams {
+            project: project.clone(),
+            reporter: reporter.clone(),
+            issue_type_id,
+            status_id: None,
+            priority_id,
+            summary: task.summary.clone(),
+            description_json,
+            assignee_id,
+            team_id: None,
+            parent_id,
+            epic_id: None,
+            story_points: None,
+            original_estimate_minutes: None,
+            start_date,
+            due_date,
+            labels: Vec::new(),
+            component_ids: Vec::new(),
+            fix_version_ids: Vec::new(),
+            affects_version_ids: Vec::new(),
+            automation_depth: 0,
+        })
+        .await?;
+
+        for (pos, step_title) in task.checklist.iter().enumerate() {
+            let trimmed = step_title.trim();
+            if !trimmed.is_empty() {
+                let _ = create!(IssueChecklistItem {
+                    issue_id: created.id,
+                    title: trimmed,
+                    is_completed: false,
+                    position: pos as i32,
+                    created_by: Some(reporter.id),
+                })
+                .await;
+            }
+        }
+        keys.push(created.key.clone());
+        ref_to_issue.insert(task.ref_id.clone(), created);
+    }
+
+    for link in &spec.links {
+        if let (Some(src), Some(dst)) = (ref_to_issue.get(&link.from_ref), ref_to_issue.get(&link.to_ref)) {
+            let link_type = match link.link_type.as_deref().unwrap_or("blocks") {
+                "precedes" => IssueLinkType::Precedes,
+                "relates_to" => IssueLinkType::RelatesTo,
+                "duplicates" => IssueLinkType::Duplicates,
+                "causes" => IssueLinkType::Causes,
+                _ => IssueLinkType::Blocks,
+            };
+            let _ = create!(IssueLink {
+                source_issue_id: src.id,
+                target_issue_id: dst.id,
+                link_type,
+                created_by: reporter.id,
+                created_at: laravel::now(),
+            })
+            .await;
+        }
+    }
+
+    Ok(keys)
+}

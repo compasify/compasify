@@ -44,6 +44,14 @@ pub struct ProjectForm {
     pub public_enabled: bool,
     #[default]
     pub route_to_inbox: bool,
+    pub blueprint_id: Option<u64>,
+    pub blueprint_launch_date_field: Option<String>,
+    #[default]
+    pub allowed_email_domains: Value,
+    #[default]
+    pub branding_config: Value,
+    #[default]
+    pub branching_rules: Value,
     #[default]
     pub is_active: bool,
     pub confirmation_message: Option<String>,
