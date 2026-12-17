@@ -9,6 +9,7 @@ use compasify_work_core::models::{
     CustomerAccount, DefaultAssignee, OrganizationMember, Project, ProjectBlueprint, ProjectBudget, ProjectMemory,
     ProjectTemplate, User,
 };
+use laravel::db;
 use laravel::http::{Created, Response};
 use laravel::inertia::{self, props};
 use laravel::model::{create, update};
@@ -163,6 +164,14 @@ pub struct WinDealInput {
     #[validate(max_length(120))]
     pub project_name: Option<String>,
     pub blueprint_id: Option<u64>,
+}
+
+fn escape_html(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 fn default_one() -> f64 {
@@ -473,6 +482,10 @@ pub async fn store_contact(
     Valid(input): Valid<StoreCrmContactInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    if let Some(aid) = input.customer_account_id {
+        let acc = CustomerAccount::find_or_fail(aid).await?;
+        laravel::abort_unless(acc.organization_id == org.id, 404)?;
+    }
     let contact = create!(CrmContact {
         organization_id: org.id,
         customer_account_id: input.customer_account_id,
@@ -492,6 +505,14 @@ pub async fn store_lead(
     Valid(input): Valid<StoreCrmLeadInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    if let Some(aid) = input.customer_account_id {
+        let acc = CustomerAccount::find_or_fail(aid).await?;
+        laravel::abort_unless(acc.organization_id == org.id, 404)?;
+    }
+    if let Some(cid) = input.contact_id {
+        let c = CrmContact::find_or_fail(cid).await?;
+        laravel::abort_unless(c.organization_id == org.id, 404)?;
+    }
     let lead = create!(CrmLead {
         organization_id: org.id,
         title: input.title.trim(),
@@ -563,6 +584,10 @@ pub async fn store_product(
     Valid(input): Valid<StoreCrmProductInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    if let Some(bp_id) = input.blueprint_id {
+        let bp = ProjectBlueprint::find_or_fail(bp_id).await?;
+        laravel::abort_unless(bp.organization_id == org.id, 404)?;
+    }
     let cycle = match input.billing_cycle.as_deref() {
         Some("monthly") => "monthly",
         Some("annual") => "annual",
@@ -600,11 +625,32 @@ pub async fn store_deal(
         .filter(|s| !s.is_empty())
         .unwrap_or("USD");
     let (pipeline, stages) = ensure_default_pipeline(org.id, currency).await?;
-    let pipeline_id = input.pipeline_id.unwrap_or(pipeline.id);
-    let stage_id = input
-        .stage_id
-        .or_else(|| stages.first().map(|s| s.id))
-        .or_abort(422)?;
+    let pipeline_id = if let Some(pid) = input.pipeline_id {
+        let p = CrmPipeline::find_or_fail(pid).await?;
+        laravel::abort_unless(p.organization_id == org.id, 404)?;
+        p.id
+    } else {
+        pipeline.id
+    };
+    let stage_id = if let Some(sid) = input.stage_id {
+        let st = CrmPipelineStage::find_or_fail(sid).await?;
+        laravel::abort_unless(st.pipeline_id == pipeline_id, 422)?;
+        st.id
+    } else {
+        stages.first().map(|s| s.id).or_abort(422)?
+    };
+    if let Some(aid) = input.customer_account_id {
+        let acc = CustomerAccount::find_or_fail(aid).await?;
+        laravel::abort_unless(acc.organization_id == org.id, 404)?;
+    }
+    if let Some(cid) = input.contact_id {
+        let c = CrmContact::find_or_fail(cid).await?;
+        laravel::abort_unless(c.organization_id == org.id, 404)?;
+    }
+    if let Some(bp_id) = input.delivery_blueprint_id {
+        let bp = ProjectBlueprint::find_or_fail(bp_id).await?;
+        laravel::abort_unless(bp.organization_id == org.id, 404)?;
+    }
 
     let deal = create!(CrmDeal {
         organization_id: org.id,
@@ -638,6 +684,8 @@ pub async fn update_deal(
     if let Sometimes::Present(sid) = input.stage_id
         && sid != deal.stage_id
     {
+        let st = CrmPipelineStage::find_or_fail(sid).await?;
+        laravel::abort_unless(st.pipeline_id == deal.pipeline_id, 422)?;
         let now: Timestamp = laravel::now().into();
         update!(deal {
             stage_id: sid,
@@ -675,11 +723,12 @@ pub async fn store_line_item(
     laravel::abort_unless(deal.organization_id == org.id, 404)?;
 
     let mut unit_price = input.unit_price_cents.max(0);
-    if unit_price == 0
-        && let Some(pid) = input.product_id
-        && let Some(prod) = CrmProduct::find(pid).await?
-    {
-        unit_price = prod.unit_price_cents;
+    if let Some(pid) = input.product_id {
+        let prod = CrmProduct::find_or_fail(pid).await?;
+        laravel::abort_unless(prod.organization_id == org.id, 404)?;
+        if unit_price == 0 {
+            unit_price = prod.unit_price_cents;
+        }
         if deal.delivery_blueprint_id.is_none() && prod.blueprint_id.is_some() {
             update!(deal {
                 delivery_blueprint_id: prod.blueprint_id,
@@ -719,6 +768,18 @@ pub async fn store_activity(
     Valid(input): Valid<StoreCrmActivityInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    if let Some(did) = input.deal_id {
+        let d = CrmDeal::find_or_fail(did).await?;
+        laravel::abort_unless(d.organization_id == org.id, 404)?;
+    }
+    if let Some(lid) = input.lead_id {
+        let l = CrmLead::find_or_fail(lid).await?;
+        laravel::abort_unless(l.organization_id == org.id, 404)?;
+    }
+    if let Some(aid) = input.customer_account_id {
+        let acc = CustomerAccount::find_or_fail(aid).await?;
+        laravel::abort_unless(acc.organization_id == org.id, 404)?;
+    }
     let kind = match input.kind.as_deref() {
         Some("meeting") => "meeting",
         Some("demo") => "demo",
@@ -799,7 +860,7 @@ pub async fn generate_smart_doc(
         access: PageAccess::Public,
         scope: PageScope::Workspace,
         content_json: tiptap::plain_text_to_doc(&rendered),
-        content_html: format!("<p>{}</p>", rendered.replace('\n', "<br/>")),
+        content_html: format!("<p>{}</p>", escape_html(&rendered).replace('\n', "<br/>")),
         content_stripped: Some(rendered.as_str()),
     })
     .await?;
@@ -815,14 +876,14 @@ pub async fn generate_smart_doc(
     })))
 }
 
-/// Zero-Friction Atomic Sales-to-Delivery Handoff:
-/// 1. Marks Deal Won
-/// 2. Creates Delivery Project (and notes Blueprint linkage)
-/// 3. Links/copies Smart Doc Proposal into the Delivery Project's M8 Native Docs
-/// 4. Seeds M11 Project Memory with customer commitments & scope
-/// 5. Initializes PM-P4 Project Budget from exact Deal value_cents
-/// 6. Updates Customer Account ARR (feeding PM-P3 Product Discovery)
-/// 7. Enqueues `AgentDelivery::enqueue_deal_won` for Delivery/PM Agents!
+/// Zero-Friction Atomic & Idempotent Sales-to-Delivery Handoff:
+/// 1. Marks Deal Won (idempotent: re-calling returns existing handoff artifacts without double-counting ARR/Budgets)
+/// 2. Creates Delivery Project
+/// 3. Links/copies Smart Doc Proposal into the Delivery Project's Native Docs
+/// 4. Seeds Project Memory with customer commitments & scope
+/// 5. Initializes Project Budget from exact integer-cent Deal value
+/// 6. Updates Customer Account ARR (feeding Product Discovery)
+/// 7. Enqueues `AgentDelivery::enqueue_deal_won` for Delivery/PM Agents.
 pub async fn win_deal(
     Authenticated(mut user): Authenticated<User>,
     mut deal: CrmDeal,
@@ -831,168 +892,192 @@ pub async fn win_deal(
     let org = ensure_user_has_organization(&mut user).await?;
     laravel::abort_unless(deal.organization_id == org.id, 404)?;
 
+    // Idempotency guard: if already Won & handed off, return existing artifacts without double-counting!
+    if deal.status == "won"
+        && let Some(pid) = deal.delivery_project_id
+    {
+        let project = Project::find_or_fail(pid).await?;
+        let budget = ProjectBudget::first_where(ProjectBudget::project_id.eq(project.id)).await?;
+        let mem = ProjectMemory::first_where(ProjectMemory::project_id.eq(project.id)).await?;
+        return Ok(Json(json!({
+            "deal": deal,
+            "delivery_project": { "id": project.id, "key": project.key, "name": project.name },
+            "budget": budget,
+            "memory_id": mem.map(|m| m.id),
+            "smart_doc_page_id": deal.smart_doc_page_id,
+            "already_handed_off": true,
+        })));
+    }
+
     let now: Timestamp = laravel::now().into();
-    let project = match deal.delivery_project_id {
-        Some(pid) => Project::find_or_fail(pid).await?,
-        None => {
-            let key = input
-                .project_key
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_uppercase())
-                .unwrap_or_else(|| format!("DL{}", deal.id));
-            let name = input
-                .project_name
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("Delivery: {}", deal.title));
-
-            create_project(CreateProjectParams {
-                organization: &org,
-                creator: &user,
-                key: &key,
-                name: &name,
-                description: deal.notes.as_deref(),
-                template: ProjectTemplate::Scrum,
-                lead_id: Some(user.id),
-                default_assignee: DefaultAssignee::Unassigned,
-                avatar_color: None,
-                permission_scheme_id: None,
-                category_id: None,
-                notification_scheme_id: None,
-            })
-            .await?
-        }
-    };
-
     let blueprint_id = input.blueprint_id.or(deal.delivery_blueprint_id);
-    let blueprint_name = match blueprint_id {
-        Some(bid) => ProjectBlueprint::find(bid).await?.map(|b| b.name),
-        None => None,
-    };
+    if let Some(bid) = blueprint_id {
+        let bp = ProjectBlueprint::find_or_fail(bid).await?;
+        laravel::abort_unless(bp.organization_id == org.id, 404)?;
+    }
 
-    // Transfer/attach Smart Doc into the Delivery Project's M8 Native Docs
-    let mut handoff_page_id = deal.smart_doc_page_id;
-    if let Some(pid) = handoff_page_id {
-        let _ = create!(ProjectPage {
-            organization_id: org.id,
+    let (deal_out, project, budget, memory_id, handoff_page_id) = db::transaction(async |_| {
+        let project = match deal.delivery_project_id {
+            Some(pid) => Project::find_or_fail(pid).await?,
+            None => {
+                let key = input
+                    .project_key
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_uppercase())
+                    .unwrap_or_else(|| format!("DL{}", deal.id));
+                let name = input
+                    .project_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("Delivery: {}", deal.title));
+
+                create_project(CreateProjectParams {
+                    organization: &org,
+                    creator: &user,
+                    key: &key,
+                    name: &name,
+                    description: deal.notes.as_deref(),
+                    template: ProjectTemplate::Scrum,
+                    lead_id: Some(user.id),
+                    default_assignee: DefaultAssignee::Unassigned,
+                    avatar_color: None,
+                    permission_scheme_id: None,
+                    category_id: None,
+                    notification_scheme_id: None,
+                })
+                .await?
+            }
+        };
+
+        let blueprint_name = match blueprint_id {
+            Some(bid) => ProjectBlueprint::find(bid).await?.map(|b| b.name),
+            None => None,
+        };
+
+        let mut handoff_page_id = deal.smart_doc_page_id;
+        if let Some(pid) = handoff_page_id {
+            let _ = create!(ProjectPage {
+                organization_id: org.id,
+                project_id: project.id,
+                page_id: pid,
+            })
+            .await;
+        } else {
+            let text = format!(
+                "Delivery Kickoff & Scope for '{}'\nDeal Value: {} {:.2}\nNotes: {}",
+                deal.title,
+                deal.currency_code,
+                (deal.value_cents as f64) / 100.0,
+                deal.notes.as_deref().unwrap_or("Standard scope")
+            );
+            let slug = format!("kickoff-deal-{}-{}", deal.id, now.as_second());
+            let page = create!(Page {
+                organization_id: org.id,
+                owned_by_id: user.id,
+                created_by_id: user.id,
+                title: &format!("Kickoff Scope: {}", deal.title),
+                slug: &slug,
+                access: PageAccess::Public,
+                scope: PageScope::Project,
+                content_json: tiptap::plain_text_to_doc(&text),
+                content_html: format!("<p>{}</p>", escape_html(&text).replace('\n', "<br/>")),
+                content_stripped: Some(text.as_str()),
+            })
+            .await?;
+            let _ = create!(ProjectPage {
+                organization_id: org.id,
+                project_id: project.id,
+                page_id: page.id,
+            })
+            .await;
+            handoff_page_id = Some(page.id);
+        }
+
+        let memory = create!(ProjectMemory {
             project_id: project.id,
-            page_id: pid,
-        })
-        .await;
-    } else {
-        let text = format!(
-            "Delivery Kickoff & Scope for '{}'\nDeal Value: {} {:.2}\nNotes: {}",
-            deal.title,
-            deal.currency_code,
-            (deal.value_cents as f64) / 100.0,
-            deal.notes.as_deref().unwrap_or("Standard scope")
-        );
-        let slug = format!("kickoff-deal-{}-{}", deal.id, now.as_second());
-        let page = create!(Page {
-            organization_id: org.id,
-            owned_by_id: user.id,
-            created_by_id: user.id,
-            title: &format!("Kickoff Scope: {}", deal.title),
-            slug: &slug,
-            access: PageAccess::Public,
-            scope: PageScope::Project,
-            content_json: tiptap::plain_text_to_doc(&text),
-            content_html: format!("<p>{}</p>", text.replace('\n', "<br/>")),
-            content_stripped: Some(text.as_str()),
+            author_id: Some(user.id),
+            category: "commitment",
+            content: &format!(
+                "CRM Deal Won: '{}' (value: {} {:.2}{}). {}",
+                deal.title,
+                deal.currency_code,
+                (deal.value_cents as f64) / 100.0,
+                blueprint_name
+                    .as_deref()
+                    .map(|b| format!(", blueprint: {b}"))
+                    .unwrap_or_default(),
+                deal.notes.as_deref().unwrap_or("No additional notes.")
+            ),
+            source_ref: &format!("crm_deal:{}", deal.id),
+            confidence: 100,
+            version: 1,
+            state: "approved",
+            pinned: true,
         })
         .await?;
-        let _ = create!(ProjectPage {
+
+        let budget = create!(ProjectBudget {
             organization_id: org.id,
             project_id: project.id,
-            page_id: page.id,
+            name: &format!("Initial Budget — {}", deal.title),
+            currency_code: &deal.currency_code,
+            budget_type: "fixed_price",
+            planned_labor_cents: deal.value_cents,
+            planned_non_labor_cents: 0,
+            alert_threshold_pcts: json!([75, 90, 100]),
+            last_alert_pct: 0,
+            notes: Some("Auto-initialized from CRM Deal Won handoff"),
+            created_by: Some(user.id),
         })
-        .await;
-        handoff_page_id = Some(page.id);
-    }
+        .await?;
 
-    // Seed M11 Project Memory with customer commitments & deal context
-    let memory = create!(ProjectMemory {
-        project_id: project.id,
-        author_id: Some(user.id),
-        category: "commitment",
-        content: &format!(
-            "CRM Deal Won: '{}' (value: {} {:.2}{}). {}",
-            deal.title,
-            deal.currency_code,
-            (deal.value_cents as f64) / 100.0,
-            blueprint_name
-                .as_deref()
-                .map(|b| format!(", blueprint: {b}"))
-                .unwrap_or_default(),
-            deal.notes.as_deref().unwrap_or("No additional notes.")
-        ),
-        source_ref: &format!("crm_deal:{}", deal.id),
-        confidence: 100,
-        version: 1,
-        state: "approved",
-        pinned: true,
+        if let Some(aid) = deal.customer_account_id
+            && let Some(mut acc) = CustomerAccount::find(aid).await?
+            && acc.organization_id == org.id
+        {
+            let next_arr = acc.arr_cents.saturating_add(deal.value_cents);
+            update!(acc { arr_cents: next_arr }).await?;
+        }
+
+        update!(deal {
+            status: "won",
+            won_at: Some(now),
+            delivery_project_id: Some(project.id),
+            delivery_blueprint_id: blueprint_id,
+            smart_doc_page_id: handoff_page_id,
+        })
+        .await?;
+
+        Ok::<_, laravel::Error>((deal, project, budget, memory.id, handoff_page_id))
     })
     .await?;
 
-    // Initialize PM-P4 Project Budget from exact integer-cent Deal value!
-    let budget = create!(ProjectBudget {
-        organization_id: org.id,
-        project_id: project.id,
-        name: &format!("Initial Budget — {}", deal.title),
-        currency_code: &deal.currency_code,
-        budget_type: "fixed_price",
-        planned_labor_cents: deal.value_cents,
-        planned_non_labor_cents: 0,
-        alert_threshold_pcts: json!([75, 90, 100]),
-        last_alert_pct: 0,
-        notes: Some("Auto-initialized from CRM Deal Won handoff"),
-        created_by: Some(user.id),
-    })
-    .await?;
-
-    // Update Customer Account ARR (immediately visible in PM-P3 Discovery!)
-    if let Some(aid) = deal.customer_account_id
-        && let Some(mut acc) = CustomerAccount::find(aid).await?
-    {
-        let next_arr = acc.arr_cents.saturating_add(deal.value_cents);
-        update!(acc { arr_cents: next_arr }).await?;
-    }
-
-    update!(deal {
-        status: "won",
-        won_at: Some(now),
-        delivery_project_id: Some(project.id),
-        delivery_blueprint_id: blueprint_id,
-        smart_doc_page_id: handoff_page_id,
-    })
-    .await?;
-
-    // Notify subscribed PM/Onboarding AI Agents via M11 AgentDelivery::enqueue_deal_won!
     let _ = AgentDelivery::enqueue_deal_won(
         org.id,
         project.id,
-        deal.id,
-        &deal.title,
-        deal.value_cents,
+        deal_out.id,
+        &deal_out.title,
+        deal_out.value_cents,
         json!({
-            "currency_code": deal.currency_code,
-            "customer_account_id": deal.customer_account_id,
+            "currency_code": deal_out.currency_code,
+            "customer_account_id": deal_out.customer_account_id,
             "budget_id": budget.id,
-            "memory_id": memory.id,
+            "memory_id": memory_id,
             "smart_doc_page_id": handoff_page_id,
         }),
     )
     .await;
 
     Ok(Json(json!({
-        "deal": deal,
+        "deal": deal_out,
         "delivery_project": { "id": project.id, "key": project.key, "name": project.name },
         "budget": budget,
-        "memory_id": memory.id,
+        "memory_id": memory_id,
         "smart_doc_page_id": handoff_page_id,
+        "already_handed_off": false,
     })))
 }

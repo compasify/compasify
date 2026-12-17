@@ -187,7 +187,15 @@ async fn live_timer_weekly_timesheet_submit_approve_lock_and_retroactive_guard_w
     lock_res.assert_status(200);
     assert_eq!(lock_res.json()["period"]["status"], "locked");
 
-    // 6. Retroactive entry and deletion inside locked period MUST be blocked (422)
+    // 6. Overlapping timesheet submission against a locked period MUST be blocked (422)
+    app.post("/timesheets/submit")
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .json(json!({ "period_start": today, "period_end": today }))
+        .await
+        .assert_status(422);
+
+    // Retroactive entry and deletion inside locked period MUST be blocked (422)
     let retro_res = app
         .post("/timesheets/entries")
         .acting_as(&owner)

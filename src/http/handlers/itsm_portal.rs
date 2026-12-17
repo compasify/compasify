@@ -1,4 +1,4 @@
-use compasify_docs::models::{Page, PageAccess};
+use compasify_docs::models::{Page, PagePublicLink};
 use laravel::http::{Created, Response};
 use laravel::inertia::{self, props};
 use laravel::model::{create, update};
@@ -280,42 +280,73 @@ pub async fn evaluate_issue_sla(
         };
 
         if stop_ids.contains(&issue.status_id) {
-            let elapsed = compute_business_minutes(
-                timer.started_at,
-                as_of,
-                pol.business_hours_only,
-                pol.work_start_hour,
-                pol.work_end_hour,
-                &work_days,
-            );
+            let delta = if timer.state == "paused" || timer.state == "met" || timer.state == "breached" {
+                0
+            } else {
+                compute_business_minutes(
+                    timer.started_at,
+                    as_of,
+                    pol.business_hours_only,
+                    pol.work_start_hour,
+                    pol.work_end_hour,
+                    &work_days,
+                )
+            };
+            let elapsed = timer.elapsed_business_minutes.saturating_add(delta);
             let breached = elapsed > pol.target_minutes;
             update!(timer {
                 state: if breached { "breached" } else { "met" },
                 completed_at: Some(as_of),
+                paused_at: None,
                 elapsed_business_minutes: elapsed,
                 breached,
             })
             .await?;
         } else if pause_ids.contains(&issue.status_id) {
-            // Pause clock! Do NOT accumulate additional minutes while paused.
+            // Pause clock! Freeze accumulated business minutes up to now and stop advancing while paused.
+            let delta = if timer.state == "running" {
+                compute_business_minutes(
+                    timer.started_at,
+                    as_of,
+                    pol.business_hours_only,
+                    pol.work_start_hour,
+                    pol.work_end_hour,
+                    &work_days,
+                )
+            } else {
+                0
+            };
+            let elapsed = timer.elapsed_business_minutes.saturating_add(delta);
             update!(timer {
                 state: "paused",
                 paused_at: Some(as_of),
+                started_at: as_of,
+                elapsed_business_minutes: elapsed,
             })
             .await?;
         } else {
-            let elapsed = compute_business_minutes(
-                timer.started_at,
-                as_of,
-                pol.business_hours_only,
-                pol.work_start_hour,
-                pol.work_end_hour,
-                &work_days,
-            );
+            // Running or resuming from pause: if previously paused, anchor new interval at `as_of` so paused time is NEVER counted.
+            let (delta, next_anchor) = if timer.state == "paused" {
+                (0, as_of)
+            } else {
+                (
+                    compute_business_minutes(
+                        timer.started_at,
+                        as_of,
+                        pol.business_hours_only,
+                        pol.work_start_hour,
+                        pol.work_end_hour,
+                        &work_days,
+                    ),
+                    as_of,
+                )
+            };
+            let elapsed = timer.elapsed_business_minutes.saturating_add(delta);
             let breached = elapsed > pol.target_minutes;
             update!(timer {
                 state: if breached { "breached" } else { "running" },
                 paused_at: None,
+                started_at: next_anchor,
                 elapsed_business_minutes: elapsed,
                 breached,
             })
@@ -443,14 +474,39 @@ pub async fn deflect_public_portal(Params(slug): Params<String>, request: Reques
         .map(str::to_owned)
         .collect();
 
-    let pages = Page::query()
+    // STRICT SECURITY ISOLATION: Only deflect against pages explicitly published via an active,
+    // unrevoked, non-password-protected PagePublicLink (and within `portal.kb_space_id` if configured).
+    // Internal workspace/project docs (`PageAccess::Public`) are NEVER exposed to unauthenticated callers!
+    let now_sec = laravel::now().timestamp().as_second();
+    let public_links = PagePublicLink::query()
         .filter(
-            Page::organization_id.eq(portal.organization_id)
-                & Page::access.eq(PageAccess::Public)
-                & Page::deleted_at.is_null(),
+            PagePublicLink::organization_id.eq(portal.organization_id)
+                & PagePublicLink::revoked_at.is_null()
+                & PagePublicLink::password_hash.is_null(),
         )
         .get()
         .await?;
+    let published_page_ids: Vec<u64> = public_links
+        .into_iter()
+        .filter(|l| l.expires_at.is_none_or(|exp| exp.as_second() > now_sec))
+        .map(|l| l.page_id)
+        .collect();
+
+    let pages = if published_page_ids.is_empty() {
+        Vec::new()
+    } else {
+        Page::query()
+            .filter(
+                Page::organization_id.eq(portal.organization_id)
+                    & Page::id.is_in(published_page_ids)
+                    & Page::deleted_at.is_null(),
+            )
+            .get()
+            .await?
+            .into_iter()
+            .filter(|p| portal.kb_space_id.is_none_or(|sid| p.space_id == Some(sid)))
+            .collect()
+    };
 
     let mut suggestions: Vec<(usize, Value)> = pages
         .into_iter()
@@ -592,7 +648,7 @@ pub async fn submit_public_ticket(
             "portal_requester_email": issue.portal_requester_email,
             "client_visible": issue.client_visible,
         },
-        "customer_account": matched_account.map(|a| json!({ "id": a.id, "name": a.name, "tier": a.tier })),
+        "customer_group_matched": matched_account.is_some(),
         "sla_timers": timers,
     })))
 }

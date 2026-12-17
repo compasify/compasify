@@ -168,6 +168,26 @@ async fn crm_pipeline_rotting_activity_smart_doc_and_atomic_deal_won_handoff_wor
     // Verify all cross-module artifacts exist cleanly in PostgreSQL!
     let proj = Project::find_or_fail(delivery_project_id).await?;
     assert_eq!(proj.key, "NOVA");
+
+    // 7. Calling /win a second time MUST be idempotent (returns same project, does NOT double ARR!)
+    let acc_after_first = app::models::CustomerAccount::find_or_fail(
+        win["deal"]["customer_account_id"].as_u64().unwrap(),
+    )
+    .await?;
+    let win_again = app
+        .post(&format!("/crm/deals/{deal_id}/win"))
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .json(json!({
+            "project_key": "NOVA2",
+            "project_name": "Duplicate Attempt"
+        }))
+        .await;
+    win_again.assert_status(200);
+    assert_eq!(win_again.json()["already_handed_off"], true);
+    assert_eq!(win_again.json()["delivery_project"]["id"], delivery_project_id);
+    let acc_after_second = app::models::CustomerAccount::find_or_fail(acc_after_first.id).await?;
+    assert_eq!(acc_after_second.arr_cents, acc_after_first.arr_cents);
     let budget = ProjectBudget::first_where(ProjectBudget::project_id.eq(delivery_project_id))
         .await?
         .expect("project budget initialized from deal");

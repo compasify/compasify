@@ -70,25 +70,30 @@ pub fn routes(route: &mut Router) {
     route.get("/portal/{slug}", itsm_portal::show_public_portal);
     route
         .post("/portal/{slug}/deflect", itsm_portal::deflect_public_portal)
-        .without_middleware::<PreventRequestForgery>();
+        .without_middleware::<PreventRequestForgery>()
+        .middleware(Throttle::per_minute(60).bucket("public-portal-deflect"));
     route
         .post("/portal/{slug}/tickets", itsm_portal::submit_public_ticket)
         .without_middleware::<PreventRequestForgery>()
         .middleware(Throttle::per_minute(30).bucket("public-portal-ticket"));
 
-    // SCIM 2.0 RFC 7643/7644 Provisioning Server (Bearer token auth, no CSRF)
+    // SCIM 2.0 RFC 7643/7644 Provisioning Server (Bearer token auth, no CSRF, rate limited)
     route
         .get("/scim/v2/Users", enterprise_compliance::scim_list_users)
-        .without_middleware::<PreventRequestForgery>();
+        .without_middleware::<PreventRequestForgery>()
+        .middleware(Throttle::per_minute(120).bucket("scim-v2"));
     route
         .post("/scim/v2/Users", enterprise_compliance::scim_create_user)
-        .without_middleware::<PreventRequestForgery>();
+        .without_middleware::<PreventRequestForgery>()
+        .middleware(Throttle::per_minute(120).bucket("scim-v2"));
     route
         .patch("/scim/v2/Users/{id}", enterprise_compliance::scim_patch_user)
-        .without_middleware::<PreventRequestForgery>();
+        .without_middleware::<PreventRequestForgery>()
+        .middleware(Throttle::per_minute(120).bucket("scim-v2"));
     route
         .get("/scim/v2/Groups", enterprise_compliance::scim_list_groups)
-        .without_middleware::<PreventRequestForgery>();
+        .without_middleware::<PreventRequestForgery>()
+        .middleware(Throttle::per_minute(120).bucket("scim-v2"));
 
     // SAML 2.0 SP Metadata XML
     route.get("/auth/saml/{saml_provider}/metadata", enterprise_compliance::saml_sp_metadata);

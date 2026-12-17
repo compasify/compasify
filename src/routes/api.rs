@@ -166,6 +166,18 @@ pub fn routes(route: &mut Router) {
                     );
                     route.get("/projects/{project}/schedule/evm", api_v1::planning::schedule_evm_show);
                     route.post("/projects/{project}/schedule/evm", api_v1::planning::schedule_evm);
+                    route.post(
+                        "/projects/{project}/schedule/compute",
+                        crate::http::handlers::ai_ubiquity::api_schedule_compute,
+                    );
+                    route.post(
+                        "/projects/{project}/schedule/level",
+                        crate::http::handlers::ai_ubiquity::api_schedule_level,
+                    );
+                    route.get(
+                        "/projects/{project}/schedule/monte-carlo",
+                        crate::http::handlers::ai_ubiquity::api_schedule_monte_carlo,
+                    );
                 });
 
                 route.middleware(require_oauth_scope("write:projects")).group(|route| {

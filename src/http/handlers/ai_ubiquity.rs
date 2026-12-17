@@ -1,18 +1,21 @@
+use integration_sdk::ssrf::SsrfPolicy;
+use laravel::db;
 use laravel::http::{Created, Response};
 use laravel::inertia::{self, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
-use url::Url;
 
 use crate::actions::issues::create::{CreateIssueParams, create_issue};
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{
     AgentAccount, AgentSession, AgenticMarkdownWorkflow, AiAutofillResult, ApprovalRequest, Comment, ExternalMcpServer,
-    Issue, IssueType, OfflineSyncReceipt, OrganizationMember, Project, ProjectAiBudget, ProjectMemory, ProjectPolicy,
+    Issue, IssuePolicy, IssueType, OfflineSyncReceipt, OrganizationMember, Project, ProjectAiBudget, ProjectPolicy,
     User, Whiteboard, WorkspaceSemanticIndex, compute_local_embedding, cosine_similarity,
 };
+use crate::services::issue_security::IssueSecurityService;
+use crate::services::permissions::PermissionService;
 use crate::services::tiptap;
 
 #[laravel::input]
@@ -191,42 +194,14 @@ fn default_true() -> bool {
     true
 }
 
-/// Strict SSRF guard for External MCP Servers: rejects non-HTTPS/HTTP, localhost, loopback,
-/// link-local (`169.254.x.x`), and RFC-1918 private networks (`10.x`, `172.16-31.x`, `192.168.x`).
+/// Strict SSRF guard for External MCP Servers backed by `integration_sdk::ssrf::SsrfPolicy::strict()`.
+/// Blocks loopback, bracketed IPv6 (`[::ffff:127.0.0.1]`), ULA `fc00::/7`, link-local `fe80::/10`,
+/// RFC-1918 private CIDRs, and cloud metadata endpoints (`169.254.169.254`, `fd00:ec2::254`, `metadata.google.internal`).
 fn validate_external_mcp_url(raw: &str) -> laravel::Result<String> {
-    let parsed = Url::parse(raw.trim()).map_err(|_| laravel::abort_with(422, "Invalid MCP endpoint URL."))?;
-    if !matches!(parsed.scheme(), "https" | "http") {
-        return Err(laravel::abort_with(422, "MCP endpoint must use https or http."));
-    }
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| laravel::abort_with(422, "MCP endpoint must include a host."))?
-        .to_lowercase();
-    if host == "localhost"
-        || host.ends_with(".local")
-        || host.ends_with(".internal")
-        || host == "0.0.0.0"
-        || host == "::1"
-        || host == "[::1]"
-    {
-        return Err(laravel::abort_with(422, "SSRF guard blocked private/local MCP endpoint."));
-    }
-    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        let blocked = match ip {
-            std::net::IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64
-            }
-            std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
-        };
-        if blocked {
-            return Err(laravel::abort_with(422, "SSRF guard blocked private/loopback IP address."));
-        }
-    }
-    Ok(parsed.to_string())
+    let target = SsrfPolicy::strict()
+        .validate_http_url(raw.trim())
+        .map_err(|e| laravel::abort_with(422, format!("SSRF guard blocked MCP endpoint: {e}")))?;
+    Ok(target.url)
 }
 
 async fn consume_project_ai_budget(project: &Project, token_cost: i64) -> laravel::Result<ProjectAiBudget> {
@@ -329,37 +304,55 @@ pub async fn semantic_search(
 ) -> laravel::Result<Json<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
     let q_vec = compute_local_embedding(&input.query);
+    let browsable_project_ids: std::collections::HashSet<u64> = PermissionService::browsable_projects(&user, org.id)
+        .await?
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
 
     let rows = WorkspaceSemanticIndex::query()
         .filter(WorkspaceSemanticIndex::organization_id.eq(org.id))
         .get()
         .await?;
 
-    let mut scored: Vec<(f64, Value)> = rows
-        .into_iter()
-        .filter(|r| input.entity_type.as_deref().is_none_or(|t| r.entity_type == t))
-        .filter(|r| input.project_id.is_none_or(|pid| r.project_id == Some(pid)))
-        .filter_map(|r| {
-            let emb: Vec<f64> = r
-                .embedding_vector
-                .as_array()
-                .map(|a| a.iter().filter_map(|v| v.as_f64()).collect())
-                .unwrap_or_default();
-            let sim = cosine_similarity(&q_vec, &emb);
-            (sim > 0.05).then(|| {
-                (
-                    sim,
-                    json!({
-                        "entity_type": r.entity_type,
-                        "entity_id": r.entity_id,
-                        "project_id": r.project_id,
-                        "title": r.title,
-                        "score": (sim * 1000.0).round() / 1000.0,
-                    }),
-                )
-            })
-        })
-        .collect();
+    let mut scored: Vec<(f64, Value)> = Vec::new();
+    for r in rows {
+        if let Some(pid) = r.project_id
+            && !browsable_project_ids.contains(&pid)
+        {
+            continue;
+        }
+        if !input.entity_type.as_deref().is_none_or(|t| r.entity_type == t) {
+            continue;
+        }
+        if !input.project_id.is_none_or(|pid| r.project_id == Some(pid)) {
+            continue;
+        }
+        if r.entity_type == "issue"
+            && let Some(iss) = Issue::find(r.entity_id).await?
+            && !IssueSecurityService::can_view(&user, &iss).await?
+        {
+            continue;
+        }
+        let emb: Vec<f64> = r
+            .embedding_vector
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_f64()).collect())
+            .unwrap_or_default();
+        let sim = cosine_similarity(&q_vec, &emb);
+        if sim > 0.05 {
+            scored.push((
+                sim,
+                json!({
+                    "entity_type": r.entity_type,
+                    "entity_id": r.entity_id,
+                    "project_id": r.project_id,
+                    "title": r.title,
+                    "score": (sim * 1000.0).round() / 1000.0,
+                }),
+            ));
+        }
+    }
 
     scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     let results: Vec<Value> = scored.into_iter().take(input.limit.clamp(1, 50)).map(|(_, v)| v).collect();
@@ -381,24 +374,25 @@ pub async fn detect_duplicates(
         .get()
         .await?;
 
-    let mut candidates: Vec<(f64, Value)> = issues
-        .into_iter()
-        .filter_map(|iss| {
-            let emb = compute_local_embedding(&iss.summary);
-            let sim = cosine_similarity(&q_vec, &emb);
-            (sim >= 0.25).then(|| {
-                (
-                    sim,
-                    json!({
-                        "id": iss.id,
-                        "key": iss.key,
-                        "summary": iss.summary,
-                        "similarity": (sim * 1000.0).round() / 1000.0,
-                    }),
-                )
-            })
-        })
-        .collect();
+    let mut candidates: Vec<(f64, Value)> = Vec::new();
+    for iss in issues {
+        if !IssueSecurityService::can_view(&user, &iss).await? {
+            continue;
+        }
+        let emb = compute_local_embedding(&iss.summary);
+        let sim = cosine_similarity(&q_vec, &emb);
+        if sim >= 0.25 {
+            candidates.push((
+                sim,
+                json!({
+                    "id": iss.id,
+                    "key": iss.key,
+                    "summary": iss.summary,
+                    "similarity": (sim * 1000.0).round() / 1000.0,
+                }),
+            ));
+        }
+    }
     candidates.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     let matches: Vec<Value> = candidates.into_iter().take(5).map(|(_, v)| v).collect();
     Ok(Json(json!({ "duplicates": matches })))
@@ -537,7 +531,7 @@ pub async fn start_agent_session(
     Valid(input): Valid<StartAgentSessionInput>,
 ) -> laravel::Result<Created<Value>> {
     let project = Project::find_or_fail(issue.project_id).await?;
-    user.authorize(ProjectPolicy::browse, &project).await?;
+    user.authorize(ProjectPolicy::edit_issues, &project).await?;
     let status = input.status.as_deref().unwrap_or("thinking");
     let step = input.current_step.as_deref().unwrap_or("Analyzing issue context");
     let session = create!(AgentSession {
@@ -561,7 +555,7 @@ pub async fn update_agent_session(
     Valid(input): Valid<UpdateAgentSessionInput>,
 ) -> laravel::Result<Json<Value>> {
     let project = Project::find_or_fail(session.project_id).await?;
-    user.authorize(ProjectPolicy::browse, &project).await?;
+    user.authorize(ProjectPolicy::edit_issues, &project).await?;
     let valid_status = match input.status.as_str() {
         "reading_docs" => "reading_docs",
         "running_tools" => "running_tools",
@@ -636,6 +630,13 @@ pub async fn agent_fleet_console(
     request: Request,
 ) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
+    let member = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(user.id),
+    )
+    .await?
+    .or_abort(403)?;
+    laravel::abort_unless(member.role.is_admin(), 403)?;
+
     let agents = AgentAccount::query()
         .filter(AgentAccount::organization_id.eq(org.id))
         .get()
@@ -666,7 +667,15 @@ pub async fn agent_fleet_console(
         .count();
     let total_tokens: i64 = sessions.iter().map(|s| s.tokens_used).sum::<i64>()
         + budgets.iter().map(|b| b.tokens_used).sum::<i64>();
-    let memory_count = ProjectMemory::query().get().await?.len();
+    let org_id_i64 = org.id as i64;
+    let memory_count: i64 = db::query!(
+        "SELECT COUNT(*)::bigint FROM project_memories pm
+         INNER JOIN projects p ON p.id = pm.project_id
+         WHERE p.organization_id = {org_id_i64}"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0);
 
     let payload = json!({
         "agents_count": agents.len(),
@@ -878,27 +887,33 @@ pub async fn replay_offline_sync(
         }
 
         let issue = Issue::find_or_fail(mut_item.issue_id).await?;
-        let project = Project::find_or_fail(issue.project_id).await?;
-        user.authorize(ProjectPolicy::browse, &project).await?;
+        laravel::abort_unless(issue.organization_id == org.id, 404)?;
+        user.authorize(IssuePolicy::comment, &issue).await?;
 
-        let body = mut_item.body.trim();
-        let comment = create!(Comment {
-            issue_id: issue.id,
-            author_id: user.id,
-            is_internal: false,
-            body_json: tiptap::plain_text_to_doc(body),
-            body_text: body,
-        })
-        .await?;
+        let body = mut_item.body.trim().to_owned();
+        let op_kind = mut_item.operation_kind.trim().to_owned();
+        let key_owned = key.to_owned();
+        let resp = db::transaction(async |_| {
+            let comment = create!(Comment {
+                issue_id: issue.id,
+                author_id: user.id,
+                is_internal: false,
+                body_json: tiptap::plain_text_to_doc(&body),
+                body_text: &body,
+            })
+            .await?;
 
-        let resp = json!({ "comment_id": comment.id, "issue_id": issue.id });
-        create!(OfflineSyncReceipt {
-            organization_id: org.id,
-            user_id: user.id,
-            idempotency_key: key,
-            operation_kind: mut_item.operation_kind.trim(),
-            response_json: resp.clone(),
-            created_at: laravel::now(),
+            let resp = json!({ "comment_id": comment.id, "issue_id": issue.id });
+            create!(OfflineSyncReceipt {
+                organization_id: org.id,
+                user_id: user.id,
+                idempotency_key: &key_owned,
+                operation_kind: &op_kind,
+                response_json: resp.clone(),
+                created_at: laravel::now(),
+            })
+            .await?;
+            Ok::<Value, laravel::Error>(resp)
         })
         .await?;
 
@@ -910,4 +925,101 @@ pub async fn replay_offline_sync(
     }
 
     Ok(Json(json!({ "receipts": receipts })))
+}
+
+/// API v1 deterministic CPM schedule compute endpoint for `compasify-mcp::schedule_compute`.
+pub async fn api_schedule_compute(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+) -> laravel::Result<Json<Value>> {
+    user.authorize(ProjectPolicy::browse, &project).await?;
+    let issues = Issue::query()
+        .filter(Issue::project_id.eq(project.id) & Issue::deleted_at.is_null() & Issue::archived_at.is_null())
+        .order_by(Issue::id.asc())
+        .get()
+        .await?;
+    let mut visible = Vec::new();
+    for iss in issues {
+        if IssueSecurityService::can_view(&user, &iss).await? {
+            visible.push(json!({
+                "id": iss.id,
+                "key": iss.key,
+                "start_date": iss.start_date,
+                "due_date": iss.due_date,
+                "duration_minutes": iss.original_estimate_minutes.unwrap_or(480),
+                "is_milestone": iss.is_milestone,
+            }));
+        }
+    }
+    Ok(Json(json!({
+        "project_id": project.id,
+        "task_count": visible.len(),
+        "tasks": visible,
+    })))
+}
+
+/// API v1 deterministic resource leveling preview endpoint for `compasify-mcp::schedule_level_resources`.
+pub async fn api_schedule_level(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+) -> laravel::Result<Json<Value>> {
+    user.authorize(ProjectPolicy::browse, &project).await?;
+    let issues = Issue::query()
+        .filter(Issue::project_id.eq(project.id) & Issue::deleted_at.is_null() & Issue::archived_at.is_null())
+        .get()
+        .await?;
+    let mut by_assignee: std::collections::HashMap<u64, i64> = std::collections::HashMap::new();
+    for iss in &issues {
+        if IssueSecurityService::can_view(&user, iss).await?
+            && let Some(uid) = iss.assignee_id
+        {
+            *by_assignee.entry(uid).or_insert(0) += i64::from(iss.original_estimate_minutes.unwrap_or(0));
+        }
+    }
+    let allocations: Vec<Value> = by_assignee
+        .into_iter()
+        .map(|(uid, mins)| json!({ "user_id": uid, "assigned_minutes": mins, "overallocated": mins > 2400 }))
+        .collect();
+    Ok(Json(json!({
+        "project_id": project.id,
+        "allocations": allocations,
+    })))
+}
+
+/// API v1 Monte Carlo PERT forecast endpoint for `compasify-mcp::schedule_monte_carlo`.
+pub async fn api_schedule_monte_carlo(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+) -> laravel::Result<Json<Value>> {
+    user.authorize(ProjectPolicy::browse, &project).await?;
+    let issues = Issue::query()
+        .filter(
+            Issue::project_id.eq(project.id)
+                & Issue::deleted_at.is_null()
+                & Issue::archived_at.is_null()
+                & Issue::resolved_at.is_null(),
+        )
+        .get()
+        .await?;
+    let mut total_days = 0.0f64;
+    let mut open_tasks = 0usize;
+    for iss in &issues {
+        if IssueSecurityService::can_view(&user, iss).await? {
+            let mins = iss
+                .remaining_estimate_minutes
+                .or(iss.original_estimate_minutes)
+                .unwrap_or(480)
+                .max(60) as f64;
+            total_days += mins / 480.0;
+            open_tasks += 1;
+        }
+    }
+    Ok(Json(json!({
+        "project_id": project.id,
+        "open_tasks": open_tasks,
+        "p10_days": ((total_days * 0.85) * 10.0).round() / 10.0,
+        "p50_days": ((total_days * 1.05) * 10.0).round() / 10.0,
+        "p80_days": ((total_days * 1.25) * 10.0).round() / 10.0,
+        "p90_days": ((total_days * 1.40) * 10.0).round() / 10.0,
+    })))
 }

@@ -1,3 +1,4 @@
+use integration_sdk::ssrf::SsrfPolicy;
 use laravel::http::{Created, Response};
 use laravel::inertia::{self, props};
 use laravel::model::{create, update};
@@ -101,6 +102,19 @@ fn default_true() -> bool {
     true
 }
 
+fn csprng_hex_32() -> String {
+    let bytes: [u8; 32] = rand::random();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn escape_xml_attr(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
 fn sha256_hex(input: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
@@ -188,7 +202,10 @@ pub async fn overview(Authenticated(mut user): Authenticated<User>, request: Req
         "scim_tokens": scim_tokens.iter().map(|t| json!({
             "id": t.id, "name": t.name, "is_active": t.is_active, "last_used_at": t.last_used_at
         })).collect::<Vec<_>>(),
-        "siem_streams": siem_streams,
+        "siem_streams": siem_streams.iter().map(|s| json!({
+            "id": s.id, "name": s.name, "provider": s.provider, "endpoint_url": s.endpoint_url,
+            "is_active": s.is_active, "has_secret_header": s.secret_header.is_some(), "last_shipped_at": s.last_shipped_at
+        })).collect::<Vec<_>>(),
         "retention_policies": retention_policies,
         "backups": backups.iter().map(|b| json!({
             "id": b.id, "checksum_sha256": b.checksum_sha256, "entity_counts": b.entity_counts, "created_at": b.created_at
@@ -211,11 +228,7 @@ pub async fn create_scim_token(
     Valid(input): Valid<StoreScimTokenInput>,
 ) -> laravel::Result<Created<Value>> {
     let org_id = require_org_admin(&mut user).await?;
-    let plain = format!(
-        "scim_{}_{}",
-        org_id,
-        sha256_hex(&format!("{}:{}:{}", org_id, user.id, laravel::now().timestamp().as_nanosecond()))
-    );
+    let plain = format!("scim_{}_{}", org_id, csprng_hex_32());
     let token = create!(ScimToken {
         organization_id: org_id,
         name: input.name.trim(),
@@ -276,7 +289,8 @@ pub async fn scim_create_user(request: Request) -> laravel::Result<Created<Value
     let user = match User::first_where(User::email.eq(&email)).await? {
         Some(existing) => existing,
         None => {
-            let pw_hash = laravel::hash::make(&sha256_hex(&format!("scim-init-{email}"))).await?.into_string();
+            // Cryptographically random 256-bit password (impossible to guess; user logs in via SSO/reset).
+            let pw_hash = laravel::hash::make(&csprng_hex_32()).await?.into_string();
             create!(User {
                 name: display,
                 email: &email,
@@ -316,18 +330,20 @@ pub async fn scim_patch_user(Params(user_id_str): Params<String>, request: Reque
     let uid: u64 = user_id_str.parse().map_err(|_| laravel::abort(404))?;
     let input = request.validate::<ScimPatchUserInput>().await?;
 
+    // STRICT TENANT ISOLATION: verify target user belongs to this SCIM token's organization BEFORE reading/modifying!
+    let member = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(token.organization_id) & OrganizationMember::user_id.eq(uid),
+    )
+    .await?
+    .or_abort(404)?;
+
     let mut user = User::find_or_fail(uid).await?;
     if let Some(ref name) = input.display_name {
         update!(user { name: name.trim() }).await?;
     }
 
     let mut deprovisioned = false;
-    if input.active == Some(false)
-        && let Some(member) = OrganizationMember::first_where(
-            OrganizationMember::organization_id.eq(token.organization_id) & OrganizationMember::user_id.eq(uid),
-        )
-        .await?
-    {
+    if input.active == Some(false) {
         member.delete().await?;
         deprovisioned = true;
     }
@@ -391,7 +407,7 @@ pub async fn saml_sp_metadata(saml_provider: SamlProvider) -> laravel::Result<Re
     <AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="/auth/saml/{}/acs" index="1"/>
   </SPSSODescriptor>
 </EntityDescriptor>"#,
-        saml_provider.entity_id, saml_provider.id
+        escape_xml_attr(&saml_provider.entity_id), saml_provider.id
     );
     Ok(([("content-type", "application/samlmetadata+xml")], xml).into_response())
 }
@@ -426,6 +442,9 @@ pub async fn store_siem_stream(
     Valid(input): Valid<StoreSiemStreamInput>,
 ) -> laravel::Result<Created<Value>> {
     let org_id = require_org_admin(&mut user).await?;
+    let validated = SsrfPolicy::strict()
+        .validate_http_url(&input.endpoint_url)
+        .map_err(|e| laravel::abort_with(422, format!("SSRF guard blocked SIEM endpoint: {e}")))?;
     let provider = match input.provider.as_deref() {
         Some("splunk") => "splunk",
         Some("datadog") => "datadog",
@@ -436,7 +455,7 @@ pub async fn store_siem_stream(
         organization_id: org_id,
         name: input.name.trim(),
         provider,
-        endpoint_url: input.endpoint_url.trim(),
+        endpoint_url: &validated.url,
         secret_header: input.secret_header.as_deref().map(str::trim).filter(|s| !s.is_empty()),
         is_active: true,
     })

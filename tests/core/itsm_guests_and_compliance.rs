@@ -5,7 +5,7 @@ use app::models::{
     Comment, DefaultAssignee, IssueType, OrgRole, Organization, OrganizationMember, ProjectTemplate, Status,
     User,
 };
-use compasify_docs::models::{Page, PageAccess, PageScope};
+use compasify_docs::models::{Page, PageAccess, PagePublicLink, PageScope};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -42,8 +42,8 @@ async fn itsm_portal_kb_deflection_calendar_sla_pause_cmdb_and_guest_isolation_w
     })
     .await?;
 
-    // 1. Seed a public KB article + Customer Account (acme.com) + Service Portal + Request Type + SLA Policy
-    create!(Page {
+    // 1. Seed an explicitly published KB article (with PagePublicLink) + an internal-only PageAccess::Public doc (NO PagePublicLink)
+    let kb_page = create!(Page {
         organization_id: org.id,
         owned_by_id: admin.id,
         created_by_id: admin.id,
@@ -52,6 +52,24 @@ async fn itsm_portal_kb_deflection_calendar_sla_pause_cmdb_and_guest_isolation_w
         access: PageAccess::Public,
         scope: PageScope::Workspace,
         content_stripped: Some("Follow these steps to reset your corporate VPN MFA token safely."),
+    })
+    .await?;
+    create!(PagePublicLink {
+        organization_id: org.id,
+        page_id: kb_page.id,
+        token: "kb_pub_vpn_mfa_01",
+        created_by_id: admin.id,
+    })
+    .await?;
+    create!(Page {
+        organization_id: org.id,
+        owned_by_id: admin.id,
+        created_by_id: admin.id,
+        title: "Internal VPN MFA architecture secrets",
+        slug: "internal-vpn-mfa-secrets",
+        access: PageAccess::Public,
+        scope: PageScope::Workspace,
+        content_stripped: Some("CONFIDENTIAL internal VPN MFA reset procedures for SRE only."),
     })
     .await?;
 
@@ -113,16 +131,18 @@ async fn itsm_portal_kb_deflection_calendar_sla_pause_cmdb_and_guest_isolation_w
         .await
         .assert_status(201);
 
-    // 2. Public KB Deflection returns matching KB article!
+    // 2. Public KB Deflection returns ONLY the explicitly published KB article (never leaks internal docs)!
     let defl = app
         .post("/portal/acme-helpdesk/deflect")
         .header("Accept", "application/json")
         .json(json!({ "query": "reset VPN MFA token" }))
         .await;
     defl.assert_status(200);
-    assert_eq!(defl.json()["articles"][0]["title"], "How to reset VPN MFA token");
+    let articles = defl.json()["articles"].as_array().unwrap().clone();
+    assert_eq!(articles.len(), 1);
+    assert_eq!(articles[0]["title"], "How to reset VPN MFA token");
 
-    // 3. Unauthenticated Requester submits ticket -> auto B2B account match + auto SLA timer started!
+    // 3. Unauthenticated Requester submits ticket -> auto B2B account match (boolean, no account name leak) + auto SLA timer started!
     let tick = app
         .post("/portal/acme-helpdesk/tickets")
         .header("Accept", "application/json")
@@ -135,23 +155,44 @@ async fn itsm_portal_kb_deflection_calendar_sla_pause_cmdb_and_guest_isolation_w
     tick.assert_status(201);
     let ticket_id = tick.json()["ticket"]["id"].as_u64().unwrap();
     assert_eq!(tick.json()["ticket"]["itsm_kind"], "incident");
-    assert_eq!(tick.json()["customer_account"]["name"], "Acme B2B");
+    assert_eq!(tick.json()["customer_group_matched"], true);
+    assert!(tick.json().get("customer_account").is_none());
     assert_eq!(tick.json()["sla_timers"].as_array().unwrap().len(), 1);
 
-    // Move ticket to pause_status -> SLA clock transitions to "paused"!
+    // Move ticket to pause_status -> SLA clock transitions to "paused" and does NOT accumulate time while paused!
     let mut ticket_issue = app::models::Issue::find_or_fail(ticket_id).await?;
     update!(ticket_issue {
         status_id: pause_status_id,
     })
     .await?;
+    let t_pause = laravel::now().timestamp().as_second() + 60;
     let eval_res = app
         .post(&format!("/issues/{ticket_id}/sla/evaluate"))
         .acting_as(&admin)
         .header("Accept", "application/json")
-        .json(json!({}))
+        .json(json!({ "as_of_epoch_secs": t_pause }))
         .await;
     eval_res.assert_status(200);
     assert_eq!(eval_res.json()["sla_timers"][0]["state"], "paused");
+    let elapsed_at_pause = eval_res.json()["sla_timers"][0]["elapsed_business_minutes"]
+        .as_i64()
+        .unwrap();
+
+    // Evaluate 4 hours later while still paused -> elapsed minutes MUST stay identical!
+    let eval_later = app
+        .post(&format!("/issues/{ticket_id}/sla/evaluate"))
+        .acting_as(&admin)
+        .header("Accept", "application/json")
+        .json(json!({ "as_of_epoch_secs": t_pause + 14_400 }))
+        .await;
+    eval_later.assert_status(200);
+    assert_eq!(eval_later.json()["sla_timers"][0]["state"], "paused");
+    assert_eq!(
+        eval_later.json()["sla_timers"][0]["elapsed_business_minutes"]
+            .as_i64()
+            .unwrap(),
+        elapsed_at_pause
+    );
 
     // 4. CMDB Asset creation & linking
     let asset_res = app
@@ -300,6 +341,15 @@ async fn scim_provisioning_saml_metadata_passkeys_retention_and_org_backup_resto
         .await;
     scim_deprov.assert_status(200);
     assert_eq!(scim_deprov.json()["active"], false);
+
+    // Cross-tenant SCIM PATCH against a user NOT in this organization MUST return 404!
+    let foreign_user = User::factory().create().await?;
+    app.patch(&format!("/scim/v2/Users/{}", foreign_user.id))
+        .header("Authorization", &format!("Bearer {scim_bearer}"))
+        .header("Accept", "application/json")
+        .json(json!({ "active": false, "displayName": "Hijacked" }))
+        .await
+        .assert_status(404);
 
     // 2. SAML 2.0 Provider + Metadata XML
     let saml_res = app

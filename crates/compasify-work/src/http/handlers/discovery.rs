@@ -191,9 +191,12 @@ pub async fn index(
                 })
                 .collect();
             let impact_count = linked_reqs.len();
+            let mut seen_accounts = std::collections::HashSet::new();
             let total_linked_arr_cents: i64 = linked_reqs
                 .iter()
-                .filter_map(|r| r.customer_account_id.and_then(|aid| account_map.get(&aid)))
+                .filter_map(|r| r.customer_account_id)
+                .filter(|aid| seen_accounts.insert(*aid))
+                .filter_map(|aid| account_map.get(&aid))
                 .map(|a| a.arr_cents)
                 .sum();
 

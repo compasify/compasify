@@ -15,6 +15,8 @@ use crate::models::{
     Dashboard, DashboardGadget, DashboardPolicy, Issue, IssueType, MeetingAgendaItem, Priority, Project,
     ProjectLifecycleStage, ProjectMeeting, ProjectPolicy, RaidItem, Status, User,
 };
+use crate::services::issue_security::IssueSecurityService;
+use crate::services::permissions::PermissionService;
 use crate::services::tiptap;
 
 #[laravel::input]
@@ -495,7 +497,7 @@ pub async fn store_meeting(
     project: Project,
     Valid(input): Valid<StoreMeetingInput>,
 ) -> laravel::Result<Created<Value>> {
-    user.authorize(ProjectPolicy::browse, &project).await?;
+    user.authorize(ProjectPolicy::edit_issues, &project).await?;
     let meeting = create!(ProjectMeeting {
         organization_id: project.organization_id,
         project_id: project.id,
@@ -519,7 +521,7 @@ pub async fn store_agenda_item(
     meeting: ProjectMeeting,
     Valid(input): Valid<StoreAgendaItemInput>,
 ) -> laravel::Result<Created<Value>> {
-    user.authorize(ProjectPolicy::browse, &project).await?;
+    user.authorize(ProjectPolicy::edit_issues, &project).await?;
     laravel::abort_unless(meeting.project_id == project.id, 404)?;
 
     let existing_count = MeetingAgendaItem::query()
@@ -559,7 +561,7 @@ pub async fn carryover_meeting_backlog(
     meeting: ProjectMeeting,
     Valid(input): Valid<CarryoverMeetingInput>,
 ) -> laravel::Result<Json<Value>> {
-    user.authorize(ProjectPolicy::browse, &project).await?;
+    user.authorize(ProjectPolicy::edit_issues, &project).await?;
     let target = ProjectMeeting::find_or_fail(input.target_meeting_id).await?;
     laravel::abort_unless(meeting.project_id == project.id && target.project_id == project.id, 404)?;
 
@@ -708,7 +710,7 @@ pub async fn build_pivot_report(
     Valid(input): Valid<PivotReportInput>,
 ) -> laravel::Result<Json<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
-    let issues = if let Some(pid) = input.project_id {
+    let raw_issues = if let Some(pid) = input.project_id {
         let project = Project::find_or_fail(pid).await?;
         user.authorize(ProjectPolicy::browse, &project).await?;
         Issue::query()
@@ -716,11 +718,31 @@ pub async fn build_pivot_report(
             .get()
             .await?
     } else {
-        Issue::query()
-            .filter(Issue::organization_id.eq(org.id) & Issue::deleted_at.is_null() & Issue::archived_at.is_null())
-            .get()
+        let browsable_ids: Vec<u64> = PermissionService::browsable_projects(&user, org.id)
             .await?
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        if browsable_ids.is_empty() {
+            Vec::new()
+        } else {
+            Issue::query()
+                .filter(
+                    Issue::organization_id.eq(org.id)
+                        & Issue::project_id.is_in(browsable_ids)
+                        & Issue::deleted_at.is_null()
+                        & Issue::archived_at.is_null(),
+                )
+                .get()
+                .await?
+        }
     };
+    let mut issues = Vec::with_capacity(raw_issues.len());
+    for iss in raw_issues {
+        if IssueSecurityService::can_view(&user, &iss).await? {
+            issues.push(iss);
+        }
+    }
 
     let statuses: HashMap<u64, String> = Status::query()
         .filter(Status::organization_id.eq(org.id))

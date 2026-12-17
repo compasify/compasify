@@ -8,7 +8,7 @@ use crate::actions::issues::create::{CreateIssueParams, create_issue};
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{
     ApprovalDecision, ApprovalRequest, ApprovalStage, Attachment, AttachmentAnnotation, AttachmentVersion, Issue,
-    IssuePolicy, IssueType, Project, ProjectPolicy, Status, User,
+    IssuePolicy, IssueType, OrganizationMember, Project, ProjectPolicy, Status, User,
 };
 use crate::services::tiptap;
 
@@ -137,6 +137,11 @@ pub async fn store_version(
     let issue = Issue::find_or_fail(attachment.issue_id).await?;
     user.authorize(IssuePolicy::update, &issue).await?;
 
+    let clean_path = input.storage_path.trim();
+    if clean_path.contains("..") || clean_path.starts_with('/') || clean_path.starts_with('\\') || !clean_path.starts_with("attachments/") {
+        return Err(laravel::abort_with(422, "Invalid attachment storage path."));
+    }
+
     let latest = AttachmentVersion::query()
         .filter(AttachmentVersion::attachment_id.eq(attachment.id))
         .order_by(AttachmentVersion::version_number.desc())
@@ -214,6 +219,7 @@ pub async fn convert_annotation_to_subtask(
     let attachment = Attachment::find_or_fail(annotation.attachment_id).await?;
     let parent_issue = Issue::find_or_fail(attachment.issue_id).await?;
     let project = Project::find_or_fail(parent_issue.project_id).await?;
+    user.authorize(IssuePolicy::view, &parent_issue).await?;
     user.authorize(ProjectPolicy::create_issues, &project).await?;
 
     if let Some(existing_id) = annotation.converted_issue_id
@@ -339,6 +345,31 @@ pub async fn store_approval(
         _ => return Err(laravel::abort_with(422, "Unsupported approval entity_type.")),
     };
 
+    // Enforce tenant ownership & permissions on target entity + optional auto-transition status + reviewers.
+    if entity_type == "issue" || entity_type == "change_request" {
+        let target_issue = Issue::find_or_fail(input.entity_id).await?;
+        laravel::abort_unless(target_issue.organization_id == org.id, 404)?;
+        user.authorize(IssuePolicy::update, &target_issue).await?;
+    } else if let Some(pid) = input.project_id {
+        let target_project = Project::find_or_fail(pid).await?;
+        laravel::abort_unless(target_project.organization_id == org.id, 404)?;
+        user.authorize(ProjectPolicy::edit_issues, &target_project).await?;
+    }
+    if let Some(status_id) = input.auto_transition_status_id {
+        let status = Status::find_or_fail(status_id).await?;
+        laravel::abort_unless(status.organization_id == org.id, 422)?;
+    }
+    for st in &input.stages {
+        for &rid in &st.reviewer_ids {
+            let is_member = OrganizationMember::first_where(
+                OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(rid),
+            )
+            .await?
+            .is_some();
+            laravel::abort_unless(is_member, 422)?;
+        }
+    }
+
     let req = create!(ApprovalRequest {
         organization_id: org.id,
         project_id: input.project_id,
@@ -423,6 +454,9 @@ pub async fn decide_approval(
     )
     .await?
     .or_abort(403)?;
+    if my_decision.decision != "pending" {
+        return Err(laravel::abort_with(422, "Reviewer has already submitted a decision for this stage."));
+    }
 
     let now: Timestamp = laravel::now().into();
     update!(my_decision {
@@ -482,11 +516,13 @@ pub async fn decide_approval(
                 })
                 .await?;
 
-                // Auto-transition linked Issue if configured!
+                // Auto-transition linked Issue if configured and strictly within the same organization!
                 if req.entity_type == "issue"
                     && let Some(target_status_id) = req.auto_transition_status_id
                     && let Some(mut issue) = Issue::find(req.entity_id).await?
-                    && Status::find(target_status_id).await?.is_some()
+                    && issue.organization_id == org.id
+                    && let Some(status) = Status::find(target_status_id).await?
+                    && status.organization_id == org.id
                 {
                     update!(issue {
                         status_id: target_status_id,

@@ -14,6 +14,8 @@ use crate::models::{
     ActivityType, Issue, IssuePolicy, OrganizationMember, Project, TimesheetPeriod, User, Worklog, WorklogTimer,
     prorate_hourly_cents,
 };
+use crate::services::issue_security::IssueSecurityService;
+use crate::services::permissions::PermissionService;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -267,31 +269,61 @@ pub async fn index(
     let target_user_id = match q.user_id {
         Some(uid) if uid != user.id => {
             laravel::abort_unless(member.role.is_admin(), 403)?;
+            let target_in_org = OrganizationMember::first_where(
+                OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(uid),
+            )
+            .await?
+            .is_some();
+            laravel::abort_unless(target_in_org, 404)?;
             uid
         }
         _ => user.id,
     };
 
-    let projects = Project::query()
-        .filter(Project::organization_id.eq(org.id) & Project::archived_at.is_null())
-        .order_by(Project::name.asc())
-        .get()
-        .await?;
+    let projects = PermissionService::browsable_projects(&user, org.id).await?;
+    let project_ids: Vec<u64> = projects.iter().map(|p| p.id).collect();
     let project_map: HashMap<u64, &Project> = projects.iter().map(|p| (p.id, p)).collect();
-
-    let issues = Issue::query()
-        .filter(Issue::organization_id.eq(org.id) & Issue::deleted_at.is_null())
-        .order_by(Issue::updated_at.desc())
-        .limit(200)
-        .get()
-        .await?;
-    let issue_map: HashMap<u64, &Issue> = issues.iter().map(|i| (i.id, i)).collect();
 
     let all_worklogs = Worklog::query()
         .filter(Worklog::author_id.eq(target_user_id))
         .order_by(Worklog::started_at.asc())
         .get()
         .await?;
+    let worklog_issue_ids: Vec<u64> = all_worklogs.iter().map(|w| w.issue_id).collect();
+
+    let mut issues = if project_ids.is_empty() {
+        Vec::new()
+    } else {
+        Issue::query()
+            .filter(
+                Issue::organization_id.eq(org.id)
+                    & Issue::project_id.is_in(project_ids.clone())
+                    & Issue::deleted_at.is_null(),
+            )
+            .order_by(Issue::updated_at.desc())
+            .limit(200)
+            .get()
+            .await?
+    };
+    if !worklog_issue_ids.is_empty() {
+        let wl_issues = Issue::query()
+            .filter(Issue::organization_id.eq(org.id) & Issue::id.is_in(worklog_issue_ids))
+            .get()
+            .await?;
+        for wli in wl_issues {
+            if !issues.iter().any(|x| x.id == wli.id) {
+                issues.push(wli);
+            }
+        }
+    }
+    let mut visible_issues = Vec::with_capacity(issues.len());
+    for iss in issues {
+        if IssueSecurityService::can_view(&user, &iss).await? {
+            visible_issues.push(iss);
+        }
+    }
+    let issues = visible_issues;
+    let issue_map: HashMap<u64, &Issue> = issues.iter().map(|i| (i.id, i)).collect();
 
     let mut entries = Vec::new();
     let mut total_minutes = 0i32;
@@ -459,6 +491,24 @@ pub async fn submit_period(
     let end = parse_date(&input.period_end)?;
     laravel::abort_unless(end >= start, 422)?;
 
+    // Reject overlapping submission against ANY already-approved or locked period (prevents unlock bypass!).
+    let overlapping_sealed = TimesheetPeriod::query()
+        .filter(
+            TimesheetPeriod::organization_id.eq(org.id)
+                & TimesheetPeriod::user_id.eq(user.id)
+                & TimesheetPeriod::period_start.le(end)
+                & TimesheetPeriod::period_end.ge(start)
+                & TimesheetPeriod::status.is_in(vec!["approved".to_owned(), "locked".to_owned()]),
+        )
+        .first()
+        .await?;
+    if overlapping_sealed.is_some() {
+        return Err(laravel::abort_with(
+            422,
+            "Cannot submit a period that overlaps an already approved or locked timesheet.",
+        ));
+    }
+
     let existing = TimesheetPeriod::first_where(
         TimesheetPeriod::organization_id.eq(org.id)
             & TimesheetPeriod::user_id.eq(user.id)
@@ -540,7 +590,8 @@ pub async fn submit_period(
         let pid = period.id as i64;
         let id_i64 = wid as i64;
         db::query!(
-            "UPDATE worklogs SET timesheet_period_id = {pid}, approval_status = 'submitted' WHERE id = {id_i64}"
+            "UPDATE worklogs SET timesheet_period_id = {pid}, approval_status = 'submitted'
+             WHERE id = {id_i64} AND approval_status NOT IN ('approved', 'locked')"
         )
         .update()
         .await?;
@@ -664,7 +715,12 @@ pub async fn export_csv(
         } else {
             0
         };
-        let safe_summary = iss.summary.replace('"', "\"\"");
+        let raw_summary = iss.summary.replace('"', "\"\"");
+        let safe_summary = if raw_summary.starts_with(['=', '+', '-', '@']) {
+            format!("'{raw_summary}")
+        } else {
+            raw_summary
+        };
         csv.push_str(&format!(
             "{},{},\"{}\",{},{},{},{},{}\n",
             d, iss.key, safe_summary, w.time_spent_minutes, w.is_billable, w.approval_status, cost, bill

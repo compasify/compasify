@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{
     DefaultAssignee, GovernanceBundle, GovernanceBundleProject, GovernanceBundleSyncRun, GovernanceSyncStatus,
-    OrganizationPolicy, Project, User,
+    OrganizationPolicy, PermissionScheme, Project, User, WorkflowScheme,
 };
 
 #[laravel::input]
@@ -47,7 +47,15 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
         .order_by(GovernanceBundle::id.desc())
         .get()
         .await?;
-    let bindings = GovernanceBundleProject::query().get().await?;
+    let bundle_ids: Vec<u64> = bundles.iter().map(|b| b.id).collect();
+    let bindings = if bundle_ids.is_empty() {
+        Vec::new()
+    } else {
+        GovernanceBundleProject::query()
+            .filter(GovernanceBundleProject::bundle_id.is_in(bundle_ids))
+            .get()
+            .await?
+    };
     let runs = GovernanceBundleSyncRun::query()
         .filter(GovernanceBundleSyncRun::organization_id.eq(org.id))
         .order_by(GovernanceBundleSyncRun::id.desc())
@@ -374,12 +382,16 @@ pub async fn sync_bundle(
                 .await?;
             }
             if let Some(target_ws) = bundle.bundle_config.get("workflow_scheme_id").and_then(Value::as_u64) {
+                let ws = WorkflowScheme::find_or_fail(target_ws).await?;
+                laravel::abort_unless(ws.organization_id == org.id, 422)?;
                 update!(project {
                     workflow_scheme_id: Some(target_ws),
                 })
                 .await?;
             }
             if let Some(target_ps) = bundle.bundle_config.get("permission_scheme_id").and_then(Value::as_u64) {
+                let ps = PermissionScheme::find_or_fail(target_ps).await?;
+                laravel::abort_unless(ps.organization_id == org.id, 422)?;
                 update!(project {
                     permission_scheme_id: target_ps,
                 })

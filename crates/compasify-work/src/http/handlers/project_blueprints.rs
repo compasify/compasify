@@ -369,7 +369,7 @@ pub async fn launch(
     })))
 }
 
-/// Helper reused by Form → Blueprint Launch (`PM-P3`) to deploy a staging blueprint's
+/// Helper reused by Form → Blueprint Launch and CRM Deal Handoff to deploy a staging blueprint's
 /// tasks, relative dates, checklists, and links into an existing project.
 pub async fn deploy_blueprint_into_project(
     blueprint: &ProjectBlueprint,

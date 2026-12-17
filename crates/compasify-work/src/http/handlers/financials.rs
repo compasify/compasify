@@ -13,6 +13,7 @@ use crate::models::{
     CapacityRate, Issue, JobRole, Project, ProjectBudget, ProjectBudgetItem, ProjectPolicy, ScheduleBaseline, User,
     Worklog, prorate_hourly_cents,
 };
+use crate::services::issue_security::IssueSecurityService;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -234,7 +235,7 @@ pub async fn compute_project_financials(project: &Project) -> laravel::Result<Co
         .filter(Issue::project_id.eq(project.id) & Issue::deleted_at.is_null())
         .get()
         .await?;
-    let issue_ids: std::collections::HashSet<u64> = issues.iter().map(|i| i.id).collect();
+    let issue_ids_vec: Vec<u64> = issues.iter().map(|i| i.id).collect();
 
     let rates = CapacityRate::query()
         .filter(CapacityRate::project_id.eq(project.id))
@@ -246,16 +247,20 @@ pub async fn compute_project_financials(project: &Project) -> laravel::Result<Co
         rates_by_resource.entry(r.resource.clone()).or_default().push(r);
     }
 
-    let worklogs = Worklog::query().get().await?;
+    let worklogs = if issue_ids_vec.is_empty() {
+        Vec::new()
+    } else {
+        Worklog::query()
+            .filter(Worklog::issue_id.is_in(issue_ids_vec))
+            .get()
+            .await?
+    };
     let mut actual_labor_cost_cents = 0i64;
     let mut actual_billable_revenue_cents = 0i64;
     let mut logged_minutes = 0i64;
     let mut billable_minutes = 0i64;
 
     for w in &worklogs {
-        if !issue_ids.contains(&w.issue_id) {
-            continue;
-        }
         let mins = i64::from(w.time_spent_minutes);
         logged_minutes = logged_minutes.saturating_add(mins);
         if w.is_billable {
@@ -409,21 +414,28 @@ pub async fn show(
         .await?;
 
     let evm_report = if can_admin && let Some(first_bl) = baselines.first() {
-        let status_date = parse_status_date(None).unwrap_or_else(|_| {
-            compasify_format::evm::NaiveDate::from_ymd_opt(2026, 12, 17).unwrap()
-        });
-        compute_project_evm(&user, &project, first_bl.slot, status_date)
-            .await
-            .ok()
+        if let Ok(status_date) = parse_status_date(None) {
+            compute_project_evm(&user, &project, first_bl.slot, status_date)
+                .await
+                .ok()
+        } else {
+            None
+        }
     } else {
         None
     };
 
-    let issues = Issue::query()
+    let raw_issues = Issue::query()
         .filter(Issue::project_id.eq(project.id) & Issue::deleted_at.is_null() & Issue::archived_at.is_null())
         .get()
         .await?;
-    let monte_carlo = compute_monte_carlo_pert(&issues);
+    let mut visible_issues = Vec::with_capacity(raw_issues.len());
+    for iss in raw_issues {
+        if IssueSecurityService::can_view(&user, &iss).await? {
+            visible_issues.push(iss);
+        }
+    }
+    let monte_carlo = compute_monte_carlo_pert(&visible_issues);
 
     let payload = json!({
         "can_admin": can_admin,
@@ -626,7 +638,7 @@ pub async fn portfolio_summary(Authenticated(mut user): Authenticated<User>) -> 
     let mut rows = Vec::new();
 
     for p in &projects {
-        if !user.can(ProjectPolicy::browse, p).await? {
+        if !user.can(ProjectPolicy::administer, p).await? {
             continue;
         }
         let s = compute_project_financials(p).await?;

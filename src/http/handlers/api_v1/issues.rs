@@ -544,8 +544,13 @@ pub async fn comments_index(
 ) -> laravel::Result<Json<Vec<Value>>> {
     let issue = resolve_issue_param(&mut user, &key).await?;
     user.authorize(IssuePolicy::view, &issue).await?;
-    let mut comments = Comment::query()
-        .filter(Comment::issue_id.eq(issue.id))
+    let project = Project::find_or_fail(issue.project_id).await?;
+    let can_view_internal = user.can(ProjectPolicy::view_internal_notes, &project).await?;
+    let mut query = Comment::query().filter(Comment::issue_id.eq(issue.id));
+    if !can_view_internal {
+        query = query.filter(Comment::is_internal.eq(false));
+    }
+    let mut comments = query
         .with(Comment::author)
         .order_by(Comment::id.asc())
         .get()

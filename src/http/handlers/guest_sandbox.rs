@@ -4,7 +4,8 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
-use crate::models::{Comment, Issue, Project, ProjectPolicy, User, WorkItemShare};
+use crate::models::{Comment, Issue, OrganizationMember, Project, ProjectPolicy, User, WorkItemShare};
+use crate::services::issue_security::IssueSecurityService;
 use crate::services::tiptap;
 
 #[laravel::input]
@@ -42,6 +43,14 @@ pub async fn store_share(
         _ => "view",
     };
 
+    let guest_in_org = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(project.organization_id)
+            & OrganizationMember::user_id.eq(input.guest_user_id),
+    )
+    .await?
+    .is_some();
+    laravel::abort_unless(guest_in_org, 422)?;
+
     if let Some(iid) = input.issue_id {
         let iss = Issue::find_or_fail(iid).await?;
         laravel::abort_unless(iss.project_id == project.id, 404)?;
@@ -78,6 +87,7 @@ pub async fn toggle_client_visibility(
 ) -> laravel::Result<Json<Value>> {
     let project = Project::find_or_fail(issue.project_id).await?;
     user.authorize(ProjectPolicy::edit_issues, &project).await?;
+    laravel::abort_unless(IssueSecurityService::can_view(&user, &issue).await?, 404)?;
     update!(issue {
         client_visible: input.client_visible,
     })
@@ -95,6 +105,12 @@ async fn resolve_active_guest_share(guest_user_id: u64, issue: &Issue) -> larave
         .get()
         .await?;
 
+    let rank = |lvl: &str| match lvl {
+        "edit" => 3,
+        "comment" => 2,
+        _ => 1,
+    };
+    let mut best: Option<WorkItemShare> = None;
     for s in shares {
         if let Some(exp) = s.expires_at
             && exp.as_second() <= now_sec
@@ -102,10 +118,16 @@ async fn resolve_active_guest_share(guest_user_id: u64, issue: &Issue) -> larave
             continue;
         }
         if s.issue_id == Some(issue.id) || s.issue_id.is_none() {
-            return Ok(Some(s));
+            let replace = match &best {
+                None => true,
+                Some(cur) => rank(&s.access_level) > rank(&cur.access_level),
+            };
+            if replace {
+                best = Some(s);
+            }
         }
     }
-    Ok(None)
+    Ok(best)
 }
 
 /// Sandboxed Guest Home: returns ONLY active, non-expired shared client-visible work items!

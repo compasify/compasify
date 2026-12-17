@@ -394,7 +394,7 @@ pub fn build_request(name: &str, base: &Url, args: &mut Map<String, Value>) -> R
         }
         "schedule_monte_carlo" => {
             let project = args.remove("project").ok_or("Missing project")?;
-            (Method::GET, format!("projects/{project}/financials"), false)
+            (Method::GET, format!("projects/{project}/schedule/monte-carlo"), false)
         }
         "schedule_what_if" => {
             let project = args.remove("project").ok_or("Missing project")?;

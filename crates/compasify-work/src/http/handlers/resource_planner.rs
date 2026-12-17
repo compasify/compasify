@@ -13,6 +13,7 @@ use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{
     Issue, JobRole, OrganizationMember, PlaceholderUser, Project, ResourceBooking, User, Worklog,
 };
+use crate::services::permissions::PermissionService;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -114,19 +115,25 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
         .get()
         .await?;
 
-    let projects = Project::query()
-        .filter(Project::organization_id.eq(org.id) & Project::archived_at.is_null())
-        .order_by(Project::name.asc())
-        .get()
-        .await?;
+    let projects = PermissionService::browsable_projects(&user, org.id).await?;
+    let project_ids: Vec<u64> = projects.iter().map(|p| p.id).collect();
     let project_map: HashMap<u64, &Project> = projects.iter().map(|p| (p.id, p)).collect();
 
     // Cross-project utilization comparison: Planned Bookings vs Assigned Issue Effort vs Logged Timesheets!
-    let issues = Issue::query()
-        .filter(Issue::organization_id.eq(org.id) & Issue::deleted_at.is_null() & Issue::archived_at.is_null())
-        .get()
-        .await?;
-    let issue_ids_in_org: std::collections::HashSet<u64> = issues.iter().map(|i| i.id).collect();
+    let issues = if project_ids.is_empty() {
+        Vec::new()
+    } else {
+        Issue::query()
+            .filter(
+                Issue::organization_id.eq(org.id)
+                    & Issue::project_id.is_in(project_ids)
+                    & Issue::deleted_at.is_null()
+                    & Issue::archived_at.is_null(),
+            )
+            .get()
+            .await?
+    };
+    let issue_ids_vec: Vec<u64> = issues.iter().map(|i| i.id).collect();
 
     let mut assigned_effort_by_user: HashMap<u64, i64> = HashMap::new();
     for iss in &issues {
@@ -137,11 +144,16 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
     }
 
     let mut logged_by_user: HashMap<u64, i64> = HashMap::new();
-    let worklogs = Worklog::query().get().await?;
+    let worklogs = if issue_ids_vec.is_empty() {
+        Vec::new()
+    } else {
+        Worklog::query()
+            .filter(Worklog::issue_id.is_in(issue_ids_vec))
+            .get()
+            .await?
+    };
     for w in &worklogs {
-        if issue_ids_in_org.contains(&w.issue_id) {
-            *logged_by_user.entry(w.author_id).or_insert(0) += i64::from(w.time_spent_minutes);
-        }
+        *logged_by_user.entry(w.author_id).or_insert(0) += i64::from(w.time_spent_minutes);
     }
 
     let mut soft_booking_by_user: HashMap<u64, i64> = HashMap::new();
@@ -246,6 +258,12 @@ pub async fn store_job_role(
     Valid(input): Valid<StoreJobRoleInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    let member = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(user.id),
+    )
+    .await?
+    .or_abort(403)?;
+    laravel::abort_unless(member.role.is_admin(), 403)?;
     let role = create!(JobRole {
         organization_id: org.id,
         name: input.name.trim(),
@@ -268,6 +286,12 @@ pub async fn store_placeholder(
     Valid(input): Valid<StorePlaceholderInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    let member = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(user.id),
+    )
+    .await?
+    .or_abort(403)?;
+    laravel::abort_unless(member.role.is_admin(), 403)?;
     let placeholder = create!(PlaceholderUser {
         organization_id: org.id,
         job_role_id: input.job_role_id,
@@ -287,6 +311,12 @@ pub async fn swap_placeholder(
     Valid(input): Valid<SwapPlaceholderInput>,
 ) -> laravel::Result<Json<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    let actor_member = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(user.id),
+    )
+    .await?
+    .or_abort(403)?;
+    laravel::abort_unless(actor_member.role.is_admin(), 403)?;
     laravel::abort_unless(placeholder.organization_id == org.id, 404)?;
 
     let target_member = OrganizationMember::first_where(
@@ -321,6 +351,12 @@ pub async fn store_booking(
     Valid(input): Valid<StoreResourceBookingInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    let actor_member = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(user.id),
+    )
+    .await?
+    .or_abort(403)?;
+    laravel::abort_unless(actor_member.role.is_admin(), 403)?;
     let project = Project::find_or_fail(input.project_id).await?;
     laravel::abort_unless(project.organization_id == org.id, 404)?;
     laravel::abort_unless(input.user_id.is_some() || input.placeholder_user_id.is_some(), 422)?;
@@ -379,6 +415,12 @@ pub async fn update_booking(
     Valid(input): Valid<UpdateResourceBookingInput>,
 ) -> laravel::Result<Json<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    let actor_member = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(user.id),
+    )
+    .await?
+    .or_abort(403)?;
+    laravel::abort_unless(actor_member.role.is_admin(), 403)?;
     laravel::abort_unless(booking.organization_id == org.id, 404)?;
 
     if let Sometimes::Present(bt) = input.booking_type {
@@ -421,6 +463,12 @@ pub async fn destroy_booking(
     booking: ResourceBooking,
 ) -> laravel::Result<Json<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    let actor_member = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(user.id),
+    )
+    .await?
+    .or_abort(403)?;
+    laravel::abort_unless(actor_member.role.is_admin(), 403)?;
     laravel::abort_unless(booking.organization_id == org.id, 404)?;
     booking.delete().await?;
     Ok(Json(json!({ "deleted": true })))

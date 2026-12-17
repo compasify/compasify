@@ -942,9 +942,13 @@ pub async fn resolve_hierarchy(
     }
 
     // N-level work item hierarchy (levels 1..=7):
-    // Any item at level L may attach to a parent at level > L (up to depth 8),
-    // including across projects within the same organization when visible.
-    let target_parent = parent_id.or(epic_id);
+    // For standard level-1 items (Story/Task/Bug), prefer explicit `epic_id` over stale `parent_id`
+    // so workflow/board transitions moving an issue between Epics always update both fields.
+    let target_parent = if issue_type.hierarchy_level == 1 {
+        epic_id.or(parent_id)
+    } else {
+        parent_id.or(epic_id)
+    };
     if let Some(pid) = target_parent {
         let parent = if let Some(actor) = actor {
             lock_visible_epic(org_id, actor, pid).await?
@@ -988,9 +992,9 @@ async fn lock_visible_epic(org_id: u64, actor: &User, epic_id: u64) -> laravel::
         laravel::abort_unless(IssuePolicy::view(actor, &epic).await? == Access::allow(), 404)?;
         return Ok(epic);
     }
-    let current = Issue::first_where(Issue::id.eq(epic_id) & Issue::organization_id.eq(org_id))
-        .await?
-        .or_abort(404)?;
+    let Some(current) = Issue::first_where(Issue::id.eq(epic_id) & Issue::organization_id.eq(org_id)).await? else {
+        invalid!(epic_id => "Epic not found in this organization.");
+    };
     check_token_epic_project(current.project_id)?;
     laravel::abort_unless(IssuePolicy::view(actor, &current).await? == Access::allow(), 404)?;
     Err(laravel::abort_with(

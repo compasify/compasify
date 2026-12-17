@@ -121,16 +121,18 @@ pub async fn store(
             }
         }
 
-        create!(IssueActivity {
-            issue_id: issue.id,
-            actor_id: Some(user.id),
-            action: ActivityAction::Commented,
-            field_name: Some("comment"),
-            new_value: Some(json!(comment.id)),
-            new_display: Some(excerpt.clone()),
-            created_at: laravel::now(),
-        })
-        .await?;
+        if !form.is_internal {
+            create!(IssueActivity {
+                issue_id: issue.id,
+                actor_id: Some(user.id),
+                action: ActivityAction::Commented,
+                field_name: Some("comment"),
+                new_value: Some(json!(comment.id)),
+                new_display: Some(excerpt.clone()),
+                created_at: laravel::now(),
+            })
+            .await?;
+        }
 
         Ok(comment)
     })

@@ -158,11 +158,17 @@ async fn ai_v2_semantic_budget_guardrail_agent_fleet_ssrf_whiteboard_and_offline
     assert_eq!(sess_up.json()["session"]["status"], "waiting_approval");
     assert_eq!(sess_up.json()["session"]["tokens_used"], 450);
 
-    // SSRF guard MUST block localhost & AWS metadata IP (422)
+    // SSRF guard MUST block localhost, IPv6-mapped loopback, & AWS metadata IP (422)
     app.post("/admin/mcp-servers")
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({ "name": "Bad Loopback", "endpoint_url": "http://127.0.0.1:8080/mcp" }))
+        .await
+        .assert_status(422);
+    app.post("/admin/mcp-servers")
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .json(json!({ "name": "Bad IPv6 Loopback", "endpoint_url": "http://[::ffff:127.0.0.1]:8080/mcp" }))
         .await
         .assert_status(422);
     app.post("/admin/mcp-servers")

@@ -12,6 +12,7 @@ pub struct PublicBoard {
     pub board_mode: String,
     #[default]
     pub is_published: bool,
+    #[serde(skip_serializing)]
     pub password_hash: Option<String>,
     #[default]
     pub branding_config: Value,
