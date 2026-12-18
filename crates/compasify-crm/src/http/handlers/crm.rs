@@ -179,6 +179,19 @@ fn default_one() -> f64 {
     1.0
 }
 
+async fn require_crm_enabled(org_id: u64) -> laravel::Result<()> {
+    let enabled = CrmWorkspaceSetting::first_where(CrmWorkspaceSetting::organization_id.eq(org_id))
+        .await?
+        .is_some_and(|s| s.is_enabled);
+    if !enabled {
+        return Err(laravel::abort_with(
+            422,
+            "CRM module is not enabled for this organization.",
+        ));
+    }
+    Ok(())
+}
+
 fn parse_opt_date(raw: Option<&str>) -> laravel::Result<Option<Date>> {
     match raw.map(str::trim).filter(|s| !s.is_empty()) {
         Some(s) => s
@@ -307,6 +320,11 @@ pub async fn update_settings(
 /// Main Pipedrive-inspired CRM Workspace view (Kanban Pipeline, Weighted Forecast, Rotting & Next Activity indicators).
 pub async fn index(Authenticated(mut user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
+    let current_member = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(user.id),
+    )
+    .await?;
+    let is_admin = current_member.is_some_and(|m| m.role.is_admin());
     let setting = CrmWorkspaceSetting::first_where(CrmWorkspaceSetting::organization_id.eq(org.id)).await?;
     let is_enabled = setting.as_ref().is_some_and(|s| s.is_enabled);
     let default_currency = setting
@@ -365,6 +383,40 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
             .order_by(CrmActivity::due_at.asc())
             .get()
             .await?
+    } else {
+        Vec::new()
+    };
+
+    let contacts = if is_enabled {
+        CrmContact::query()
+            .filter(CrmContact::organization_id.eq(org.id))
+            .order_by(CrmContact::id.desc())
+            .get()
+            .await?
+    } else {
+        Vec::new()
+    };
+
+    let deal_ids: Vec<u64> = deals.iter().map(|d| d.id).collect();
+    let line_items = if is_enabled && !deal_ids.is_empty() {
+        CrmDealLineItem::query()
+            .filter(CrmDealLineItem::deal_id.is_in(&deal_ids))
+            .order_by(CrmDealLineItem::id.asc())
+            .get()
+            .await?
+    } else {
+        Vec::new()
+    };
+
+    let blueprints: Vec<Value> = if is_enabled {
+        ProjectBlueprint::query()
+            .filter(ProjectBlueprint::organization_id.eq(org.id))
+            .order_by(ProjectBlueprint::name.asc())
+            .get()
+            .await?
+            .into_iter()
+            .map(|b| json!({ "id": b.id, "name": b.name, "template": b.template }))
+            .collect()
     } else {
         Vec::new()
     };
@@ -443,6 +495,7 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
 
     let payload = json!({
         "is_enabled": is_enabled,
+        "is_admin": is_admin,
         "default_currency": default_currency,
         "pipeline": pipeline,
         "stages": stages,
@@ -450,6 +503,10 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
         "leads": leads,
         "products": products,
         "accounts": accounts,
+        "contacts": contacts,
+        "activities": activities,
+        "line_items": line_items,
+        "blueprints": blueprints,
         "summary": {
             "open_value_cents": open_value_cents,
             "weighted_forecast_cents": weighted_forecast_cents,
@@ -478,6 +535,7 @@ pub async fn store_contact(
     Valid(input): Valid<StoreCrmContactInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    require_crm_enabled(org.id).await?;
     if let Some(aid) = input.customer_account_id {
         let acc = CustomerAccount::find_or_fail(aid).await?;
         laravel::abort_unless(acc.organization_id == org.id, 404)?;
@@ -501,6 +559,7 @@ pub async fn store_lead(
     Valid(input): Valid<StoreCrmLeadInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    require_crm_enabled(org.id).await?;
     if let Some(aid) = input.customer_account_id {
         let acc = CustomerAccount::find_or_fail(aid).await?;
         laravel::abort_unless(acc.organization_id == org.id, 404)?;
@@ -541,6 +600,7 @@ pub async fn convert_lead(
     Valid(input): Valid<ConvertLeadInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    require_crm_enabled(org.id).await?;
     laravel::abort_unless(lead.organization_id == org.id, 404)?;
 
     let (pipeline, stages) = ensure_default_pipeline(org.id, &lead.currency_code).await?;
@@ -577,6 +637,7 @@ pub async fn store_product(
     Valid(input): Valid<StoreCrmProductInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    require_crm_enabled(org.id).await?;
     if let Some(bp_id) = input.blueprint_id {
         let bp = ProjectBlueprint::find_or_fail(bp_id).await?;
         laravel::abort_unless(bp.organization_id == org.id, 404)?;
@@ -611,6 +672,7 @@ pub async fn store_deal(
     Valid(input): Valid<StoreCrmDealInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    require_crm_enabled(org.id).await?;
     let currency = input
         .currency_code
         .as_deref()
@@ -672,6 +734,7 @@ pub async fn update_deal(
     Valid(input): Valid<UpdateCrmDealInput>,
 ) -> laravel::Result<Json<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    require_crm_enabled(org.id).await?;
     laravel::abort_unless(deal.organization_id == org.id, 404)?;
 
     if let Sometimes::Present(sid) = input.stage_id
@@ -716,6 +779,7 @@ pub async fn store_line_item(
     Valid(input): Valid<StoreDealLineItemInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    require_crm_enabled(org.id).await?;
     laravel::abort_unless(deal.organization_id == org.id, 404)?;
 
     let mut unit_price = input.unit_price_cents.max(0);
@@ -767,6 +831,7 @@ pub async fn store_activity(
     Valid(input): Valid<StoreCrmActivityInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    require_crm_enabled(org.id).await?;
     if let Some(did) = input.deal_id {
         let d = CrmDeal::find_or_fail(did).await?;
         laravel::abort_unless(d.organization_id == org.id, 404)?;
@@ -806,6 +871,7 @@ pub async fn complete_activity(
     mut act: CrmActivity,
 ) -> laravel::Result<Json<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    require_crm_enabled(org.id).await?;
     laravel::abort_unless(act.organization_id == org.id, 404)?;
     let now: Timestamp = laravel::now().into();
     update!(act {
@@ -822,6 +888,7 @@ pub async fn generate_smart_doc(
     Valid(input): Valid<GenerateSmartDocInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    require_crm_enabled(org.id).await?;
     laravel::abort_unless(deal.organization_id == org.id, 404)?;
 
     let account_name = match deal.customer_account_id {
@@ -892,6 +959,7 @@ pub async fn win_deal(
     Valid(input): Valid<WinDealInput>,
 ) -> laravel::Result<Json<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    require_crm_enabled(org.id).await?;
     laravel::abort_unless(deal.organization_id == org.id, 404)?;
 
     // Idempotency guard: if already Won & handed off, return existing artifacts without double-counting!

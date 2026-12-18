@@ -772,14 +772,48 @@ pub async fn agent_fleet_console(
     .await?
     .unwrap_or(0);
 
+    let projects = Project::query()
+        .filter(Project::organization_id.eq(org.id) & Project::archived_at.is_null())
+        .order_by(Project::name.asc())
+        .get()
+        .await?;
+    let project_dtos: Vec<Value> = projects
+        .iter()
+        .map(|p| json!({ "id": p.id, "key": p.key, "name": p.name }))
+        .collect();
+
+    let session_issue_ids: Vec<u64> = sessions.iter().map(|s| s.issue_id).collect();
+    let issue_keys: std::collections::HashMap<u64, String> = if session_issue_ids.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        Issue::query()
+            .filter(Issue::id.is_in(&session_issue_ids))
+            .get()
+            .await?
+            .into_iter()
+            .map(|i| (i.id, i.key))
+            .collect()
+    };
+    let session_dtos: Vec<Value> = sessions
+        .iter()
+        .map(|s| {
+            let mut val = serde_json::to_value(s).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("issue_key".to_owned(), json!(issue_keys.get(&s.issue_id).cloned()));
+            }
+            val
+        })
+        .collect();
+
     let payload = json!({
         "agents_count": agents.len(),
         "total_tokens_used": total_tokens,
         "approval_stats": { "approved": approved_cnt, "rejected": rejected_cnt },
         "memory_entries_count": memory_count,
-        "sessions": sessions,
+        "sessions": session_dtos,
         "mcp_servers": mcp_servers,
         "ai_budgets": budgets,
+        "projects": project_dtos,
     });
 
     if request.wants_json() && request.header("x-inertia").is_none() {
@@ -830,6 +864,8 @@ pub async fn project_whiteboards(
         .get()
         .await?;
 
+    let can_edit = user.can(ProjectPolicy::edit_issues, &project).await?;
+
     let payload = json!({ "whiteboards": boards });
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(payload).into_response());
@@ -838,8 +874,9 @@ pub async fn project_whiteboards(
     Ok(inertia::render(
         "Projects/Whiteboard",
         props! {
-            "project" => json!({ "id": project.id, "key": project.key, "name": project.name }),
+            "project" => project,
             "whiteboards" => boards,
+            "canEdit" => can_edit,
         },
     )
     .into_response())

@@ -207,6 +207,7 @@ pub fn routes(route: &mut Router) {
             route.get("/admin/settings/ai", page_ai::system_show);
             route.patch("/admin/settings/ai", page_ai::system_update);
             route.post("/admin/settings/ai/test", page_ai::system_test);
+            route.post("/admin/settings/ai/models", page_ai::system_models);
 
             route.post("/setup/organization", setup::store_organization);
             route.post("/setup/project", setup::store_project);
@@ -249,6 +250,7 @@ pub fn routes(route: &mut Router) {
             route.get("/organizations/settings/ai", page_ai::org_show);
             route.patch("/organizations/settings/ai", page_ai::org_update);
             route.post("/organizations/settings/ai/test", page_ai::org_test);
+            route.post("/organizations/settings/ai/models", page_ai::org_models);
             route.post("/organizations/logo", organization_logos::store);
             route.get("/organizations/{organization}/logo", organization_logos::show);
             route.get("/organizations/project-templates", project_templates::index);

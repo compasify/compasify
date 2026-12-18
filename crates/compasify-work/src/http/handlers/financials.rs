@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::http::handlers::planning::evm::{compute_project_evm, parse_status_date};
 use crate::models::{
-    CapacityRate, Issue, JobRole, Project, ProjectBudget, ProjectBudgetItem, ProjectPolicy, ScheduleBaseline, User,
-    Worklog, prorate_hourly_cents,
+    CapacityRate, Issue, JobRole, OrganizationMember, Project, ProjectBudget, ProjectBudgetItem, ProjectPolicy,
+    ScheduleBaseline, Team, User, UserSummary, Worklog, prorate_hourly_cents,
 };
 use crate::services::issue_security::IssueSecurityService;
 
@@ -407,6 +407,19 @@ pub async fn show(
         .get()
         .await?;
 
+    let org_members = OrganizationMember::query()
+        .filter(OrganizationMember::organization_id.eq(project.organization_id))
+        .with(OrganizationMember::user)
+        .get()
+        .await?;
+    let members: Vec<UserSummary> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
+
+    let teams = Team::query()
+        .filter(Team::organization_id.eq(project.organization_id))
+        .order_by(Team::name.asc())
+        .get()
+        .await?;
+
     let baselines = ScheduleBaseline::query()
         .filter(ScheduleBaseline::project_id.eq(project.id))
         .order_by(ScheduleBaseline::slot.asc())
@@ -458,6 +471,8 @@ pub async fn show(
         "budgets": budget_dtos,
         "rate_cards": rate_cards,
         "job_roles": job_roles,
+        "members": members,
+        "teams": teams,
         "evm": evm_report,
         "monte_carlo": monte_carlo,
     });
@@ -469,7 +484,7 @@ pub async fn show(
     Ok(inertia::render(
         "Projects/Financials",
         props! {
-            "project" => json!({ "id": project.id, "key": project.key, "name": project.name }),
+            "project" => project,
             "financials" => payload,
         },
     )

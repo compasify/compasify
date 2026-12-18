@@ -482,13 +482,64 @@ async fn project_views_config_and_r2_guard_work(app: Application) -> laravel::Re
             .assert_unprocessable();
     }
 
-    let views = json!(["board", "forms", "calendar", "goals", "timeline", "capacity"]);
+    let views = json!([
+        "board",
+        "forms",
+        "calendar",
+        "goals",
+        "timeline",
+        "capacity",
+        "financials",
+        "governance",
+        "whiteboard"
+    ]);
     app.patch(format!("/projects/{}/views", f.project.id))
         .acting_as(&f.owner)
         .json(json!({"enabled_views": views}))
         .await
         .assert_ok();
     assert_eq!(Project::find_or_fail(f.project.id).await?.enabled_views, views);
+
+    // Verify Project Tools Inertia routes return full project + required props
+    let fin_page = app
+        .get(format!("/projects/{}/financials", f.project.id))
+        .acting_as(&f.owner)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    fin_page.component("Projects/Financials");
+    assert_eq!(fin_page.page().props["project"]["key"], "VWS");
+    assert!(fin_page.page().props["project"]["enabled_views"].is_array());
+    assert!(
+        !fin_page.page().props["financials"]["members"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(fin_page.page().props["financials"]["teams"].is_array());
+
+    let gov_page = app
+        .get(format!("/projects/{}/governance", f.project.id))
+        .acting_as(&f.owner)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    gov_page.component("Projects/Governance");
+    assert_eq!(gov_page.page().props["project"]["key"], "VWS");
+    assert_eq!(gov_page.page().props["canEdit"], true);
+    assert_eq!(gov_page.page().props["canAdminister"], true);
+    assert!(!gov_page.page().props["members"].as_array().unwrap().is_empty());
+    assert!(gov_page.page().props["approvals"].is_array());
+
+    let wb_page = app
+        .get(format!("/projects/{}/whiteboards", f.project.id))
+        .acting_as(&f.owner)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    wb_page.component("Projects/Whiteboard");
+    assert_eq!(wb_page.page().props["project"]["key"], "VWS");
+    assert_eq!(wb_page.page().props["canEdit"], true);
 
     // Reject empty enabled_views
     app.patch(format!("/projects/{}/views", f.project.id))

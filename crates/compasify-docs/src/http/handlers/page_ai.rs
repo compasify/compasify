@@ -349,20 +349,76 @@ pub async fn org_update(Authenticated(mut user): Authenticated<User>, request: R
         .with_header("cache-control", "private, no-store"))
 }
 
-pub async fn org_test(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Response> {
-    let org = ensure_user_has_organization(&mut user).await?;
-    user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
-    let Some(cfg) = page_ai::find_config(AiConfigScope::Organization, Some(org.id)).await? else {
+async fn parse_optional_probe_input(request: &Request) -> laravel::Result<Option<UpsertAiConfigInput>> {
+    if request.content().is_none_or(|b| b.trim_ascii().is_empty()) {
+        return Ok(None);
+    }
+    let form: UpdateAiProviderConfigInput = request.validate().await?;
+    let input = to_upsert_input(form);
+    Ok(input.has_probe_field().then_some(input))
+}
+
+async fn run_test_response(
+    scope: AiConfigScope,
+    organization_id: Option<u64>,
+    request: &Request,
+    missing_message: &str,
+) -> laravel::Result<Response> {
+    let draft = parse_optional_probe_input(request).await?;
+    let Some(result) = page_ai::test_connection_for_scope(scope, organization_id, draft).await? else {
         return Ok((
             StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({ "ok": false, "message": "Save an AI provider configuration before testing." })),
+            Json(json!({ "ok": false, "message": missing_message })),
         )
             .into_response());
     };
-    let result = page_ai::test_connection(&cfg).await?;
     Ok(Json(result)
         .into_response()
         .with_header("cache-control", "private, no-store"))
+}
+
+async fn run_models_response(
+    scope: AiConfigScope,
+    organization_id: Option<u64>,
+    request: &Request,
+    missing_message: &str,
+) -> laravel::Result<Response> {
+    let draft = parse_optional_probe_input(request).await?;
+    match page_ai::list_models_for_scope(scope, organization_id, draft).await {
+        Ok(Some(models)) => Ok(Json(json!({ "models": models }))
+            .into_response()
+            .with_header("cache-control", "private, no-store")),
+        Ok(None) => Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "message": missing_message })),
+        )
+            .into_response()),
+        Err(err) => map_ai_error(err),
+    }
+}
+
+pub async fn org_test(Authenticated(mut user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
+    run_test_response(
+        AiConfigScope::Organization,
+        Some(org.id),
+        &request,
+        "Save an AI provider configuration before testing.",
+    )
+    .await
+}
+
+pub async fn org_models(Authenticated(mut user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
+    run_models_response(
+        AiConfigScope::Organization,
+        Some(org.id),
+        &request,
+        "Configure an AI provider before fetching models.",
+    )
+    .await
 }
 
 pub async fn system_show(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
@@ -382,17 +438,24 @@ pub async fn system_update(Authenticated(user): Authenticated<User>, request: Re
         .with_header("cache-control", "private, no-store"))
 }
 
-pub async fn system_test(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
+pub async fn system_test(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     laravel::abort_unless(user.is_super_admin, 403)?;
-    let Some(cfg) = page_ai::find_config(AiConfigScope::System, None).await? else {
-        return Ok((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({ "ok": false, "message": "Save a system AI provider configuration before testing." })),
-        )
-            .into_response());
-    };
-    let result = page_ai::test_connection(&cfg).await?;
-    Ok(Json(result)
-        .into_response()
-        .with_header("cache-control", "private, no-store"))
+    run_test_response(
+        AiConfigScope::System,
+        None,
+        &request,
+        "Save a system AI provider configuration before testing.",
+    )
+    .await
+}
+
+pub async fn system_models(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    laravel::abort_unless(user.is_super_admin, 403)?;
+    run_models_response(
+        AiConfigScope::System,
+        None,
+        &request,
+        "Configure a system AI provider before fetching models.",
+    )
+    .await
 }

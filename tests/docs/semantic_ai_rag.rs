@@ -686,3 +686,292 @@ async fn local_openai_compatible_loopback_provider_works_without_internet(app: A
     let _ = server_handle.await;
     Ok(())
 }
+
+#[laravel::test]
+async fn ai_provider_draft_probe_and_model_listing_enforce_ssrf_and_origin_guards(
+    app: Application,
+) -> laravel::Result<()> {
+    let _guard = MockTransportGuard::acquire().await;
+    page_ai::set_mock_transport(None);
+
+    let f = setup_fixture(&app).await?;
+
+    // Empty probe without saved config returns 422.
+    app.post("/organizations/settings/ai/test")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .await
+        .assert_status(422);
+    app.post("/organizations/settings/ai/models")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({}))
+        .await
+        .assert_status(422);
+
+    // Non-admin member is forbidden from org & system model listing.
+    app.post("/organizations/settings/ai/models")
+        .acting_as(&f.member)
+        .header("accept", "application/json")
+        .json(json!({ "provider": "openai" }))
+        .await
+        .assert_status(403);
+    app.post("/admin/settings/ai/models")
+        .acting_as(&f.member)
+        .header("accept", "application/json")
+        .json(json!({ "provider": "openai" }))
+        .await
+        .assert_status(403);
+
+    // Verify SSRF policy auto-allowlists configured hostname only when allow_local_endpoint is enabled.
+    let strict_policy = page_ai::build_ssrf_policy_for_config(
+        app::models::AiProviderKind::OpenaiCompatible,
+        false,
+        "https://ai.example.com/v1/models",
+        &[],
+    );
+    assert!(!strict_policy.is_allowlisted_host("ai.example.com"));
+    let local_policy = page_ai::build_ssrf_policy_for_config(
+        app::models::AiProviderKind::OpenaiCompatible,
+        true,
+        "https://ai.example.com/v1/models",
+        &[],
+    );
+    assert!(local_policy.is_allowlisted_host("ai.example.com"));
+
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let recorded_srv = Arc::clone(&recorded);
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+
+    let server_handle = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = &mut shutdown_rx => break,
+                accepted = listener.accept() => {
+                    let Ok((mut socket, _)) = accepted else {
+                        break;
+                    };
+                    let mut buf = vec![0_u8; 16384];
+                    let n = socket.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    recorded_srv.lock().unwrap().push(req.clone());
+                    let resp_body = if req.starts_with("GET /v1/models ") {
+                        json!({
+                            "data": [
+                                { "id": "qwen2.5:14b", "owned_by": "vllm" },
+                                { "id": "bge-m3" },
+                                { "id": "qwen2.5:14b", "owned_by": "dup" }
+                            ]
+                        })
+                        .to_string()
+                    } else if req.starts_with("GET /api/tags ") {
+                        json!({
+                            "models": [
+                                { "name": "llama3.2:latest" },
+                                { "model": "nomic-embed-text" }
+                            ]
+                        })
+                        .to_string()
+                    } else {
+                        json!({
+                            "choices": [{ "message": { "content": "OK" } }]
+                        })
+                        .to_string()
+                    };
+                    let http_resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        resp_body.len(),
+                        resp_body
+                    );
+                    let _ = socket.write_all(http_resp.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                }
+            }
+        }
+    });
+
+    // Draft SSRF & cloud metadata rejections before saving.
+    app.post("/organizations/settings/ai/models")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({
+            "provider": "openai_compatible",
+            "base_url": format!("http://127.0.0.1:{port}/v1"),
+            "allow_local_endpoint": false
+        }))
+        .await
+        .assert_status(422);
+    app.post("/organizations/settings/ai/models")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({
+            "provider": "openai_compatible",
+            "base_url": "http://169.254.169.254/v1",
+            "allow_local_endpoint": true
+        }))
+        .await
+        .assert_status(422);
+
+    // Unsaved draft fetches OpenAI-compatible models without persisting the draft key.
+    let draft_models_resp = app
+        .post("/organizations/settings/ai/models")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({
+            "provider": "openai_compatible",
+            "base_url": format!("http://127.0.0.1:{port}/v1"),
+            "api_key": "sk-draft-probe-123",
+            "allow_local_endpoint": true
+        }))
+        .await;
+    draft_models_resp.assert_ok();
+    assert!(
+        draft_models_resp
+            .header("cache-control")
+            .is_some_and(|v| v.contains("no-store"))
+    );
+    let draft_models: Value = draft_models_resp.json();
+    assert!(!draft_models.to_string().contains("sk-draft-probe-123"));
+    assert_eq!(
+        draft_models["models"],
+        json!([
+            { "id": "bge-m3" },
+            { "id": "qwen2.5:14b", "owned_by": "vllm" }
+        ])
+    );
+
+    let after_draft: Value = app
+        .get("/organizations/settings/ai")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(after_draft["aiConfig"]["has_api_key"], json!(false));
+
+    // Save config, then verify draft test overrides allow_local_endpoint and chat_model while reusing same-origin key.
+    app.patch("/organizations/settings/ai")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({
+            "enabled": true,
+            "provider": "openai_compatible",
+            "base_url": format!("http://127.0.0.1:{port}/v1"),
+            "chat_model": "qwen",
+            "api_key": "sk-saved-origin-key",
+            "allow_local_endpoint": true
+        }))
+        .await
+        .assert_ok();
+
+    app.post("/organizations/settings/ai/test")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({ "allow_local_endpoint": false }))
+        .await
+        .assert_status(422);
+
+    let draft_test: Value = app
+        .post("/organizations/settings/ai/test")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({ "chat_model": "qwen2.5:14b" }))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(draft_test["ok"], json!(true));
+    assert_eq!(draft_test["chat_ok"], json!(true));
+
+    let still_saved: Value = app
+        .get("/organizations/settings/ai")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(still_saved["aiConfig"]["chat_model"], json!("qwen"));
+
+    // Changing origin or provider without supplying/clearing API key is rejected to prevent silent key exfiltration.
+    app.post("/organizations/settings/ai/models")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({
+            "provider": "openai_compatible",
+            "base_url": format!("http://127.0.0.2:{port}/v1"),
+            "allow_local_endpoint": true
+        }))
+        .await
+        .assert_status(422);
+
+    // Clearing key allows probing native Ollama /api/tags without leaking the saved OpenAI-compatible key.
+    let ollama_models: Value = app
+        .post("/organizations/settings/ai/models")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({
+            "provider": "ollama",
+            "base_url": format!("http://127.0.0.1:{port}"),
+            "clear_api_key": true,
+            "allow_local_endpoint": true
+        }))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(
+        ollama_models["models"],
+        json!([
+            { "id": "llama3.2:latest" },
+            { "id": "nomic-embed-text" }
+        ])
+    );
+
+    {
+        let log = recorded.lock().unwrap();
+        assert_eq!(log.len(), 3);
+        assert!(
+            log[0]
+                .to_ascii_lowercase()
+                .contains("authorization: bearer sk-draft-probe-123")
+        );
+        assert!(
+            log[1]
+                .to_ascii_lowercase()
+                .contains("authorization: bearer sk-saved-origin-key")
+        );
+        assert!(log[1].contains("qwen2.5:14b"));
+        assert!(log[2].starts_with("GET /api/tags "));
+        assert!(!log[2].contains("sk-saved-origin-key"));
+    }
+
+    // System scope Anthropic model listing via mock transport parses display_name into label.
+    page_ai::set_mock_transport(Some(Arc::new(|url, _body| {
+        if url == "https://api.anthropic.com/v1/models" {
+            Ok(json!({
+                "data": [{ "id": "claude-3-5-sonnet-latest", "display_name": "Claude 3.5 Sonnet" }]
+            }))
+        } else {
+            Err(format!("Unexpected URL: {url}"))
+        }
+    })));
+    let sys_models: Value = app
+        .post("/admin/settings/ai/models")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({
+            "provider": "anthropic",
+            "api_key": "sk-ant-draft"
+        }))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(
+        sys_models["models"],
+        json!([{ "id": "claude-3-5-sonnet-latest", "label": "Claude 3.5 Sonnet" }])
+    );
+
+    let _ = shutdown_tx.send(());
+    let _ = server_handle.await;
+    Ok(())
+}

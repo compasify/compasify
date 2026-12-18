@@ -148,7 +148,7 @@ fn canonical_json_string(val: &Value) -> String {
     }
 }
 
-async fn require_org_admin(user: &mut User) -> laravel::Result<u64> {
+async fn require_org_admin_org(user: &mut User) -> laravel::Result<crate::models::Organization> {
     let org = ensure_user_has_organization(user).await?;
     let member = OrganizationMember::first_where(
         OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(user.id),
@@ -156,7 +156,11 @@ async fn require_org_admin(user: &mut User) -> laravel::Result<u64> {
     .await?
     .or_abort(403)?;
     laravel::abort_unless(member.role.is_admin(), 403)?;
-    Ok(org.id)
+    Ok(org)
+}
+
+async fn require_org_admin(user: &mut User) -> laravel::Result<u64> {
+    Ok(require_org_admin_org(user).await?.id)
 }
 
 async fn authenticate_scim(request: &Request) -> laravel::Result<ScimToken> {
@@ -179,7 +183,8 @@ async fn authenticate_scim(request: &Request) -> laravel::Result<ScimToken> {
 
 /// Enterprise Compliance & Identity Console overview.
 pub async fn overview(Authenticated(mut user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
-    let org_id = require_org_admin(&mut user).await?;
+    let org = require_org_admin_org(&mut user).await?;
+    let org_id = org.id;
     let saml_providers = SamlProvider::query()
         .filter(SamlProvider::organization_id.eq(org_id))
         .get()
@@ -222,7 +227,14 @@ pub async fn overview(Authenticated(mut user): Authenticated<User>, request: Req
         return Ok(Json(payload).into_response());
     }
 
-    Ok(inertia::render("Workspace/EnterpriseCompliance", props! { "compliance" => payload }).into_response())
+    Ok(inertia::render(
+        "Workspace/EnterpriseCompliance",
+        props! {
+            "organization" => json!({ "id": org.id, "name": org.name }),
+            "compliance" => payload,
+        },
+    )
+    .into_response())
 }
 
 pub async fn create_scim_token(

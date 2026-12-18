@@ -1,5 +1,8 @@
+use std::collections::HashMap;
+
 use laravel::db;
 use laravel::http::{Created, Response};
+use laravel::inertia::{self, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::{Sometimes, ValidRequest, invalid};
@@ -267,7 +270,7 @@ pub async fn destroy(
     Ok(Redirect::to(format!("/projects/{}/board", project.id)).into_response())
 }
 
-pub async fn org_index(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Response> {
+pub async fn org_index(Authenticated(mut user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
     user.authorize(OrganizationPolicy::view, &org).await?;
     let boards = Board::query()
@@ -276,7 +279,64 @@ pub async fn org_index(Authenticated(mut user): Authenticated<User>) -> laravel:
         .order_by(Board::id.asc())
         .get()
         .await?;
-    Ok(Json(json!({ "boards": boards })).into_response())
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(json!({ "boards": boards })).into_response());
+    }
+
+    let board_ids: Vec<u64> = boards.iter().map(|b| b.id).collect();
+    let mut column_counts: HashMap<u64, usize> = HashMap::new();
+    if !board_ids.is_empty() {
+        let cols = BoardColumn::query()
+            .filter(BoardColumn::board_id.is_in(&board_ids))
+            .get()
+            .await?;
+        for col in cols {
+            *column_counts.entry(col.board_id).or_insert(0) += 1;
+        }
+    }
+
+    let all_filters = SavedFilter::query()
+        .filter(SavedFilter::organization_id.eq(org.id))
+        .order_by(SavedFilter::name.asc())
+        .get()
+        .await?;
+    let mut saved_filters = Vec::new();
+    let mut filter_names: HashMap<u64, String> = HashMap::new();
+    for sf in all_filters {
+        if user.can(SavedFilterPolicy::view, &sf).await? {
+            filter_names.insert(sf.id, sf.name.clone());
+            saved_filters.push(json!({
+                "id": sf.id,
+                "name": sf.name,
+                "jql": sf.jql,
+            }));
+        }
+    }
+
+    let mut board_dtos = Vec::with_capacity(boards.len());
+    for b in boards {
+        let can_delete = user.can(BoardPolicy::delete, &b).await?;
+        let columns_count = column_counts.get(&b.id).copied().unwrap_or(0);
+        let saved_filter_name = b.saved_filter_id.and_then(|fid| filter_names.get(&fid).cloned());
+        let mut val = serde_json::to_value(&b).unwrap_or_else(|_| json!({}));
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert("columns_count".to_owned(), json!(columns_count));
+            obj.insert("saved_filter_name".to_owned(), json!(saved_filter_name));
+            obj.insert("can_delete".to_owned(), json!(can_delete));
+        }
+        board_dtos.push(val);
+    }
+
+    Ok(inertia::render(
+        "Boards/Index",
+        props! {
+            "organization" => org,
+            "boards" => board_dtos,
+            "savedFilters" => saved_filters,
+        },
+    )
+    .into_response())
 }
 
 pub async fn org_store(

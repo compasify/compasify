@@ -391,6 +391,67 @@ async fn multi_boards_cross_project_boards_and_action_board_axis_moves_work(app:
         .assert_ok()
         .json();
     assert_eq!(cross_view["issues"].as_array().unwrap().len(), 1);
+    assert!(!cross_view["statuses"].as_array().unwrap().is_empty());
+    assert!(!cross_view["priorities"].as_array().unwrap().is_empty());
+    assert!(!cross_view["members"].as_array().unwrap().is_empty());
+    assert_eq!(cross_view["canEdit"], true);
+    assert_eq!(cross_view["canDelete"], true);
+
+    // JSON GET /boards preserves { boards: [...] }
+    let org_boards_json = app
+        .get("/boards")
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(org_boards_json["boards"].as_array().unwrap().len(), 1);
+    assert_eq!(org_boards_json["boards"][0]["id"], cross_id);
+
+    // Inertia GET /boards renders Boards/Index with organization, enriched boards, and policy-filtered savedFilters
+    let org_boards_inertia = app.get("/boards").acting_as(&owner).await.assert_ok().assert_inertia();
+    assert_eq!(org_boards_inertia.page().component, "Boards/Index");
+    assert_eq!(org_boards_inertia.page().props["organization"]["id"], org_id);
+    assert_eq!(org_boards_inertia.page().props["boards"][0]["columns_count"], 3);
+    assert_eq!(
+        org_boards_inertia.page().props["boards"][0]["saved_filter_name"],
+        "All Org Issues"
+    );
+    assert_eq!(org_boards_inertia.page().props["boards"][0]["can_delete"], true);
+    assert!(
+        org_boards_inertia.page().props["savedFilters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["id"] == sf.id)
+    );
+
+    let outsider_boards_inertia = app
+        .get("/boards")
+        .acting_as(&outsider_in_dest)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    assert_eq!(outsider_boards_inertia.page().component, "Boards/Index");
+    assert_eq!(outsider_boards_inertia.page().props["boards"][0]["can_delete"], false);
+    assert!(
+        !outsider_boards_inertia.page().props["savedFilters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["id"] == sf.id)
+    );
+
+    // Inertia GET /boards/{id} renders Boards/CrossProject with boardData metadata
+    let cross_inertia = app
+        .get(format!("/boards/{}", cross_id))
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    cross_inertia.component("Boards/CrossProject");
+    assert_eq!(cross_inertia.page().props["boardData"]["canDelete"], true);
+    assert_eq!(cross_inertia.page().props["boardData"]["canEdit"], true);
 
     // Outsider viewing cross-project board must NOT see HOME's private issue!
     let outsider_cross = app
@@ -401,6 +462,7 @@ async fn multi_boards_cross_project_boards_and_action_board_axis_moves_work(app:
         .assert_ok()
         .json();
     assert_eq!(outsider_cross["issues"].as_array().unwrap().len(), 0);
+    assert_eq!(outsider_cross["canDelete"], false);
 
     // Deleting second board works, deleting last remaining board fails (422)
     app.delete(format!("/projects/{}/boards/{}", home.id, board2_id))

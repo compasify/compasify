@@ -91,6 +91,28 @@ pub struct UpsertAiConfigInput {
     pub ssrf_allowlist: Option<Vec<String>>,
 }
 
+impl UpsertAiConfigInput {
+    pub fn has_probe_field(&self) -> bool {
+        self.provider.is_some()
+            || self.base_url.is_some()
+            || self.chat_model.is_some()
+            || self.embedding_model.is_some()
+            || self.api_key.is_some()
+            || self.clear_api_key
+            || self.allow_local_endpoint.is_some()
+            || self.ssrf_allowlist.is_some()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiProviderModelOption {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owned_by: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AiConnectionTestResult {
     pub ok: bool,
@@ -533,6 +555,192 @@ pub fn build_ssrf_policy_for_config(
     SsrfPolicy::new(merged)
 }
 
+struct MergedAiConfigFields {
+    enabled: bool,
+    provider: AiProviderKind,
+    base_url: Option<String>,
+    chat_model: Option<String>,
+    embedding_model: Option<String>,
+    allow_local_endpoint: bool,
+    ssrf_allowlist: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+struct ResolvedAiEndpoint {
+    provider: AiProviderKind,
+    base_url: Option<String>,
+    chat_model: Option<String>,
+    embedding_model: Option<String>,
+    api_key: Option<String>,
+    allow_local_endpoint: bool,
+    ssrf_allowlist: Vec<String>,
+}
+
+impl ResolvedAiEndpoint {
+    fn from_saved(config: &AiProviderConfig) -> laravel::Result<Self> {
+        Ok(Self {
+            provider: config.provider,
+            base_url: config.base_url.clone(),
+            chat_model: config.chat_model.clone(),
+            embedding_model: config.embedding_model.clone(),
+            api_key: decrypt_api_key(config)?,
+            allow_local_endpoint: config.allow_local_endpoint,
+            ssrf_allowlist: config.ssrf_allowlist.0.clone(),
+        })
+    }
+
+    fn base_url_str(&self) -> String {
+        effective_base_url(self.provider, self.base_url.as_deref())
+    }
+
+    fn auth_headers(&self) -> Vec<(&'static str, String)> {
+        let mut headers = Vec::new();
+        match self.provider {
+            AiProviderKind::Anthropic => {
+                headers.push(("anthropic-version", "2023-06-01".to_owned()));
+                if let Some(key) = &self.api_key {
+                    headers.push(("x-api-key", key.clone()));
+                }
+            }
+            _ => {
+                if let Some(key) = &self.api_key {
+                    headers.push(("Authorization", format!("Bearer {key}")));
+                }
+            }
+        }
+        headers
+    }
+}
+
+fn same_http_origin(left: &str, right: &str) -> bool {
+    let (Ok(a), Ok(b)) = (Url::parse(left.trim()), Url::parse(right.trim())) else {
+        return false;
+    };
+    let norm_host = |u: &Url| {
+        u.host_str().map(|h| {
+            h.trim_start_matches('[')
+                .trim_end_matches(']')
+                .trim_end_matches('.')
+                .to_ascii_lowercase()
+        })
+    };
+    let left_host = norm_host(&a);
+    a.scheme().eq_ignore_ascii_case(b.scheme())
+        && left_host.is_some()
+        && left_host == norm_host(&b)
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
+fn merge_and_validate_config_fields(
+    existing: Option<&AiProviderConfig>,
+    input: &UpsertAiConfigInput,
+) -> laravel::Result<MergedAiConfigFields> {
+    let provider = match input.provider.as_deref() {
+        Some(raw) => match AiProviderKind::parse(raw) {
+            Some(parsed) => parsed,
+            None => invalid!(provider => "Unsupported AI provider."),
+        },
+        None => existing.map_or(AiProviderKind::Openai, |c| c.provider),
+    };
+
+    let enabled = input.enabled.unwrap_or_else(|| existing.is_some_and(|c| c.enabled));
+    let allow_local_endpoint = input
+        .allow_local_endpoint
+        .unwrap_or_else(|| existing.is_some_and(|c| c.allow_local_endpoint));
+
+    if allow_local_endpoint && !provider.supports_local_endpoint() {
+        invalid!(allow_local_endpoint => "Local endpoints are only supported for Ollama, vLLM, or OpenAI-compatible providers.");
+    }
+
+    let base_url = match &input.base_url {
+        Some(opt) => opt
+            .as_deref()
+            .map(|s| s.trim().trim_end_matches('/').to_owned())
+            .filter(|s| !s.is_empty()),
+        None => existing.and_then(|c| c.base_url.clone()),
+    };
+
+    let chat_model = match &input.chat_model {
+        Some(opt) => opt
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        None => existing.and_then(|c| c.chat_model.clone()),
+    };
+
+    let embedding_model = match &input.embedding_model {
+        Some(opt) => opt
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        None => existing.and_then(|c| c.embedding_model.clone()),
+    };
+
+    let ssrf_allowlist = match &input.ssrf_allowlist {
+        Some(list) => normalize_ssrf_allowlist(list),
+        None => existing.map_or_else(Vec::new, |c| c.ssrf_allowlist.0.clone()),
+    };
+
+    let effective_url = base_url.as_deref().unwrap_or_else(|| default_base_url(provider));
+    let policy = build_ssrf_policy_for_config(provider, allow_local_endpoint, effective_url, &ssrf_allowlist);
+    if let Err(err) = policy.validate_http_url(effective_url) {
+        invalid!(base_url => format!("Invalid or disallowed endpoint URL: {err}"));
+    }
+
+    Ok(MergedAiConfigFields {
+        enabled,
+        provider,
+        base_url,
+        chat_model,
+        embedding_model,
+        allow_local_endpoint,
+        ssrf_allowlist,
+    })
+}
+
+async fn resolve_probe_endpoint(
+    scope: AiConfigScope,
+    organization_id: Option<u64>,
+    draft: Option<UpsertAiConfigInput>,
+) -> laravel::Result<Option<ResolvedAiEndpoint>> {
+    let existing = find_config(scope, organization_id).await?;
+    let Some(input) = draft.filter(UpsertAiConfigInput::has_probe_field) else {
+        return existing.as_ref().map(ResolvedAiEndpoint::from_saved).transpose();
+    };
+
+    let merged = merge_and_validate_config_fields(existing.as_ref(), &input)?;
+    let api_key = if input.clear_api_key {
+        None
+    } else if let Some(Some(raw)) = input.api_key
+        && !raw.trim().is_empty()
+    {
+        Some(raw.trim().to_owned())
+    } else if let Some(cfg) = existing.as_ref().filter(|c| c.has_api_key()) {
+        // Avoid silently sending a saved credential to a different provider or origin during an unsaved probe.
+        let saved_url = effective_base_url(cfg.provider, cfg.base_url.as_deref());
+        let next_url = effective_base_url(merged.provider, merged.base_url.as_deref());
+        if cfg.provider == merged.provider && same_http_origin(&saved_url, &next_url) {
+            decrypt_api_key(cfg)?
+        } else {
+            invalid!(api_key => "Re-enter the API key, clear the saved key, or save changes before probing a different provider or host.");
+        }
+    } else {
+        None
+    };
+
+    Ok(Some(ResolvedAiEndpoint {
+        provider: merged.provider,
+        base_url: merged.base_url,
+        chat_model: merged.chat_model,
+        embedding_model: merged.embedding_model,
+        api_key,
+        allow_local_endpoint: merged.allow_local_endpoint,
+        ssrf_allowlist: merged.ssrf_allowlist,
+    }))
+}
+
 pub async fn upsert_config(
     actor: &User,
     scope: AiConfigScope,
@@ -548,55 +756,15 @@ pub async fn upsert_config(
 
     let existing = find_config(scope, organization_id).await?;
     let prev_embedding_model = existing.as_ref().and_then(|c| c.embedding_model.clone());
-
-    let provider = match input.provider.as_deref() {
-        Some(raw) => AiProviderKind::parse(raw).unwrap_or_else(|| AiProviderKind::Openai),
-        None => existing.as_ref().map_or(AiProviderKind::Openai, |c| c.provider),
-    };
-    if let Some(ref raw_provider) = input.provider
-        && AiProviderKind::parse(raw_provider).is_none()
-    {
-        invalid!(provider => "Unsupported AI provider.");
-    }
-
-    let enabled = input
-        .enabled
-        .unwrap_or_else(|| existing.as_ref().is_some_and(|c| c.enabled));
-    let allow_local_endpoint = input
-        .allow_local_endpoint
-        .unwrap_or_else(|| existing.as_ref().is_some_and(|c| c.allow_local_endpoint));
-
-    if allow_local_endpoint && !provider.supports_local_endpoint() {
-        invalid!(allow_local_endpoint => "Local endpoints are only supported for Ollama, vLLM, or OpenAI-compatible providers.");
-    }
-
-    let base_url = match input.base_url {
-        Some(opt) => opt
-            .map(|s| s.trim().trim_end_matches('/').to_owned())
-            .filter(|s| !s.is_empty()),
-        None => existing.as_ref().and_then(|c| c.base_url.clone()),
-    };
-
-    let chat_model = match input.chat_model {
-        Some(opt) => opt.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()),
-        None => existing.as_ref().and_then(|c| c.chat_model.clone()),
-    };
-
-    let embedding_model = match input.embedding_model {
-        Some(opt) => opt.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()),
-        None => existing.as_ref().and_then(|c| c.embedding_model.clone()),
-    };
-
-    let ssrf_allowlist = match input.ssrf_allowlist {
-        Some(list) => normalize_ssrf_allowlist(&list),
-        None => existing.as_ref().map_or_else(Vec::new, |c| c.ssrf_allowlist.0.clone()),
-    };
-
-    let effective_url = base_url.as_deref().unwrap_or_else(|| default_base_url(provider));
-    let policy = build_ssrf_policy_for_config(provider, allow_local_endpoint, effective_url, &ssrf_allowlist);
-    if let Err(err) = policy.validate_http_url(effective_url) {
-        invalid!(base_url => format!("Invalid or disallowed endpoint URL: {err}"));
-    }
+    let MergedAiConfigFields {
+        enabled,
+        provider,
+        base_url,
+        chat_model,
+        embedding_model,
+        allow_local_endpoint,
+        ssrf_allowlist,
+    } = merge_and_validate_config_fields(existing.as_ref(), &input)?;
 
     if enabled && chat_model.as_deref().is_none_or(str::is_empty) {
         invalid!(chat_model => "A chat model name is required when AI is enabled.");
@@ -733,22 +901,29 @@ async fn enqueue_org_pages_reindex(organization_id: u64) {
 // Hardened HTTP Transport & Provider Clients
 // ---------------------------------------------------------------------------
 
-async fn post_provider_json(
-    config: &AiProviderConfig,
+#[derive(Clone, Copy)]
+enum ProviderHttpMethod {
+    Get,
+    Post,
+}
+
+async fn send_provider_json(
+    config: &ResolvedAiEndpoint,
+    method: ProviderHttpMethod,
     url: &str,
     extra_headers: Vec<(&str, String)>,
-    body: &Value,
+    body: Option<&Value>,
 ) -> Result<Value, String> {
     let policy = build_ssrf_policy_for_config(
         config.provider,
         config.allow_local_endpoint,
         url,
-        &config.ssrf_allowlist.0,
+        &config.ssrf_allowlist,
     );
 
     if let Some(mock) = active_mock_transport() {
         policy.validate_http_url(url).map_err(|err| err.to_string())?;
-        return mock(url, body);
+        return mock(url, body.unwrap_or(&Value::Null));
     }
 
     let target = policy
@@ -765,7 +940,17 @@ async fn post_provider_json(
     )
     .map_err(|err| format!("Failed to construct HTTP client: {err}"))?;
 
-    let mut req = client.post(&target.url).header("Accept", "application/json").json(body);
+    let mut req = match method {
+        ProviderHttpMethod::Get => client.get(&target.url).header("Accept", "application/json"),
+        ProviderHttpMethod::Post => {
+            let builder = client.post(&target.url).header("Accept", "application/json");
+            if let Some(payload) = body {
+                builder.json(payload)
+            } else {
+                builder
+            }
+        }
+    };
     for (name, val) in extra_headers {
         req = req.header(name, val);
     }
@@ -799,37 +984,35 @@ async fn post_provider_json(
     serde_json::from_slice::<Value>(&bytes).map_err(|err| format!("Invalid JSON from AI provider: {err}"))
 }
 
-fn provider_base_url(config: &AiProviderConfig) -> String {
-    config
-        .base_url
-        .as_deref()
+fn effective_base_url(provider: AiProviderKind, base_url: Option<&str>) -> String {
+    base_url
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| default_base_url(config.provider))
+        .unwrap_or_else(|| default_base_url(provider))
         .trim_end_matches('/')
         .to_owned()
 }
 
-fn auth_headers_for_provider(config: &AiProviderConfig) -> laravel::Result<Vec<(&'static str, String)>> {
-    let api_key = decrypt_api_key(config)?;
-    let mut headers = Vec::new();
-    match config.provider {
-        AiProviderKind::Anthropic => {
-            headers.push(("anthropic-version", "2023-06-01".to_owned()));
-            if let Some(key) = api_key {
-                headers.push(("x-api-key", key));
-            }
-        }
-        _ => {
-            if let Some(key) = api_key {
-                headers.push(("Authorization", format!("Bearer {key}")));
-            }
-        }
+pub async fn embed_texts(config: &AiProviderConfig, texts: &[String]) -> Result<Vec<Vec<f64>>, String> {
+    if texts.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(headers)
+    if config
+        .embedding_model
+        .as_deref()
+        .map(str::trim)
+        .is_none_or(str::is_empty)
+    {
+        return Err("No embedding model configured.".to_owned());
+    }
+    if config.provider == AiProviderKind::Anthropic {
+        return Err("Anthropic provider does not provide an embeddings endpoint.".to_owned());
+    }
+    let resolved = ResolvedAiEndpoint::from_saved(config).map_err(|err| err.to_string())?;
+    embed_texts_endpoint(&resolved, texts).await
 }
 
-pub async fn embed_texts(config: &AiProviderConfig, texts: &[String]) -> Result<Vec<Vec<f64>>, String> {
+async fn embed_texts_endpoint(config: &ResolvedAiEndpoint, texts: &[String]) -> Result<Vec<Vec<f64>>, String> {
     if texts.is_empty() {
         return Ok(Vec::new());
     }
@@ -845,8 +1028,8 @@ pub async fn embed_texts(config: &AiProviderConfig, texts: &[String]) -> Result<
         return Err("Anthropic provider does not provide an embeddings endpoint.".to_owned());
     }
 
-    let base = provider_base_url(config);
-    let headers = auth_headers_for_provider(config).map_err(|err| err.to_string())?;
+    let base = config.base_url_str();
+    let headers = config.auth_headers();
 
     let (endpoint, payload, is_ollama_native) = if config.provider == AiProviderKind::Ollama && !base.ends_with("/v1") {
         (
@@ -868,7 +1051,7 @@ pub async fn embed_texts(config: &AiProviderConfig, texts: &[String]) -> Result<
         )
     };
 
-    let resp = post_provider_json(config, &endpoint, headers, &payload).await?;
+    let resp = send_provider_json(config, ProviderHttpMethod::Post, &endpoint, headers, Some(&payload)).await?;
 
     if is_ollama_native {
         if let Some(arr) = resp.get("embeddings").and_then(Value::as_array) {
@@ -948,11 +1131,23 @@ pub async fn chat_complete(
     system_prompt: &str,
     user_prompt: &str,
 ) -> Result<String, String> {
+    if config.chat_model.as_deref().map(str::trim).is_none_or(str::is_empty) {
+        return Err("No chat model configured.".to_owned());
+    }
+    let resolved = ResolvedAiEndpoint::from_saved(config).map_err(|err| err.to_string())?;
+    chat_complete_endpoint(&resolved, system_prompt, user_prompt).await
+}
+
+async fn chat_complete_endpoint(
+    config: &ResolvedAiEndpoint,
+    system_prompt: &str,
+    user_prompt: &str,
+) -> Result<String, String> {
     let Some(model) = config.chat_model.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
         return Err("No chat model configured.".to_owned());
     };
-    let base = provider_base_url(config);
-    let headers = auth_headers_for_provider(config).map_err(|err| err.to_string())?;
+    let base = config.base_url_str();
+    let headers = config.auth_headers();
 
     match config.provider {
         AiProviderKind::Anthropic => {
@@ -966,7 +1161,7 @@ pub async fn chat_complete(
                     { "role": "user", "content": user_prompt }
                 ]
             });
-            let resp = post_provider_json(config, &endpoint, headers, &payload).await?;
+            let resp = send_provider_json(config, ProviderHttpMethod::Post, &endpoint, headers, Some(&payload)).await?;
             let text = resp
                 .get("content")
                 .and_then(Value::as_array)
@@ -987,7 +1182,7 @@ pub async fn chat_complete(
                     { "role": "user", "content": user_prompt }
                 ]
             });
-            let resp = post_provider_json(config, &endpoint, headers, &payload).await?;
+            let resp = send_provider_json(config, ProviderHttpMethod::Post, &endpoint, headers, Some(&payload)).await?;
             let text = resp
                 .pointer("/message/content")
                 .and_then(Value::as_str)
@@ -1007,7 +1202,7 @@ pub async fn chat_complete(
                     { "role": "user", "content": user_prompt }
                 ]
             });
-            let resp = post_provider_json(config, &endpoint, headers, &payload).await?;
+            let resp = send_provider_json(config, ProviderHttpMethod::Post, &endpoint, headers, Some(&payload)).await?;
             let text = resp
                 .pointer("/choices/0/message/content")
                 .and_then(Value::as_str)
@@ -1020,8 +1215,24 @@ pub async fn chat_complete(
 }
 
 pub async fn test_connection(config: &AiProviderConfig) -> laravel::Result<AiConnectionTestResult> {
+    let resolved = ResolvedAiEndpoint::from_saved(config)?;
+    Ok(test_connection_endpoint(&resolved).await)
+}
+
+pub async fn test_connection_for_scope(
+    scope: AiConfigScope,
+    organization_id: Option<u64>,
+    draft: Option<UpsertAiConfigInput>,
+) -> laravel::Result<Option<AiConnectionTestResult>> {
+    let Some(resolved) = resolve_probe_endpoint(scope, organization_id, draft).await? else {
+        return Ok(None);
+    };
+    Ok(Some(test_connection_endpoint(&resolved).await))
+}
+
+async fn test_connection_endpoint(config: &ResolvedAiEndpoint) -> AiConnectionTestResult {
     let start = Instant::now();
-    let chat_res = chat_complete(
+    let chat_res = chat_complete_endpoint(
         config,
         "You are a connection health check. Reply with OK.",
         "Reply with OK.",
@@ -1035,7 +1246,7 @@ pub async fn test_connection(config: &AiProviderConfig) -> laravel::Result<AiCon
         .is_some_and(|s| !s.is_empty())
         && config.provider != AiProviderKind::Anthropic
     {
-        Some(embed_texts(config, &["connection check".to_owned()]).await)
+        Some(embed_texts_endpoint(config, &["connection check".to_owned()]).await)
     } else {
         None
     };
@@ -1052,13 +1263,102 @@ pub async fn test_connection(config: &AiProviderConfig) -> laravel::Result<AiCon
         (Err(e), _) => format!("Connection failed: {e}"),
     };
 
-    Ok(AiConnectionTestResult {
+    AiConnectionTestResult {
         ok,
         latency_ms,
         chat_ok,
         embedding_ok,
         message,
-    })
+    }
+}
+
+pub async fn list_models_for_scope(
+    scope: AiConfigScope,
+    organization_id: Option<u64>,
+    draft: Option<UpsertAiConfigInput>,
+) -> Result<Option<Vec<AiProviderModelOption>>, PageAiError> {
+    let Some(resolved) = resolve_probe_endpoint(scope, organization_id, draft).await? else {
+        return Ok(None);
+    };
+    let models = list_models_endpoint(&resolved).await.map_err(PageAiError::Provider)?;
+    Ok(Some(models))
+}
+
+async fn list_models_endpoint(config: &ResolvedAiEndpoint) -> Result<Vec<AiProviderModelOption>, String> {
+    let base = config.base_url_str();
+    let headers = config.auth_headers();
+    let (endpoint, is_ollama_native) = if config.provider == AiProviderKind::Ollama && !base.ends_with("/v1") {
+        (format!("{base}/api/tags"), true)
+    } else {
+        (format!("{base}/models"), false)
+    };
+    let resp = send_provider_json(config, ProviderHttpMethod::Get, &endpoint, headers, None).await?;
+    parse_provider_models(&resp, is_ollama_native)
+}
+
+fn parse_provider_models(resp: &Value, is_ollama_native: bool) -> Result<Vec<AiProviderModelOption>, String> {
+    let items = if is_ollama_native {
+        resp.get("models")
+            .and_then(Value::as_array)
+            .or_else(|| resp.get("data").and_then(Value::as_array))
+    } else {
+        resp.get("data")
+            .and_then(Value::as_array)
+            .or_else(|| resp.get("models").and_then(Value::as_array))
+            .or_else(|| resp.as_array())
+    }
+    .ok_or_else(|| "Model list response did not contain a models array.".to_owned())?;
+
+    let mut seen = HashSet::new();
+    let mut models = Vec::new();
+    for item in items {
+        let raw_id = if let Some(s) = item.as_str() {
+            Some(s)
+        } else if is_ollama_native {
+            item.get("name")
+                .or_else(|| item.get("model"))
+                .or_else(|| item.get("id"))
+                .and_then(Value::as_str)
+        } else {
+            item.get("id")
+                .or_else(|| item.get("name"))
+                .or_else(|| item.get("model"))
+                .and_then(Value::as_str)
+        };
+        let Some(id) = raw_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
+        else {
+            continue;
+        };
+        if !seen.insert(id.to_owned()) {
+            continue;
+        }
+        let label = item
+            .get("display_name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != id && !s.chars().any(char::is_control))
+            .map(str::to_owned);
+        let owned_by = item
+            .get("owned_by")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+            .map(str::to_owned);
+        models.push(AiProviderModelOption {
+            id: id.to_owned(),
+            label,
+            owned_by,
+        });
+    }
+    models.sort_by(|a, b| {
+        a.id.to_ascii_lowercase()
+            .cmp(&b.id.to_ascii_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    models.truncate(500);
+    Ok(models)
 }
 
 // ---------------------------------------------------------------------------

@@ -354,6 +354,7 @@ pub async fn mission_control(
             Some((sum as f64 / scopes.len() as f64).round() as i32)
         };
         let metrics = compute_live_project_metrics(p).await?;
+        let can_edit = user.can(ProjectPolicy::edit_issues, p).await?;
 
         rows.push(json!({
             "project_id": p.id,
@@ -365,6 +366,7 @@ pub async fn mission_control(
             "hill_scopes_count": scopes.len(),
             "hill_avg_position": avg_hill,
             "metrics": metrics,
+            "can_edit": can_edit,
         }));
     }
 

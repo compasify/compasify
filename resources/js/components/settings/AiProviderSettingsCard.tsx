@@ -1,11 +1,23 @@
-import { CheckCircle2, KeyRound, Loader2, ShieldAlert, Sparkles, Wifi } from 'lucide-react';
-import { useState } from 'react';
+import {
+    Check,
+    CheckCircle2,
+    ChevronsUpDown,
+    KeyRound,
+    Loader2,
+    RefreshCw,
+    ShieldAlert,
+    Sparkles,
+    Wifi,
+} from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
@@ -30,10 +42,145 @@ export interface AiProviderConfigSummary {
 
 export interface AiConnectionTestResult {
     ok: boolean;
-    latency_ms: number;
+    latency_ms?: number;
     chat_ok: boolean;
     embedding_ok: boolean | null;
     message: string;
+}
+
+export interface AiProviderModelOption {
+    id: string;
+    label?: string | null;
+    owned_by?: string | null;
+}
+
+interface ApiErrorPayload {
+    message?: string;
+    errors?: Record<string, string[] | string>;
+}
+
+export function extractApiError(body: ApiErrorPayload | null, fallback: string): string {
+    const firstErr = body?.errors ? Object.values(body.errors)[0] : null;
+    return (Array.isArray(firstErr) ? firstErr[0] : firstErr) || body?.message || fallback;
+}
+
+export function shouldOfferEnableLocalHint({
+    canManage,
+    isLocalCapable,
+    allowLocalEndpoint,
+    message,
+}: {
+    canManage: boolean;
+    isLocalCapable: boolean;
+    allowLocalEndpoint: boolean;
+    message: string | null;
+}): boolean {
+    return (
+        canManage &&
+        isLocalCapable &&
+        !allowLocalEndpoint &&
+        message !== null &&
+        /SSRF/i.test(message) &&
+        !/metadata/i.test(message)
+    );
+}
+
+function ModelPickerInput({
+    id,
+    testId,
+    pickerTestId,
+    value,
+    onChange,
+    placeholder,
+    disabled,
+    models,
+    open,
+    onOpenChange,
+    selectLabel,
+    searchPlaceholder,
+    emptyText,
+}: {
+    id: string;
+    testId: string;
+    pickerTestId: string;
+    value: string;
+    onChange: (next: string) => void;
+    placeholder: string;
+    disabled: boolean;
+    models: AiProviderModelOption[];
+    open: boolean;
+    onOpenChange: (next: boolean) => void;
+    selectLabel: string;
+    searchPlaceholder: string;
+    emptyText: string;
+}) {
+    return (
+        <div className="flex items-center gap-1.5">
+            <Input
+                id={id}
+                disabled={disabled}
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                placeholder={placeholder}
+                className="min-w-0 flex-1"
+                data-testid={testId}
+            />
+            {models.length > 0 && !disabled && (
+                <Popover open={open} onOpenChange={onOpenChange}>
+                    <PopoverTrigger asChild>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            className="h-9 w-9 shrink-0"
+                            aria-label={selectLabel}
+                            data-testid={pickerTestId}
+                        >
+                            <ChevronsUpDown className="h-4 w-4 text-[var(--text-muted)]" />
+                        </Button>
+                    </PopoverTrigger>
+                    <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] p-0">
+                        <Command>
+                            <CommandInput placeholder={searchPlaceholder} />
+                            <CommandList className="max-h-64">
+                                <CommandEmpty>{emptyText}</CommandEmpty>
+                                <CommandGroup>
+                                    {models.map((model) => {
+                                        const subtitle = [model.label, model.owned_by].filter(Boolean).join(' · ');
+                                        return (
+                                            <CommandItem
+                                                key={model.id}
+                                                value={`${model.id} ${model.label ?? ''} ${model.owned_by ?? ''}`}
+                                                onSelect={() => {
+                                                    onChange(model.id);
+                                                    onOpenChange(false);
+                                                }}
+                                                className="items-start gap-2"
+                                            >
+                                                <Check
+                                                    className={`mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)] ${
+                                                        value === model.id ? 'opacity-100' : 'opacity-0'
+                                                    }`}
+                                                />
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="truncate font-mono text-xs">{model.id}</div>
+                                                    {subtitle && (
+                                                        <div className="truncate text-[11px] text-[var(--text-muted)]">
+                                                            {subtitle}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </CommandItem>
+                                        );
+                                    })}
+                                </CommandGroup>
+                            </CommandList>
+                        </Command>
+                    </PopoverContent>
+                </Popover>
+            )}
+        </div>
+    );
 }
 
 const DEFAULT_URLS: Record<AiProviderType, string> = {
@@ -69,9 +216,69 @@ export function AiProviderSettingsCard({
     const [saving, setSaving] = useState(false);
     const [testing, setTesting] = useState(false);
     const [testResult, setTestResult] = useState<AiConnectionTestResult | null>(null);
+    const [testedWithUnsavedDraft, setTestedWithUnsavedDraft] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    const [availableModels, setAvailableModels] = useState<AiProviderModelOption[]>([]);
+    const [modelsFetched, setModelsFetched] = useState(false);
+    const [loadingModels, setLoadingModels] = useState(false);
+    const [chatPickerOpen, setChatPickerOpen] = useState(false);
+    const [embeddingPickerOpen, setEmbeddingPickerOpen] = useState(false);
 
     const isLocalCapable = provider === 'ollama' || provider === 'vllm' || provider === 'openai_compatible';
+
+    const parsedAllowlist = useMemo(
+        () =>
+            allowlistText
+                .split(/[\n,]+/)
+                .map((s) => s.trim())
+                .filter(Boolean),
+        [allowlistText],
+    );
+
+    const hasUnsavedChanges = useMemo(() => {
+        const effectiveAllowLocal = isLocalCapable ? allowLocalEndpoint : false;
+        const effectiveAllowlist = isLocalCapable ? parsedAllowlist : [];
+        const savedAllowlist = config.ssrf_allowlist ?? [];
+        const allowlistChanged =
+            effectiveAllowlist.length !== savedAllowlist.length ||
+            effectiveAllowlist.some((item, idx) => item !== savedAllowlist[idx]);
+        return (
+            config.updated_at == null ||
+            enabled !== config.enabled ||
+            provider !== ((config.provider as AiProviderType) || 'openai') ||
+            baseUrl.trim() !== (config.base_url ?? '').trim() ||
+            chatModel.trim() !== (config.chat_model ?? '').trim() ||
+            embeddingModel.trim() !== (config.embedding_model ?? '').trim() ||
+            Boolean(apiKey.trim()) ||
+            clearApiKey ||
+            effectiveAllowLocal !== config.allow_local_endpoint ||
+            allowlistChanged
+        );
+    }, [
+        allowLocalEndpoint,
+        apiKey,
+        baseUrl,
+        chatModel,
+        clearApiKey,
+        config,
+        embeddingModel,
+        enabled,
+        isLocalCapable,
+        parsedAllowlist,
+        provider,
+    ]);
+
+    const buildDraftPayload = () => ({
+        enabled,
+        provider,
+        base_url: baseUrl.trim() || null,
+        chat_model: chatModel.trim() || null,
+        embedding_model: embeddingModel.trim() || null,
+        ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+        clear_api_key: clearApiKey,
+        allow_local_endpoint: isLocalCapable ? allowLocalEndpoint : false,
+        ssrf_allowlist: isLocalCapable ? parsedAllowlist : [],
+    });
 
     const handleProviderChange = (next: AiProviderType) => {
         setProvider(next);
@@ -79,6 +286,10 @@ export function AiProviderSettingsCard({
             setAllowLocalEndpoint(false);
         }
         setTestResult(null);
+        setTestedWithUnsavedDraft(false);
+        setErrorMessage(null);
+        setAvailableModels([]);
+        setModelsFetched(false);
     };
 
     const handleSave = async (e: React.FormEvent) => {
@@ -87,40 +298,21 @@ export function AiProviderSettingsCard({
         setSaving(true);
         setErrorMessage(null);
         setTestResult(null);
-
-        const ssrfAllowlist = allowlistText
-            .split(/[\n,]+/)
-            .map((s) => s.trim())
-            .filter(Boolean);
+        setTestedWithUnsavedDraft(false);
 
         try {
             const res = await fetch(endpointBase, {
                 method: 'PATCH',
                 credentials: 'same-origin',
                 headers: buildJsonHeaders(),
-                body: JSON.stringify({
-                    enabled,
-                    provider,
-                    base_url: baseUrl.trim() || null,
-                    chat_model: chatModel.trim() || null,
-                    embedding_model: embeddingModel.trim() || null,
-                    ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
-                    clear_api_key: clearApiKey,
-                    allow_local_endpoint: isLocalCapable ? allowLocalEndpoint : false,
-                    ssrf_allowlist: isLocalCapable ? ssrfAllowlist : [],
-                }),
+                body: JSON.stringify(buildDraftPayload()),
             });
-            const body = (await res.json().catch(() => null)) as {
-                aiConfig?: AiProviderConfigSummary;
-                message?: string;
-                errors?: Record<string, string[] | string>;
-            } | null;
+            const body = (await res.json().catch(() => null)) as
+                | ({ aiConfig?: AiProviderConfigSummary } & ApiErrorPayload)
+                | null;
 
             if (!res.ok || !body?.aiConfig) {
-                const firstErr = body?.errors ? Object.values(body.errors)[0] : null;
-                const msg =
-                    (Array.isArray(firstErr) ? firstErr[0] : firstErr) || body?.message || t('aiSettings.saveFailed');
-                setErrorMessage(msg);
+                setErrorMessage(extractApiError(body, t('aiSettings.saveFailed')));
                 return;
             }
 
@@ -144,27 +336,78 @@ export function AiProviderSettingsCard({
 
     const handleTestConnection = async () => {
         if (!canManage || testing) return;
+        const usedUnsavedDraft = hasUnsavedChanges;
         setTesting(true);
         setTestResult(null);
+        setTestedWithUnsavedDraft(false);
         setErrorMessage(null);
         try {
             const res = await fetch(`${endpointBase}/test`, {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: buildJsonHeaders(),
+                body: JSON.stringify(buildDraftPayload()),
             });
-            const body = (await res.json().catch(() => null)) as AiConnectionTestResult | null;
-            if (!body) {
-                setErrorMessage(t('aiSettings.testFailed'));
+            const body = (await res.json().catch(() => null)) as
+                | (Partial<AiConnectionTestResult> & ApiErrorPayload)
+                | null;
+            if (body && typeof body.ok === 'boolean' && typeof body.message === 'string') {
+                setTestResult({
+                    ok: body.ok,
+                    latency_ms: typeof body.latency_ms === 'number' ? body.latency_ms : undefined,
+                    chat_ok: Boolean(body.chat_ok),
+                    embedding_ok: typeof body.embedding_ok === 'boolean' ? body.embedding_ok : null,
+                    message: body.message,
+                });
+                setTestedWithUnsavedDraft(usedUnsavedDraft);
                 return;
             }
-            setTestResult(body);
+            setErrorMessage(extractApiError(body, t('aiSettings.testFailed')));
         } catch {
             setErrorMessage(t('aiSettings.testFailed'));
         } finally {
             setTesting(false);
         }
     };
+
+    const handleFetchModels = async (openTarget?: 'chat' | 'embedding') => {
+        if (!canManage || loadingModels) return;
+        setLoadingModels(true);
+        setErrorMessage(null);
+        try {
+            const res = await fetch(`${endpointBase}/models`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: buildJsonHeaders(),
+                body: JSON.stringify(buildDraftPayload()),
+            });
+            const body = (await res.json().catch(() => null)) as
+                | ({ models?: AiProviderModelOption[] } & ApiErrorPayload)
+                | null;
+            if (!res.ok || !Array.isArray(body?.models)) {
+                setErrorMessage(extractApiError(body, t('aiSettings.fetchModelsFailed')));
+                return;
+            }
+            setAvailableModels(body.models);
+            setModelsFetched(true);
+            if (body.models.length > 0) {
+                if (openTarget === 'chat') setChatPickerOpen(true);
+                else if (openTarget === 'embedding') setEmbeddingPickerOpen(true);
+            }
+        } catch {
+            setErrorMessage(t('aiSettings.fetchModelsFailed'));
+        } finally {
+            setLoadingModels(false);
+        }
+    };
+
+    const activeFailureMessage = errorMessage ?? (testResult && !testResult.ok ? testResult.message : null);
+    const showEnableLocalHint = shouldOfferEnableLocalHint({
+        canManage,
+        isLocalCapable,
+        allowLocalEndpoint,
+        message: activeFailureMessage,
+    });
 
     return (
         <Card data-testid={`ai-provider-settings-card-${scope}`}>
@@ -228,7 +471,14 @@ export function AiProviderSettingsCard({
                                 id={`ai-base-url-${scope}`}
                                 disabled={!canManage}
                                 value={baseUrl}
-                                onChange={(e) => setBaseUrl(e.target.value)}
+                                onChange={(e) => {
+                                    setBaseUrl(e.target.value);
+                                    setTestResult(null);
+                                    setTestedWithUnsavedDraft(false);
+                                    setErrorMessage(null);
+                                    setAvailableModels([]);
+                                    setModelsFetched(false);
+                                }}
                                 placeholder={DEFAULT_URLS[provider]}
                                 data-testid={`ai-base-url-input-${scope}`}
                             />
@@ -237,12 +487,39 @@ export function AiProviderSettingsCard({
 
                     <div className="grid gap-4 sm:grid-cols-2">
                         <div className="space-y-1.5">
-                            <Label htmlFor={`ai-chat-model-${scope}`}>{t('aiSettings.chatModelLabel')}</Label>
-                            <Input
+                            <div className="flex min-h-6 items-center justify-between gap-2">
+                                <Label htmlFor={`ai-chat-model-${scope}`}>{t('aiSettings.chatModelLabel')}</Label>
+                                {canManage && (
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        disabled={loadingModels || saving}
+                                        onClick={() => void handleFetchModels('chat')}
+                                        className="h-6 gap-1 px-1.5 text-[11px] font-medium text-[var(--accent-fg)]"
+                                        data-testid={`ai-fetch-models-btn-${scope}`}
+                                    >
+                                        {loadingModels ? (
+                                            <Loader2 className="h-3 w-3 animate-spin" />
+                                        ) : (
+                                            <RefreshCw className="h-3 w-3" />
+                                        )}
+                                        <span>
+                                            {t('aiSettings.fetchModels')}
+                                            {modelsFetched && availableModels.length > 0
+                                                ? ` (${availableModels.length})`
+                                                : ''}
+                                        </span>
+                                    </Button>
+                                )}
+                            </div>
+                            <ModelPickerInput
                                 id={`ai-chat-model-${scope}`}
+                                testId={`ai-chat-model-input-${scope}`}
+                                pickerTestId={`ai-chat-model-picker-btn-${scope}`}
                                 disabled={!canManage}
                                 value={chatModel}
-                                onChange={(e) => setChatModel(e.target.value)}
+                                onChange={setChatModel}
                                 placeholder={
                                     provider === 'anthropic'
                                         ? 'claude-3-5-sonnet-latest'
@@ -250,19 +527,40 @@ export function AiProviderSettingsCard({
                                           ? 'llama3.2'
                                           : 'gpt-4o-mini'
                                 }
-                                data-testid={`ai-chat-model-input-${scope}`}
+                                models={availableModels}
+                                open={chatPickerOpen}
+                                onOpenChange={setChatPickerOpen}
+                                selectLabel={t('aiSettings.selectModel')}
+                                searchPlaceholder={t('aiSettings.searchModelsPlaceholder')}
+                                emptyText={t('common.noResults')}
                             />
+                            {modelsFetched && availableModels.length === 0 && (
+                                <p className="text-[11px] text-[var(--text-muted)]">
+                                    {t('aiSettings.noModelsReturned')}
+                                </p>
+                            )}
                         </div>
 
                         <div className="space-y-1.5">
-                            <Label htmlFor={`ai-embedding-model-${scope}`}>{t('aiSettings.embeddingModelLabel')}</Label>
-                            <Input
+                            <div className="flex min-h-6 items-center justify-between gap-2">
+                                <Label htmlFor={`ai-embedding-model-${scope}`}>
+                                    {t('aiSettings.embeddingModelLabel')}
+                                </Label>
+                            </div>
+                            <ModelPickerInput
                                 id={`ai-embedding-model-${scope}`}
+                                testId={`ai-embedding-model-input-${scope}`}
+                                pickerTestId={`ai-embedding-model-picker-btn-${scope}`}
                                 disabled={!canManage || provider === 'anthropic'}
                                 value={embeddingModel}
-                                onChange={(e) => setEmbeddingModel(e.target.value)}
+                                onChange={setEmbeddingModel}
                                 placeholder={provider === 'ollama' ? 'nomic-embed-text' : 'text-embedding-3-small'}
-                                data-testid={`ai-embedding-model-input-${scope}`}
+                                models={availableModels}
+                                open={embeddingPickerOpen}
+                                onOpenChange={setEmbeddingPickerOpen}
+                                selectLabel={t('aiSettings.selectModel')}
+                                searchPlaceholder={t('aiSettings.searchModelsPlaceholder')}
+                                emptyText={t('common.noResults')}
                             />
                         </div>
                     </div>
@@ -328,7 +626,12 @@ export function AiProviderSettingsCard({
                                     id={`ai-allow-local-${scope}`}
                                     disabled={!canManage}
                                     checked={allowLocalEndpoint}
-                                    onCheckedChange={setAllowLocalEndpoint}
+                                    onCheckedChange={(checked) => {
+                                        setAllowLocalEndpoint(checked);
+                                        setTestResult(null);
+                                        setTestedWithUnsavedDraft(false);
+                                        setErrorMessage(null);
+                                    }}
                                     data-testid={`ai-allow-local-switch-${scope}`}
                                 />
                             </div>
@@ -342,7 +645,12 @@ export function AiProviderSettingsCard({
                                         id={`ai-ssrf-allowlist-${scope}`}
                                         disabled={!canManage}
                                         value={allowlistText}
-                                        onChange={(e) => setAllowlistText(e.target.value)}
+                                        onChange={(e) => {
+                                            setAllowlistText(e.target.value);
+                                            setTestResult(null);
+                                            setTestedWithUnsavedDraft(false);
+                                            setErrorMessage(null);
+                                        }}
                                         placeholder="127.0.0.1&#10;10.0.0.0/8&#10;ollama.internal"
                                         rows={2}
                                         className="font-mono text-xs"
@@ -364,21 +672,59 @@ export function AiProviderSettingsCard({
                     )}
 
                     {testResult && (
-                        <div
-                            className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs ${
-                                testResult.ok
-                                    ? 'border-[var(--status-done-fg)]/30 bg-[var(--status-done-bg)] text-[var(--status-done-fg)]'
-                                    : 'border-[var(--danger-fg)]/35 bg-[var(--danger-bg)] text-[var(--danger-fg)]'
-                            }`}
-                            data-testid={`ai-test-result-${scope}`}
-                        >
-                            {testResult.ok ? (
-                                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                            ) : (
-                                <ShieldAlert className="h-4 w-4 shrink-0" />
+                        <div className="space-y-1.5">
+                            <div
+                                className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs ${
+                                    testResult.ok
+                                        ? 'border-[var(--status-done-fg)]/30 bg-[var(--status-done-bg)] text-[var(--status-done-fg)]'
+                                        : 'border-[var(--danger-fg)]/35 bg-[var(--danger-bg)] text-[var(--danger-fg)]'
+                                }`}
+                                data-testid={`ai-test-result-${scope}`}
+                            >
+                                {testResult.ok ? (
+                                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                                ) : (
+                                    <ShieldAlert className="h-4 w-4 shrink-0" />
+                                )}
+                                <span className="flex-1">{testResult.message}</span>
+                                {testResult.latency_ms !== undefined && (
+                                    <span className="font-mono text-[11px] tabular-nums">
+                                        {testResult.latency_ms}ms
+                                    </span>
+                                )}
+                            </div>
+                            {testResult.ok && testedWithUnsavedDraft && hasUnsavedChanges && (
+                                <p
+                                    className="text-[11px] text-[var(--text-muted)]"
+                                    data-testid={`ai-unsaved-test-hint-${scope}`}
+                                >
+                                    {t('aiSettings.unsavedTestHint')}
+                                </p>
                             )}
-                            <span className="flex-1">{testResult.message}</span>
-                            <span className="font-mono text-[11px] tabular-nums">{testResult.latency_ms}ms</span>
+                        </div>
+                    )}
+
+                    {showEnableLocalHint && (
+                        <div
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-secondary)]"
+                            data-testid={`ai-enable-local-hint-${scope}`}
+                        >
+                            <span className="flex-1">{t('aiSettings.ssrfLocalHint')}</span>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 shrink-0 text-xs"
+                                onClick={() => {
+                                    setAllowLocalEndpoint(true);
+                                    setErrorMessage(null);
+                                    setTestResult(null);
+                                    setTestedWithUnsavedDraft(false);
+                                }}
+                                data-testid={`ai-enable-local-hint-btn-${scope}`}
+                            >
+                                {t('aiSettings.enableLocalAction')}
+                            </Button>
                         </div>
                     )}
 

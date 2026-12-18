@@ -264,11 +264,54 @@ pub async fn show_cross_project(
         .get()
         .await?;
 
+    let statuses = Status::query()
+        .filter(Status::organization_id.eq(board.organization_id))
+        .order_by(Status::id)
+        .get()
+        .await?;
+    let priorities = Priority::query()
+        .filter(Priority::organization_id.eq(board.organization_id))
+        .order_by(Priority::rank)
+        .get()
+        .await?;
+    let org_members = OrganizationMember::query()
+        .filter(OrganizationMember::organization_id.eq(board.organization_id))
+        .with(OrganizationMember::user)
+        .get()
+        .await?;
+    let members: Vec<UserSummary> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
+
+    let can_delete = user.can(crate::models::BoardPolicy::delete, &board).await?;
+    let mut can_edit = user.can(crate::models::BoardPolicy::update, &board).await?;
+    if !can_edit {
+        let seen_pids: Vec<u64> = issues
+            .iter()
+            .map(|i| i.project_id)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if !seen_pids.is_empty() {
+            for p in Project::find_many(seen_pids).await? {
+                if user.can(ProjectPolicy::edit_issues, &p).await?
+                    || user.can(ProjectPolicy::transition_issues, &p).await?
+                {
+                    can_edit = true;
+                    break;
+                }
+            }
+        }
+    }
+
     let payload = json!({
         "board": board,
         "columns": columns,
         "issues": issues,
         "jql": effective_jql,
+        "statuses": statuses,
+        "priorities": priorities,
+        "members": members,
+        "canEdit": can_edit,
+        "canDelete": can_delete,
     });
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(payload).into_response());

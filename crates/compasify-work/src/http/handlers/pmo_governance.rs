@@ -12,8 +12,9 @@ use serde_json::{Value, json};
 use crate::actions::issues::create::{CreateIssueParams, create_issue};
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{
-    Dashboard, DashboardGadget, DashboardPolicy, Issue, IssueType, MeetingAgendaItem, Priority, Project,
-    ProjectLifecycleStage, ProjectMeeting, ProjectPolicy, RaidItem, Status, User,
+    ApprovalDecision, ApprovalRequest, ApprovalStage, Dashboard, DashboardGadget, DashboardPolicy, Issue, IssueType,
+    MeetingAgendaItem, OrganizationMember, Priority, Project, ProjectLifecycleStage, ProjectMeeting, ProjectPolicy,
+    RaidItem, Status, User, UserSummary,
 };
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::permissions::PermissionService;
@@ -354,11 +355,50 @@ pub async fn show_governance(
         return Ok(Json(payload).into_response());
     }
 
+    let can_edit = user.can(ProjectPolicy::edit_issues, &project).await?;
+    let can_admin = user.can(ProjectPolicy::administer, &project).await?;
+
+    let org_members = OrganizationMember::query()
+        .filter(OrganizationMember::organization_id.eq(project.organization_id))
+        .with(OrganizationMember::user)
+        .get()
+        .await?;
+    let members: Vec<UserSummary> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
+
+    let approval_requests = ApprovalRequest::query()
+        .filter(ApprovalRequest::project_id.eq(project.id))
+        .order_by(ApprovalRequest::id.desc())
+        .limit(50)
+        .get()
+        .await?;
+    let mut approvals = Vec::with_capacity(approval_requests.len());
+    for r in approval_requests {
+        let stages = ApprovalStage::query()
+            .filter(ApprovalStage::approval_request_id.eq(r.id))
+            .order_by(ApprovalStage::stage_order.asc())
+            .get()
+            .await?;
+        let mut stage_dtos = Vec::with_capacity(stages.len());
+        for s in stages {
+            let decisions = ApprovalDecision::query()
+                .filter(ApprovalDecision::approval_stage_id.eq(s.id))
+                .order_by(ApprovalDecision::id.asc())
+                .get()
+                .await?;
+            stage_dtos.push(json!({ "stage": s, "decisions": decisions }));
+        }
+        approvals.push(json!({ "request": r, "stages": stage_dtos }));
+    }
+
     Ok(inertia::render(
         "Projects/Governance",
         props! {
-            "project" => json!({ "id": project.id, "key": project.key, "name": project.name }),
+            "project" => project,
             "governance" => payload,
+            "canEdit" => can_edit,
+            "canAdminister" => can_admin,
+            "members" => members,
+            "approvals" => approvals,
         },
     )
     .into_response())

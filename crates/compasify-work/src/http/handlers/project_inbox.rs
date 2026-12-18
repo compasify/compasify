@@ -208,7 +208,9 @@ pub async fn index(
     request: Request,
 ) -> laravel::Result<Response> {
     user.authorize(ProjectPolicy::browse, &project).await?;
+    let can_create = user.can(ProjectPolicy::create_issues, &project).await?;
     let can_triage = user.can(ProjectPolicy::edit_issues, &project).await?;
+    let can_administer = user.can(ProjectPolicy::administer, &project).await?;
 
     let all_project_issues = Issue::query()
         .filter(Issue::project_id.eq(project.id) & Issue::deleted_at.is_null() & Issue::archived_at.is_null())
@@ -285,7 +287,9 @@ pub async fn index(
             "activeTargets" => active_targets,
             "priorities" => priorities,
             "sprints" => sprints,
+            "canCreate" => can_create,
             "canTriage" => can_triage,
+            "canAdminister" => can_administer,
         },
     )
     .into_response())

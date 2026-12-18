@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use crate::actions::issues::worklog::{LogWorkOptions, log_work_with_options};
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{
-    ActivityType, Issue, IssuePolicy, OrganizationMember, Project, TimesheetPeriod, User, Worklog, WorklogTimer,
-    prorate_hourly_cents,
+    ActivityType, Issue, IssuePolicy, OrganizationMember, Project, TimesheetPeriod, User, UserSummary, Worklog,
+    WorklogTimer, prorate_hourly_cents,
 };
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::permissions::PermissionService;
@@ -410,6 +410,13 @@ pub async fn index(
         .get()
         .await?;
 
+    let org_members = OrganizationMember::query()
+        .filter(OrganizationMember::organization_id.eq(org.id))
+        .with(OrganizationMember::user)
+        .get()
+        .await?;
+    let members: Vec<UserSummary> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
+
     let active_timer = WorklogTimer::query()
         .filter(
             WorklogTimer::organization_id.eq(org.id)
@@ -418,6 +425,13 @@ pub async fn index(
         )
         .first()
         .await?;
+    let active_timer_issue = match active_timer.as_ref() {
+        Some(t) => Issue::find(t.issue_id)
+            .await?
+            .filter(|i| i.organization_id == org.id)
+            .map(|i| json!({ "id": i.id, "key": i.key, "summary": i.summary })),
+        None => None,
+    };
 
     let issue_options: Vec<Value> = issues
         .iter()
@@ -433,7 +447,10 @@ pub async fn index(
         "entries": entries,
         "activity_types": activity_types,
         "active_timer": active_timer,
+        "active_timer_issue": active_timer_issue,
         "issue_options": issue_options,
+        "members": members,
+        "selected_user_id": target_user_id,
         "is_admin": member.role.is_admin(),
         "summary": {
             "total_minutes": total_minutes,
@@ -677,6 +694,26 @@ pub async fn export_csv(
     Query(q): Query<TimesheetQuery>,
 ) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
+    let member = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(user.id),
+    )
+    .await?
+    .or_abort(403)?;
+
+    let target_user_id = match q.user_id {
+        Some(uid) if uid != user.id => {
+            laravel::abort_unless(member.role.is_admin(), 403)?;
+            let target_in_org = OrganizationMember::first_where(
+                OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(uid),
+            )
+            .await?
+            .is_some();
+            laravel::abort_unless(target_in_org, 404)?;
+            uid
+        }
+        _ => user.id,
+    };
+
     let (default_start, default_end) = current_week_bounds();
     let start = match q.period_start.as_deref() {
         Some(raw) if !raw.trim().is_empty() => parse_date(raw)?,
@@ -694,7 +731,7 @@ pub async fn export_csv(
     let issue_map: HashMap<u64, &Issue> = issues.iter().map(|i| (i.id, i)).collect();
 
     let worklogs = Worklog::query()
-        .filter(Worklog::author_id.eq(user.id))
+        .filter(Worklog::author_id.eq(target_user_id))
         .order_by(Worklog::started_at.asc())
         .get()
         .await?;

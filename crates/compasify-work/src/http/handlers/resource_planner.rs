@@ -220,7 +220,10 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
         })
         .collect();
 
+    let is_admin = members.iter().any(|m| m.user_id == user.id && m.role.is_admin());
+
     let payload = json!({
+        "is_admin": is_admin,
         "job_roles": job_roles,
         "placeholders": placeholders.iter().map(|p| json!({
             "id": p.id,
