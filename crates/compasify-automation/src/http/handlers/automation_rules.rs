@@ -1121,3 +1121,36 @@ pub async fn manual_trigger(
         "status": run.status,
     })))
 }
+
+/// Lists recent automation rule runs triggered on a specific issue (for the Issue Detail Automation panel).
+pub async fn issue_runs(Authenticated(user): Authenticated<User>, issue: Issue) -> laravel::Result<Json<Value>> {
+    user.authorize(IssuePolicy::view, &issue).await?;
+
+    let rows = AutomationRuleRun::query()
+        .filter(AutomationRuleRun::trigger_issue_id.eq(issue.id))
+        .with(AutomationRuleRun::automation_rule)
+        .order_by(AutomationRuleRun::id.desc())
+        .limit(20)
+        .get()
+        .await?;
+
+    let runs: Vec<Value> = rows
+        .into_iter()
+        .filter(|run| run.automation_rule.organization_id == issue.organization_id)
+        .map(|run| {
+            json!({
+                "id": run.id,
+                "automation_rule_id": run.automation_rule_id,
+                "rule_name": run.automation_rule.name,
+                "trigger_type": run.automation_rule.trigger_type,
+                "status": run.status,
+                "duration_ms": run.duration_ms,
+                "error_message": run.error_message,
+                "started_at": run.started_at,
+                "finished_at": run.finished_at,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "runs": runs })))
+}

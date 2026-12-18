@@ -1,6 +1,6 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Download, Eye, FileText, Image as ImageIcon, Paperclip, Search, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { Download, Eye, FileText, Image as ImageIcon, Paperclip, Search, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { EmptyState } from '@/components/empty/EmptyState';
 import {
@@ -17,7 +17,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { UserSummary } from '@/types/auth';
@@ -60,19 +59,47 @@ export default function ProjectAttachments({
 }) {
     const { t } = useTranslation();
     const [q, setQ] = useState(searchQuery);
+    const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [preview, setPreview] = useState<ProjectAttachmentItem | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<ProjectAttachmentItem | null>(null);
 
+    useEffect(() => {
+        setQ(searchQuery);
+    }, [searchQuery]);
+
+    useEffect(() => {
+        return () => {
+            if (debounceRef.current) clearTimeout(debounceRef.current);
+        };
+    }, []);
+
     const navigateFilter = (nextType: FileTypeFilter, nextQuery: string) => {
+        if (debounceRef.current) {
+            clearTimeout(debounceRef.current);
+            debounceRef.current = null;
+        }
         const params: Record<string, string> = {};
         if (nextType !== 'all') params.type = nextType;
         if (nextQuery.trim()) params.q = nextQuery.trim();
         router.get(`/projects/${project.id}/attachments`, params, { preserveState: true, replace: true });
     };
 
+    const handleSearchChange = (value: string) => {
+        setQ(value);
+        if (debounceRef.current) clearTimeout(debounceRef.current);
+        debounceRef.current = setTimeout(() => {
+            navigateFilter(fileType, value);
+        }, 300);
+    };
+
     const submitSearch = (e: React.FormEvent) => {
         e.preventDefault();
         navigateFilter(fileType, q);
+    };
+
+    const clearFilters = () => {
+        setQ('');
+        navigateFilter('all', '');
     };
 
     const confirmDelete = () => {
@@ -91,45 +118,88 @@ export default function ProjectAttachments({
         { key: 'other', label: t('projects.attachmentsPage.filterOther') },
     ];
 
+    const hasActiveFilter = Boolean(searchQuery.trim() || fileType !== 'all');
+    const showToolbar = attachments.length > 0 || hasActiveFilter;
+
     return (
         <ProjectLayout project={project} activeTab="attachments" tabs>
             <Head title={`${project.key} · ${t('projects.attachmentsPage.title')}`} />
-            <div className="space-y-5" data-testid="project-attachments-page">
-                <div className="flex flex-wrap items-center gap-1.5">
-                    <form onSubmit={submitSearch} className="flex max-w-full items-center gap-1.5">
-                        <div className="relative">
+            <div className="mx-auto max-w-6xl space-y-4" data-testid="project-attachments-page">
+                {showToolbar && (
+                    <div className="flex flex-wrap items-center gap-2" data-testid="attachments-toolbar">
+                        <form onSubmit={submitSearch} className="relative w-60 max-w-full">
                             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-                            <Input
+                            <input
                                 value={q}
-                                onChange={(e) => setQ(e.target.value)}
+                                onChange={(e) => handleSearchChange(e.target.value)}
                                 placeholder={t('projects.attachmentsPage.searchPlaceholder')}
-                                type="search"
                                 aria-label={t('projects.attachmentsPage.searchPlaceholder')}
-                                className="h-8 w-48 max-w-full pl-7 text-[13px]"
                                 data-testid="attachments-search-input"
+                                className="h-8 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] pr-7 pl-7 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--focus-ring)] focus:outline-none focus:ring-1 focus:ring-[var(--focus-ring)]"
                             />
-                        </div>
-                        <Button type="submit" size="sm" variant="outline" className="h-8 text-xs">
-                            {t('common.search')}
-                        </Button>
-                    </form>
-                    {filters.map((f) => (
-                        <Button
-                            key={f.key}
-                            type="button"
-                            size="sm"
-                            variant={fileType === f.key ? 'default' : 'outline'}
-                            onClick={() => navigateFilter(f.key, q)}
-                            data-testid={`attachments-filter-${f.key}`}
-                            className="h-8 text-xs"
+                            {q && (
+                                <button
+                                    type="button"
+                                    aria-label={t('common.close')}
+                                    onClick={() => {
+                                        setQ('');
+                                        navigateFilter(fileType, '');
+                                    }}
+                                    className="absolute top-1/2 right-1.5 flex h-5 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                                >
+                                    <X className="h-3 w-3" />
+                                </button>
+                            )}
+                        </form>
+                        <div
+                            role="tablist"
+                            aria-label={t('projects.attachmentsPage.title')}
+                            className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-0.5"
                         >
-                            {f.label}
-                        </Button>
-                    ))}
-                </div>
+                            {filters.map((f) => {
+                                const active = fileType === f.key;
+                                return (
+                                    <button
+                                        key={f.key}
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={active}
+                                        onClick={() => navigateFilter(f.key, q)}
+                                        data-testid={`attachments-filter-${f.key}`}
+                                        className={`inline-flex h-7 cursor-pointer items-center rounded-[5px] px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                                            active
+                                                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs'
+                                                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                        }`}
+                                    >
+                                        {f.label}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        {(hasActiveFilter || q.trim()) && (
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={clearFilters}
+                                data-testid="attachments-clear-filters"
+                                className="h-8 text-xs"
+                            >
+                                {t('agile.board.clearFilters')}
+                            </Button>
+                        )}
+                    </div>
+                )}
 
-                {attachments.length === 0 && (searchQuery || fileType !== 'all') ? (
-                    <p role="status">{t('common.noResults')}</p>
+                {attachments.length === 0 && hasActiveFilter ? (
+                    <EmptyState
+                        variant="filters"
+                        title={t('common.noResults')}
+                        description={t('projects.attachmentsPage.noMatchesDesc')}
+                        actionLabel={t('agile.board.clearFilters')}
+                        onAction={clearFilters}
+                    />
                 ) : attachments.length === 0 ? (
                     <EmptyState
                         variant="generic"

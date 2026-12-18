@@ -36,6 +36,34 @@ interface InertiaIssueShowResponse {
     props?: Partial<IssueDetailData>;
 }
 
+function isEditableElement(node: EventTarget | null): boolean {
+    if (typeof HTMLElement === 'undefined' || !(node instanceof HTMLElement)) return false;
+    if (node.isContentEditable) return true;
+    const tag = node.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return Boolean(node.closest('[contenteditable="true"], [role="textbox"], .ProseMirror'));
+}
+
+/**
+ * Prevents the outer Issue Preview Dialog from closing on Escape while the user is
+ * inside an inline editor, editable input, TipTap suggestion popup, or inline sub-view.
+ */
+export function shouldPreventIssueDialogEscape(
+    event: { defaultPrevented: boolean; target: EventTarget | null },
+    dialogRoot: ParentNode | null,
+    activeElement: Element | null,
+): boolean {
+    if (event.defaultPrevented) return true;
+    if (isEditableElement(event.target) || isEditableElement(activeElement)) return true;
+    if (typeof document !== 'undefined' && document.querySelector('.tippy-box, [data-tippy-root]')) {
+        return true;
+    }
+    if (dialogRoot?.querySelector('[data-inline-editing="true"]')) {
+        return true;
+    }
+    return false;
+}
+
 export function extractIssueDetailData(payload: unknown): IssueDetailData | null {
     if (!payload || typeof payload !== 'object') return null;
     const response = payload as InertiaIssueShowResponse;
@@ -474,6 +502,23 @@ export function IssuePreview({
                 data-issue-preview-dialog=""
                 aria-describedby={undefined}
                 className={dialogClass}
+                onEscapeKeyDown={(event) => {
+                    const dialogRoot = event.currentTarget as HTMLElement | null;
+                    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+                    const wasHandled = event.defaultPrevented;
+                    if (shouldPreventIssueDialogEscape(event, dialogRoot, activeEl)) {
+                        event.preventDefault();
+                        if (!wasHandled && dialogRoot) {
+                            const activeInline = dialogRoot.querySelector<HTMLElement>('[data-inline-editing="true"]');
+                            const targetNode = event.target instanceof Node ? event.target : null;
+                            if (activeInline && (!targetNode || !activeInline.contains(targetNode))) {
+                                activeInline.dispatchEvent(
+                                    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+                                );
+                            }
+                        }
+                    }
+                }}
             >
                 <DialogTitle className="sr-only">
                     {data.issue.key} — {data.issue.summary}

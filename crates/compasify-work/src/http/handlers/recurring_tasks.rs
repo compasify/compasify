@@ -55,13 +55,23 @@ pub struct UpdateRecurringTaskInput {
     pub next_run_at: Sometimes<Option<laravel::time::Timestamp>>,
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Json<Value>> {
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
     user.authorize(ProjectPolicy::browse, &project).await?;
-    let rules = RecurringTaskRule::query()
-        .filter(RecurringTaskRule::project_id.eq(project.id))
-        .order_by(RecurringTaskRule::id.desc())
-        .get()
-        .await?;
+    let source_issue_id = request.uri().query().and_then(|qs| {
+        qs.split('&').find_map(|pair| {
+            let (k, v) = pair.split_once('=')?;
+            (k == "source_issue_id").then(|| v.parse::<u64>().ok()).flatten()
+        })
+    });
+    let mut query = RecurringTaskRule::query().filter(RecurringTaskRule::project_id.eq(project.id));
+    if let Some(src_id) = source_issue_id {
+        query = query.filter(RecurringTaskRule::source_issue_id.eq(src_id));
+    }
+    let rules = query.order_by(RecurringTaskRule::id.desc()).get().await?;
     Ok(Json(json!({ "rules": rules })))
 }
 
@@ -119,15 +129,30 @@ pub async fn store(
     Ok(Created(json!({ "rule": rule })))
 }
 
+async fn authorize_manage_recurring_rule(
+    user: &User,
+    project: &Project,
+    rule: &RecurringTaskRule,
+) -> laravel::Result<()> {
+    if user.can(ProjectPolicy::administer, project).await? {
+        return Ok(());
+    }
+    if rule.created_by == Some(user.id) && user.can(ProjectPolicy::create_issues, project).await? {
+        return Ok(());
+    }
+    Err(laravel::abort(403))
+}
+
 pub async fn update_rule(
     Authenticated(user): Authenticated<User>,
     project: Project,
     mut rule: RecurringTaskRule,
     Valid(input): Valid<UpdateRecurringTaskInput>,
 ) -> laravel::Result<Json<Value>> {
-    user.authorize(ProjectPolicy::administer, &project).await?;
     laravel::abort_unless(rule.project_id == project.id, 404)?;
+    authorize_manage_recurring_rule(&user, &project, &rule).await?;
 
+    let mut schedule_changed = false;
     if let Sometimes::Present(summary) = input.summary {
         update!(rule {
             summary: summary.trim()
@@ -135,12 +160,15 @@ pub async fn update_rule(
         .await?;
     }
     if let Sometimes::Present(schedule_mode) = input.schedule_mode {
+        schedule_changed = true;
         update!(rule { schedule_mode }).await?;
     }
     if let Sometimes::Present(cron_expression) = input.cron_expression {
+        schedule_changed = true;
         update!(rule { cron_expression }).await?;
     }
     if let Sometimes::Present(interval_days) = input.interval_days {
+        schedule_changed = true;
         update!(rule { interval_days }).await?;
     }
     if let Sometimes::Present(reset_subtasks) = input.reset_subtasks {
@@ -160,6 +188,12 @@ pub async fn update_rule(
     }
     if let Sometimes::Present(next_run_at) = input.next_run_at {
         update!(rule { next_run_at }).await?;
+    } else if schedule_changed {
+        let recomputed = compute_next_run_at(rule.schedule_mode, rule.interval_days, laravel::now().timestamp());
+        update!(rule {
+            next_run_at: recomputed
+        })
+        .await?;
     }
 
     Ok(Json(json!({ "rule": rule })))
@@ -170,8 +204,8 @@ pub async fn destroy(
     project: Project,
     rule: RecurringTaskRule,
 ) -> laravel::Result<Json<Value>> {
-    user.authorize(ProjectPolicy::administer, &project).await?;
     laravel::abort_unless(rule.project_id == project.id, 404)?;
+    authorize_manage_recurring_rule(&user, &project, &rule).await?;
     rule.delete().await?;
     Ok(Json(json!({ "deleted": true })))
 }

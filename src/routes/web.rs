@@ -1725,7 +1725,7 @@ pub fn routes(route: &mut Router) {
                 project_inbox::destroy_rule,
             );
 
-            // Manual Trigger Buttons (Automation v2)
+            // Manual Trigger Buttons & Issue Runs (Automation)
             route.get(
                 "/projects/{project}/automation/buttons",
                 automation_rules::manual_buttons,
@@ -1734,6 +1734,7 @@ pub fn routes(route: &mut Router) {
                 "/automation-rules/{automation_rule}/trigger",
                 automation_rules::manual_trigger,
             );
+            route.get("/issues/{issue}/automation-runs", automation_rules::issue_runs);
 
             // Native Recurring Tasks
             route.get("/projects/{project}/recurring-tasks", recurring_tasks::index);

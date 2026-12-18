@@ -171,7 +171,18 @@ function SortableChecklistRow({
 
             <div className="min-w-0 flex-1">
                 {editing ? (
-                    <div className="flex items-center gap-1.5">
+                    <div
+                        className="flex items-center gap-1.5"
+                        data-inline-editing="true"
+                        onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setDraft(item.title);
+                                setEditing(false);
+                            }
+                        }}
+                    >
                         <Input
                             value={draft}
                             onChange={(e) => setDraft(e.target.value)}
@@ -181,6 +192,8 @@ function SortableChecklistRow({
                                     void submitEdit();
                                 }
                                 if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    e.stopPropagation();
                                     setDraft(item.title);
                                     setEditing(false);
                                 }
@@ -795,6 +808,17 @@ export function IssueChecklistPanel({
                         {canEdit && adding && (
                             <form
                                 onSubmit={(e) => void handleAdd(e)}
+                                data-inline-editing="true"
+                                onKeyDown={(e) => {
+                                    if (
+                                        e.key === 'Escape' &&
+                                        !document.querySelector('[data-radix-popper-content-wrapper]')
+                                    ) {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        setAdding(false);
+                                    }
+                                }}
                                 className="flex flex-wrap items-center gap-1.5 pt-1 print:hidden"
                             >
                                 <Input
@@ -802,6 +826,8 @@ export function IssueChecklistPanel({
                                     onChange={(e) => setNewTitle(e.target.value)}
                                     onKeyDown={(e) => {
                                         if (e.key === 'Escape') {
+                                            e.preventDefault();
+                                            e.stopPropagation();
                                             setAdding(false);
                                         }
                                     }}

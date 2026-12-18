@@ -170,7 +170,23 @@ export function CommentSection({
                             {t('issues.addComment')}
                         </button>
                     ) : (
-                        <form onSubmit={submitComment} className="space-y-2.5">
+                        <form
+                            onSubmit={submitComment}
+                            data-inline-editing="true"
+                            onKeyDown={(e) => {
+                                if (
+                                    e.key === 'Escape' &&
+                                    !document.querySelector(
+                                        '.tippy-box, [data-tippy-root], [data-radix-popper-content-wrapper]',
+                                    )
+                                ) {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setComposing(false);
+                                }
+                            }}
+                            className="space-y-2.5"
+                        >
                             <TipTapEditor
                                 value={draftJson}
                                 onChange={setDraftJson}
@@ -394,7 +410,23 @@ export function CommentSection({
                                         </div>
 
                                         {isEditing ? (
-                                            <div className="space-y-2">
+                                            <div
+                                                className="space-y-2"
+                                                data-inline-editing="true"
+                                                onKeyDown={(e) => {
+                                                    if (
+                                                        e.key === 'Escape' &&
+                                                        !document.querySelector(
+                                                            '.tippy-box, [data-tippy-root], [data-radix-popper-content-wrapper]',
+                                                        )
+                                                    ) {
+                                                        e.preventDefault();
+                                                        e.stopPropagation();
+                                                        setEditingId(null);
+                                                        setEditJson(null);
+                                                    }
+                                                }}
+                                            >
                                                 <TipTapEditor
                                                     value={editJson}
                                                     onChange={setEditJson}
@@ -453,7 +485,23 @@ export function CommentSection({
                                     <div className="ml-6 space-y-2 border-l-2 border-[var(--border-subtle)] pl-3">
                                         {replies.map((reply) => renderCommentCard(reply, true))}
                                         {replyingToId === comment.id && (
-                                            <div className="space-y-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5">
+                                            <div
+                                                data-inline-editing="true"
+                                                onKeyDown={(e) => {
+                                                    if (
+                                                        e.key === 'Escape' &&
+                                                        !document.querySelector(
+                                                            '.tippy-box, [data-tippy-root], [data-radix-popper-content-wrapper]',
+                                                        )
+                                                    ) {
+                                                        e.preventDefault();
+                                                        e.stopPropagation();
+                                                        setReplyingToId(null);
+                                                        setReplyJson(null);
+                                                    }
+                                                }}
+                                                className="space-y-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5"
+                                            >
                                                 <TipTapEditor
                                                     value={replyJson}
                                                     onChange={setReplyJson}

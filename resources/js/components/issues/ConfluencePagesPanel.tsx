@@ -1,6 +1,6 @@
 import { router } from '@inertiajs/react';
 import { BookOpen, ChevronDown, ChevronRight, ExternalLink, Eye, Link2, Plus, Search, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -26,6 +26,7 @@ export function ConfluencePagesPanel({
     instances = [],
     canEdit = false,
     borderless = false,
+    dragHandle,
     onUpdated,
 }: {
     issueId: number;
@@ -36,6 +37,7 @@ export function ConfluencePagesPanel({
     instances?: ConfluenceInstanceDto[];
     canEdit?: boolean;
     borderless?: boolean;
+    dragHandle?: ReactNode;
     onUpdated?: () => void;
 }) {
     const { t } = useTranslation();
@@ -248,6 +250,7 @@ export function ConfluencePagesPanel({
                             </Button>
                         </>
                     )}
+                    {dragHandle}
                 </div>
             </div>
 

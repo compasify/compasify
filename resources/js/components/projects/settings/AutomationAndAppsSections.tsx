@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
+import { AUTOMATION_TEMPLATES } from '@/lib/automationTemplates';
 import type { ChatConnectionDto, ChatProjectChannelDto } from '@/types/enterprise-integrations';
 import type {
     Project,
@@ -14,26 +15,13 @@ import type {
     ProjectInstalledAppDto,
 } from '@/types/org';
 
-const AUTOMATION_TEMPLATES = [
-    {
-        id: 'auto-assign-lead',
-        titleKey: 'projects.automation.tplAutoAssignTitle',
-        descKey: 'projects.automation.tplAutoAssignDesc',
-        trigger: 'issue_created',
-    },
-    {
-        id: 'close-parent-subtasks',
-        titleKey: 'projects.automation.tplCloseParentTitle',
-        descKey: 'projects.automation.tplCloseParentDesc',
-        trigger: 'issue_transitioned',
-    },
-    {
-        id: 'notify-high-priority',
-        titleKey: 'projects.automation.tplNotifyUrgentTitle',
-        descKey: 'projects.automation.tplNotifyUrgentDesc',
-        trigger: 'issue_created',
-    },
-];
+type AutomationSettingsTab = 'flows' | 'audit' | 'templates';
+
+function getInitialAutomationTab(): AutomationSettingsTab {
+    if (typeof window === 'undefined') return 'flows';
+    const raw = new URLSearchParams(window.location.search).get('tab');
+    return raw === 'audit' || raw === 'templates' ? raw : 'flows';
+}
 
 export function AutomationSettingsSection({
     project,
@@ -47,7 +35,16 @@ export function AutomationSettingsSection({
     canAdminister: boolean;
 }) {
     const { t } = useTranslation();
-    const [tab, setTab] = useState<'flows' | 'audit' | 'templates'>('flows');
+    const [tab, setTab] = useState<AutomationSettingsTab>(getInitialAutomationTab);
+
+    const selectTab = (next: AutomationSettingsTab) => {
+        setTab(next);
+        if (typeof window !== 'undefined') {
+            const url = new URL(window.location.href);
+            url.searchParams.set('tab', next);
+            window.history.replaceState(window.history.state, '', url.toString());
+        }
+    };
 
     const toggleRule = (rule: ProjectAutomationRuleSummaryDto, enabled: boolean) => {
         if (!canAdminister) return;
@@ -73,7 +70,7 @@ export function AutomationSettingsSection({
                         <button
                             key={key}
                             type="button"
-                            onClick={() => setTab(key)}
+                            onClick={() => selectTab(key)}
                             className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                                 tab === key
                                     ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
@@ -128,7 +125,7 @@ export function AutomationSettingsSection({
                                         type="button"
                                         variant="outline"
                                         size="sm"
-                                        onClick={() => setTab('templates')}
+                                        onClick={() => selectTab('templates')}
                                     >
                                         {t('projects.automation.browseTemplates')}
                                     </Button>
@@ -246,22 +243,36 @@ export function AutomationSettingsSection({
             )}
 
             {tab === 'templates' && (
-                <div className="grid gap-4 md:grid-cols-3">
+                <div className="grid gap-4 md:grid-cols-3" data-testid="automation-templates-grid">
                     {AUTOMATION_TEMPLATES.map((tpl) => (
-                        <Card key={tpl.id} className="flex flex-col justify-between">
+                        <Card
+                            key={tpl.id}
+                            className="flex flex-col justify-between"
+                            data-testid={`automation-tpl-${tpl.id}`}
+                        >
                             <CardHeader>
                                 <div className="flex items-center justify-between gap-2">
-                                    <Sparkles className="size-4 text-[var(--accent-fg)]" />
-                                    <Badge variant="outline" className="font-mono text-[10px]">
-                                        {tpl.trigger}
+                                    {tpl.category === 'manual' ? (
+                                        <Zap className="size-4 text-amber-500" />
+                                    ) : (
+                                        <Sparkles className="size-4 text-[var(--accent-fg)]" />
+                                    )}
+                                    <Badge
+                                        variant={tpl.category === 'manual' ? 'primary' : 'outline'}
+                                        className="font-mono text-[10px]"
+                                    >
+                                        {tpl.triggerType}
                                     </Badge>
                                 </div>
-                                <CardTitle className="pt-1 text-sm">{t(tpl.titleKey as never)}</CardTitle>
-                                <CardDescription className="text-xs">{t(tpl.descKey as never)}</CardDescription>
+                                <CardTitle className="pt-1 text-sm">{t(tpl.titleKey)}</CardTitle>
+                                <CardDescription className="text-xs">{t(tpl.descKey)}</CardDescription>
                             </CardHeader>
                             <CardContent>
                                 <Button variant="outline" size="sm" className="w-full" asChild>
-                                    <Link href={`/projects/${project.id}/automation/builder`}>
+                                    <Link
+                                        href={`/projects/${project.id}/automation/builder?template=${encodeURIComponent(tpl.id)}`}
+                                        data-testid={`use-automation-tpl-${tpl.id}`}
+                                    >
                                         {t('projects.automation.useTemplate')}
                                     </Link>
                                 </Button>

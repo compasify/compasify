@@ -70,12 +70,29 @@ export default function AutomationIndex({
                         </h1>
                         <p className="mt-1 text-sm text-[var(--text-muted)]">{t('platform.automation.subtitle')}</p>
                     </div>
-                    <Button asChild data-testid="create-automation-rule-btn">
-                        <Link href={`${basePath}/builder`}>
-                            <Plus className="mr-1.5 h-4 w-4" />
-                            {t('platform.automation.createRule')}
-                        </Link>
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        {project && (
+                            <>
+                                <Button variant="outline" size="sm" asChild>
+                                    <Link href={`/projects/${project.id}/settings?section=automation&tab=templates`}>
+                                        {t('projects.automation.browseTemplates')}
+                                    </Link>
+                                </Button>
+                                <Button variant="outline" size="sm" asChild>
+                                    <Link href={`/projects/${project.id}/automation/audit-log`}>
+                                        <History className="mr-1.5 h-3.5 w-3.5" />
+                                        {t('platform.automation.auditLog')}
+                                    </Link>
+                                </Button>
+                            </>
+                        )}
+                        <Button asChild data-testid="create-automation-rule-btn">
+                            <Link href={`${basePath}/builder`}>
+                                <Plus className="mr-1.5 h-4 w-4" />
+                                {t('platform.automation.createRule')}
+                            </Link>
+                        </Button>
+                    </div>
                 </div>
 
                 {rules.length === 0 ? (

@@ -30,6 +30,56 @@ import type {
 } from '@/types/enterprise-integrations';
 import type { Project, ProjectDevIntegrationDto } from '@/types/org';
 
+export function normalizeGitLabRepoPath(raw: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+
+    let path = trimmed;
+    const sshMatch = /^git@[^:]+:(.+)$/i.exec(trimmed);
+    if (sshMatch) {
+        path = sshMatch[1];
+    } else if (/^https?:\/\//i.test(trimmed) || /^ssh:\/\//i.test(trimmed)) {
+        try {
+            path = new URL(trimmed).pathname;
+        } catch {
+            path = trimmed;
+        }
+    }
+
+    const dashIdx = path.indexOf('/-/');
+    if (dashIdx !== -1) {
+        path = path.slice(0, dashIdx);
+    }
+
+    return path.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
+}
+
+export function matchGitLabInstanceIdByUrl(raw: string, instances: GitLabInstanceDto[]): string | null {
+    const trimmed = raw.trim();
+    let host: string | null = null;
+    const sshMatch = /^git@([^:]+):/i.exec(trimmed);
+    if (sshMatch) {
+        host = sshMatch[1].toLowerCase();
+    } else if (/^https?:\/\//i.test(trimmed) || /^ssh:\/\//i.test(trimmed)) {
+        try {
+            host = new URL(trimmed).hostname.toLowerCase();
+        } catch {
+            return null;
+        }
+    }
+    if (!host) return null;
+    for (const inst of instances) {
+        try {
+            if (new URL(inst.base_url).hostname.toLowerCase() === host) {
+                return String(inst.id);
+            }
+        } catch {
+            // ignore invalid instance URL
+        }
+    }
+    return null;
+}
+
 export function ProjectIntegrationsSection({
     project,
     canAdminister,
@@ -104,15 +154,32 @@ export function ProjectIntegrationsSection({
         );
     };
 
+    const normalizedGlRepoPath = normalizeGitLabRepoPath(glRepoPath);
+
+    const handleGlRepoPathChange = (value: string) => {
+        setGlRepoPath(value);
+        const matchedInstanceId = matchGitLabInstanceIdByUrl(value, gitlabInstances);
+        if (matchedInstanceId) {
+            setGlInstanceId(matchedInstanceId);
+        }
+    };
+
     const addGitLabMapping = (e: React.FormEvent) => {
         e.preventDefault();
-        if (!glInstanceId || !glRepoPath.trim()) return;
+        const repoPath = normalizeGitLabRepoPath(glRepoPath);
+        if (!glInstanceId || !repoPath) return;
+        const rawProjectId = glProjectId.trim();
+        const resolvedProjectId = rawProjectId
+            ? /^https?:\/\/|^ssh:\/\/|^git@/i.test(rawProjectId)
+                ? normalizeGitLabRepoPath(rawProjectId)
+                : rawProjectId
+            : repoPath;
         router.post(
             `/projects/${project.id}/gitlab/repo-mappings`,
             {
                 gitlab_instance_id: Number(glInstanceId),
-                gitlab_project_id: glProjectId.trim() || glRepoPath.trim(),
-                path_with_namespace: glRepoPath.trim(),
+                gitlab_project_id: resolvedProjectId,
+                path_with_namespace: repoPath,
                 default_branch: glDefaultBranch.trim() || 'main',
                 web_url: glWebUrl.trim() || '',
                 smart_commits_enabled: glSmartCommits,
@@ -219,13 +286,22 @@ export function ProjectIntegrationsSection({
                             {t('projects.toolchain.scmTitle')}
                         </p>
                         <p className="text-[11px] text-[var(--text-muted)]">{t('projects.toolchain.scmDesc')}</p>
-                        <Link
-                            href={`/projects/${project.id}/development`}
-                            className="inline-flex items-center gap-1 pt-1 text-[11px] font-medium text-[var(--accent-fg)] hover:underline"
-                        >
-                            <span>{t('projects.toolchain.viewCode')}</span>
-                            <ExternalLink className="size-3" />
-                        </Link>
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
+                            <Link
+                                href={`/projects/${project.id}/development`}
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-fg)] hover:underline"
+                            >
+                                <span>{t('projects.toolchain.viewCode')}</span>
+                                <ExternalLink className="size-3" />
+                            </Link>
+                            <Link
+                                href="/admin/integrations?tab=git"
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--accent-fg)] hover:underline"
+                            >
+                                <span>{t('projects.toolchain.manageGitWebhooks')}</span>
+                                <ExternalLink className="size-3" />
+                            </Link>
+                        </div>
                     </CardContent>
                 </Card>
 
@@ -286,6 +362,59 @@ export function ProjectIntegrationsSection({
                 </Card>
             </div>
 
+            {/* GitHub & GitLab Dev Webhooks */}
+            <Card data-testid="project-git-webhooks-card">
+                <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                        <CardTitle className="flex items-center gap-2 text-base">
+                            <Webhook className="size-4 text-[var(--accent-fg)]" />
+                            <span>{t('projects.toolchain.gitWebhooksTitle')}</span>
+                        </CardTitle>
+                        <CardDescription>{t('projects.toolchain.gitWebhooksDesc')}</CardDescription>
+                    </div>
+                    <Button asChild size="sm" variant="outline" className="h-8 shrink-0 gap-1.5 text-xs">
+                        <Link href="/admin/integrations?tab=git">
+                            <span>{t('projects.toolchain.manageGitWebhooks')}</span>
+                            <ExternalLink className="size-3.5" />
+                        </Link>
+                    </Button>
+                </CardHeader>
+                <CardContent>
+                    {devIntegrations.length === 0 ? (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-3 text-xs">
+                            <p className="text-[var(--text-muted)]">{t('projects.toolchain.gitWebhooksEmpty')}</p>
+                            <Button asChild size="sm" className="h-8 shrink-0 gap-1.5 text-xs">
+                                <Link href="/admin/integrations?tab=git">
+                                    <Plus className="size-3.5" />
+                                    <span>{t('projects.toolchain.manageGitWebhooks')}</span>
+                                </Link>
+                            </Button>
+                        </div>
+                    ) : (
+                        <div className="divide-y divide-[var(--border-subtle)] text-xs">
+                            {devIntegrations.map((di) => (
+                                <div key={di.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                        <Badge variant="outline" className="text-[10px] uppercase">
+                                            {di.provider}
+                                        </Badge>
+                                        <span className="font-semibold text-[var(--text-primary)]">{di.name}</span>
+                                        <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                                            {di.repo_filter || t('projects.toolchain.allRepos')}
+                                        </span>
+                                    </div>
+                                    <Badge variant={di.is_active ? 'success' : 'default'} className="text-[10px]">
+                                        {di.is_active
+                                            ? t('projects.toolchain.statusActive')
+                                            : t('projects.toolchain.statusPaused')}
+                                    </Badge>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </CardContent>
+            </Card>
+
             <div className="grid gap-6 lg:grid-cols-2">
                 {/* Confluence Space Mapping */}
                 <Card>
@@ -297,41 +426,55 @@ export function ProjectIntegrationsSection({
                         <CardDescription>{t('enterpriseIntegrations.confluence.spaceMappingsDesc')}</CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-3">
-                        {canAdminister && confluenceInstances.length > 0 && (
-                            <form onSubmit={addConfluenceMapping} className="grid gap-2 sm:grid-cols-3">
-                                <Select value={confInstanceId} onValueChange={setConfInstanceId}>
-                                    <SelectTrigger className="h-8 text-xs">
-                                        <SelectValue
-                                            placeholder={t('enterpriseIntegrations.confluence.instanceLabel')}
-                                        />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {confluenceInstances.map((inst) => (
-                                            <SelectItem key={inst.id} value={String(inst.id)}>
-                                                {inst.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                                <Input
-                                    value={confSpaceKey}
-                                    onChange={(e) => setConfSpaceKey(e.target.value)}
-                                    placeholder={t('enterpriseIntegrations.confluence.spaceKey')}
-                                    className="h-8 text-xs"
-                                    required
-                                />
-                                <div className="flex gap-1.5">
+                        {confluenceInstances.length === 0 ? (
+                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-3 text-xs">
+                                <p className="text-[var(--text-muted)]">
+                                    {t('projects.toolchain.setupConfluenceInstanceHint')}
+                                </p>
+                                <Button asChild size="sm" variant="outline" className="h-8 shrink-0 gap-1.5 text-xs">
+                                    <Link href="/admin/integrations?tab=confluence">
+                                        <span>{t('projects.toolchain.connectConfluenceInstance')}</span>
+                                        <ExternalLink className="size-3.5" />
+                                    </Link>
+                                </Button>
+                            </div>
+                        ) : (
+                            canAdminister && (
+                                <form onSubmit={addConfluenceMapping} className="grid gap-2 sm:grid-cols-3">
+                                    <Select value={confInstanceId} onValueChange={setConfInstanceId}>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue
+                                                placeholder={t('enterpriseIntegrations.confluence.instanceLabel')}
+                                            />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {confluenceInstances.map((inst) => (
+                                                <SelectItem key={inst.id} value={String(inst.id)}>
+                                                    {inst.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                     <Input
-                                        value={confSpaceName}
-                                        onChange={(e) => setConfSpaceName(e.target.value)}
-                                        placeholder={t('enterpriseIntegrations.confluence.spaceName')}
+                                        value={confSpaceKey}
+                                        onChange={(e) => setConfSpaceKey(e.target.value)}
+                                        placeholder={t('enterpriseIntegrations.confluence.spaceKey')}
                                         className="h-8 text-xs"
+                                        required
                                     />
-                                    <Button type="submit" size="sm" className="h-8 shrink-0 text-xs">
-                                        <Plus className="size-3.5" />
-                                    </Button>
-                                </div>
-                            </form>
+                                    <div className="flex gap-1.5">
+                                        <Input
+                                            value={confSpaceName}
+                                            onChange={(e) => setConfSpaceName(e.target.value)}
+                                            placeholder={t('enterpriseIntegrations.confluence.spaceName')}
+                                            className="h-8 text-xs"
+                                        />
+                                        <Button type="submit" size="sm" className="h-8 shrink-0 text-xs">
+                                            <Plus className="size-3.5" />
+                                        </Button>
+                                    </div>
+                                </form>
+                            )
                         )}
                         {confluenceSpaceMappings.length === 0 ? (
                             <p className="text-xs text-[var(--text-muted)]">
@@ -380,60 +523,84 @@ export function ProjectIntegrationsSection({
                         <CardDescription>{t('enterpriseIntegrations.gitlab.repoMappingsDesc')}</CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-3">
-                        {canAdminister && gitlabInstances.length > 0 && (
-                            <form onSubmit={addGitLabMapping} className="space-y-2">
-                                <div className="grid gap-2 sm:grid-cols-2">
-                                    <Select value={glInstanceId} onValueChange={setGlInstanceId}>
-                                        <SelectTrigger className="h-8 text-xs">
-                                            <SelectValue
-                                                placeholder={t('enterpriseIntegrations.gitlab.instanceLabel')}
+                        {gitlabInstances.length === 0 ? (
+                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-3 text-xs">
+                                <p className="text-[var(--text-muted)]">
+                                    {t('projects.toolchain.setupGitlabInstanceHint')}
+                                </p>
+                                <Button asChild size="sm" variant="outline" className="h-8 shrink-0 gap-1.5 text-xs">
+                                    <Link href="/admin/integrations?tab=gitlab">
+                                        <span>{t('projects.toolchain.connectGitlabInstance')}</span>
+                                        <ExternalLink className="size-3.5" />
+                                    </Link>
+                                </Button>
+                            </div>
+                        ) : (
+                            canAdminister && (
+                                <form onSubmit={addGitLabMapping} className="space-y-2">
+                                    <div className="grid gap-2 sm:grid-cols-2">
+                                        <Select value={glInstanceId} onValueChange={setGlInstanceId}>
+                                            <SelectTrigger className="h-8 text-xs">
+                                                <SelectValue
+                                                    placeholder={t('enterpriseIntegrations.gitlab.instanceLabel')}
+                                                />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {gitlabInstances.map((inst) => (
+                                                    <SelectItem key={inst.id} value={String(inst.id)}>
+                                                        {inst.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                        <div className="min-w-0 space-y-1">
+                                            <Input
+                                                value={glRepoPath}
+                                                onChange={(e) => handleGlRepoPathChange(e.target.value)}
+                                                placeholder={t('enterpriseIntegrations.gitlab.pathWithNamespace')}
+                                                className="h-8 text-xs"
+                                                required
                                             />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {gitlabInstances.map((inst) => (
-                                                <SelectItem key={inst.id} value={String(inst.id)}>
-                                                    {inst.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                    <Input
-                                        value={glRepoPath}
-                                        onChange={(e) => setGlRepoPath(e.target.value)}
-                                        placeholder={t('enterpriseIntegrations.gitlab.pathWithNamespace')}
-                                        className="h-8 text-xs"
-                                        required
-                                    />
-                                    <Input
-                                        value={glProjectId}
-                                        onChange={(e) => setGlProjectId(e.target.value)}
-                                        placeholder={t('enterpriseIntegrations.gitlab.gitlabProjectId')}
-                                        className="h-8 text-xs"
-                                    />
-                                    <Input
-                                        value={glDefaultBranch}
-                                        onChange={(e) => setGlDefaultBranch(e.target.value)}
-                                        placeholder={t('enterpriseIntegrations.gitlab.defaultBranch')}
-                                        className="h-8 text-xs"
-                                    />
-                                </div>
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <div className="flex flex-wrap items-center gap-4 text-xs">
-                                        <label className="flex items-center gap-1.5">
-                                            <Switch checked={glSmartCommits} onCheckedChange={setGlSmartCommits} />
-                                            <span>{t('enterpriseIntegrations.gitlab.smartCommitsEnabled')}</span>
-                                        </label>
-                                        <label className="flex items-center gap-1.5">
-                                            <Switch checked={glBidirectional} onCheckedChange={setGlBidirectional} />
-                                            <span>{t('enterpriseIntegrations.gitlab.bidirectionalSync')}</span>
-                                        </label>
+                                            {normalizedGlRepoPath && normalizedGlRepoPath !== glRepoPath.trim() && (
+                                                <p className="truncate font-mono text-[11px] text-[var(--accent-fg)]">
+                                                    → {normalizedGlRepoPath}
+                                                </p>
+                                            )}
+                                        </div>
+                                        <Input
+                                            value={glProjectId}
+                                            onChange={(e) => setGlProjectId(e.target.value)}
+                                            placeholder={t('enterpriseIntegrations.gitlab.gitlabProjectId')}
+                                            className="h-8 text-xs"
+                                        />
+                                        <Input
+                                            value={glDefaultBranch}
+                                            onChange={(e) => setGlDefaultBranch(e.target.value)}
+                                            placeholder={t('enterpriseIntegrations.gitlab.defaultBranch')}
+                                            className="h-8 text-xs"
+                                        />
                                     </div>
-                                    <Button type="submit" size="sm" className="h-8 text-xs">
-                                        <Plus className="mr-1 size-3.5" />
-                                        {t('enterpriseIntegrations.gitlab.addRepoMapping')}
-                                    </Button>
-                                </div>
-                            </form>
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex flex-wrap items-center gap-4 text-xs">
+                                            <label className="flex items-center gap-1.5">
+                                                <Switch checked={glSmartCommits} onCheckedChange={setGlSmartCommits} />
+                                                <span>{t('enterpriseIntegrations.gitlab.smartCommitsEnabled')}</span>
+                                            </label>
+                                            <label className="flex items-center gap-1.5">
+                                                <Switch
+                                                    checked={glBidirectional}
+                                                    onCheckedChange={setGlBidirectional}
+                                                />
+                                                <span>{t('enterpriseIntegrations.gitlab.bidirectionalSync')}</span>
+                                            </label>
+                                        </div>
+                                        <Button type="submit" size="sm" className="h-8 text-xs">
+                                            <Plus className="mr-1 size-3.5" />
+                                            {t('enterpriseIntegrations.gitlab.addRepoMapping')}
+                                        </Button>
+                                    </div>
+                                </form>
+                            )
                         )}
                         {gitlabRepoMappings.length === 0 ? (
                             <p className="text-xs text-[var(--text-muted)]">
@@ -545,41 +712,55 @@ export function ProjectIntegrationsSection({
                         <CardDescription>{t('enterpriseIntegrations.chatops.projectChannelsDesc')}</CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-3">
-                        {canAdminister && chatConnections.length > 0 && (
-                            <form onSubmit={addChatChannel} className="grid gap-2 sm:grid-cols-3">
-                                <Select value={chatConnId} onValueChange={setChatConnId}>
-                                    <SelectTrigger className="h-8 text-xs">
-                                        <SelectValue
-                                            placeholder={t('enterpriseIntegrations.chatops.connectionLabel')}
-                                        />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {chatConnections.map((c) => (
-                                            <SelectItem key={c.id} value={String(c.id)}>
-                                                {c.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                                <Input
-                                    value={chatChannelId}
-                                    onChange={(e) => setChatChannelId(e.target.value)}
-                                    placeholder={t('enterpriseIntegrations.chatops.channelId')}
-                                    className="h-8 text-xs"
-                                    required
-                                />
-                                <div className="flex gap-1.5">
+                        {chatConnections.length === 0 ? (
+                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-3 text-xs">
+                                <p className="text-[var(--text-muted)]">
+                                    {t('projects.toolchain.setupChatConnectionHint')}
+                                </p>
+                                <Button asChild size="sm" variant="outline" className="h-8 shrink-0 gap-1.5 text-xs">
+                                    <Link href="/admin/integrations?tab=chatops">
+                                        <span>{t('projects.toolchain.connectChatConnection')}</span>
+                                        <ExternalLink className="size-3.5" />
+                                    </Link>
+                                </Button>
+                            </div>
+                        ) : (
+                            canAdminister && (
+                                <form onSubmit={addChatChannel} className="grid gap-2 sm:grid-cols-3">
+                                    <Select value={chatConnId} onValueChange={setChatConnId}>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue
+                                                placeholder={t('enterpriseIntegrations.chatops.connectionLabel')}
+                                            />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {chatConnections.map((c) => (
+                                                <SelectItem key={c.id} value={String(c.id)}>
+                                                    {c.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                     <Input
-                                        value={chatChannelName}
-                                        onChange={(e) => setChatChannelName(e.target.value)}
-                                        placeholder={t('enterpriseIntegrations.chatops.channelName')}
+                                        value={chatChannelId}
+                                        onChange={(e) => setChatChannelId(e.target.value)}
+                                        placeholder={t('enterpriseIntegrations.chatops.channelId')}
                                         className="h-8 text-xs"
+                                        required
                                     />
-                                    <Button type="submit" size="sm" className="h-8 shrink-0 text-xs">
-                                        <Plus className="size-3.5" />
-                                    </Button>
-                                </div>
-                            </form>
+                                    <div className="flex gap-1.5">
+                                        <Input
+                                            value={chatChannelName}
+                                            onChange={(e) => setChatChannelName(e.target.value)}
+                                            placeholder={t('enterpriseIntegrations.chatops.channelName')}
+                                            className="h-8 text-xs"
+                                        />
+                                        <Button type="submit" size="sm" className="h-8 shrink-0 text-xs">
+                                            <Plus className="size-3.5" />
+                                        </Button>
+                                    </div>
+                                </form>
+                            )
                         )}
                         {chatProjectChannels.length === 0 ? (
                             <p className="text-xs text-[var(--text-muted)]">

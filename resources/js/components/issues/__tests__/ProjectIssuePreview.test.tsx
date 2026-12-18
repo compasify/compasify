@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import { DEFAULT_ISSUE_MODE } from '@/hooks/useProjectPreferences';
 import type { IssueDetailData } from '../IssueDetailView';
 import { IssueDetailView } from '../IssueDetailView';
-import { extractIssueDetailData } from '../ProjectIssuePreview';
+import { extractIssueDetailData, shouldPreventIssueDialogEscape } from '../ProjectIssuePreview';
 
 let mockPageProps: Record<string, unknown> = { auth: null };
 
@@ -603,5 +603,18 @@ describe('ProjectIssuePreview defaults and full Jira detail', () => {
         );
         expect(doneHtml).toContain('data-status-category="done"');
         expect(doneHtml).toContain('bg-emerald-50/95');
+    });
+
+    it('prevents closing the issue modal on Escape while inline editing is active', () => {
+        const inlineRoot = {
+            querySelector: (selector: string) => (selector === '[data-inline-editing="true"]' ? ({} as Element) : null),
+        } as unknown as ParentNode;
+        const cleanRoot = {
+            querySelector: () => null,
+        } as unknown as ParentNode;
+
+        expect(shouldPreventIssueDialogEscape({ defaultPrevented: true, target: null }, cleanRoot, null)).toBe(true);
+        expect(shouldPreventIssueDialogEscape({ defaultPrevented: false, target: null }, inlineRoot, null)).toBe(true);
+        expect(shouldPreventIssueDialogEscape({ defaultPrevented: false, target: null }, cleanRoot, null)).toBe(false);
     });
 });

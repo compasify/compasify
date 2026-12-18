@@ -27,6 +27,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { type TranslationKey, useTranslation } from '@/i18n';
 import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
+import { findAutomationTemplate } from '@/lib/automationTemplates';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { PriorityDto, StatusDto } from '@/types/issue';
 import type { AutomationRuleDto } from '@/types/automation';
@@ -62,6 +63,28 @@ function Wrapper({ project, children }: { project: Project | null; children: Rea
     return <OrgAdminLayout maxWidth="max-w-5xl">{children}</OrgAdminLayout>;
 }
 
+const VALID_URL_TRIGGERS = new Set([
+    'issue_created',
+    'issue_transitioned',
+    'field_value_changed',
+    'comment_added',
+    'sprint_started',
+    'sprint_completed',
+    'release.published',
+    'scheduled',
+    'manual_button',
+    'incoming_webhook',
+]);
+
+function readBuilderQueryPreset(): { templateId: string | null; trigger: string | null } {
+    if (typeof window === 'undefined') return { templateId: null, trigger: null };
+    const params = new URLSearchParams(window.location.search);
+    const templateId = params.get('template');
+    const rawTrigger = params.get('trigger');
+    const trigger = rawTrigger && VALID_URL_TRIGGERS.has(rawTrigger) ? rawTrigger : null;
+    return { templateId, trigger };
+}
+
 export default function AutomationBuilder({
     project,
     rule,
@@ -77,9 +100,24 @@ export default function AutomationBuilder({
     const canEdit = !rule || rule.actor_user_id === user?.id;
     const basePath = project ? `/projects/${project.id}/automation` : '/admin/automation';
 
-    const [name, setName] = useState(rule?.name ?? '');
-    const [description, setDescription] = useState(rule?.description ?? '');
-    const [triggerType, setTriggerType] = useState(rule?.trigger_type ?? 'issue_created');
+    const queryPreset = !rule ? readBuilderQueryPreset() : { templateId: null, trigger: null };
+    const initialTemplate = !rule ? findAutomationTemplate(queryPreset.templateId) : null;
+
+    const [name, setName] = useState(
+        rule?.name ??
+            (initialTemplate ? (locale === 'vi' ? initialTemplate.defaultNameVi : initialTemplate.defaultNameEn) : ''),
+    );
+    const [description, setDescription] = useState(
+        rule?.description ??
+            (initialTemplate
+                ? locale === 'vi'
+                    ? initialTemplate.defaultDescriptionVi
+                    : initialTemplate.defaultDescriptionEn
+                : ''),
+    );
+    const [triggerType, setTriggerType] = useState(
+        rule?.trigger_type ?? initialTemplate?.triggerType ?? queryPreset.trigger ?? 'issue_created',
+    );
     const [cronExpr, setCronExpr] = useState(asStr(rule?.trigger_config?.cron, '0 * * * *'));
     const [scheduledJql, setScheduledJql] = useState(asStr(rule?.trigger_config?.jql, ''));
     const [transitionToStatusId, setTransitionToStatusId] = useState(asStr(rule?.trigger_config?.to_status_id, 'any'));
@@ -89,19 +127,32 @@ export default function AutomationBuilder({
     const [docsSpaceId, setDocsSpaceId] = useState(asStr(rule?.trigger_config?.space_id, 'any'));
     const [staleDays, setStaleDays] = useState(asStr(rule?.trigger_config?.days, '90'));
     const [staleCooldownDays, setStaleCooldownDays] = useState(asStr(rule?.trigger_config?.cooldown_days, '7'));
-    const [manualButtonLabel, setManualButtonLabel] = useState(asStr(rule?.trigger_config?.button_label, ''));
-    const [manualPlacement, setManualPlacement] = useState(asStr(rule?.trigger_config?.placement, 'both'));
-    const [manualJqlCondition, setManualJqlCondition] = useState(asStr(rule?.trigger_config?.jql_condition, ''));
+    const [manualButtonLabel, setManualButtonLabel] = useState(
+        asStr(rule?.trigger_config?.button_label, initialTemplate?.triggerConfig?.button_label ?? ''),
+    );
+    const [manualPlacement, setManualPlacement] = useState(
+        asStr(
+            rule?.trigger_config?.placement,
+            initialTemplate?.triggerConfig?.placement ??
+                (queryPreset.trigger === 'manual_button' ? 'issue_card' : 'both'),
+        ),
+    );
+    const [manualJqlCondition, setManualJqlCondition] = useState(
+        asStr(rule?.trigger_config?.jql_condition, initialTemplate?.triggerConfig?.jql_condition ?? ''),
+    );
     const [conditions, setConditions] = useState<Record<string, unknown>[]>(
-        (rule?.rule_tree?.conditions as Record<string, unknown>[]) ?? [],
+        (rule?.rule_tree?.conditions as Record<string, unknown>[]) ??
+            (initialTemplate ? initialTemplate.conditions.map((c) => ({ ...c })) : []),
     );
     const [branches, setBranches] = useState<Record<string, unknown>[]>(
-        (rule?.rule_tree?.branches as Record<string, unknown>[]) ?? [],
+        (rule?.rule_tree?.branches as Record<string, unknown>[]) ??
+            (initialTemplate ? initialTemplate.branches.map((b) => ({ ...b })) : []),
     );
     const [actions, setActions] = useState<Record<string, unknown>[]>(
-        (rule?.rule_tree?.actions as Record<string, unknown>[]) ?? [
-            { type: 'add_comment', body: 'Automated rule ran for {{issue.key}}.' },
-        ],
+        (rule?.rule_tree?.actions as Record<string, unknown>[]) ??
+            (initialTemplate
+                ? initialTemplate.actions.map((a) => ({ ...a }))
+                : [{ type: 'add_comment', body: 'Automated rule ran for {{issue.key}}.' }]),
     );
     const [saving, setSaving] = useState(false);
 

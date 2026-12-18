@@ -1,3 +1,20 @@
+import {
+    closestCenter,
+    DndContext,
+    type DragEndEvent,
+    KeyboardSensor,
+    PointerSensor,
+    useSensor,
+    useSensors,
+} from '@dnd-kit/core';
+import {
+    arrayMove,
+    SortableContext,
+    sortableKeyboardCoordinates,
+    useSortable,
+    verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { Link, router, usePage } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
 import {
@@ -21,6 +38,7 @@ import {
     FlagOff,
     GitBranch,
     Globe,
+    GripVertical,
     HelpCircle,
     Layers,
     Link2,
@@ -36,11 +54,10 @@ import {
     Trash2,
     X,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { TransitionScreenModal, type TransitionSubmitPayload } from '@/components/boards/TransitionScreenModal';
 import { TipTapEditor, TipTapRenderer } from '@/components/editor/TipTapEditor';
-import { ManualTriggerBar } from '@/components/automation/ManualTriggerBar';
 import { IssueTypeIcon } from '@/components/icons/JiraIcons';
 import { CommandWindowModal } from '@/components/issues/CommandWindowModal';
 import { PluginIssueActionItems, PluginIssueDetailPanels } from '@/components/integrations/PluginUiSlotRenderer';
@@ -75,6 +92,12 @@ import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
+import {
+    buildSidebarCardsStorageKey,
+    loadSidebarCardOrder,
+    saveSidebarCardOrder,
+    type SidebarCardId,
+} from '@/lib/issueLayout';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { AvailableTransitionDto } from '@/types/board';
 import type {
@@ -107,6 +130,7 @@ import { ChildIssuesColumnPicker, ChildIssuesTable, useChildTableColumns } from 
 import { ConcurrencyBanner } from './ConcurrencyBanner';
 import { ConfluencePagesPanel } from './ConfluencePagesPanel';
 import { DevPanel } from './DevPanel';
+import { IssueAutomationPanel } from './IssueAutomationPanel';
 import { IssueChecklistPanel } from './IssueChecklistPanel';
 import { IssueDetailsSidebarFields } from './IssueDetailsSidebarFields';
 import { IssueLinksPanel } from './IssueLinksPanel';
@@ -138,6 +162,54 @@ function FieldHint({ text }: { text: string }) {
             </TooltipTrigger>
             <TooltipContent className="max-w-xs leading-snug">{text}</TooltipContent>
         </Tooltip>
+    );
+}
+
+function SortableSidebarCard({
+    id,
+    dragLabel,
+    children,
+}: {
+    id: SidebarCardId;
+    dragLabel: string;
+    children: (dragHandle: ReactNode) => ReactNode;
+}) {
+    const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
+        id,
+    });
+    const style = {
+        transform: CSS.Transform.toString(transform),
+        transition,
+    };
+
+    const dragHandle = (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <button
+                    ref={setActivatorNodeRef}
+                    type="button"
+                    data-testid={`sidebar-card-drag-${id}`}
+                    aria-label={dragLabel}
+                    onClick={(e) => e.stopPropagation()}
+                    className="inline-flex size-5 shrink-0 cursor-grab items-center justify-center rounded text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] group-hover/scard:opacity-100 group-focus-within/scard:opacity-100 active:cursor-grabbing print:hidden"
+                    {...attributes}
+                    {...listeners}
+                >
+                    <GripVertical className="size-3.5" />
+                </button>
+            </TooltipTrigger>
+            <TooltipContent>{dragLabel}</TooltipContent>
+        </Tooltip>
+    );
+
+    return (
+        <div
+            ref={setNodeRef}
+            style={style}
+            className={`group/scard ${isDragging ? 'relative z-20 opacity-95 shadow-lg' : ''}`}
+        >
+            {children(dragHandle)}
+        </div>
     );
 }
 
@@ -740,6 +812,32 @@ export function IssueDetailView({
             : 'space-y-4';
     const currentUserId = pageProps.auth?.user?.id ?? null;
     const canAccessAdmin = Boolean(pageProps.canAccessAdmin);
+    const sidebarCardsStorageKey = useMemo(
+        () => buildSidebarCardsStorageKey(currentUserId, issue.project_id),
+        [currentUserId, issue.project_id],
+    );
+    const [sidebarCardOrder, setSidebarCardOrder] = useState<SidebarCardId[]>(() =>
+        loadSidebarCardOrder(sidebarCardsStorageKey),
+    );
+    useEffect(() => {
+        setSidebarCardOrder(loadSidebarCardOrder(sidebarCardsStorageKey));
+    }, [sidebarCardsStorageKey]);
+    const sidebarCardSensors = useSensors(
+        useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+        useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    );
+    const handleSidebarCardDragEnd = (event: DragEndEvent) => {
+        const { active, over } = event;
+        if (!over || active.id === over.id) return;
+        setSidebarCardOrder((prev) => {
+            const oldIndex = prev.indexOf(active.id as SidebarCardId);
+            const newIndex = prev.indexOf(over.id as SidebarCardId);
+            if (oldIndex < 0 || newIndex < 0) return prev;
+            const next = arrayMove(prev, oldIndex, newIndex);
+            saveSidebarCardOrder(sidebarCardsStorageKey, next);
+            return next;
+        });
+    };
     const canAssignToMe = Boolean(
         permissions.canAssign &&
         currentUserId &&
@@ -1464,12 +1562,6 @@ export function IssueDetailView({
                 <div className="flex flex-wrap items-center gap-1.5 print:hidden">
                     <PresenceBar issueId={issue.id} />
                     <PluginIssueActionItems slots={resolvedPluginSlots} />
-                    <ManualTriggerBar
-                        projectId={issue.project_id}
-                        placement="issue_card"
-                        issueId={issue.id}
-                        onTriggered={() => router.reload()}
-                    />
                     {permissions.canEdit && (
                         <>
                             <TooltipProvider>
@@ -1583,13 +1675,26 @@ export function IssueDetailView({
                     {/* Summary */}
                     <div className={summaryBarClass} data-testid="issue-summary-bar">
                         {editingSummary && permissions.canEdit ? (
-                            <div className="flex items-center gap-2">
+                            <div
+                                className="flex items-center gap-2"
+                                data-inline-editing="true"
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Escape') {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        setSummaryDraft(issue.summary);
+                                        setEditingSummary(false);
+                                    }
+                                }}
+                            >
                                 <Input
                                     value={summaryDraft}
                                     onChange={(e) => setSummaryDraft(e.target.value)}
                                     onKeyDown={(e) => {
                                         if (e.key === 'Enter') saveSummary();
                                         if (e.key === 'Escape') {
+                                            e.preventDefault();
+                                            e.stopPropagation();
                                             setSummaryDraft(issue.summary);
                                             setEditingSummary(false);
                                         }
@@ -1787,7 +1892,24 @@ export function IssueDetailView({
                                 )}
 
                                 {editingDescription ? (
-                                    <div className="space-y-2.5">
+                                    <div
+                                        className="space-y-2.5"
+                                        data-inline-editing="true"
+                                        onKeyDown={(e) => {
+                                            if (
+                                                e.key === 'Escape' &&
+                                                !document.querySelector(
+                                                    '.tippy-box, [data-tippy-root], [data-radix-popper-content-wrapper]',
+                                                )
+                                            ) {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                setEditingDescription(false);
+                                                setConflict(null);
+                                                setDescriptionDraft(issue.description_json);
+                                            }
+                                        }}
+                                    >
                                         <TipTapEditor
                                             value={descriptionDraft}
                                             onChange={setDescriptionDraft}
@@ -2062,7 +2184,22 @@ export function IssueDetailView({
                                 )}
 
                                 {childrenExpanded && addingSubtask && (
-                                    <form onSubmit={createSubtask} className="flex items-center gap-2 print:hidden">
+                                    <form
+                                        onSubmit={createSubtask}
+                                        data-inline-editing="true"
+                                        onKeyDown={(e) => {
+                                            if (
+                                                e.key === 'Escape' &&
+                                                !document.querySelector('[data-radix-popper-content-wrapper]')
+                                            ) {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                setAddingSubtask(false);
+                                                setSubtaskSummary('');
+                                            }
+                                        }}
+                                        className="flex items-center gap-2 print:hidden"
+                                    >
                                         {isEpic && epicChildTypes.length > 1 && (
                                             <Select
                                                 value={
@@ -2098,9 +2235,18 @@ export function IssueDetailView({
                                         <Input
                                             value={subtaskSummary}
                                             onChange={(e) => setSubtaskSummary(e.target.value)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Escape') {
+                                                    e.preventDefault();
+                                                    e.stopPropagation();
+                                                    setAddingSubtask(false);
+                                                    setSubtaskSummary('');
+                                                }
+                                            }}
                                             placeholder={t('globalCreate.summaryPlaceholder')}
                                             className="h-8 text-xs"
                                             data-testid="subtask-summary-input"
+                                            autoFocus
                                             required
                                         />
                                         <Button
@@ -2224,403 +2370,703 @@ export function IssueDetailView({
 
                     <div className={detailsBodyClass}>
                         <TooltipProvider>
-                            <Card>
-                                <CardHeader className="p-0">
-                                    <button
-                                        type="button"
-                                        data-testid="details-toggle-btn"
-                                        aria-expanded={detailsExpanded}
-                                        onClick={() => setDetailsExpanded((prev) => !prev)}
-                                        className="flex w-full cursor-pointer items-center justify-between px-4 py-3 text-left transition-colors hover:bg-[var(--bg-hover)]/50"
-                                    >
-                                        <CardTitle className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                            {t('issues.details')}
-                                        </CardTitle>
-                                        {detailsExpanded ? (
-                                            <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
-                                        ) : (
-                                            <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
-                                        )}
-                                    </button>
-                                </CardHeader>
-                                <CardContent
-                                    className={
-                                        detailsExpanded
-                                            ? 'space-y-3 px-2.5 pb-3.5 text-xs'
-                                            : 'hidden space-y-3 px-2.5 pb-3.5 text-xs print:block'
-                                    }
-                                >
-                                    <IssueDetailsSidebarFields
-                                        issue={issue}
-                                        permissions={permissions}
-                                        metadata={metadata}
-                                        currentUserId={currentUserId}
-                                        canAssignToMe={canAssignToMe}
-                                        isEpic={isEpic}
-                                        isSubtask={isSubtask}
-                                        isOverlay={isOverlay}
-                                        onClose={onClose}
-                                        onSelectIssue={onSelectIssue}
-                                        patchIssue={patchIssue}
-                                        toggleRelation={toggleRelation}
-                                        onCustomFieldsSaved={() =>
-                                            onMutated
-                                                ? onMutated(false)
-                                                : router.reload({ only: ['issue', 'activities'] })
-                                        }
-                                        focusFieldRequest={focusFieldRequest}
-                                    />
-
-                                    <div className="mx-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 px-2.5 py-2">
-                                        <div className="flex items-center justify-between gap-1.5">
-                                            <button
-                                                type="button"
-                                                data-testid="advanced-scheduling-toggle-btn"
-                                                aria-expanded={advancedSchedulingExpanded}
-                                                onClick={() => setAdvancedSchedulingExpanded((prev) => !prev)}
-                                                className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
-                                            >
-                                                <span>{t('planning.advancedScheduling')}</span>
-                                                {advancedSchedulingExpanded ? (
-                                                    <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
-                                                ) : (
-                                                    <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
-                                                )}
-                                            </button>
-                                            <FieldHint text={t('planning.advancedSchedulingTooltip')} />
-                                        </div>
-                                        {advancedSchedulingExpanded && (
-                                            <div className="mt-2.5 space-y-2.5 text-xs">
-                                                <div className="grid grid-cols-3 items-center gap-2">
-                                                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
-                                                        <span>{t('planning.schedulingMode')}</span>
-                                                        <FieldHint text={t('planning.schedulingModeTooltip')} />
-                                                    </span>
-                                                    <div className="col-span-2">
-                                                        <Select
-                                                            disabled={!permissions.canEdit}
-                                                            value={issue.scheduling_mode ?? 'auto'}
-                                                            onValueChange={(val) =>
-                                                                patchIssue({ scheduling_mode: val })
-                                                            }
-                                                        >
-                                                            <SelectTrigger className="h-7 text-xs">
-                                                                <SelectValue />
-                                                            </SelectTrigger>
-                                                            <SelectContent>
-                                                                <SelectItem value="auto">
-                                                                    {t('planning.modeAuto')}
-                                                                </SelectItem>
-                                                                <SelectItem value="manual">
-                                                                    {t('planning.modeManual')}
-                                                                </SelectItem>
-                                                            </SelectContent>
-                                                        </Select>
-                                                    </div>
-                                                </div>
-                                                <div className="grid grid-cols-3 items-center gap-2">
-                                                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
-                                                        <span>{t('planning.constraintType')}</span>
-                                                        <FieldHint text={t('planning.constraintTypeTooltip')} />
-                                                    </span>
-                                                    <div className="col-span-2">
-                                                        <Select
-                                                            disabled={!permissions.canEdit}
-                                                            value={issue.constraint_type ?? 'asap'}
-                                                            onValueChange={(val) =>
-                                                                patchIssue({ constraint_type: val })
-                                                            }
-                                                        >
-                                                            <SelectTrigger className="h-7 text-xs">
-                                                                <SelectValue />
-                                                            </SelectTrigger>
-                                                            <SelectContent>
-                                                                <SelectItem value="asap">
-                                                                    {t('planning.constraints.asap')}
-                                                                </SelectItem>
-                                                                <SelectItem value="alap">
-                                                                    {t('planning.constraints.alap')}
-                                                                </SelectItem>
-                                                                <SelectItem value="snet">
-                                                                    {t('planning.constraints.snet')}
-                                                                </SelectItem>
-                                                                <SelectItem value="snlt">
-                                                                    {t('planning.constraints.snlt')}
-                                                                </SelectItem>
-                                                                <SelectItem value="fnet">
-                                                                    {t('planning.constraints.fnet')}
-                                                                </SelectItem>
-                                                                <SelectItem value="fnlt">
-                                                                    {t('planning.constraints.fnlt')}
-                                                                </SelectItem>
-                                                                <SelectItem value="mso">
-                                                                    {t('planning.constraints.mso')}
-                                                                </SelectItem>
-                                                                <SelectItem value="mfo">
-                                                                    {t('planning.constraints.mfo')}
-                                                                </SelectItem>
-                                                            </SelectContent>
-                                                        </Select>
-                                                    </div>
-                                                </div>
-                                                {issue.constraint_type &&
-                                                    issue.constraint_type !== 'asap' &&
-                                                    issue.constraint_type !== 'alap' && (
-                                                        <div className="grid grid-cols-3 items-center gap-2">
-                                                            <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
-                                                                <span>{t('planning.constraintDate')}</span>
-                                                                <FieldHint text={t('planning.constraintDateTooltip')} />
-                                                            </span>
-                                                            <div className="col-span-2">
-                                                                <Input
-                                                                    type="date"
-                                                                    disabled={!permissions.canEdit}
-                                                                    value={issue.constraint_date ?? ''}
-                                                                    onChange={(e) =>
-                                                                        patchIssue({
-                                                                            constraint_date: e.target.value || null,
-                                                                        })
+                            <DndContext
+                                sensors={sidebarCardSensors}
+                                collisionDetection={closestCenter}
+                                onDragEnd={handleSidebarCardDragEnd}
+                            >
+                                <SortableContext items={sidebarCardOrder} strategy={verticalListSortingStrategy}>
+                                    <div className="space-y-3" data-testid="issue-sidebar-cards">
+                                        {sidebarCardOrder.map((cardId) => {
+                                            if (cardId === 'details') {
+                                                return (
+                                                    <SortableSidebarCard
+                                                        key="details"
+                                                        id="details"
+                                                        dragLabel={t('issues.detailsSidebar.dragToReorder')}
+                                                    >
+                                                        {(dragHandle) => (
+                                                            <Card data-testid="details-card">
+                                                                <CardHeader className="p-0">
+                                                                    <div className="flex items-center justify-between pr-2.5">
+                                                                        <button
+                                                                            type="button"
+                                                                            data-testid="details-toggle-btn"
+                                                                            aria-expanded={detailsExpanded}
+                                                                            onClick={() =>
+                                                                                setDetailsExpanded((prev) => !prev)
+                                                                            }
+                                                                            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-4 py-3 text-left transition-colors hover:bg-[var(--bg-hover)]/50"
+                                                                        >
+                                                                            <CardTitle className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                                                                {t('issues.details')}
+                                                                            </CardTitle>
+                                                                            {detailsExpanded ? (
+                                                                                <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                                                                            ) : (
+                                                                                <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                                                                            )}
+                                                                        </button>
+                                                                        {dragHandle}
+                                                                    </div>
+                                                                </CardHeader>
+                                                                <CardContent
+                                                                    className={
+                                                                        detailsExpanded
+                                                                            ? 'space-y-3 px-2.5 pb-3.5 text-xs'
+                                                                            : 'hidden space-y-3 px-2.5 pb-3.5 text-xs print:block'
                                                                     }
-                                                                    className="h-7 text-xs"
-                                                                />
-                                                            </div>
-                                                        </div>
-                                                    )}
-                                                <div className="grid grid-cols-3 items-center gap-2">
-                                                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
-                                                        <span>{t('planning.deadlineDate')}</span>
-                                                        <FieldHint text={t('planning.deadlineDateTooltip')} />
-                                                    </span>
-                                                    <div className="col-span-2">
-                                                        <Input
-                                                            type="date"
-                                                            disabled={!permissions.canEdit}
-                                                            value={issue.deadline_date ?? ''}
-                                                            onChange={(e) =>
-                                                                patchIssue({ deadline_date: e.target.value || null })
-                                                            }
-                                                            className="h-7 text-xs"
-                                                        />
-                                                    </div>
-                                                </div>
-                                                <div className="grid grid-cols-3 items-center gap-2">
-                                                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
-                                                        <span>{t('planning.taskType')}</span>
-                                                        <FieldHint text={t('planning.taskTypeTooltip')} />
-                                                    </span>
-                                                    <div className="col-span-2">
-                                                        <Select
-                                                            disabled={!permissions.canEdit}
-                                                            value={issue.task_type ?? 'fixed_units'}
-                                                            onValueChange={(val) => patchIssue({ task_type: val })}
-                                                        >
-                                                            <SelectTrigger className="h-7 text-xs">
-                                                                <SelectValue />
-                                                            </SelectTrigger>
-                                                            <SelectContent>
-                                                                <SelectItem value="fixed_units">
-                                                                    {t('planning.taskTypes.fixed_units')}
-                                                                </SelectItem>
-                                                                <SelectItem value="fixed_duration">
-                                                                    {t('planning.taskTypes.fixed_duration')}
-                                                                </SelectItem>
-                                                                <SelectItem value="fixed_work">
-                                                                    {t('planning.taskTypes.fixed_work')}
-                                                                </SelectItem>
-                                                            </SelectContent>
-                                                        </Select>
-                                                    </div>
-                                                </div>
-                                                <div className="flex flex-wrap gap-3 pt-1">
-                                                    <label className="flex items-center gap-1.5 text-[11px]">
-                                                        <input
-                                                            type="checkbox"
-                                                            disabled={!permissions.canEdit}
-                                                            checked={Boolean(issue.is_milestone)}
-                                                            onChange={(e) =>
-                                                                patchIssue({ is_milestone: e.target.checked })
-                                                            }
-                                                        />
-                                                        <span>{t('planning.milestoneTask')}</span>
-                                                        <FieldHint text={t('planning.milestoneTaskTooltip')} />
-                                                    </label>
-                                                    <label className="flex items-center gap-1.5 text-[11px]">
-                                                        <input
-                                                            type="checkbox"
-                                                            disabled={!permissions.canEdit}
-                                                            checked={Boolean(issue.effort_driven)}
-                                                            onChange={(e) =>
-                                                                patchIssue({ effort_driven: e.target.checked })
-                                                            }
-                                                        />
-                                                        <span>{t('planning.effortDriven')}</span>
-                                                        <FieldHint text={t('planning.effortDrivenTooltip')} />
-                                                    </label>
-                                                    <label className="flex items-center gap-1.5 text-[11px]">
-                                                        <input
-                                                            type="checkbox"
-                                                            disabled={!permissions.canEdit}
-                                                            checked={Boolean(issue.is_inactive)}
-                                                            onChange={(e) =>
-                                                                patchIssue({ is_inactive: e.target.checked })
-                                                            }
-                                                        />
-                                                        <span>{t('planning.inactiveTask')}</span>
-                                                        <FieldHint text={t('planning.inactiveTaskTooltip')} />
-                                                    </label>
-                                                </div>
-                                            </div>
-                                        )}
+                                                                >
+                                                                    <IssueDetailsSidebarFields
+                                                                        issue={issue}
+                                                                        permissions={permissions}
+                                                                        metadata={metadata}
+                                                                        currentUserId={currentUserId}
+                                                                        canAssignToMe={canAssignToMe}
+                                                                        isEpic={isEpic}
+                                                                        isSubtask={isSubtask}
+                                                                        isOverlay={isOverlay}
+                                                                        onClose={onClose}
+                                                                        onSelectIssue={onSelectIssue}
+                                                                        patchIssue={patchIssue}
+                                                                        toggleRelation={toggleRelation}
+                                                                        onCustomFieldsSaved={() =>
+                                                                            onMutated
+                                                                                ? onMutated(false)
+                                                                                : router.reload({
+                                                                                      only: ['issue', 'activities'],
+                                                                                  })
+                                                                        }
+                                                                        focusFieldRequest={focusFieldRequest}
+                                                                    />
+
+                                                                    <div className="mx-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 px-2.5 py-2">
+                                                                        <div className="flex items-center justify-between gap-1.5">
+                                                                            <button
+                                                                                type="button"
+                                                                                data-testid="advanced-scheduling-toggle-btn"
+                                                                                aria-expanded={
+                                                                                    advancedSchedulingExpanded
+                                                                                }
+                                                                                onClick={() =>
+                                                                                    setAdvancedSchedulingExpanded(
+                                                                                        (prev) => !prev,
+                                                                                    )
+                                                                                }
+                                                                                className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                                                                            >
+                                                                                <span>
+                                                                                    {t('planning.advancedScheduling')}
+                                                                                </span>
+                                                                                {advancedSchedulingExpanded ? (
+                                                                                    <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                                                                                ) : (
+                                                                                    <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                                                                                )}
+                                                                            </button>
+                                                                            <FieldHint
+                                                                                text={t(
+                                                                                    'planning.advancedSchedulingTooltip',
+                                                                                )}
+                                                                            />
+                                                                        </div>
+                                                                        {advancedSchedulingExpanded && (
+                                                                            <div className="mt-2.5 space-y-2.5 text-xs">
+                                                                                <div className="grid grid-cols-3 items-center gap-2">
+                                                                                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                                                                                        <span>
+                                                                                            {t(
+                                                                                                'planning.schedulingMode',
+                                                                                            )}
+                                                                                        </span>
+                                                                                        <FieldHint
+                                                                                            text={t(
+                                                                                                'planning.schedulingModeTooltip',
+                                                                                            )}
+                                                                                        />
+                                                                                    </span>
+                                                                                    <div className="col-span-2">
+                                                                                        <Select
+                                                                                            disabled={
+                                                                                                !permissions.canEdit
+                                                                                            }
+                                                                                            value={
+                                                                                                issue.scheduling_mode ??
+                                                                                                'auto'
+                                                                                            }
+                                                                                            onValueChange={(val) =>
+                                                                                                patchIssue({
+                                                                                                    scheduling_mode:
+                                                                                                        val,
+                                                                                                })
+                                                                                            }
+                                                                                        >
+                                                                                            <SelectTrigger className="h-7 text-xs">
+                                                                                                <SelectValue />
+                                                                                            </SelectTrigger>
+                                                                                            <SelectContent>
+                                                                                                <SelectItem value="auto">
+                                                                                                    {t(
+                                                                                                        'planning.modeAuto',
+                                                                                                    )}
+                                                                                                </SelectItem>
+                                                                                                <SelectItem value="manual">
+                                                                                                    {t(
+                                                                                                        'planning.modeManual',
+                                                                                                    )}
+                                                                                                </SelectItem>
+                                                                                            </SelectContent>
+                                                                                        </Select>
+                                                                                    </div>
+                                                                                </div>
+                                                                                <div className="grid grid-cols-3 items-center gap-2">
+                                                                                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                                                                                        <span>
+                                                                                            {t(
+                                                                                                'planning.constraintType',
+                                                                                            )}
+                                                                                        </span>
+                                                                                        <FieldHint
+                                                                                            text={t(
+                                                                                                'planning.constraintTypeTooltip',
+                                                                                            )}
+                                                                                        />
+                                                                                    </span>
+                                                                                    <div className="col-span-2">
+                                                                                        <Select
+                                                                                            disabled={
+                                                                                                !permissions.canEdit
+                                                                                            }
+                                                                                            value={
+                                                                                                issue.constraint_type ??
+                                                                                                'asap'
+                                                                                            }
+                                                                                            onValueChange={(val) =>
+                                                                                                patchIssue({
+                                                                                                    constraint_type:
+                                                                                                        val,
+                                                                                                })
+                                                                                            }
+                                                                                        >
+                                                                                            <SelectTrigger className="h-7 text-xs">
+                                                                                                <SelectValue />
+                                                                                            </SelectTrigger>
+                                                                                            <SelectContent>
+                                                                                                <SelectItem value="asap">
+                                                                                                    {t(
+                                                                                                        'planning.constraints.asap',
+                                                                                                    )}
+                                                                                                </SelectItem>
+                                                                                                <SelectItem value="alap">
+                                                                                                    {t(
+                                                                                                        'planning.constraints.alap',
+                                                                                                    )}
+                                                                                                </SelectItem>
+                                                                                                <SelectItem value="snet">
+                                                                                                    {t(
+                                                                                                        'planning.constraints.snet',
+                                                                                                    )}
+                                                                                                </SelectItem>
+                                                                                                <SelectItem value="snlt">
+                                                                                                    {t(
+                                                                                                        'planning.constraints.snlt',
+                                                                                                    )}
+                                                                                                </SelectItem>
+                                                                                                <SelectItem value="fnet">
+                                                                                                    {t(
+                                                                                                        'planning.constraints.fnet',
+                                                                                                    )}
+                                                                                                </SelectItem>
+                                                                                                <SelectItem value="fnlt">
+                                                                                                    {t(
+                                                                                                        'planning.constraints.fnlt',
+                                                                                                    )}
+                                                                                                </SelectItem>
+                                                                                                <SelectItem value="mso">
+                                                                                                    {t(
+                                                                                                        'planning.constraints.mso',
+                                                                                                    )}
+                                                                                                </SelectItem>
+                                                                                                <SelectItem value="mfo">
+                                                                                                    {t(
+                                                                                                        'planning.constraints.mfo',
+                                                                                                    )}
+                                                                                                </SelectItem>
+                                                                                            </SelectContent>
+                                                                                        </Select>
+                                                                                    </div>
+                                                                                </div>
+                                                                                {issue.constraint_type &&
+                                                                                    issue.constraint_type !== 'asap' &&
+                                                                                    issue.constraint_type !==
+                                                                                        'alap' && (
+                                                                                        <div className="grid grid-cols-3 items-center gap-2">
+                                                                                            <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                                                                                                <span>
+                                                                                                    {t(
+                                                                                                        'planning.constraintDate',
+                                                                                                    )}
+                                                                                                </span>
+                                                                                                <FieldHint
+                                                                                                    text={t(
+                                                                                                        'planning.constraintDateTooltip',
+                                                                                                    )}
+                                                                                                />
+                                                                                            </span>
+                                                                                            <div className="col-span-2">
+                                                                                                <Input
+                                                                                                    type="date"
+                                                                                                    disabled={
+                                                                                                        !permissions.canEdit
+                                                                                                    }
+                                                                                                    value={
+                                                                                                        issue.constraint_date ??
+                                                                                                        ''
+                                                                                                    }
+                                                                                                    onChange={(e) =>
+                                                                                                        patchIssue({
+                                                                                                            constraint_date:
+                                                                                                                e.target
+                                                                                                                    .value ||
+                                                                                                                null,
+                                                                                                        })
+                                                                                                    }
+                                                                                                    className="h-7 text-xs"
+                                                                                                />
+                                                                                            </div>
+                                                                                        </div>
+                                                                                    )}
+                                                                                <div className="grid grid-cols-3 items-center gap-2">
+                                                                                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                                                                                        <span>
+                                                                                            {t('planning.deadlineDate')}
+                                                                                        </span>
+                                                                                        <FieldHint
+                                                                                            text={t(
+                                                                                                'planning.deadlineDateTooltip',
+                                                                                            )}
+                                                                                        />
+                                                                                    </span>
+                                                                                    <div className="col-span-2">
+                                                                                        <Input
+                                                                                            type="date"
+                                                                                            disabled={
+                                                                                                !permissions.canEdit
+                                                                                            }
+                                                                                            value={
+                                                                                                issue.deadline_date ??
+                                                                                                ''
+                                                                                            }
+                                                                                            onChange={(e) =>
+                                                                                                patchIssue({
+                                                                                                    deadline_date:
+                                                                                                        e.target
+                                                                                                            .value ||
+                                                                                                        null,
+                                                                                                })
+                                                                                            }
+                                                                                            className="h-7 text-xs"
+                                                                                        />
+                                                                                    </div>
+                                                                                </div>
+                                                                                <div className="grid grid-cols-3 items-center gap-2">
+                                                                                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                                                                                        <span>
+                                                                                            {t('planning.taskType')}
+                                                                                        </span>
+                                                                                        <FieldHint
+                                                                                            text={t(
+                                                                                                'planning.taskTypeTooltip',
+                                                                                            )}
+                                                                                        />
+                                                                                    </span>
+                                                                                    <div className="col-span-2">
+                                                                                        <Select
+                                                                                            disabled={
+                                                                                                !permissions.canEdit
+                                                                                            }
+                                                                                            value={
+                                                                                                issue.task_type ??
+                                                                                                'fixed_units'
+                                                                                            }
+                                                                                            onValueChange={(val) =>
+                                                                                                patchIssue({
+                                                                                                    task_type: val,
+                                                                                                })
+                                                                                            }
+                                                                                        >
+                                                                                            <SelectTrigger className="h-7 text-xs">
+                                                                                                <SelectValue />
+                                                                                            </SelectTrigger>
+                                                                                            <SelectContent>
+                                                                                                <SelectItem value="fixed_units">
+                                                                                                    {t(
+                                                                                                        'planning.taskTypes.fixed_units',
+                                                                                                    )}
+                                                                                                </SelectItem>
+                                                                                                <SelectItem value="fixed_duration">
+                                                                                                    {t(
+                                                                                                        'planning.taskTypes.fixed_duration',
+                                                                                                    )}
+                                                                                                </SelectItem>
+                                                                                                <SelectItem value="fixed_work">
+                                                                                                    {t(
+                                                                                                        'planning.taskTypes.fixed_work',
+                                                                                                    )}
+                                                                                                </SelectItem>
+                                                                                            </SelectContent>
+                                                                                        </Select>
+                                                                                    </div>
+                                                                                </div>
+                                                                                <div className="flex flex-wrap gap-3 pt-1">
+                                                                                    <label className="flex items-center gap-1.5 text-[11px]">
+                                                                                        <input
+                                                                                            type="checkbox"
+                                                                                            disabled={
+                                                                                                !permissions.canEdit
+                                                                                            }
+                                                                                            checked={Boolean(
+                                                                                                issue.is_milestone,
+                                                                                            )}
+                                                                                            onChange={(e) =>
+                                                                                                patchIssue({
+                                                                                                    is_milestone:
+                                                                                                        e.target
+                                                                                                            .checked,
+                                                                                                })
+                                                                                            }
+                                                                                        />
+                                                                                        <span>
+                                                                                            {t(
+                                                                                                'planning.milestoneTask',
+                                                                                            )}
+                                                                                        </span>
+                                                                                        <FieldHint
+                                                                                            text={t(
+                                                                                                'planning.milestoneTaskTooltip',
+                                                                                            )}
+                                                                                        />
+                                                                                    </label>
+                                                                                    <label className="flex items-center gap-1.5 text-[11px]">
+                                                                                        <input
+                                                                                            type="checkbox"
+                                                                                            disabled={
+                                                                                                !permissions.canEdit
+                                                                                            }
+                                                                                            checked={Boolean(
+                                                                                                issue.effort_driven,
+                                                                                            )}
+                                                                                            onChange={(e) =>
+                                                                                                patchIssue({
+                                                                                                    effort_driven:
+                                                                                                        e.target
+                                                                                                            .checked,
+                                                                                                })
+                                                                                            }
+                                                                                        />
+                                                                                        <span>
+                                                                                            {t('planning.effortDriven')}
+                                                                                        </span>
+                                                                                        <FieldHint
+                                                                                            text={t(
+                                                                                                'planning.effortDrivenTooltip',
+                                                                                            )}
+                                                                                        />
+                                                                                    </label>
+                                                                                    <label className="flex items-center gap-1.5 text-[11px]">
+                                                                                        <input
+                                                                                            type="checkbox"
+                                                                                            disabled={
+                                                                                                !permissions.canEdit
+                                                                                            }
+                                                                                            checked={Boolean(
+                                                                                                issue.is_inactive,
+                                                                                            )}
+                                                                                            onChange={(e) =>
+                                                                                                patchIssue({
+                                                                                                    is_inactive:
+                                                                                                        e.target
+                                                                                                            .checked,
+                                                                                                })
+                                                                                            }
+                                                                                        />
+                                                                                        <span>
+                                                                                            {t('planning.inactiveTask')}
+                                                                                        </span>
+                                                                                        <FieldHint
+                                                                                            text={t(
+                                                                                                'planning.inactiveTaskTooltip',
+                                                                                            )}
+                                                                                        />
+                                                                                    </label>
+                                                                                </div>
+                                                                            </div>
+                                                                        )}
+                                                                    </div>
+                                                                </CardContent>
+                                                            </Card>
+                                                        )}
+                                                    </SortableSidebarCard>
+                                                );
+                                            }
+
+                                            if (cardId === 'development') {
+                                                return (
+                                                    <SortableSidebarCard
+                                                        key="development"
+                                                        id="development"
+                                                        dragLabel={t('issues.detailsSidebar.dragToReorder')}
+                                                    >
+                                                        {(dragHandle) => (
+                                                            <Card data-testid="dev-panel-card">
+                                                                <CardContent className="p-3.5 text-xs">
+                                                                    <DevPanel
+                                                                        links={devLinks}
+                                                                        canEdit={permissions.canEdit}
+                                                                        defaultExpanded={
+                                                                            devLinks.length +
+                                                                                devPipelines.length +
+                                                                                devDeployments.length >
+                                                                            0
+                                                                        }
+                                                                        dragHandle={dragHandle}
+                                                                        issueId={issue.id}
+                                                                        issueKey={issue.key}
+                                                                        projectId={issue.project_id}
+                                                                        gitlabMappings={gitlabMappings}
+                                                                        pipelines={devPipelines}
+                                                                        deployments={devDeployments}
+                                                                        onUpdated={notifyInertiaMutated}
+                                                                    />
+                                                                </CardContent>
+                                                            </Card>
+                                                        )}
+                                                    </SortableSidebarCard>
+                                                );
+                                            }
+
+                                            if (cardId === 'automation') {
+                                                return (
+                                                    <SortableSidebarCard
+                                                        key="automation"
+                                                        id="automation"
+                                                        dragLabel={t('issues.detailsSidebar.dragToReorder')}
+                                                    >
+                                                        {(dragHandle) => (
+                                                            <Card data-testid="automation-panel-card">
+                                                                <CardContent className="p-3.5 text-xs">
+                                                                    <IssueAutomationPanel
+                                                                        issue={issue}
+                                                                        canAdminister={Boolean(
+                                                                            permissions.canAdminister || canAccessAdmin,
+                                                                        )}
+                                                                        canCreateIssues={Boolean(
+                                                                            permissions.canCreate ??
+                                                                            permissions.canEdit,
+                                                                        )}
+                                                                        isOverlay={isOverlay}
+                                                                        onClose={onClose}
+                                                                        onUpdated={notifyInertiaMutated}
+                                                                        dragHandle={dragHandle}
+                                                                    />
+                                                                </CardContent>
+                                                            </Card>
+                                                        )}
+                                                    </SortableSidebarCard>
+                                                );
+                                            }
+
+                                            if (cardId === 'time_tracking') {
+                                                return (
+                                                    <SortableSidebarCard
+                                                        key="time_tracking"
+                                                        id="time_tracking"
+                                                        dragLabel={t('issues.detailsSidebar.dragToReorder')}
+                                                    >
+                                                        {(dragHandle) => (
+                                                            <Card data-testid="time-tracking-card">
+                                                                <CardContent className="space-y-2 p-3.5 text-xs">
+                                                                    <div className="flex items-center justify-between gap-2">
+                                                                        <button
+                                                                            type="button"
+                                                                            data-testid="time-tracking-toggle-btn"
+                                                                            aria-expanded={timeTrackingExpanded}
+                                                                            onClick={() =>
+                                                                                setTimeTrackingExpanded((prev) => !prev)
+                                                                            }
+                                                                            className="inline-flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                                                                        >
+                                                                            <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                                                            <span className="truncate">
+                                                                                {t('issues.timeTracking')}
+                                                                            </span>
+                                                                            {timeTrackingExpanded ? (
+                                                                                <ChevronDown className="size-3.5 shrink-0 text-[var(--text-muted)] print:hidden" />
+                                                                            ) : (
+                                                                                <ChevronRight className="size-3.5 shrink-0 text-[var(--text-muted)] print:hidden" />
+                                                                            )}
+                                                                        </button>
+                                                                        <div className="flex shrink-0 items-center gap-1">
+                                                                            {permissions.canWork && (
+                                                                                <Button
+                                                                                    type="button"
+                                                                                    size="sm"
+                                                                                    variant="ghost"
+                                                                                    onClick={() => setWorklogOpen(true)}
+                                                                                    data-testid="open-worklog-btn"
+                                                                                    className="h-6 px-2 text-[11px] text-[var(--accent-fg)]"
+                                                                                >
+                                                                                    {t('issues.logWork')}
+                                                                                </Button>
+                                                                            )}
+                                                                            {dragHandle}
+                                                                        </div>
+                                                                    </div>
+                                                                    {timeTrackingExpanded && (
+                                                                        <>
+                                                                            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                                                                                <div
+                                                                                    className="h-full bg-[var(--accent-primary)] transition-all"
+                                                                                    style={{ width: `${spentPct}%` }}
+                                                                                />
+                                                                            </div>
+                                                                            <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
+                                                                                <span>
+                                                                                    {t('issues.timeSpent')}:{' '}
+                                                                                    {formatMinutes(
+                                                                                        issue.time_spent_minutes,
+                                                                                    )}
+                                                                                </span>
+                                                                                <span>
+                                                                                    {t('issues.remainingEstimate')}:{' '}
+                                                                                    {formatMinutes(
+                                                                                        issue.remaining_estimate_minutes,
+                                                                                    )}
+                                                                                </span>
+                                                                            </div>
+                                                                        </>
+                                                                    )}
+                                                                </CardContent>
+                                                            </Card>
+                                                        )}
+                                                    </SortableSidebarCard>
+                                                );
+                                            }
+
+                                            if (cardId === 'confluence') {
+                                                if (confluenceLinks.length === 0 && confluenceInstances.length === 0) {
+                                                    return null;
+                                                }
+                                                return (
+                                                    <SortableSidebarCard
+                                                        key="confluence"
+                                                        id="confluence"
+                                                        dragLabel={t('issues.detailsSidebar.dragToReorder')}
+                                                    >
+                                                        {(dragHandle) => (
+                                                            <Card data-testid="confluence-panel-card">
+                                                                <CardContent className="p-3.5 text-xs">
+                                                                    <ConfluencePagesPanel
+                                                                        issueId={issue.id}
+                                                                        issueKey={issue.key}
+                                                                        issueSummary={issue.summary}
+                                                                        projectId={issue.project_id}
+                                                                        links={confluenceLinks}
+                                                                        instances={confluenceInstances}
+                                                                        canEdit={permissions.canEdit}
+                                                                        borderless
+                                                                        dragHandle={dragHandle}
+                                                                        onUpdated={notifyInertiaMutated}
+                                                                    />
+                                                                </CardContent>
+                                                            </Card>
+                                                        )}
+                                                    </SortableSidebarCard>
+                                                );
+                                            }
+
+                                            if (cardId === 'linked_docs') {
+                                                return (
+                                                    <SortableSidebarCard
+                                                        key="linked_docs"
+                                                        id="linked_docs"
+                                                        dragLabel={t('issues.detailsSidebar.dragToReorder')}
+                                                    >
+                                                        {(dragHandle) => (
+                                                            <Card data-testid="issue-linked-docs">
+                                                                <CardContent className="space-y-2 p-3.5 text-xs">
+                                                                    <div className="flex items-center justify-between gap-2">
+                                                                        <button
+                                                                            type="button"
+                                                                            data-testid="linked-docs-toggle-btn"
+                                                                            aria-expanded={linkedDocsExpanded}
+                                                                            onClick={() =>
+                                                                                setLinkedDocsExpanded((prev) => !prev)
+                                                                            }
+                                                                            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                                                                        >
+                                                                            <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                                                            <span className="truncate">
+                                                                                {t('docs.issuePanel.title')} (
+                                                                                {linkedDocs.length})
+                                                                            </span>
+                                                                            {linkedDocsExpanded ? (
+                                                                                <ChevronDown className="size-3.5 shrink-0 text-[var(--text-muted)] print:hidden" />
+                                                                            ) : (
+                                                                                <ChevronRight className="size-3.5 shrink-0 text-[var(--text-muted)] print:hidden" />
+                                                                            )}
+                                                                        </button>
+                                                                        {dragHandle}
+                                                                    </div>
+                                                                    {linkedDocsExpanded &&
+                                                                        (linkedDocs.length === 0 ? (
+                                                                            <p className="text-xs text-[var(--text-muted)]">
+                                                                                {t('docs.issuePanel.empty')}
+                                                                            </p>
+                                                                        ) : (
+                                                                            <ul className="space-y-1">
+                                                                                {linkedDocs.map((doc) => (
+                                                                                    <li key={doc.id}>
+                                                                                        <Link
+                                                                                            href={doc.url}
+                                                                                            onClick={
+                                                                                                isOverlay
+                                                                                                    ? onClose
+                                                                                                    : undefined
+                                                                                            }
+                                                                                            data-testid={`issue-linked-doc-${doc.id}`}
+                                                                                            className="flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                                                                                        >
+                                                                                            <span className="w-4 text-center">
+                                                                                                {doc.icon_emoji ?? '📄'}
+                                                                                            </span>
+                                                                                            <span className="min-w-0 flex-1 truncate font-medium">
+                                                                                                {doc.title ||
+                                                                                                    t('docs.untitled')}
+                                                                                            </span>
+                                                                                            <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+                                                                                                {doc.project_key ??
+                                                                                                    t(
+                                                                                                        'docs.scopeWorkspace',
+                                                                                                    )}
+                                                                                            </span>
+                                                                                        </Link>
+                                                                                    </li>
+                                                                                ))}
+                                                                            </ul>
+                                                                        ))}
+                                                                </CardContent>
+                                                            </Card>
+                                                        )}
+                                                    </SortableSidebarCard>
+                                                );
+                                            }
+
+                                            return null;
+                                        })}
                                     </div>
-                                </CardContent>
-                            </Card>
-
-                            {/* Time Tracking Card */}
-                            <Card data-testid="time-tracking-card">
-                                <CardContent className="space-y-2 p-3.5 text-xs">
-                                    <div className="flex items-center justify-between gap-2">
-                                        <button
-                                            type="button"
-                                            data-testid="time-tracking-toggle-btn"
-                                            aria-expanded={timeTrackingExpanded}
-                                            onClick={() => setTimeTrackingExpanded((prev) => !prev)}
-                                            className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
-                                        >
-                                            <Clock className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                                            <span>{t('issues.timeTracking')}</span>
-                                            {timeTrackingExpanded ? (
-                                                <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
-                                            ) : (
-                                                <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
-                                            )}
-                                        </button>
-                                        {permissions.canWork && (
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="ghost"
-                                                onClick={() => setWorklogOpen(true)}
-                                                data-testid="open-worklog-btn"
-                                                className="h-6 px-2 text-[11px] text-[var(--accent-fg)]"
-                                            >
-                                                {t('issues.logWork')}
-                                            </Button>
-                                        )}
-                                    </div>
-                                    {timeTrackingExpanded && (
-                                        <>
-                                            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                                                <div
-                                                    className="h-full bg-[var(--accent-primary)] transition-all"
-                                                    style={{ width: `${spentPct}%` }}
-                                                />
-                                            </div>
-                                            <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
-                                                <span>
-                                                    {t('issues.timeSpent')}: {formatMinutes(issue.time_spent_minutes)}
-                                                </span>
-                                                <span>
-                                                    {t('issues.remainingEstimate')}:{' '}
-                                                    {formatMinutes(issue.remaining_estimate_minutes)}
-                                                </span>
-                                            </div>
-                                        </>
-                                    )}
-                                </CardContent>
-                            </Card>
-
-                            {/* Development Card */}
-                            <Card data-testid="dev-panel-card">
-                                <CardContent className="p-3.5 text-xs">
-                                    <DevPanel
-                                        links={devLinks}
-                                        canEdit={permissions.canEdit}
-                                        defaultExpanded={
-                                            devLinks.length + devPipelines.length + devDeployments.length > 0
-                                        }
-                                        issueId={issue.id}
-                                        issueKey={issue.key}
-                                        projectId={issue.project_id}
-                                        gitlabMappings={gitlabMappings}
-                                        pipelines={devPipelines}
-                                        deployments={devDeployments}
-                                        onUpdated={notifyInertiaMutated}
-                                    />
-                                </CardContent>
-                            </Card>
-
-                            {/* Confluence Card (rendered only when configured or linked) */}
-                            {(confluenceLinks.length > 0 || confluenceInstances.length > 0) && (
-                                <Card data-testid="confluence-panel-card">
-                                    <CardContent className="p-3.5 text-xs">
-                                        <ConfluencePagesPanel
-                                            issueId={issue.id}
-                                            issueKey={issue.key}
-                                            issueSummary={issue.summary}
-                                            projectId={issue.project_id}
-                                            links={confluenceLinks}
-                                            instances={confluenceInstances}
-                                            canEdit={permissions.canEdit}
-                                            borderless
-                                            onUpdated={notifyInertiaMutated}
-                                        />
-                                    </CardContent>
-                                </Card>
-                            )}
-
-                            {/* Linked Docs Card */}
-                            <Card data-testid="issue-linked-docs">
-                                <CardContent className="space-y-2 p-3.5 text-xs">
-                                    <button
-                                        type="button"
-                                        data-testid="linked-docs-toggle-btn"
-                                        aria-expanded={linkedDocsExpanded}
-                                        onClick={() => setLinkedDocsExpanded((prev) => !prev)}
-                                        className="flex w-full cursor-pointer items-center justify-between gap-1.5 font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
-                                    >
-                                        <span className="inline-flex items-center gap-1.5">
-                                            <FileText className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                                            <span>
-                                                {t('docs.issuePanel.title')} ({linkedDocs.length})
-                                            </span>
-                                        </span>
-                                        {linkedDocsExpanded ? (
-                                            <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
-                                        ) : (
-                                            <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
-                                        )}
-                                    </button>
-                                    {linkedDocsExpanded &&
-                                        (linkedDocs.length === 0 ? (
-                                            <p className="text-xs text-[var(--text-muted)]">
-                                                {t('docs.issuePanel.empty')}
-                                            </p>
-                                        ) : (
-                                            <ul className="space-y-1">
-                                                {linkedDocs.map((doc) => (
-                                                    <li key={doc.id}>
-                                                        <Link
-                                                            href={doc.url}
-                                                            onClick={isOverlay ? onClose : undefined}
-                                                            data-testid={`issue-linked-doc-${doc.id}`}
-                                                            className="flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                                                        >
-                                                            <span className="w-4 text-center">
-                                                                {doc.icon_emoji ?? '📄'}
-                                                            </span>
-                                                            <span className="min-w-0 flex-1 truncate font-medium">
-                                                                {doc.title || t('docs.untitled')}
-                                                            </span>
-                                                            <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
-                                                                {doc.project_key ?? t('docs.scopeWorkspace')}
-                                                            </span>
-                                                        </Link>
-                                                    </li>
-                                                ))}
-                                            </ul>
-                                        ))}
-                                </CardContent>
-                            </Card>
+                                </SortableContext>
+                            </DndContext>
 
                             {/* Plugin Issue Detail Panels */}
                             <PluginIssueDetailPanels

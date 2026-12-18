@@ -12,7 +12,7 @@ import {
     Plus,
     Rocket,
 } from 'lucide-react';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
 import { developmentUrl, externalDevelopmentUrl } from '@/components/issues/development-links';
 import { Badge } from '@/components/ui/badge';
@@ -40,6 +40,7 @@ export function DevPanel({
     compact = false,
     canEdit = false,
     defaultExpanded = true,
+    dragHandle,
     issueId,
     issueKey,
     projectId,
@@ -52,6 +53,7 @@ export function DevPanel({
     compact?: boolean;
     canEdit?: boolean;
     defaultExpanded?: boolean;
+    dragHandle?: ReactNode;
     issueId?: number;
     issueKey?: string;
     projectId?: number;
@@ -214,6 +216,7 @@ export function DevPanel({
                     <Badge variant="outline" className="text-[10px]">
                         {totalCount}
                     </Badge>
+                    {dragHandle}
                 </div>
             </div>
             {expanded && (

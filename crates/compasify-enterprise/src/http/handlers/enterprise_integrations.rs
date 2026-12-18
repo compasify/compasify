@@ -2037,6 +2037,48 @@ pub struct UpdateGitLabRepoMappingInput {
     pub bidirectional_issue_sync: Sometimes<bool>,
 }
 
+fn normalize_gitlab_repo_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    let mut path = trimmed;
+    if let Some(rest) = trimmed.strip_prefix("git@") {
+        if let Some((_, repo)) = rest.split_once(':') {
+            path = repo;
+        }
+    } else if let Some(scheme_idx) = trimmed.find("://") {
+        let scheme = &trimmed[..scheme_idx];
+        if scheme.eq_ignore_ascii_case("http")
+            || scheme.eq_ignore_ascii_case("https")
+            || scheme.eq_ignore_ascii_case("ssh")
+        {
+            let after_scheme = &trimmed[scheme_idx + 3..];
+            if let Some((_, repo)) = after_scheme.split_once('/') {
+                path = repo;
+            }
+        }
+    }
+
+    if let Some((before_query, _)) = path.split_once('?') {
+        path = before_query;
+    }
+    if let Some((before_frag, _)) = path.split_once('#') {
+        path = before_frag;
+    }
+    if let Some((before_dash, _)) = path.split_once("/-/") {
+        path = before_dash;
+    }
+
+    let cleaned = path.trim_matches('/');
+    cleaned
+        .strip_suffix(".git")
+        .or_else(|| cleaned.strip_suffix(".GIT"))
+        .unwrap_or(cleaned)
+        .to_owned()
+}
+
 pub async fn store_gitlab_repo_mapping(
     Authenticated(user): Authenticated<User>,
     project: Project,
@@ -2051,7 +2093,22 @@ pub async fn store_gitlab_repo_mapping(
     .await?
     .or_abort(404)?;
 
-    let path_ns = form.path_with_namespace.trim().to_owned();
+    let path_ns = normalize_gitlab_repo_path(&form.path_with_namespace);
+    if path_ns.is_empty() {
+        invalid!(path_with_namespace => "Repository path is required.");
+    }
+    let raw_gl_pid = form.gitlab_project_id.trim();
+    let gitlab_project_id = if raw_gl_pid.is_empty() {
+        path_ns.clone()
+    } else if raw_gl_pid.starts_with("http://")
+        || raw_gl_pid.starts_with("https://")
+        || raw_gl_pid.starts_with("ssh://")
+        || raw_gl_pid.starts_with("git@")
+    {
+        normalize_gitlab_repo_path(raw_gl_pid)
+    } else {
+        raw_gl_pid.to_owned()
+    };
     let web_url = opt_trimmed(form.web_url.as_deref())
         .unwrap_or_else(|| format!("{}/{}", inst.base_url.trim_end_matches('/'), path_ns));
     validate_safe_http_scheme_url(&web_url, "web_url")?;
@@ -2061,7 +2118,7 @@ pub async fn store_gitlab_repo_mapping(
         organization_id: project.organization_id,
         project_id: project.id,
         gitlab_instance_id: inst.id,
-        gitlab_project_id: form.gitlab_project_id.trim(),
+        gitlab_project_id: &gitlab_project_id,
         path_with_namespace: &path_ns,
         web_url: &web_url,
         default_branch: &default_branch,

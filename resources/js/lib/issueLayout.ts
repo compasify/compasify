@@ -279,3 +279,64 @@ export function isIssueDueDateOverdue(
     const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     return dueLocal.getTime() < todayLocal.getTime();
 }
+
+export type SidebarCardId = 'details' | 'time_tracking' | 'development' | 'automation' | 'confluence' | 'linked_docs';
+
+export const DEFAULT_SIDEBAR_CARD_ORDER: readonly SidebarCardId[] = [
+    'details',
+    'development',
+    'automation',
+    'time_tracking',
+    'confluence',
+    'linked_docs',
+];
+
+const SIDEBAR_CARD_SET = new Set<string>(DEFAULT_SIDEBAR_CARD_ORDER);
+const SIDEBAR_CARDS_STORAGE_PREFIX = 'compasify:issue-sidebar-cards:v1';
+
+export function buildSidebarCardsStorageKey(userId: number | string | null | undefined, projectId: number): string {
+    return `${SIDEBAR_CARDS_STORAGE_PREFIX}:${userId ?? 'anon'}:${projectId}`;
+}
+
+export function normalizeSidebarCardOrder(raw: readonly string[] | null | undefined): SidebarCardId[] {
+    const out: SidebarCardId[] = [];
+    const seen = new Set<string>();
+    for (const item of raw ?? []) {
+        if (SIDEBAR_CARD_SET.has(item) && !seen.has(item)) {
+            seen.add(item);
+            out.push(item as SidebarCardId);
+        }
+    }
+    for (const def of DEFAULT_SIDEBAR_CARD_ORDER) {
+        if (!seen.has(def)) {
+            seen.add(def);
+            out.push(def);
+        }
+    }
+    return out;
+}
+
+export function loadSidebarCardOrder(storageKey: string): SidebarCardId[] {
+    if (typeof window === 'undefined' || !window.localStorage) {
+        return [...DEFAULT_SIDEBAR_CARD_ORDER];
+    }
+    try {
+        const raw = window.localStorage.getItem(storageKey);
+        if (!raw) return [...DEFAULT_SIDEBAR_CARD_ORDER];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed)
+            ? normalizeSidebarCardOrder(parsed.filter((x): x is string => typeof x === 'string'))
+            : [...DEFAULT_SIDEBAR_CARD_ORDER];
+    } catch {
+        return [...DEFAULT_SIDEBAR_CARD_ORDER];
+    }
+}
+
+export function saveSidebarCardOrder(storageKey: string, order: readonly SidebarCardId[]): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+        window.localStorage.setItem(storageKey, JSON.stringify(order));
+    } catch {
+        // Ignore storage quota / privacy mode errors
+    }
+}

@@ -171,6 +171,8 @@ interface FieldRowShellProps {
     dragHandleProps?: Record<string, unknown>;
     dragHandleRef?: (node: HTMLElement | null) => void;
     isDragging?: boolean;
+    isEditing?: boolean;
+    onCancelEdit?: () => void;
     elementId?: string;
     children: ReactNode;
 }
@@ -189,6 +191,8 @@ function FieldRowShell({
     dragHandleProps,
     dragHandleRef,
     isDragging = false,
+    isEditing = false,
+    onCancelEdit,
     elementId,
     children,
 }: FieldRowShellProps) {
@@ -205,6 +209,18 @@ function FieldRowShell({
             data-testid={`details-field-row-${field.key}`}
             data-pinned={field.pinned ? 'true' : 'false'}
             data-pinned-by-admin={field.pinnedByAdmin ? 'true' : 'false'}
+            data-inline-editing={isEditing ? 'true' : undefined}
+            onKeyDown={
+                isEditing
+                    ? (e) => {
+                          if (e.key === 'Escape' && !document.querySelector('[data-radix-popper-content-wrapper]')) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onCancelEdit?.();
+                          }
+                      }
+                    : undefined
+            }
             className={`group/field relative flex items-start justify-between gap-1.5 rounded-md px-2 py-1.5 transition-colors hover:bg-[var(--bg-hover)]/75 focus-within:bg-[var(--bg-hover)]/75 ${
                 isDragging ? 'z-20 bg-[var(--bg-canvas)] shadow-md ring-1 ring-[var(--accent-primary)]/40' : ''
             }`}
@@ -917,6 +933,8 @@ export function IssueDetailsSidebarFields({
                                         onChange={(e) => setNewLabel(e.target.value)}
                                         onKeyDown={(e) => {
                                             if (e.key === 'Escape') {
+                                                e.preventDefault();
+                                                e.stopPropagation();
                                                 setNewLabel('');
                                                 setEditingField(null);
                                             }
@@ -1006,7 +1024,11 @@ export function IssueDetailsSidebarFields({
                                     }}
                                     onBlur={() => setEditingField(null)}
                                     onKeyDown={(e) => {
-                                        if (e.key === 'Escape' || e.key === 'Enter') setEditingField(null);
+                                        if (e.key === 'Escape' || e.key === 'Enter') {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            setEditingField(null);
+                                        }
                                     }}
                                     className="h-7 text-xs"
                                 />
@@ -1160,7 +1182,11 @@ export function IssueDetailsSidebarFields({
                                     }}
                                     onBlur={() => setEditingField(null)}
                                     onKeyDown={(e) => {
-                                        if (e.key === 'Escape' || e.key === 'Enter') setEditingField(null);
+                                        if (e.key === 'Escape' || e.key === 'Enter') {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            setEditingField(null);
+                                        }
                                     }}
                                     className="h-7 text-xs"
                                 />
@@ -1307,6 +1333,8 @@ export function IssueDetailsSidebarFields({
                                             (e.target as HTMLInputElement).blur();
                                         }
                                         if (e.key === 'Escape') {
+                                            e.preventDefault();
+                                            e.stopPropagation();
                                             setStoryPointsDraft(
                                                 issue.story_points !== null ? String(issue.story_points) : '',
                                             );
@@ -1785,6 +1813,11 @@ export function IssueDetailsSidebarFields({
                                     shortcut={rendered.shortcut}
                                     shortcutLabel={rendered.shortcutLabel}
                                     extraHoverActions={rendered.extraHoverActions}
+                                    isEditing={editingField === field.key}
+                                    onCancelEdit={() => {
+                                        setEditingField(null);
+                                        setCustomError(null);
+                                    }}
                                     elementId={rendered.elementId}
                                     onMoveUp={() => movePinnedField(field.key, -1)}
                                     onMoveDown={() => movePinnedField(field.key, 1)}
@@ -1818,6 +1851,11 @@ export function IssueDetailsSidebarFields({
                                 shortcut={rendered.shortcut}
                                 shortcutLabel={rendered.shortcutLabel}
                                 extraHoverActions={rendered.extraHoverActions}
+                                isEditing={editingField === field.key}
+                                onCancelEdit={() => {
+                                    setEditingField(null);
+                                    setCustomError(null);
+                                }}
                                 elementId={rendered.elementId}
                                 onPin={() => pinFieldForUser(field.key)}
                             >
