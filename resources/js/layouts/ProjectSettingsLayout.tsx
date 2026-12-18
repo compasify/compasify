@@ -10,6 +10,7 @@ import {
     ChevronRight,
     FileText,
     Filter,
+    GitFork,
     LayoutGrid,
     ListChecks,
     MailWarning,
@@ -72,7 +73,7 @@ export const VALID_PROJECT_SETTINGS_SECTIONS = new Set<ProjectSettingsSection>([
 ]);
 
 interface NavItem {
-    id: ProjectSettingsSection | 'board-settings';
+    id: ProjectSettingsSection | 'board-settings' | 'workflows';
     label: string;
     href: string;
     icon: ComponentType<{ className?: string }>;
@@ -185,6 +186,13 @@ export function ProjectSettingsLayout({
                     icon: Zap,
                 },
                 {
+                    id: 'workflows',
+                    label: t('agile.board.workflowSettings'),
+                    href: `/organizations/workflows?project_id=${project.id}`,
+                    icon: GitFork,
+                    external: true,
+                },
+                {
                     id: 'board-settings',
                     label: t('agile.board.boardSettings'),
                     href: `${base}/board/settings`,
@@ -281,7 +289,7 @@ export function ProjectSettingsLayout({
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
             return;
         }
-        if (item.id !== 'board-settings') {
+        if (item.id !== 'board-settings' && item.id !== 'workflows') {
             event.preventDefault();
             onSelectSection(item.id);
             return;
