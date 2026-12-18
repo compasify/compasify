@@ -89,6 +89,14 @@ function getInitialSection(): ProjectSettingsSection {
     return param && VALID_PROJECT_SETTINGS_SECTIONS.has(param) ? param : 'general';
 }
 
+function getInitialWorkTypeId(): number | null {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('work_type');
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
 export default function ProjectSettings({
     project,
     schemes,
@@ -168,7 +176,7 @@ export default function ProjectSettings({
 }) {
     const { t } = useTranslation();
     const [activeSection, setActiveSection] = useState<ProjectSettingsSection>(getInitialSection);
-    const [selectedWorkTypeId, setSelectedWorkTypeId] = useState<number | null>(null);
+    const [selectedWorkTypeId, setSelectedWorkTypeId] = useState<number | null>(getInitialWorkTypeId);
     const [addWorkTypeOpen, setAddWorkTypeOpen] = useState(false);
     const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
     const [deleteProjectOpen, setDeleteProjectOpen] = useState(false);
@@ -176,10 +184,21 @@ export default function ProjectSettings({
     useEffect(() => {
         function handlePopState() {
             setActiveSection(getInitialSection());
+            setSelectedWorkTypeId(getInitialWorkTypeId());
         }
         window.addEventListener('popstate', handlePopState);
         return () => window.removeEventListener('popstate', handlePopState);
     }, []);
+
+    function selectWorkType(id: number | null) {
+        setSelectedWorkTypeId(id);
+        if (typeof window !== 'undefined') {
+            const url = new URL(window.location.href);
+            if (id) url.searchParams.set('work_type', String(id));
+            else url.searchParams.delete('work_type');
+            window.history.replaceState(window.history.state, '', url.toString());
+        }
+    }
 
     function selectSection(section: ProjectSettingsSection) {
         setActiveSection(section);
@@ -189,6 +208,7 @@ export default function ProjectSettings({
         if (typeof window !== 'undefined') {
             const url = new URL(window.location.href);
             url.searchParams.set('section', section);
+            if (section !== 'issues') url.searchParams.delete('work_type');
             window.history.replaceState(window.history.state, '', url.toString());
         }
     }
@@ -395,7 +415,7 @@ export default function ProjectSettings({
                     customFields={customFields}
                     workflows={workflows}
                     selectedWorkTypeId={selectedWorkTypeId}
-                    onSelectWorkType={setSelectedWorkTypeId}
+                    onSelectWorkType={selectWorkType}
                     addModalOpen={addWorkTypeOpen}
                     onAddModalOpenChange={setAddWorkTypeOpen}
                     canAdminister={canAdminister}
@@ -408,6 +428,10 @@ export default function ProjectSettings({
                     customFields={customFields}
                     canAdminister={canAdminister}
                     canManageSchemes={canManageSchemes}
+                    onConfigureLayouts={() => {
+                        selectSection('issues');
+                        if (issueTypes[0]) selectWorkType(issueTypes[0].id);
+                    }}
                 />
             )}
 

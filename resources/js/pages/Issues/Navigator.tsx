@@ -17,7 +17,7 @@ import {
     SlidersHorizontal,
     Sparkles,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
@@ -94,6 +94,17 @@ export default function IssuesNavigator() {
 
     // Bulk modal state
     const [bulkOpen, setBulkOpen] = useState(false);
+    const bulkParamHandledRef = useRef(false);
+
+    useEffect(() => {
+        if (bulkParamHandledRef.current || typeof window === 'undefined') return;
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('bulk') === '1' && results.data.length > 0) {
+            bulkParamHandledRef.current = true;
+            setSelectedIds(results.data.map((r) => r.id));
+            setBulkOpen(true);
+        }
+    }, [results.data]);
     const [bulkOp, setBulkOp] = useState<BulkOp>('edit');
     const [bulkBusy, setBulkBusy] = useState(false);
     const [bulkFeedback, setBulkFeedback] = useState<string | null>(null);

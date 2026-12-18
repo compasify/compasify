@@ -1187,6 +1187,7 @@ async fn render_issue_relations(
         "canWork": can_work,
         "canLink": user.can(IssuePolicy::link, &issue).await?,
         "canManageWatchers": user.can(IssuePolicy::manage_watchers, &issue).await?,
+        "canAdminister": user.can(ProjectPolicy::administer, &*issue.project).await?,
     });
 
     let custom_fields_applicable =

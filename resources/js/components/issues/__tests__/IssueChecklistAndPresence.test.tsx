@@ -142,4 +142,36 @@ describe('IssueChecklistPanel', () => {
         );
         expect(openHtml).toContain('data-testid="checklist-add-input"');
     });
+
+    it('caps visible items at 5 by default and renders Show more toggle when > 5 items exist', () => {
+        const makeItem = (id: number): ChecklistItemDto => ({
+            ...items[1],
+            id,
+            title: `Checklist item ${id}`,
+            position: id,
+        });
+        const fiveHtml = renderToStaticMarkup(
+            <TooltipProvider>
+                <IssueChecklistPanel issueId={42} initialItems={[1, 2, 3, 4, 5].map(makeItem)} users={users} canEdit />
+            </TooltipProvider>,
+        );
+        expect(fiveHtml).toContain('data-testid="checklist-item-5"');
+        expect(fiveHtml).not.toContain('data-testid="checklist-show-all-btn"');
+
+        const sevenHtml = renderToStaticMarkup(
+            <TooltipProvider>
+                <IssueChecklistPanel
+                    issueId={42}
+                    initialItems={[1, 2, 3, 4, 5, 6, 7].map(makeItem)}
+                    users={users}
+                    canEdit
+                />
+            </TooltipProvider>,
+        );
+        expect(sevenHtml).toContain('data-testid="checklist-item-5"');
+        expect(sevenHtml).not.toContain('data-testid="checklist-item-6"');
+        expect(sevenHtml).toContain('data-testid="checklist-show-all-btn"');
+        expect(sevenHtml).toContain('checklists.showMore');
+        expect(sevenHtml).toContain('5 / 7');
+    });
 });

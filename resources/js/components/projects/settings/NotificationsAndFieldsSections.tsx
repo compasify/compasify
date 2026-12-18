@@ -672,11 +672,13 @@ export function FieldsSettingsSection({
     customFields,
     canAdminister,
     canManageSchemes,
+    onConfigureLayouts,
 }: {
     project: Project;
     customFields: ProjectCustomFieldDto[];
     canAdminister: boolean;
     canManageSchemes: boolean;
+    onConfigureLayouts?: () => void;
 }) {
     const { t } = useTranslation();
     const [search, setSearch] = useState('');
@@ -729,15 +731,30 @@ export function FieldsSettingsSection({
                         </CardTitle>
                         <CardDescription>{t('projects.fields.subtitle')}</CardDescription>
                     </div>
-                    {canManageSchemes && (
-                        <Button variant="outline" size="sm" asChild>
-                            <Link href="/admin/custom-fields" className="gap-1.5">
-                                <Plus className="size-3.5" />
-                                <span>{t('projects.fields.manageGlobalLink')}</span>
-                                <ExternalLink className="size-3.5" />
-                            </Link>
-                        </Button>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                        {canAdminister && onConfigureLayouts && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={onConfigureLayouts}
+                                data-testid="fields-configure-layouts-btn"
+                                className="gap-1.5"
+                            >
+                                <ListChecks className="size-3.5" />
+                                <span>{t('projects.fields.configureWorkTypeLayouts')}</span>
+                            </Button>
+                        )}
+                        {canManageSchemes && (
+                            <Button variant="outline" size="sm" asChild>
+                                <Link href="/admin/custom-fields" className="gap-1.5">
+                                    <Plus className="size-3.5" />
+                                    <span>{t('projects.fields.manageGlobalLink')}</span>
+                                    <ExternalLink className="size-3.5" />
+                                </Link>
+                            </Button>
+                        )}
+                    </div>
                 </CardHeader>
                 <CardContent className="space-y-4">
                     <div className="flex flex-wrap items-center gap-2.5">

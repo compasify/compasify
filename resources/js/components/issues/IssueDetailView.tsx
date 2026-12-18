@@ -41,7 +41,7 @@ import { toast } from 'sonner';
 import { TransitionScreenModal, type TransitionSubmitPayload } from '@/components/boards/TransitionScreenModal';
 import { TipTapEditor, TipTapRenderer } from '@/components/editor/TipTapEditor';
 import { ManualTriggerBar } from '@/components/automation/ManualTriggerBar';
-import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
+import { IssueTypeIcon } from '@/components/icons/JiraIcons';
 import { CommandWindowModal } from '@/components/issues/CommandWindowModal';
 import { PluginIssueActionItems, PluginIssueDetailPanels } from '@/components/integrations/PluginUiSlotRenderer';
 import {
@@ -54,7 +54,6 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -72,6 +71,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
@@ -108,8 +108,8 @@ import { ConcurrencyBanner } from './ConcurrencyBanner';
 import { ConfluencePagesPanel } from './ConfluencePagesPanel';
 import { DevPanel } from './DevPanel';
 import { IssueChecklistPanel } from './IssueChecklistPanel';
+import { IssueDetailsSidebarFields } from './IssueDetailsSidebarFields';
 import { IssueLinksPanel } from './IssueLinksPanel';
-import { IssueCustomFields } from './IssueCustomFields';
 import { PresenceBar } from './PresenceBar';
 import {
     AddStatusModal,
@@ -152,6 +152,27 @@ function formatMinutes(minutes: number | null): string {
     if (h > 0) parts.push(`${h}h`);
     if (m > 0) parts.push(`${m}m`);
     return parts.join(' ');
+}
+
+function formatRelativeTime(iso: string, locale: string): string {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return iso;
+    const diffSeconds = Math.round((date.getTime() - Date.now()) / 1000);
+    const abs = Math.abs(diffSeconds);
+    const rtf = new Intl.RelativeTimeFormat(locale === 'vi' ? 'vi' : 'en', { numeric: 'auto' });
+    if (abs < 60) return rtf.format(diffSeconds, 'second');
+    const diffMinutes = Math.round(diffSeconds / 60);
+    if (Math.abs(diffMinutes) < 60) return rtf.format(diffMinutes, 'minute');
+    const diffHours = Math.round(diffSeconds / 3600);
+    if (Math.abs(diffHours) < 24) return rtf.format(diffHours, 'hour');
+    const diffDays = Math.round(diffSeconds / 86400);
+    if (Math.abs(diffDays) < 7) return rtf.format(diffDays, 'day');
+    const diffWeeks = Math.round(diffDays / 7);
+    if (Math.abs(diffWeeks) < 5) return rtf.format(diffWeeks, 'week');
+    const diffMonths = Math.round(diffDays / 30);
+    if (Math.abs(diffMonths) < 12) return rtf.format(diffMonths, 'month');
+    const diffYears = Math.round(diffDays / 365);
+    return rtf.format(diffYears, 'year');
 }
 
 function hasNonEmptyRichContent(node: unknown): boolean {
@@ -256,7 +277,7 @@ export function IssueDetailView({
     refreshFailed,
 }: IssueDetailViewProps) {
     const isOverlay = layout !== 'page';
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const pageProps = usePage<SharedPageProps>().props;
     const resolvedPluginSlots = pluginSlots ?? (pageProps.pluginSlots as UiSlotPayload[] | undefined) ?? [];
 
@@ -281,11 +302,13 @@ export function IssueDetailView({
     const [updatingChildId, setUpdatingChildId] = useState<number | null>(null);
     const childTableColumns = useChildTableColumns();
     const [showAllChildren, setShowAllChildren] = useState(false);
+    const [hideDoneChildren, setHideDoneChildren] = useState(false);
     const [childrenExpanded, setChildrenExpanded] = useState(true);
     const [detailsExpanded, setDetailsExpanded] = useState(true);
     const [advancedSchedulingExpanded, setAdvancedSchedulingExpanded] = useState(false);
-    const [linkedDocsExpanded, setLinkedDocsExpanded] = useState(true);
+    const [linkedDocsExpanded, setLinkedDocsExpanded] = useState(() => linkedDocs.length > 0);
     const [timeTrackingExpanded, setTimeTrackingExpanded] = useState(true);
+    const [focusFieldRequest, setFocusFieldRequest] = useState<{ key: string; nonce: number } | null>(null);
     const [checklistAddNonce, setChecklistAddNonce] = useState(0);
     const [commentFocusNonce, setCommentFocusNonce] = useState(0);
     const [revealedSections, setRevealedSections] = useState(() => ({
@@ -320,12 +343,6 @@ export function IssueDetailView({
     const [moveTargetProjectId, setMoveTargetProjectId] = useState(
         String(metadata.projects.find((p) => p.id !== issue.project_id)?.id ?? issue.project_id),
     );
-    const [newLabel, setNewLabel] = useState('');
-    const [storyPointsDraft, setStoryPointsDraft] = useState(
-        issue.story_points !== null && issue.story_points !== undefined ? String(issue.story_points) : '',
-    );
-    const [startDateDraft, setStartDateDraft] = useState(issue.start_date ?? '');
-    const [dueDateDraft, setDueDateDraft] = useState(issue.due_date ?? '');
     const [pendingTransition, setPendingTransition] = useState<AvailableTransitionDto | null>(null);
     const [transitionModalOpen, setTransitionModalOpen] = useState(false);
     const [transitionErr, setTransitionErr] = useState<string | null>(null);
@@ -339,10 +356,11 @@ export function IssueDetailView({
 
     useEffect(() => {
         setShowAllChildren(false);
+        setHideDoneChildren(false);
         setChildrenExpanded(true);
         setDescriptionExpanded(true);
         setAdvancedSchedulingExpanded(false);
-        setLinkedDocsExpanded(true);
+        setLinkedDocsExpanded(linkedDocs.length > 0);
         setTimeTrackingExpanded(true);
         setAddingSubtask(false);
         setSubtaskSummary('');
@@ -351,25 +369,11 @@ export function IssueDetailView({
             attachments: initialAction === 'attachment',
             links: initialAction === 'link' || initialAction === 'web-link',
         });
-    }, [issue.id, initialAction]);
+    }, [issue.id, initialAction, linkedDocs.length]);
 
     useEffect(() => {
         setSummaryDraft(issue.summary);
     }, [issue.summary]);
-
-    useEffect(() => {
-        setStoryPointsDraft(
-            issue.story_points !== null && issue.story_points !== undefined ? String(issue.story_points) : '',
-        );
-    }, [issue.story_points]);
-
-    useEffect(() => {
-        setStartDateDraft(issue.start_date ?? '');
-    }, [issue.start_date]);
-
-    useEffect(() => {
-        setDueDateDraft(issue.due_date ?? '');
-    }, [issue.due_date]);
 
     useEffect(() => {
         if (!initialAction || typeof document === 'undefined') return;
@@ -550,19 +554,6 @@ export function IssueDetailView({
         } finally {
             setUpdatingChildId(null);
         }
-    };
-
-    const addLabel = (e: React.FormEvent) => {
-        e.preventDefault();
-        const name = newLabel.trim();
-        if (!name) return;
-        const next = Array.from(new Set([...issue.labels.map((l) => l.name), name]));
-        setNewLabel('');
-        patchIssue({ labels: next });
-    };
-
-    const removeLabel = (name: string) => {
-        patchIssue({ labels: issue.labels.filter((l) => l.name !== name).map((l) => l.name) });
     };
 
     const executeTransition = async (payload: TransitionSubmitPayload) => {
@@ -955,6 +946,26 @@ export function IssueDetailView({
                 setCommentFocusNonce((n) => n + 1);
                 return true;
             }
+            if (key === 'a' && permissions.canAssign) {
+                setDetailsExpanded(true);
+                setFocusFieldRequest((prev) => ({ key: 'assignee', nonce: (prev?.nonce ?? 0) + 1 }));
+                return true;
+            }
+            if (key === 'p' && permissions.canEdit) {
+                setDetailsExpanded(true);
+                setFocusFieldRequest((prev) => ({ key: 'priority', nonce: (prev?.nonce ?? 0) + 1 }));
+                return true;
+            }
+            if (key === 'f' && permissions.canEdit) {
+                setDetailsExpanded(true);
+                setFocusFieldRequest((prev) => ({ key: 'due_date', nonce: (prev?.nonce ?? 0) + 1 }));
+                return true;
+            }
+            if (key === 'l' && permissions.canEdit) {
+                setDetailsExpanded(true);
+                setFocusFieldRequest((prev) => ({ key: 'labels', nonce: (prev?.nonce ?? 0) + 1 }));
+                return true;
+            }
             return false;
         },
     };
@@ -1189,7 +1200,10 @@ export function IssueDetailView({
                                         onSelect={() => {
                                             skipQuickAddFocusRef.current = true;
                                             setDetailsExpanded(true);
-                                            scrollToSection('issue-security-level-section', 'button');
+                                            setFocusFieldRequest((prev) => ({
+                                                key: 'security_level',
+                                                nonce: (prev?.nonce ?? 0) + 1,
+                                            }));
                                         }}
                                     >
                                         <Lock className="size-3.5 text-[var(--text-muted)]" />
@@ -1204,7 +1218,10 @@ export function IssueDetailView({
                                     onSelect={() => {
                                         skipQuickAddFocusRef.current = true;
                                         setDetailsExpanded(true);
-                                        scrollToSection('issue-epic-section', 'button');
+                                        setFocusFieldRequest((prev) => ({
+                                            key: 'epic',
+                                            nonce: (prev?.nonce ?? 0) + 1,
+                                        }));
                                     }}
                                 >
                                     <Layers className="size-3.5 text-[var(--text-muted)]" />
@@ -1261,11 +1278,15 @@ export function IssueDetailView({
                                 </DropdownMenuItem>
                             )}
 
-                            {canAccessAdmin && (
+                            {(permissions.canAdminister || canAccessAdmin) && (
                                 <>
                                     <DropdownMenuSeparator />
                                     <DropdownMenuItem asChild>
-                                        <Link href="/admin/field-screens" data-testid="issue-configure-btn">
+                                        <Link
+                                            href={`/projects/${issue.project_id}/settings?section=issues&work_type=${issue.issue_type_id}`}
+                                            onClick={isOverlay ? onClose : undefined}
+                                            data-testid="issue-configure-btn"
+                                        >
                                             <Settings2 className="size-3.5 text-[var(--text-muted)]" />
                                             {t('issues.configure')}
                                         </Link>
@@ -1936,6 +1957,81 @@ export function IssueDetailView({
                                                 </Tooltip>
                                             </TooltipProvider>
                                         )}
+                                        {childItems.length > 0 && (
+                                            <TooltipProvider>
+                                                <DropdownMenu>
+                                                    <Tooltip>
+                                                        <TooltipTrigger asChild>
+                                                            <DropdownMenuTrigger asChild>
+                                                                <Button
+                                                                    type="button"
+                                                                    variant={hideDoneChildren ? 'secondary' : 'ghost'}
+                                                                    size="icon"
+                                                                    data-testid="child-issues-more-btn"
+                                                                    aria-label={t('issues.childMoreActions')}
+                                                                    className="h-7 w-7 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                                                >
+                                                                    <Ellipsis className="h-3.5 w-3.5" />
+                                                                </Button>
+                                                            </DropdownMenuTrigger>
+                                                        </TooltipTrigger>
+                                                        <TooltipContent>{t('issues.childMoreActions')}</TooltipContent>
+                                                    </Tooltip>
+                                                    <DropdownMenuContent
+                                                        align="end"
+                                                        className="w-56 text-xs"
+                                                        data-testid="child-issues-more-menu"
+                                                    >
+                                                        <DropdownMenuItem
+                                                            data-testid="child-issues-hide-done-item"
+                                                            onSelect={(event) => {
+                                                                event.preventDefault();
+                                                                setHideDoneChildren((prev) => !prev);
+                                                            }}
+                                                            className="flex items-center justify-between gap-2"
+                                                        >
+                                                            <span>{t('issues.hideDoneWorkItems')}</span>
+                                                            <Switch
+                                                                checked={hideDoneChildren}
+                                                                onCheckedChange={setHideDoneChildren}
+                                                                onClick={(event) => event.stopPropagation()}
+                                                                aria-label={t('issues.hideDoneWorkItems')}
+                                                                className="scale-90"
+                                                            />
+                                                        </DropdownMenuItem>
+                                                        <DropdownMenuSeparator />
+                                                        <DropdownMenuItem
+                                                            data-testid="child-issues-bulk-change-item"
+                                                            onSelect={() => {
+                                                                const childJql = isEpic
+                                                                    ? `epic = ${issue.key}`
+                                                                    : `parent = ${issue.key}`;
+                                                                if (isOverlay) onClose?.();
+                                                                router.visit(
+                                                                    `/issues?jql=${encodeURIComponent(childJql)}&bulk=1`,
+                                                                );
+                                                            }}
+                                                        >
+                                                            {t('issues.bulkChangeWorkItems')}
+                                                        </DropdownMenuItem>
+                                                        <DropdownMenuItem
+                                                            data-testid="child-issues-view-search-item"
+                                                            onSelect={() => {
+                                                                const childJql = isEpic
+                                                                    ? `epic = ${issue.key}`
+                                                                    : `parent = ${issue.key}`;
+                                                                if (isOverlay) onClose?.();
+                                                                router.visit(
+                                                                    `/issues?jql=${encodeURIComponent(childJql)}`,
+                                                                );
+                                                            }}
+                                                        >
+                                                            {t('issues.viewInSearch')}
+                                                        </DropdownMenuItem>
+                                                    </DropdownMenuContent>
+                                                </DropdownMenu>
+                                            </TooltipProvider>
+                                        )}
                                     </div>
                                 </div>
 
@@ -2018,21 +2114,45 @@ export function IssueDetailView({
                                     </form>
                                 )}
 
-                                {childrenExpanded && childItems.length > 0 && (
-                                    <ChildIssuesTable
-                                        items={childItems}
-                                        visibleColumns={childTableColumns.visibleColumns}
-                                        initialVisibleCount={INITIAL_VISIBLE_CHILDREN}
-                                        showAll={showAllChildren}
-                                        onToggleShowAll={() => setShowAllChildren((prev) => !prev)}
-                                        isEpic={isEpic}
-                                        metadata={metadata}
-                                        permissions={permissions}
-                                        updatingChildId={updatingChildId}
-                                        onSelectChild={handleRelatedIssueClick}
-                                        onPatchChild={(child, payload) => void handleChildPatch(child, payload)}
-                                    />
-                                )}
+                                {childrenExpanded &&
+                                    childItems.length > 0 &&
+                                    (() => {
+                                        const visibleChildItems = hideDoneChildren
+                                            ? childItems.filter((item) => item.status.category !== 'done')
+                                            : childItems;
+                                        if (visibleChildItems.length === 0) {
+                                            return (
+                                                <div
+                                                    data-testid="child-issues-all-done-hidden"
+                                                    className="flex items-center justify-between rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-muted)]"
+                                                >
+                                                    <span>{t('issues.allChildItemsDoneHidden')}</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setHideDoneChildren(false)}
+                                                        className="cursor-pointer font-medium text-[var(--accent-fg)] hover:underline"
+                                                    >
+                                                        {t('issues.showDoneWorkItems')}
+                                                    </button>
+                                                </div>
+                                            );
+                                        }
+                                        return (
+                                            <ChildIssuesTable
+                                                items={visibleChildItems}
+                                                visibleColumns={childTableColumns.visibleColumns}
+                                                initialVisibleCount={INITIAL_VISIBLE_CHILDREN}
+                                                showAll={showAllChildren}
+                                                onToggleShowAll={() => setShowAllChildren((prev) => !prev)}
+                                                isEpic={isEpic}
+                                                metadata={metadata}
+                                                permissions={permissions}
+                                                updatingChildId={updatingChildId}
+                                                onSelectChild={handleRelatedIssueClick}
+                                                onPatchChild={(child, payload) => void handleChildPatch(child, payload)}
+                                            />
+                                        );
+                                    })()}
                             </div>
                         )}
 
@@ -2084,8 +2204,14 @@ export function IssueDetailView({
                                 comments={comments}
                                 activities={activities}
                                 worklogs={worklogs}
+                                statuses={metadata.statuses}
                                 canComment={permissions.canComment}
                                 focusCommentNonce={commentFocusNonce}
+                                aiEnabled={aiEnabled}
+                                aiProjectId={issue.project_id}
+                                aiContextTitle={issue.summary}
+                                onSelectIssue={onSelectIssue}
+                                onOpenWorklog={permissions.canWork ? () => setWorklogOpen(true) : undefined}
                                 onUpdated={notifyInertiaMutated}
                             />
                         </div>
@@ -2120,421 +2246,32 @@ export function IssueDetailView({
                                 <CardContent
                                     className={
                                         detailsExpanded
-                                            ? 'space-y-3.5 px-4 pb-4 text-xs'
-                                            : 'hidden space-y-3.5 px-4 pb-4 text-xs print:block'
+                                            ? 'space-y-3 px-2.5 pb-3.5 text-xs'
+                                            : 'hidden space-y-3 px-2.5 pb-3.5 text-xs print:block'
                                     }
                                 >
-                                    <div className="grid grid-cols-3 items-start gap-2">
-                                        <span className="pt-1.5 text-[var(--text-muted)]">{t('issues.assignee')}</span>
+                                    <IssueDetailsSidebarFields
+                                        issue={issue}
+                                        permissions={permissions}
+                                        metadata={metadata}
+                                        currentUserId={currentUserId}
+                                        canAssignToMe={canAssignToMe}
+                                        isEpic={isEpic}
+                                        isSubtask={isSubtask}
+                                        isOverlay={isOverlay}
+                                        onClose={onClose}
+                                        onSelectIssue={onSelectIssue}
+                                        patchIssue={patchIssue}
+                                        toggleRelation={toggleRelation}
+                                        onCustomFieldsSaved={() =>
+                                            onMutated
+                                                ? onMutated(false)
+                                                : router.reload({ only: ['issue', 'activities'] })
+                                        }
+                                        focusFieldRequest={focusFieldRequest}
+                                    />
 
-                                        <div className="col-span-2">
-                                            <Select
-                                                disabled={!permissions.canAssign}
-                                                value={issue.assignee_id ? String(issue.assignee_id) : 'unassigned'}
-                                                onValueChange={(val) =>
-                                                    patchIssue({
-                                                        assignee_id: val === 'unassigned' ? null : Number(val),
-                                                    })
-                                                }
-                                            >
-                                                <SelectTrigger
-                                                    className="h-8 text-xs"
-                                                    data-testid="issue-assignee-select"
-                                                >
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="unassigned">
-                                                        {t('globalCreate.unassigned')}
-                                                    </SelectItem>
-                                                    {metadata.users.map((u) => (
-                                                        <SelectItem key={u.id} value={String(u.id)}>
-                                                            {u.name}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                            {canAssignToMe && (
-                                                <button
-                                                    type="button"
-                                                    data-testid="assign-to-me-btn"
-                                                    onClick={() =>
-                                                        currentUserId && patchIssue({ assignee_id: currentUserId })
-                                                    }
-                                                    className="mt-1 cursor-pointer text-[11px] font-medium text-[var(--accent-fg)] hover:underline print:hidden"
-                                                >
-                                                    {t('agile.board.assignToMe')}
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    <div className="grid grid-cols-3 items-center gap-2">
-                                        <span className="text-[var(--text-muted)]">{t('issues.team')}</span>
-                                        <div className="col-span-2">
-                                            <Select
-                                                disabled={!permissions.canAssign}
-                                                value={issue.team_id ? String(issue.team_id) : 'none'}
-                                                onValueChange={(val) =>
-                                                    patchIssue({ team_id: val === 'none' ? null : Number(val) })
-                                                }
-                                            >
-                                                <SelectTrigger className="h-8 text-xs">
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="none">{t('globalCreate.noTeam')}</SelectItem>
-                                                    {metadata.teams.map((tm) => (
-                                                        <SelectItem key={tm.id} value={String(tm.id)}>
-                                                            @{tm.handle}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                    </div>
-
-                                    <div className="grid grid-cols-3 items-center gap-2">
-                                        <span className="text-[var(--text-muted)]">{t('issues.reporter')}</span>
-                                        <span className="col-span-2 font-medium text-[var(--text-primary)]">
-                                            {issue.reporter.name}
-                                        </span>
-                                    </div>
-
-                                    <div className="grid grid-cols-3 items-center gap-2">
-                                        <span className="text-[var(--text-muted)]">{t('issues.priority')}</span>
-                                        <div className="col-span-2">
-                                            <Select
-                                                disabled={!permissions.canEdit}
-                                                value={String(issue.priority_id)}
-                                                onValueChange={(val) => patchIssue({ priority_id: Number(val) })}
-                                            >
-                                                <SelectTrigger
-                                                    className="h-8 text-xs"
-                                                    data-testid="issue-priority-select"
-                                                >
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {metadata.priorities.map((pr) => (
-                                                        <SelectItem key={pr.id} value={String(pr.id)}>
-                                                            <span className="inline-flex items-center gap-1.5">
-                                                                <PriorityIcon
-                                                                    slug={pr.slug}
-                                                                    color={pr.color}
-                                                                    size={13}
-                                                                />
-                                                                <span>{pr.name}</span>
-                                                            </span>
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                    </div>
-
-                                    {!isEpic && !isSubtask && (
-                                        <div id="issue-epic-section" className="grid grid-cols-3 items-center gap-2">
-                                            <span className="text-[var(--text-muted)]">{t('issues.epicLink')}</span>
-                                            <div className="col-span-2">
-                                                <Select
-                                                    disabled={!permissions.canEdit}
-                                                    value={issue.epic_id ? String(issue.epic_id) : 'none'}
-                                                    onValueChange={(val) =>
-                                                        patchIssue({ epic_id: val === 'none' ? null : Number(val) })
-                                                    }
-                                                >
-                                                    <SelectTrigger className="h-8 text-xs">
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value="none">{t('common.none')}</SelectItem>
-                                                        {metadata.epics.map((ep) => (
-                                                            <SelectItem key={ep.id} value={String(ep.id)}>
-                                                                {ep.key} — {ep.summary}
-                                                            </SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {metadata.projects.length > 1 && (
-                                        <div className="space-y-1.5">
-                                            <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
-                                                <span>{t('planning.multiHomingProjects')}</span>
-                                                <FieldHint text={t('planning.multiHomingProjectsTooltip')} />
-                                            </span>
-                                            <div className="flex flex-wrap items-center gap-1.5">
-                                                {(issue.placements ?? []).map((pl) => (
-                                                    <Badge key={pl.id} variant="outline" className="gap-1 text-[11px]">
-                                                        <span>
-                                                            {pl.project_key} · {pl.project_name}
-                                                        </span>
-                                                        {permissions.canEdit && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() =>
-                                                                    router.delete(
-                                                                        `/issues/${issue.id}/placements/${pl.project_id}`,
-                                                                        {
-                                                                            preserveScroll: true,
-                                                                        },
-                                                                    )
-                                                                }
-                                                                className="cursor-pointer text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
-                                                                aria-label={t('common.remove')}
-                                                            >
-                                                                ×
-                                                            </button>
-                                                        )}
-                                                    </Badge>
-                                                ))}
-                                                {permissions.canEdit && (
-                                                    <Select
-                                                        value=""
-                                                        onValueChange={(val) => {
-                                                            if (!val) return;
-                                                            router.post(
-                                                                `/issues/${issue.id}/placements`,
-                                                                { project_id: Number(val) },
-                                                                { preserveScroll: true },
-                                                            );
-                                                        }}
-                                                    >
-                                                        <SelectTrigger className="h-7 w-40 text-xs">
-                                                            <SelectValue placeholder={t('planning.addPlacement')} />
-                                                        </SelectTrigger>
-                                                        <SelectContent>
-                                                            {metadata.projects
-                                                                .filter(
-                                                                    (p) =>
-                                                                        p.id !== issue.project_id &&
-                                                                        !(issue.placements ?? []).some(
-                                                                            (pl) => pl.project_id === p.id,
-                                                                        ),
-                                                                )
-                                                                .map((p) => (
-                                                                    <SelectItem key={p.id} value={String(p.id)}>
-                                                                        {p.key} · {p.name}
-                                                                    </SelectItem>
-                                                                ))}
-                                                        </SelectContent>
-                                                    </Select>
-                                                )}
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    <div className="grid grid-cols-3 items-center gap-2">
-                                        <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
-                                            <span>{t('issues.storyPoints')}</span>
-                                            <FieldHint text={t('issues.storyPointsTooltip')} />
-                                        </span>
-                                        <div className="col-span-2">
-                                            <Input
-                                                type="number"
-                                                step="0.5"
-                                                min="0"
-                                                disabled={!permissions.canEdit}
-                                                value={storyPointsDraft}
-                                                onChange={(e) => setStoryPointsDraft(e.target.value)}
-                                                onBlur={() => {
-                                                    const val = storyPointsDraft.trim();
-                                                    const next = val ? Number(val) : null;
-                                                    if (next !== issue.story_points) {
-                                                        patchIssue({ story_points: next });
-                                                    }
-                                                }}
-                                                className="h-8 text-xs"
-                                            />
-                                        </div>
-                                    </div>
-
-                                    {metadata.sprints && metadata.sprints.length > 0 && (
-                                        <div className="grid grid-cols-3 items-center gap-2">
-                                            <span className="text-[var(--text-muted)]">{t('ui.sprintLabel')}</span>
-                                            <div className="col-span-2">
-                                                <Select
-                                                    disabled={!permissions.canEdit}
-                                                    value={issue.sprint_id ? String(issue.sprint_id) : 'none'}
-                                                    onValueChange={(val) =>
-                                                        patchIssue({ sprint_id: val === 'none' ? null : Number(val) })
-                                                    }
-                                                >
-                                                    <SelectTrigger
-                                                        className="h-8 text-xs"
-                                                        data-testid="issue-sprint-select"
-                                                    >
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value="none">{t('common.none')}</SelectItem>
-                                                        {metadata.sprints.map((sp) => (
-                                                            <SelectItem key={sp.id} value={String(sp.id)}>
-                                                                {sp.name}
-                                                            </SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {metadata.components.length > 0 && (
-                                        <div className="grid grid-cols-3 items-start gap-2">
-                                            <span className="pt-1 text-[var(--text-muted)]">
-                                                {t('issues.components')}
-                                            </span>
-                                            <div className="col-span-2 flex flex-wrap gap-1">
-                                                {metadata.components.map((c) => {
-                                                    const active = issue.components.some((ic) => ic.id === c.id);
-                                                    return (
-                                                        <button
-                                                            key={c.id}
-                                                            type="button"
-                                                            disabled={!permissions.canEdit}
-                                                            onClick={() => toggleRelation('component_ids', c.id)}
-                                                            className={`rounded border px-1.5 py-0.5 text-[10px] cursor-pointer ${
-                                                                active
-                                                                    ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)] font-semibold'
-                                                                    : 'border-[var(--border-default)] text-[var(--text-muted)]'
-                                                            }`}
-                                                        >
-                                                            {c.name}
-                                                        </button>
-                                                    );
-                                                })}
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {metadata.versions.length > 0 && (
-                                        <>
-                                            <div className="grid grid-cols-3 items-start gap-2">
-                                                <span className="pt-1 text-[var(--text-muted)]">
-                                                    {t('issues.fixVersions')}
-                                                </span>
-                                                <div className="col-span-2 flex flex-wrap gap-1">
-                                                    {metadata.versions.map((v) => {
-                                                        const active = issue.fix_versions.some((iv) => iv.id === v.id);
-                                                        return (
-                                                            <button
-                                                                key={v.id}
-                                                                type="button"
-                                                                disabled={!permissions.canEdit}
-                                                                onClick={() => toggleRelation('fix_version_ids', v.id)}
-                                                                className={`rounded border px-1.5 py-0.5 text-[10px] cursor-pointer ${
-                                                                    active
-                                                                        ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)] font-semibold'
-                                                                        : 'border-[var(--border-default)] text-[var(--text-muted)]'
-                                                                }`}
-                                                            >
-                                                                {v.name}
-                                                            </button>
-                                                        );
-                                                    })}
-                                                </div>
-                                            </div>
-
-                                            <div className="grid grid-cols-3 items-start gap-2">
-                                                <span className="pt-1 text-[var(--text-muted)]">
-                                                    {t('issues.affectsVersions')}
-                                                </span>
-                                                <div className="col-span-2 flex flex-wrap gap-1">
-                                                    {metadata.versions.map((v) => {
-                                                        const active = issue.affects_versions.some(
-                                                            (iv) => iv.id === v.id,
-                                                        );
-                                                        return (
-                                                            <button
-                                                                key={v.id}
-                                                                type="button"
-                                                                disabled={!permissions.canEdit}
-                                                                onClick={() =>
-                                                                    toggleRelation('affects_version_ids', v.id)
-                                                                }
-                                                                className={`rounded border px-1.5 py-0.5 text-[10px] cursor-pointer ${
-                                                                    active
-                                                                        ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)] font-semibold'
-                                                                        : 'border-[var(--border-default)] text-[var(--text-muted)]'
-                                                                }`}
-                                                            >
-                                                                {v.name}
-                                                            </button>
-                                                        );
-                                                    })}
-                                                </div>
-                                            </div>
-                                        </>
-                                    )}
-
-                                    <div className="grid grid-cols-3 items-start gap-2">
-                                        <span className="pt-1 text-[var(--text-muted)]">{t('issues.labels')}</span>
-                                        <div className="col-span-2 space-y-1.5">
-                                            <div className="flex flex-wrap gap-1">
-                                                {issue.labels.map((l) => (
-                                                    <Badge key={l.id} variant="outline" className="gap-1 text-[10px]">
-                                                        <span>{l.name}</span>
-                                                        {permissions.canEdit && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => removeLabel(l.name)}
-                                                                className="hover:text-[var(--danger-fg)] cursor-pointer"
-                                                            >
-                                                                ×
-                                                            </button>
-                                                        )}
-                                                    </Badge>
-                                                ))}
-                                            </div>
-                                            {permissions.canEdit && (
-                                                <form onSubmit={addLabel} className="flex gap-1">
-                                                    <Input
-                                                        value={newLabel}
-                                                        onChange={(e) => setNewLabel(e.target.value)}
-                                                        placeholder={t('ui.addLabelPlaceholder')}
-                                                        className="h-7 text-xs"
-                                                    />
-                                                </form>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    <div className="grid grid-cols-3 items-center gap-2">
-                                        <span className="text-[var(--text-muted)]">{t('issues.startDate')}</span>
-                                        <div className="col-span-2">
-                                            <Input
-                                                type="date"
-                                                disabled={!permissions.canEdit}
-                                                value={startDateDraft}
-                                                onChange={(e) => {
-                                                    setStartDateDraft(e.target.value);
-                                                    patchIssue({ start_date: e.target.value || null });
-                                                }}
-                                                className="h-8 text-xs"
-                                            />
-                                        </div>
-                                    </div>
-
-                                    <div className="grid grid-cols-3 items-center gap-2">
-                                        <span className="text-[var(--text-muted)]">{t('issues.dueDate')}</span>
-                                        <div className="col-span-2">
-                                            <Input
-                                                type="date"
-                                                disabled={!permissions.canEdit}
-                                                value={dueDateDraft}
-                                                onChange={(e) => {
-                                                    setDueDateDraft(e.target.value);
-                                                    patchIssue({ due_date: e.target.value || null });
-                                                }}
-                                                className="h-8 text-xs"
-                                            />
-                                        </div>
-                                    </div>
-
-                                    <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 px-2.5 py-2">
+                                    <div className="mx-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 px-2.5 py-2">
                                         <div className="flex items-center justify-between gap-1.5">
                                             <button
                                                 type="button"
@@ -2735,228 +2472,212 @@ export function IssueDetailView({
                                             </div>
                                         )}
                                     </div>
+                                </CardContent>
+                            </Card>
 
-                                    {metadata.securityLevels && metadata.securityLevels.length > 0 && (
-                                        <div
-                                            id="issue-security-level-section"
-                                            className="grid grid-cols-3 items-center gap-2"
-                                        >
-                                            <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
-                                                <span>{t('search.admin.securityLevel')}</span>
-                                                <FieldHint text={t('issues.securityLevelTooltip')} />
-                                            </span>
-                                            <div className="col-span-2">
-                                                <Select
-                                                    disabled={!permissions.canEdit}
-                                                    value={
-                                                        issue.security_level_id
-                                                            ? String(issue.security_level_id)
-                                                            : 'none'
-                                                    }
-                                                    onValueChange={(val) =>
-                                                        patchIssue({
-                                                            security_level_id: val === 'none' ? null : Number(val),
-                                                        })
-                                                    }
-                                                >
-                                                    <SelectTrigger className="h-8 text-xs">
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value="none">
-                                                            {t('search.admin.noSecurityLevel')}
-                                                        </SelectItem>
-                                                        {metadata.securityLevels.map((lv) => (
-                                                            <SelectItem key={lv.id} value={String(lv.id)}>
-                                                                {lv.name}
-                                                            </SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    <IssueCustomFields
-                                        key={issue.id}
-                                        issueId={issue.id}
-                                        fields={metadata.customFields ?? []}
-                                        values={issue.custom_fields}
-                                        users={metadata.users}
-                                        canEdit={permissions.canEdit}
-                                        onSaved={() =>
-                                            onMutated
-                                                ? onMutated(false)
-                                                : router.reload({ only: ['issue', 'activities'] })
-                                        }
-                                    />
-
-                                    {/* Development Panel */}
-                                    <div className="border-t border-[var(--border-subtle)] pt-3">
-                                        <DevPanel
-                                            links={devLinks}
-                                            canEdit={permissions.canEdit}
-                                            issueId={issue.id}
-                                            issueKey={issue.key}
-                                            projectId={issue.project_id}
-                                            gitlabMappings={gitlabMappings}
-                                            pipelines={devPipelines}
-                                            deployments={devDeployments}
-                                            onUpdated={notifyInertiaMutated}
-                                        />
-                                    </div>
-
-                                    {/* Confluence Pages Panel */}
-                                    <ConfluencePagesPanel
-                                        issueId={issue.id}
-                                        issueKey={issue.key}
-                                        issueSummary={issue.summary}
-                                        projectId={issue.project_id}
-                                        links={confluenceLinks}
-                                        instances={confluenceInstances}
-                                        canEdit={permissions.canEdit}
-                                        onUpdated={notifyInertiaMutated}
-                                    />
-
-                                    {/* Native Docs mentioning this issue */}
-                                    <div
-                                        className="border-t border-[var(--border-subtle)] pt-3 space-y-2"
-                                        data-testid="issue-linked-docs"
-                                    >
+                            {/* Time Tracking Card */}
+                            <Card data-testid="time-tracking-card">
+                                <CardContent className="space-y-2 p-3.5 text-xs">
+                                    <div className="flex items-center justify-between gap-2">
                                         <button
                                             type="button"
-                                            data-testid="linked-docs-toggle-btn"
-                                            aria-expanded={linkedDocsExpanded}
-                                            onClick={() => setLinkedDocsExpanded((prev) => !prev)}
-                                            className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                                            data-testid="time-tracking-toggle-btn"
+                                            aria-expanded={timeTrackingExpanded}
+                                            onClick={() => setTimeTrackingExpanded((prev) => !prev)}
+                                            className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
                                         >
-                                            <FileText className="h-3.5 w-3.5" />
-                                            <span>
-                                                {t('docs.issuePanel.title')} ({linkedDocs.length})
-                                            </span>
-                                            {linkedDocsExpanded ? (
+                                            <Clock className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                                            <span>{t('issues.timeTracking')}</span>
+                                            {timeTrackingExpanded ? (
                                                 <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
                                             ) : (
                                                 <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
                                             )}
                                         </button>
-                                        {linkedDocsExpanded &&
-                                            (linkedDocs.length === 0 ? (
-                                                <p className="text-xs text-[var(--text-muted)]">
-                                                    {t('docs.issuePanel.empty')}
-                                                </p>
-                                            ) : (
-                                                <ul className="space-y-1">
-                                                    {linkedDocs.map((doc) => (
-                                                        <li key={doc.id}>
-                                                            <Link
-                                                                href={doc.url}
-                                                                onClick={isOverlay ? onClose : undefined}
-                                                                data-testid={`issue-linked-doc-${doc.id}`}
-                                                                className="flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                                                            >
-                                                                <span className="w-4 text-center">
-                                                                    {doc.icon_emoji ?? '📄'}
-                                                                </span>
-                                                                <span className="min-w-0 flex-1 truncate font-medium">
-                                                                    {doc.title || t('docs.untitled')}
-                                                                </span>
-                                                                <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
-                                                                    {doc.project_key ?? t('docs.scopeWorkspace')}
-                                                                </span>
-                                                            </Link>
-                                                        </li>
-                                                    ))}
-                                                </ul>
-                                            ))}
-                                    </div>
-
-                                    {/* Plugin Issue Detail Panels */}
-                                    <PluginIssueDetailPanels
-                                        slots={resolvedPluginSlots}
-                                        context={
-                                            pageProps.auth?.user &&
-                                            pageProps.auth.activeOrganization &&
-                                            !issue.archived_at
-                                                ? {
-                                                      issue: issue.id,
-                                                      actor: pageProps.auth.user.id,
-                                                      organization: pageProps.auth.activeOrganization.id,
-                                                      project: issue.project_id,
-                                                      canEdit: permissions.canEdit,
-                                                  }
-                                                : undefined
-                                        }
-                                    />
-
-                                    {/* Time Tracking */}
-                                    <div className="border-t border-[var(--border-subtle)] pt-3 space-y-2">
-                                        <div className="flex items-center justify-between">
-                                            <button
+                                        {permissions.canWork && (
+                                            <Button
                                                 type="button"
-                                                data-testid="time-tracking-toggle-btn"
-                                                aria-expanded={timeTrackingExpanded}
-                                                onClick={() => setTimeTrackingExpanded((prev) => !prev)}
-                                                className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                                                size="sm"
+                                                variant="ghost"
+                                                onClick={() => setWorklogOpen(true)}
+                                                data-testid="open-worklog-btn"
+                                                className="h-6 px-2 text-[11px] text-[var(--accent-fg)]"
                                             >
-                                                <Clock className="h-3.5 w-3.5" />
-                                                <span>{t('issues.timeTracking')}</span>
-                                                {timeTrackingExpanded ? (
-                                                    <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
-                                                ) : (
-                                                    <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
-                                                )}
-                                            </button>
-                                            {permissions.canWork && (
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="ghost"
-                                                    onClick={() => setWorklogOpen(true)}
-                                                    data-testid="open-worklog-btn"
-                                                    className="h-6 px-2 text-[11px] text-[var(--accent-fg)]"
-                                                >
-                                                    {t('issues.logWork')}
-                                                </Button>
-                                            )}
-                                        </div>
-                                        {timeTrackingExpanded && (
-                                            <>
-                                                <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                                                    <div
-                                                        className="h-full bg-[var(--accent-primary)] transition-all"
-                                                        style={{ width: `${spentPct}%` }}
-                                                    />
-                                                </div>
-                                                <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
-                                                    <span>
-                                                        {t('issues.timeSpent')}:{' '}
-                                                        {formatMinutes(issue.time_spent_minutes)}
-                                                    </span>
-                                                    <span>
-                                                        {t('issues.remainingEstimate')}:{' '}
-                                                        {formatMinutes(issue.remaining_estimate_minutes)}
-                                                    </span>
-                                                </div>
-                                            </>
+                                                {t('issues.logWork')}
+                                            </Button>
                                         )}
                                     </div>
-
-                                    <div className="border-t border-[var(--border-subtle)] pt-2.5 space-y-1 text-[11px] text-[var(--text-muted)]">
-                                        <p>
-                                            {t('issues.created')}: {new Date(issue.created_at).toLocaleString()}
-                                        </p>
-                                        <p>
-                                            {t('issues.updated')}: {new Date(issue.updated_at).toLocaleString()}
-                                        </p>
-                                        {issue.resolved_at && (
-                                            <p>
-                                                {t('issues.resolved')}: {new Date(issue.resolved_at).toLocaleString()}
-                                            </p>
-                                        )}
-                                    </div>
+                                    {timeTrackingExpanded && (
+                                        <>
+                                            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                                                <div
+                                                    className="h-full bg-[var(--accent-primary)] transition-all"
+                                                    style={{ width: `${spentPct}%` }}
+                                                />
+                                            </div>
+                                            <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
+                                                <span>
+                                                    {t('issues.timeSpent')}: {formatMinutes(issue.time_spent_minutes)}
+                                                </span>
+                                                <span>
+                                                    {t('issues.remainingEstimate')}:{' '}
+                                                    {formatMinutes(issue.remaining_estimate_minutes)}
+                                                </span>
+                                            </div>
+                                        </>
+                                    )}
                                 </CardContent>
                             </Card>
+
+                            {/* Development Card */}
+                            <Card data-testid="dev-panel-card">
+                                <CardContent className="p-3.5 text-xs">
+                                    <DevPanel
+                                        links={devLinks}
+                                        canEdit={permissions.canEdit}
+                                        defaultExpanded={
+                                            devLinks.length + devPipelines.length + devDeployments.length > 0
+                                        }
+                                        issueId={issue.id}
+                                        issueKey={issue.key}
+                                        projectId={issue.project_id}
+                                        gitlabMappings={gitlabMappings}
+                                        pipelines={devPipelines}
+                                        deployments={devDeployments}
+                                        onUpdated={notifyInertiaMutated}
+                                    />
+                                </CardContent>
+                            </Card>
+
+                            {/* Confluence Card (rendered only when configured or linked) */}
+                            {(confluenceLinks.length > 0 || confluenceInstances.length > 0) && (
+                                <Card data-testid="confluence-panel-card">
+                                    <CardContent className="p-3.5 text-xs">
+                                        <ConfluencePagesPanel
+                                            issueId={issue.id}
+                                            issueKey={issue.key}
+                                            issueSummary={issue.summary}
+                                            projectId={issue.project_id}
+                                            links={confluenceLinks}
+                                            instances={confluenceInstances}
+                                            canEdit={permissions.canEdit}
+                                            borderless
+                                            onUpdated={notifyInertiaMutated}
+                                        />
+                                    </CardContent>
+                                </Card>
+                            )}
+
+                            {/* Linked Docs Card */}
+                            <Card data-testid="issue-linked-docs">
+                                <CardContent className="space-y-2 p-3.5 text-xs">
+                                    <button
+                                        type="button"
+                                        data-testid="linked-docs-toggle-btn"
+                                        aria-expanded={linkedDocsExpanded}
+                                        onClick={() => setLinkedDocsExpanded((prev) => !prev)}
+                                        className="flex w-full cursor-pointer items-center justify-between gap-1.5 font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                                    >
+                                        <span className="inline-flex items-center gap-1.5">
+                                            <FileText className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                                            <span>
+                                                {t('docs.issuePanel.title')} ({linkedDocs.length})
+                                            </span>
+                                        </span>
+                                        {linkedDocsExpanded ? (
+                                            <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                                        ) : (
+                                            <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                                        )}
+                                    </button>
+                                    {linkedDocsExpanded &&
+                                        (linkedDocs.length === 0 ? (
+                                            <p className="text-xs text-[var(--text-muted)]">
+                                                {t('docs.issuePanel.empty')}
+                                            </p>
+                                        ) : (
+                                            <ul className="space-y-1">
+                                                {linkedDocs.map((doc) => (
+                                                    <li key={doc.id}>
+                                                        <Link
+                                                            href={doc.url}
+                                                            onClick={isOverlay ? onClose : undefined}
+                                                            data-testid={`issue-linked-doc-${doc.id}`}
+                                                            className="flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                                                        >
+                                                            <span className="w-4 text-center">
+                                                                {doc.icon_emoji ?? '📄'}
+                                                            </span>
+                                                            <span className="min-w-0 flex-1 truncate font-medium">
+                                                                {doc.title || t('docs.untitled')}
+                                                            </span>
+                                                            <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+                                                                {doc.project_key ?? t('docs.scopeWorkspace')}
+                                                            </span>
+                                                        </Link>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        ))}
+                                </CardContent>
+                            </Card>
+
+                            {/* Plugin Issue Detail Panels */}
+                            <PluginIssueDetailPanels
+                                slots={resolvedPluginSlots}
+                                context={
+                                    pageProps.auth?.user && pageProps.auth.activeOrganization && !issue.archived_at
+                                        ? {
+                                              issue: issue.id,
+                                              actor: pageProps.auth.user.id,
+                                              organization: pageProps.auth.activeOrganization.id,
+                                              project: issue.project_id,
+                                              canEdit: permissions.canEdit,
+                                          }
+                                        : undefined
+                                }
+                            />
+
+                            {/* Relative Timestamps Footer */}
+                            <div
+                                data-testid="issue-timestamps-footer"
+                                className="space-y-1 px-1 pt-0.5 text-[11px] text-[var(--text-muted)]"
+                            >
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <p className="w-fit cursor-default">
+                                            {t('issues.created')} {formatRelativeTime(issue.created_at, locale)}
+                                        </p>
+                                    </TooltipTrigger>
+                                    <TooltipContent>
+                                        {new Date(issue.created_at).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
+                                    </TooltipContent>
+                                </Tooltip>
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <p className="w-fit cursor-default">
+                                            {t('issues.updated')} {formatRelativeTime(issue.updated_at, locale)}
+                                        </p>
+                                    </TooltipTrigger>
+                                    <TooltipContent>
+                                        {new Date(issue.updated_at).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
+                                    </TooltipContent>
+                                </Tooltip>
+                                {issue.resolved_at && (
+                                    <Tooltip>
+                                        <TooltipTrigger asChild>
+                                            <p className="w-fit cursor-default">
+                                                {t('issues.resolved')} {formatRelativeTime(issue.resolved_at, locale)}
+                                            </p>
+                                        </TooltipTrigger>
+                                        <TooltipContent>
+                                            {new Date(issue.resolved_at).toLocaleString(
+                                                locale === 'vi' ? 'vi-VN' : 'en-US',
+                                            )}
+                                        </TooltipContent>
+                                    </Tooltip>
+                                )}
+                            </div>
                         </TooltipProvider>
                     </div>
                 </div>

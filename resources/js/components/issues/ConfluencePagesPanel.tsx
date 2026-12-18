@@ -25,6 +25,7 @@ export function ConfluencePagesPanel({
     links = [],
     instances = [],
     canEdit = false,
+    borderless = false,
     onUpdated,
 }: {
     issueId: number;
@@ -34,6 +35,7 @@ export function ConfluencePagesPanel({
     links?: IssueConfluenceLinkDto[];
     instances?: ConfluenceInstanceDto[];
     canEdit?: boolean;
+    borderless?: boolean;
     onUpdated?: () => void;
 }) {
     const { t } = useTranslation();
@@ -192,7 +194,10 @@ export function ConfluencePagesPanel({
     }
 
     return (
-        <div className="border-t border-[var(--border-subtle)] pt-3 space-y-2.5" data-testid="confluence-pages-panel">
+        <div
+            className={borderless ? 'space-y-2.5' : 'border-t border-[var(--border-subtle)] pt-3 space-y-2.5'}
+            data-testid="confluence-pages-panel"
+        >
             <div className="flex items-center justify-between gap-2">
                 <button
                     type="button"

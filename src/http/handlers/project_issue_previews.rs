@@ -27,6 +27,7 @@ pub async fn show(
         "canAssign": can_edit && user.can(IssuePolicy::assign, &issue).await?,
         "canTransition": user.can(IssuePolicy::transition, &issue).await?,
         "canManageSprints": can_edit && user.can(ProjectPolicy::manage_sprints, &project).await?,
+        "canAdminister": user.can(ProjectPolicy::administer, &project).await?,
     });
     let custom_fields = CustomFieldService::issue_fields(&project, issue.issue_type_id, "edit").await?;
     let values = issue.custom_fields.clone();

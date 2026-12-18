@@ -346,6 +346,7 @@ export interface IssuePermissions {
     canWork: boolean;
     canLink: boolean;
     canManageWatchers: boolean;
+    canAdminister?: boolean;
 }
 
 export interface IssueMetadata {

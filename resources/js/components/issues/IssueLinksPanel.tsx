@@ -21,6 +21,8 @@ import { IssueTypeIcon } from '@/components/icons/JiraIcons';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { type TranslationKey, useTranslation } from '@/i18n';
@@ -252,6 +254,7 @@ export function IssueLinksPanel({
 
     useEffect(() => {
         setExpanded(true);
+        setAddingMode(null);
     }, [issueId]);
 
     useEffect(() => {
@@ -496,431 +499,491 @@ export function IssueLinksPanel({
                     </button>
                     {canLink && (
                         <div className="flex items-center gap-0.5 print:hidden">
-                            <Tooltip>
-                                <TooltipTrigger asChild>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={() => {
-                                            setLinkError('');
-                                            setExpanded(true);
-                                            setAddingMode((m) => (m === 'issue' ? null : 'issue'));
-                                        }}
-                                        data-testid="add-link-toggle"
-                                        aria-label={t('issues.addLink')}
-                                        aria-expanded={addingMode === 'issue'}
-                                        className="h-7 w-7 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                                    >
-                                        {addingMode === 'issue' ? (
-                                            <X className="h-3.5 w-3.5" />
-                                        ) : (
-                                            <Plus className="h-3.5 w-3.5" />
+                            <Popover
+                                open={addingMode === 'issue'}
+                                onOpenChange={(open) => {
+                                    setLinkError('');
+                                    if (open) setExpanded(true);
+                                    setAddingMode(open ? 'issue' : null);
+                                }}
+                            >
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <PopoverTrigger asChild>
+                                            <Button
+                                                type="button"
+                                                variant={addingMode === 'issue' ? 'secondary' : 'ghost'}
+                                                size="icon"
+                                                data-testid="add-link-toggle"
+                                                aria-label={t('issues.addLink')}
+                                                aria-expanded={addingMode === 'issue'}
+                                                className="h-7 w-7 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                            >
+                                                {addingMode === 'issue' ? (
+                                                    <X className="h-3.5 w-3.5" />
+                                                ) : (
+                                                    <Plus className="h-3.5 w-3.5" />
+                                                )}
+                                            </Button>
+                                        </PopoverTrigger>
+                                    </TooltipTrigger>
+                                    <TooltipContent>{t('issues.addLink')}</TooltipContent>
+                                </Tooltip>
+
+                                <PopoverContent
+                                    align="end"
+                                    sideOffset={6}
+                                    data-testid="link-issue-panel"
+                                    className="w-[400px] max-w-[calc(100vw-2rem)] space-y-3 p-3"
+                                >
+                                    {canCreateNew && (
+                                        <div
+                                            role="tablist"
+                                            className="grid grid-cols-2 rounded-md bg-[var(--bg-subtle)] p-0.5 text-xs"
+                                        >
+                                            <button
+                                                type="button"
+                                                role="tab"
+                                                aria-selected={issueTab === 'create'}
+                                                data-testid="link-tab-create-new"
+                                                onClick={() => {
+                                                    setLinkError('');
+                                                    setIssueTab('create');
+                                                }}
+                                                className={`cursor-pointer rounded px-2.5 py-1.5 font-medium transition-colors ${
+                                                    issueTab === 'create'
+                                                        ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs'
+                                                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                                                }`}
+                                            >
+                                                {t('issues.linkTabs.createNew')}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                role="tab"
+                                                aria-selected={issueTab === 'existing'}
+                                                data-testid="link-tab-add-existing"
+                                                onClick={() => {
+                                                    setLinkError('');
+                                                    setIssueTab('existing');
+                                                }}
+                                                className={`cursor-pointer rounded px-2.5 py-1.5 font-medium transition-colors ${
+                                                    issueTab === 'existing'
+                                                        ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs'
+                                                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                                                }`}
+                                            >
+                                                {t('issues.linkTabs.addExisting')}
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    <Select value={relationshipValue} onValueChange={setRelationshipValue}>
+                                        <SelectTrigger
+                                            className="h-9 w-full bg-[var(--bg-canvas)] text-xs"
+                                            aria-label={t('issues.defineRelationship')}
+                                            data-testid="link-relationship-select"
+                                        >
+                                            <SelectValue placeholder={t('issues.defineRelationship')} />
+                                        </SelectTrigger>
+                                        <SelectContent className="z-[60] max-h-72">
+                                            {RELATIONSHIP_OPTIONS.map((opt) => (
+                                                <SelectItem key={opt.value} value={opt.value}>
+                                                    {t(opt.labelKey)}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+
+                                    {issueTab === 'existing' ? (
+                                        <div className="space-y-2">
+                                            <form onSubmit={submitLink} className="relative flex items-center">
+                                                <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
+                                                <Input
+                                                    value={targetQuery}
+                                                    onChange={(e) => {
+                                                        setTargetQuery(e.target.value);
+                                                        if (linkError) setLinkError('');
+                                                    }}
+                                                    placeholder={t('issues.searchWorkItemsPlaceholder')}
+                                                    className="h-9 bg-[var(--bg-canvas)] pr-9 pl-8 text-xs"
+                                                    data-testid="link-target-key-input"
+                                                    autoFocus
+                                                />
+                                                <button
+                                                    type="submit"
+                                                    disabled={!targetQuery.trim() || submittingLink}
+                                                    aria-label={t('common.add')}
+                                                    data-testid="link-submit-btn"
+                                                    className="absolute right-1.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--accent-subtle)] hover:text-[var(--accent-fg)] disabled:cursor-not-allowed disabled:opacity-40"
+                                                >
+                                                    <CornerDownLeft className="h-3.5 w-3.5" />
+                                                </button>
+                                            </form>
+
+                                            <div className="space-y-1">
+                                                <div className="flex items-center justify-between px-1">
+                                                    <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+                                                        {targetQuery.trim()
+                                                            ? t('issues.searchResults')
+                                                            : t('issues.recentIssues')}
+                                                    </span>
+                                                    {searching && (
+                                                        <Loader2 className="h-3 w-3 animate-spin text-[var(--text-muted)]" />
+                                                    )}
+                                                </div>
+                                                {searchResults.length > 0 ? (
+                                                    <div
+                                                        role="listbox"
+                                                        data-testid="link-search-results"
+                                                        className="max-h-56 divide-y divide-[var(--border-subtle)] overflow-y-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                                                    >
+                                                        {searchResults.map((item) => (
+                                                            <button
+                                                                key={item.id}
+                                                                type="button"
+                                                                role="option"
+                                                                disabled={submittingLink}
+                                                                data-testid={`link-search-option-${item.key}`}
+                                                                onClick={() =>
+                                                                    submitExistingTarget({ target_issue_id: item.id })
+                                                                }
+                                                                className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-2 text-left text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                                                            >
+                                                                {item.issue_type && (
+                                                                    <IssueTypeIcon
+                                                                        slug={item.issue_type.slug}
+                                                                        icon={item.issue_type.icon}
+                                                                        color={item.issue_type.color}
+                                                                        size={14}
+                                                                        className="shrink-0"
+                                                                    />
+                                                                )}
+                                                                <span className="shrink-0 font-mono font-semibold text-[var(--text-secondary)]">
+                                                                    {item.key}
+                                                                </span>
+                                                                <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">
+                                                                    {item.summary}
+                                                                </span>
+                                                                {item.status?.name && (
+                                                                    <Badge
+                                                                        variant="outline"
+                                                                        className="shrink-0 text-[10px]"
+                                                                    >
+                                                                        {item.status.name}
+                                                                    </Badge>
+                                                                )}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                ) : (
+                                                    !searching && (
+                                                        <p className="px-1 py-2 text-xs text-[var(--text-muted)]">
+                                                            {t('issues.noMatchingIssues')}
+                                                        </p>
+                                                    )
+                                                )}
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <form
+                                            onSubmit={(e) => void submitCreateAndLink(e)}
+                                            className="flex items-center gap-2"
+                                            data-testid="link-create-new-form"
+                                        >
+                                            <Select value={createTypeId} onValueChange={setCreateTypeId}>
+                                                <SelectTrigger
+                                                    className="h-9 w-auto min-w-[64px] shrink-0 bg-[var(--bg-canvas)] px-2 text-xs"
+                                                    aria-label={t('globalCreate.issueTypeLabel')}
+                                                    data-testid="link-create-type-select"
+                                                >
+                                                    {activeCreateType ? (
+                                                        <span className="inline-flex items-center gap-1.5">
+                                                            <IssueTypeIcon
+                                                                slug={activeCreateType.slug}
+                                                                icon={activeCreateType.icon}
+                                                                color={activeCreateType.color}
+                                                                size={14}
+                                                            />
+                                                        </span>
+                                                    ) : (
+                                                        <SelectValue />
+                                                    )}
+                                                </SelectTrigger>
+                                                <SelectContent className="z-[60]">
+                                                    {creatableTypes.map((it) => (
+                                                        <SelectItem key={it.id} value={String(it.id)}>
+                                                            <span className="inline-flex items-center gap-1.5">
+                                                                <IssueTypeIcon
+                                                                    slug={it.slug}
+                                                                    icon={it.icon}
+                                                                    color={it.color}
+                                                                    size={13}
+                                                                />
+                                                                <span>{it.name}</span>
+                                                            </span>
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                            <div className="relative flex min-w-0 flex-1 items-center">
+                                                <Input
+                                                    value={createSummary}
+                                                    onChange={(e) => {
+                                                        setCreateSummary(e.target.value);
+                                                        if (linkError) setLinkError('');
+                                                    }}
+                                                    placeholder={t('issues.createLinkedSummaryPlaceholder')}
+                                                    className="h-9 bg-[var(--bg-canvas)] pr-9 text-xs"
+                                                    data-testid="link-create-summary-input"
+                                                    maxLength={255}
+                                                    autoFocus
+                                                    required
+                                                />
+                                                <button
+                                                    type="submit"
+                                                    disabled={!createSummary.trim() || submittingLink}
+                                                    aria-label={t('common.create')}
+                                                    data-testid="link-create-submit-btn"
+                                                    className="absolute right-1.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--accent-subtle)] hover:text-[var(--accent-fg)] disabled:cursor-not-allowed disabled:opacity-40"
+                                                >
+                                                    {submittingLink ? (
+                                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                    ) : (
+                                                        <CornerDownLeft className="h-3.5 w-3.5" />
+                                                    )}
+                                                </button>
+                                            </div>
+                                        </form>
+                                    )}
+
+                                    {isScheduleLinkType(selectedRel.linkType) && (
+                                        <div className="border-t border-[var(--border-subtle)] pt-2">
+                                            <div className="flex items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSchedulingOpen((open) => !open)}
+                                                    aria-expanded={schedulingOpen}
+                                                    data-testid="link-scheduling-toggle"
+                                                    className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                                >
+                                                    {schedulingOpen ? (
+                                                        <ChevronDown className="h-3 w-3" />
+                                                    ) : (
+                                                        <ChevronRight className="h-3 w-3" />
+                                                    )}
+                                                    <SlidersHorizontal className="h-3 w-3" />
+                                                    <span>{t('issues.linkSchedulingToggle')}</span>
+                                                </button>
+                                                <FieldHelpTooltip text={t('issues.linkSchedulingHint')} />
+                                            </div>
+
+                                            {schedulingOpen && (
+                                                <div
+                                                    data-testid="link-scheduling-fields"
+                                                    className="mt-2 grid gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 sm:grid-cols-2"
+                                                >
+                                                    <div className="space-y-1">
+                                                        <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                                                            <span>{t('planning.dependencyType')}</span>
+                                                            <FieldHelpTooltip
+                                                                text={t('planning.dependencyTypeTooltip')}
+                                                            />
+                                                        </div>
+                                                        <Select
+                                                            value={depType}
+                                                            onValueChange={(v) => setDepType(v as DependencyKind)}
+                                                        >
+                                                            <SelectTrigger
+                                                                className="h-8 text-xs"
+                                                                aria-label={t('planning.dependencyType')}
+                                                            >
+                                                                <SelectValue />
+                                                            </SelectTrigger>
+                                                            <SelectContent className="z-[60]">
+                                                                <SelectItem value="fs">
+                                                                    {t('planning.depFs')}
+                                                                </SelectItem>
+                                                                <SelectItem value="ss">
+                                                                    {t('planning.depSs')}
+                                                                </SelectItem>
+                                                                <SelectItem value="ff">
+                                                                    {t('planning.depFf')}
+                                                                </SelectItem>
+                                                                <SelectItem value="sf">
+                                                                    {t('planning.depSf')}
+                                                                </SelectItem>
+                                                            </SelectContent>
+                                                        </Select>
+                                                    </div>
+
+                                                    <div className="space-y-1">
+                                                        <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                                                            <span>{t('planning.lagValue')}</span>
+                                                            <FieldHelpTooltip text={t('planning.lagValueTooltip')} />
+                                                        </div>
+                                                        <div className="flex items-center gap-1.5">
+                                                            <Input
+                                                                type="number"
+                                                                step="any"
+                                                                value={lagValue}
+                                                                onChange={(e) => setLagValue(e.target.value)}
+                                                                className="h-8 flex-1 font-mono text-xs"
+                                                                aria-label={t('planning.lagValue')}
+                                                                placeholder="0"
+                                                            />
+                                                            <Select
+                                                                value={lagUnit}
+                                                                onValueChange={(v) => setLagUnit(v as LagUnit)}
+                                                            >
+                                                                <SelectTrigger
+                                                                    className="h-8 w-20 text-xs"
+                                                                    aria-label={t('planning.lagUnit')}
+                                                                >
+                                                                    <SelectValue />
+                                                                </SelectTrigger>
+                                                                <SelectContent className="z-[60]">
+                                                                    <SelectItem value="day">d</SelectItem>
+                                                                    <SelectItem value="hour">h</SelectItem>
+                                                                    <SelectItem value="minute">m</SelectItem>
+                                                                    <SelectItem value="week">w</SelectItem>
+                                                                    <SelectItem value="percent">%</SelectItem>
+                                                                </SelectContent>
+                                                            </Select>
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="space-y-1 sm:col-span-2">
+                                                        <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                                                            <span>{t('planning.lagBasis')}</span>
+                                                            <FieldHelpTooltip text={t('planning.lagBasisTooltip')} />
+                                                        </div>
+                                                        <Select
+                                                            value={lagBasis}
+                                                            onValueChange={(v) => setLagBasis(v as TimeBasis)}
+                                                        >
+                                                            <SelectTrigger
+                                                                className="h-8 text-xs"
+                                                                aria-label={t('planning.lagBasis')}
+                                                            >
+                                                                <SelectValue />
+                                                            </SelectTrigger>
+                                                            <SelectContent className="z-[60]">
+                                                                <SelectItem value="working">
+                                                                    {t('planning.basisWorking')}
+                                                                </SelectItem>
+                                                                <SelectItem value="elapsed">
+                                                                    {t('planning.basisElapsed')}
+                                                                </SelectItem>
+                                                            </SelectContent>
+                                                        </Select>
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {linkError && (
+                                        <p role="alert" className="text-[11px] text-[var(--danger-fg)]">
+                                            {linkError}
+                                        </p>
+                                    )}
+                                </PopoverContent>
+                            </Popover>
+
+                            <Popover
+                                open={addingMode === 'web'}
+                                onOpenChange={(open) => {
+                                    setWebError('');
+                                    if (open) setExpanded(true);
+                                    setAddingMode(open ? 'web' : null);
+                                }}
+                            >
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <PopoverTrigger asChild>
+                                            <Button
+                                                type="button"
+                                                variant={addingMode === 'web' ? 'secondary' : 'ghost'}
+                                                size="icon"
+                                                data-testid="add-web-link-toggle"
+                                                aria-label={t('issues.addWebLink')}
+                                                aria-expanded={addingMode === 'web'}
+                                                className="h-7 w-7 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                            >
+                                                {addingMode === 'web' ? (
+                                                    <X className="h-3.5 w-3.5" />
+                                                ) : (
+                                                    <Globe className="h-3.5 w-3.5" />
+                                                )}
+                                            </Button>
+                                        </PopoverTrigger>
+                                    </TooltipTrigger>
+                                    <TooltipContent>{t('issues.addWebLink')}</TooltipContent>
+                                </Tooltip>
+
+                                <PopoverContent
+                                    align="end"
+                                    sideOffset={6}
+                                    data-testid="web-link-popover"
+                                    className="w-[380px] max-w-[calc(100vw-2rem)] p-3"
+                                >
+                                    <form onSubmit={submitWebLink} className="space-y-2.5">
+                                        <div className="relative flex items-center">
+                                            <Globe className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
+                                            <Input
+                                                type="url"
+                                                value={webUrl}
+                                                onChange={(e) => {
+                                                    setWebUrl(e.target.value);
+                                                    if (webError) setWebError('');
+                                                }}
+                                                placeholder="https://example.com/spec"
+                                                aria-label={t('issues.webLinkUrlLabel')}
+                                                className="h-9 pr-9 pl-8 text-xs"
+                                                data-testid="web-link-url-input"
+                                                autoFocus
+                                                required
+                                            />
+                                            <button
+                                                type="submit"
+                                                disabled={!webUrl.trim()}
+                                                aria-label={t('common.add')}
+                                                data-testid="web-link-submit-btn"
+                                                className="absolute right-1.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--accent-subtle)] hover:text-[var(--accent-fg)] disabled:cursor-not-allowed disabled:opacity-40"
+                                            >
+                                                <CornerDownLeft className="h-3.5 w-3.5" />
+                                            </button>
+                                        </div>
+                                        <div className="space-y-1">
+                                            <Label
+                                                htmlFor={`web-link-title-${issueId}`}
+                                                className="text-[11px] font-medium text-[var(--text-muted)]"
+                                            >
+                                                {t('issues.attachmentDisplayNameLabel')}
+                                            </Label>
+                                            <Input
+                                                id={`web-link-title-${issueId}`}
+                                                value={webTitle}
+                                                onChange={(e) => setWebTitle(e.target.value)}
+                                                placeholder={t('issues.webLinkTitlePlaceholder')}
+                                                aria-label={t('issues.webLinkTitleLabel')}
+                                                className="h-8 text-xs"
+                                                data-testid="web-link-title-input"
+                                                maxLength={255}
+                                            />
+                                        </div>
+                                        {webError && (
+                                            <p role="alert" className="text-[11px] text-[var(--danger-fg)]">
+                                                {webError}
+                                            </p>
                                         )}
-                                    </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>{t('issues.addLink')}</TooltipContent>
-                            </Tooltip>
-                            <Tooltip>
-                                <TooltipTrigger asChild>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={() => {
-                                            setWebError('');
-                                            setExpanded(true);
-                                            setAddingMode((m) => (m === 'web' ? null : 'web'));
-                                        }}
-                                        data-testid="add-web-link-toggle"
-                                        aria-label={t('issues.addWebLink')}
-                                        aria-expanded={addingMode === 'web'}
-                                        className="h-7 w-7 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                                    >
-                                        {addingMode === 'web' ? (
-                                            <X className="h-3.5 w-3.5" />
-                                        ) : (
-                                            <Globe className="h-3.5 w-3.5" />
-                                        )}
-                                    </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>{t('issues.addWebLink')}</TooltipContent>
-                            </Tooltip>
+                                    </form>
+                                </PopoverContent>
+                            </Popover>
                         </div>
                     )}
                 </div>
-
-                {expanded && addingMode === 'issue' && (
-                    <div
-                        data-testid="link-issue-panel"
-                        className="space-y-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 shadow-xs"
-                    >
-                        {canCreateNew && (
-                            <div
-                                role="tablist"
-                                className="grid grid-cols-2 rounded-md bg-[var(--bg-subtle)] p-0.5 text-xs"
-                            >
-                                <button
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={issueTab === 'create'}
-                                    data-testid="link-tab-create-new"
-                                    onClick={() => {
-                                        setLinkError('');
-                                        setIssueTab('create');
-                                    }}
-                                    className={`cursor-pointer rounded px-2.5 py-1.5 font-medium transition-colors ${
-                                        issueTab === 'create'
-                                            ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs'
-                                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                                    }`}
-                                >
-                                    {t('issues.linkTabs.createNew')}
-                                </button>
-                                <button
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={issueTab === 'existing'}
-                                    data-testid="link-tab-add-existing"
-                                    onClick={() => {
-                                        setLinkError('');
-                                        setIssueTab('existing');
-                                    }}
-                                    className={`cursor-pointer rounded px-2.5 py-1.5 font-medium transition-colors ${
-                                        issueTab === 'existing'
-                                            ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs'
-                                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                                    }`}
-                                >
-                                    {t('issues.linkTabs.addExisting')}
-                                </button>
-                            </div>
-                        )}
-
-                        <Select value={relationshipValue} onValueChange={setRelationshipValue}>
-                            <SelectTrigger
-                                className="h-9 w-full bg-[var(--bg-canvas)] text-xs"
-                                aria-label={t('issues.defineRelationship')}
-                                data-testid="link-relationship-select"
-                            >
-                                <SelectValue placeholder={t('issues.defineRelationship')} />
-                            </SelectTrigger>
-                            <SelectContent className="max-h-72">
-                                {RELATIONSHIP_OPTIONS.map((opt) => (
-                                    <SelectItem key={opt.value} value={opt.value}>
-                                        {t(opt.labelKey)}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-
-                        {issueTab === 'existing' ? (
-                            <div className="space-y-2">
-                                <form onSubmit={submitLink} className="relative flex items-center">
-                                    <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
-                                    <Input
-                                        value={targetQuery}
-                                        onChange={(e) => {
-                                            setTargetQuery(e.target.value);
-                                            if (linkError) setLinkError('');
-                                        }}
-                                        placeholder={t('issues.searchWorkItemsPlaceholder')}
-                                        className="h-9 bg-[var(--bg-canvas)] pr-9 pl-8 text-xs"
-                                        data-testid="link-target-key-input"
-                                    />
-                                    <button
-                                        type="submit"
-                                        disabled={!targetQuery.trim() || submittingLink}
-                                        aria-label={t('common.add')}
-                                        data-testid="link-submit-btn"
-                                        className="absolute right-1.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--accent-subtle)] hover:text-[var(--accent-fg)] disabled:cursor-not-allowed disabled:opacity-40"
-                                    >
-                                        <CornerDownLeft className="h-3.5 w-3.5" />
-                                    </button>
-                                </form>
-
-                                <div className="space-y-1">
-                                    <div className="flex items-center justify-between px-1">
-                                        <span className="text-[11px] font-semibold text-[var(--text-muted)]">
-                                            {targetQuery.trim() ? t('issues.searchResults') : t('issues.recentIssues')}
-                                        </span>
-                                        {searching && (
-                                            <Loader2 className="h-3 w-3 animate-spin text-[var(--text-muted)]" />
-                                        )}
-                                    </div>
-                                    {searchResults.length > 0 ? (
-                                        <div
-                                            role="listbox"
-                                            data-testid="link-search-results"
-                                            className="max-h-48 divide-y divide-[var(--border-subtle)] overflow-y-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
-                                        >
-                                            {searchResults.map((item) => (
-                                                <button
-                                                    key={item.id}
-                                                    type="button"
-                                                    role="option"
-                                                    disabled={submittingLink}
-                                                    data-testid={`link-search-option-${item.key}`}
-                                                    onClick={() => submitExistingTarget({ target_issue_id: item.id })}
-                                                    className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-2 text-left text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
-                                                >
-                                                    {item.issue_type && (
-                                                        <IssueTypeIcon
-                                                            slug={item.issue_type.slug}
-                                                            icon={item.issue_type.icon}
-                                                            color={item.issue_type.color}
-                                                            size={14}
-                                                            className="shrink-0"
-                                                        />
-                                                    )}
-                                                    <span className="shrink-0 font-mono font-semibold text-[var(--text-secondary)]">
-                                                        {item.key}
-                                                    </span>
-                                                    <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">
-                                                        {item.summary}
-                                                    </span>
-                                                    {item.status?.name && (
-                                                        <Badge variant="outline" className="shrink-0 text-[10px]">
-                                                            {item.status.name}
-                                                        </Badge>
-                                                    )}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    ) : (
-                                        !searching && (
-                                            <p className="px-1 py-2 text-xs text-[var(--text-muted)]">
-                                                {t('issues.noMatchingIssues')}
-                                            </p>
-                                        )
-                                    )}
-                                </div>
-                            </div>
-                        ) : (
-                            <form
-                                onSubmit={(e) => void submitCreateAndLink(e)}
-                                className="flex items-center gap-2"
-                                data-testid="link-create-new-form"
-                            >
-                                <Select value={createTypeId} onValueChange={setCreateTypeId}>
-                                    <SelectTrigger
-                                        className="h-9 w-auto min-w-[64px] shrink-0 bg-[var(--bg-canvas)] px-2 text-xs"
-                                        aria-label={t('globalCreate.issueTypeLabel')}
-                                        data-testid="link-create-type-select"
-                                    >
-                                        {activeCreateType ? (
-                                            <span className="inline-flex items-center gap-1.5">
-                                                <IssueTypeIcon
-                                                    slug={activeCreateType.slug}
-                                                    icon={activeCreateType.icon}
-                                                    color={activeCreateType.color}
-                                                    size={14}
-                                                />
-                                            </span>
-                                        ) : (
-                                            <SelectValue />
-                                        )}
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {creatableTypes.map((it) => (
-                                            <SelectItem key={it.id} value={String(it.id)}>
-                                                <span className="inline-flex items-center gap-1.5">
-                                                    <IssueTypeIcon
-                                                        slug={it.slug}
-                                                        icon={it.icon}
-                                                        color={it.color}
-                                                        size={13}
-                                                    />
-                                                    <span>{it.name}</span>
-                                                </span>
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                                <div className="relative flex min-w-0 flex-1 items-center">
-                                    <Input
-                                        value={createSummary}
-                                        onChange={(e) => {
-                                            setCreateSummary(e.target.value);
-                                            if (linkError) setLinkError('');
-                                        }}
-                                        placeholder={t('issues.createLinkedSummaryPlaceholder')}
-                                        className="h-9 bg-[var(--bg-canvas)] pr-9 text-xs"
-                                        data-testid="link-create-summary-input"
-                                        maxLength={255}
-                                        required
-                                    />
-                                    <button
-                                        type="submit"
-                                        disabled={!createSummary.trim() || submittingLink}
-                                        aria-label={t('common.create')}
-                                        data-testid="link-create-submit-btn"
-                                        className="absolute right-1.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--accent-subtle)] hover:text-[var(--accent-fg)] disabled:cursor-not-allowed disabled:opacity-40"
-                                    >
-                                        {submittingLink ? (
-                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                        ) : (
-                                            <CornerDownLeft className="h-3.5 w-3.5" />
-                                        )}
-                                    </button>
-                                </div>
-                            </form>
-                        )}
-
-                        {isScheduleLinkType(selectedRel.linkType) && (
-                            <div className="border-t border-[var(--border-subtle)] pt-2">
-                                <div className="flex items-center gap-1.5">
-                                    <button
-                                        type="button"
-                                        onClick={() => setSchedulingOpen((open) => !open)}
-                                        aria-expanded={schedulingOpen}
-                                        data-testid="link-scheduling-toggle"
-                                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                                    >
-                                        {schedulingOpen ? (
-                                            <ChevronDown className="h-3 w-3" />
-                                        ) : (
-                                            <ChevronRight className="h-3 w-3" />
-                                        )}
-                                        <SlidersHorizontal className="h-3 w-3" />
-                                        <span>{t('issues.linkSchedulingToggle')}</span>
-                                    </button>
-                                    <FieldHelpTooltip text={t('issues.linkSchedulingHint')} />
-                                </div>
-
-                                {schedulingOpen && (
-                                    <div
-                                        data-testid="link-scheduling-fields"
-                                        className="mt-2 grid gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 sm:grid-cols-2"
-                                    >
-                                        <div className="space-y-1">
-                                            <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-                                                <span>{t('planning.dependencyType')}</span>
-                                                <FieldHelpTooltip text={t('planning.dependencyTypeTooltip')} />
-                                            </div>
-                                            <Select
-                                                value={depType}
-                                                onValueChange={(v) => setDepType(v as DependencyKind)}
-                                            >
-                                                <SelectTrigger
-                                                    className="h-8 text-xs"
-                                                    aria-label={t('planning.dependencyType')}
-                                                >
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="fs">{t('planning.depFs')}</SelectItem>
-                                                    <SelectItem value="ss">{t('planning.depSs')}</SelectItem>
-                                                    <SelectItem value="ff">{t('planning.depFf')}</SelectItem>
-                                                    <SelectItem value="sf">{t('planning.depSf')}</SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-
-                                        <div className="space-y-1">
-                                            <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-                                                <span>{t('planning.lagValue')}</span>
-                                                <FieldHelpTooltip text={t('planning.lagValueTooltip')} />
-                                            </div>
-                                            <div className="flex items-center gap-1.5">
-                                                <Input
-                                                    type="number"
-                                                    step="any"
-                                                    value={lagValue}
-                                                    onChange={(e) => setLagValue(e.target.value)}
-                                                    className="h-8 flex-1 font-mono text-xs"
-                                                    aria-label={t('planning.lagValue')}
-                                                    placeholder="0"
-                                                />
-                                                <Select value={lagUnit} onValueChange={(v) => setLagUnit(v as LagUnit)}>
-                                                    <SelectTrigger
-                                                        className="h-8 w-20 text-xs"
-                                                        aria-label={t('planning.lagUnit')}
-                                                    >
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value="day">d</SelectItem>
-                                                        <SelectItem value="hour">h</SelectItem>
-                                                        <SelectItem value="minute">m</SelectItem>
-                                                        <SelectItem value="week">w</SelectItem>
-                                                        <SelectItem value="percent">%</SelectItem>
-                                                    </SelectContent>
-                                                </Select>
-                                            </div>
-                                        </div>
-
-                                        <div className="space-y-1 sm:col-span-2">
-                                            <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-                                                <span>{t('planning.lagBasis')}</span>
-                                                <FieldHelpTooltip text={t('planning.lagBasisTooltip')} />
-                                            </div>
-                                            <Select value={lagBasis} onValueChange={(v) => setLagBasis(v as TimeBasis)}>
-                                                <SelectTrigger
-                                                    className="h-8 text-xs"
-                                                    aria-label={t('planning.lagBasis')}
-                                                >
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="working">
-                                                        {t('planning.basisWorking')}
-                                                    </SelectItem>
-                                                    <SelectItem value="elapsed">
-                                                        {t('planning.basisElapsed')}
-                                                    </SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        )}
-
-                        {linkError && (
-                            <p role="alert" className="text-[11px] text-[var(--danger-fg)]">
-                                {linkError}
-                            </p>
-                        )}
-                    </div>
-                )}
-
-                {expanded && addingMode === 'web' && (
-                    <form
-                        onSubmit={submitWebLink}
-                        className="space-y-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5"
-                    >
-                        <div className="flex flex-wrap items-center gap-2">
-                            <Input
-                                type="url"
-                                value={webUrl}
-                                onChange={(e) => setWebUrl(e.target.value)}
-                                placeholder="https://example.com/spec"
-                                aria-label={t('issues.webLinkUrlLabel')}
-                                className="h-8 min-w-[200px] flex-1 text-xs"
-                                data-testid="web-link-url-input"
-                                required
-                            />
-                            <Input
-                                value={webTitle}
-                                onChange={(e) => setWebTitle(e.target.value)}
-                                placeholder={t('issues.webLinkTitlePlaceholder')}
-                                aria-label={t('issues.webLinkTitleLabel')}
-                                className="h-8 min-w-[160px] flex-1 text-xs"
-                                data-testid="web-link-title-input"
-                                maxLength={255}
-                            />
-                            <Button type="submit" size="sm" className="h-8 text-xs" data-testid="web-link-submit-btn">
-                                {t('common.add')}
-                            </Button>
-                        </div>
-                        {webError && (
-                            <p role="alert" className="text-[11px] text-[var(--danger-fg)]">
-                                {webError}
-                            </p>
-                        )}
-                    </form>
-                )}
 
                 {expanded && safeWebLinks.length > 0 && (
                     <div

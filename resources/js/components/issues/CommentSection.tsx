@@ -19,6 +19,9 @@ export function CommentSection({
     showComposer = true,
     hideEmpty = false,
     openComposerNonce = 0,
+    aiEnabled = true,
+    aiProjectId,
+    aiContextTitle,
     onUpdated,
 }: {
     issueId: number;
@@ -27,6 +30,9 @@ export function CommentSection({
     showComposer?: boolean;
     hideEmpty?: boolean;
     openComposerNonce?: number;
+    aiEnabled?: boolean;
+    aiProjectId?: number;
+    aiContextTitle?: string;
     onUpdated?: () => void;
 }) {
     const { t } = useTranslation();
@@ -171,6 +177,9 @@ export function CommentSection({
                                 placeholder={t('issues.commentPlaceholder')}
                                 minHeight="96px"
                                 testId="comment-editor"
+                                aiEnabled={aiEnabled}
+                                aiProjectId={aiProjectId}
+                                aiContextTitle={aiContextTitle}
                             />
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
@@ -390,6 +399,9 @@ export function CommentSection({
                                                     value={editJson}
                                                     onChange={setEditJson}
                                                     minHeight="80px"
+                                                    aiEnabled={aiEnabled}
+                                                    aiProjectId={aiProjectId}
+                                                    aiContextTitle={aiContextTitle}
                                                 />
                                                 <div className="flex justify-end gap-2">
                                                     <Button
@@ -447,6 +459,9 @@ export function CommentSection({
                                                     onChange={setReplyJson}
                                                     placeholder={t('commentThreads.replyPlaceholder')}
                                                     minHeight="72px"
+                                                    aiEnabled={aiEnabled}
+                                                    aiProjectId={aiProjectId}
+                                                    aiContextTitle={aiContextTitle}
                                                 />
                                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                                     <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">

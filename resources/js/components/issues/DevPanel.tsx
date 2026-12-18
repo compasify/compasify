@@ -39,6 +39,7 @@ export function DevPanel({
     links,
     compact = false,
     canEdit = false,
+    defaultExpanded = true,
     issueId,
     issueKey,
     projectId,
@@ -50,6 +51,7 @@ export function DevPanel({
     links: IssueDevLinkDto[];
     compact?: boolean;
     canEdit?: boolean;
+    defaultExpanded?: boolean;
     issueId?: number;
     issueKey?: string;
     projectId?: number;
@@ -65,7 +67,7 @@ export function DevPanel({
     const prs = links.filter((l) => l.kind === 'pull_request');
     const ciRuns = links.filter((l) => l.kind === 'ci_run');
 
-    const [expanded, setExpanded] = useState(true);
+    const [expanded, setExpanded] = useState(defaultExpanded);
     const [branchModalOpen, setBranchModalOpen] = useState(false);
     const [mrModalOpen, setMrModalOpen] = useState(false);
     const [selectedMappingId, setSelectedMappingId] = useState(

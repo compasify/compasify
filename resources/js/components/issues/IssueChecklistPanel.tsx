@@ -409,6 +409,8 @@ function SortableChecklistRow({
     );
 }
 
+const INITIAL_VISIBLE_CHECKLIST_ITEMS = 5;
+
 export function IssueChecklistPanel({
     issueId,
     initialItems,
@@ -416,6 +418,7 @@ export function IssueChecklistPanel({
     canEdit,
     isSubtask = false,
     compact = false,
+    initialVisibleCount = INITIAL_VISIBLE_CHECKLIST_ITEMS,
     defaultAddingNonce = 0,
     onSubtaskCreated,
 }: {
@@ -425,6 +428,7 @@ export function IssueChecklistPanel({
     canEdit: boolean;
     isSubtask?: boolean;
     compact?: boolean;
+    initialVisibleCount?: number;
     defaultAddingNonce?: number;
     onSubtaskCreated?: () => void;
 }) {
@@ -432,6 +436,7 @@ export function IssueChecklistPanel({
     const [items, setItems] = useState<ChecklistItemDto[]>(initialItems ?? []);
     const [loading, setLoading] = useState(initialItems === undefined);
     const [expanded, setExpanded] = useState(true);
+    const [showAll, setShowAll] = useState(false);
     const [adding, setAdding] = useState(defaultAddingNonce > 0);
     const [newTitle, setNewTitle] = useState('');
     const [newAssigneeId, setNewAssigneeId] = useState<string>('unassigned');
@@ -441,6 +446,7 @@ export function IssueChecklistPanel({
 
     useEffect(() => {
         setExpanded(true);
+        setShowAll(false);
         setAdding(false);
     }, [issueId]);
 
@@ -503,7 +509,13 @@ export function IssueChecklistPanel({
                 return;
             }
             const data = (await res.json()) as ChecklistMutateResponse;
-            setItems((prev) => [...prev, data.item]);
+            setItems((prev) => {
+                const next = [...prev, data.item];
+                if (next.length > initialVisibleCount) {
+                    setShowAll(true);
+                }
+                return next;
+            });
             setNewTitle('');
             setNewAssigneeId('unassigned');
             setNewDueDate('');
@@ -671,6 +683,9 @@ export function IssueChecklistPanel({
         }
     };
 
+    const hasMore = items.length > initialVisibleCount;
+    const visibleItems = showAll ? items : items.slice(0, initialVisibleCount);
+
     return (
         <TooltipProvider>
             <section className="space-y-2.5" data-testid="issue-checklist-panel">
@@ -730,9 +745,12 @@ export function IssueChecklistPanel({
                             !adding && <p className="text-xs text-[var(--text-muted)]">{t('checklists.empty')}</p>
                         ) : (
                             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-                                <SortableContext items={items.map((i) => i.id)} strategy={verticalListSortingStrategy}>
+                                <SortableContext
+                                    items={visibleItems.map((i) => i.id)}
+                                    strategy={verticalListSortingStrategy}
+                                >
                                     <div className="space-y-1.5">
-                                        {items.map((item, idx) => (
+                                        {visibleItems.map((item, idx) => (
                                             <SortableChecklistRow
                                                 key={item.id}
                                                 item={item}
@@ -755,6 +773,23 @@ export function IssueChecklistPanel({
                                     </div>
                                 </SortableContext>
                             </DndContext>
+                        )}
+
+                        {hasMore && (
+                            <button
+                                type="button"
+                                data-testid="checklist-show-all-btn"
+                                aria-expanded={showAll}
+                                onClick={() => setShowAll((prev) => !prev)}
+                                className="flex w-full cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 px-3 py-2 text-left text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] print:hidden"
+                            >
+                                <span className="underline-offset-2 hover:underline">
+                                    {t(showAll ? 'checklists.showLess' : 'checklists.showMore')}
+                                </span>
+                                <span className="font-normal text-[var(--text-muted)]">
+                                    · {visibleItems.length} / {items.length}
+                                </span>
+                            </button>
                         )}
 
                         {canEdit && adding && (

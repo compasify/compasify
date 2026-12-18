@@ -23,6 +23,25 @@ vi.mock('@/i18n', () => ({
     }),
 }));
 
+vi.mock('@/components/ui/popover', async () => {
+    const React = await import('react');
+    const PopoverCtx = React.createContext(false);
+    return {
+        Popover: ({ open = false, children }: { open?: boolean; children: React.ReactNode }) => (
+            <PopoverCtx.Provider value={open}>{children}</PopoverCtx.Provider>
+        ),
+        PopoverTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+        PopoverContent: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => {
+            const open = React.useContext(PopoverCtx);
+            return open ? (
+                <div data-popover="true" {...props}>
+                    {children}
+                </div>
+            ) : null;
+        },
+    };
+});
+
 const sampleTypes: IssueTypeDto[] = [
     {
         id: 1,
@@ -96,6 +115,7 @@ describe('AttachmentLightbox', () => {
         expect(uploadHtml).toContain('data-testid="add-attachment-toggle"');
         expect(uploadHtml).toContain('aria-label="issues.addAttachment"');
         expect(uploadHtml).not.toContain('<span>issues.addAttachment</span>');
+        expect(uploadHtml).toContain('data-popover="true"');
         expect(uploadHtml).toContain('data-testid="attachment-add-panel"');
         expect(uploadHtml).toContain('data-testid="attachment-tab-upload"');
         expect(uploadHtml).toContain('data-testid="attachment-tab-link"');
@@ -128,6 +148,7 @@ describe('IssueLinksPanel', () => {
         expect(html).toContain('data-testid="add-link-toggle"');
         expect(html).toContain('aria-label="issues.addLink"');
         expect(html).not.toContain('<span>issues.addLink</span>');
+        expect(html).toContain('data-popover="true"');
         expect(html).toContain('data-testid="link-issue-panel"');
         expect(html).toContain('data-testid="link-tab-create-new"');
         expect(html).toContain('data-testid="link-tab-add-existing"');

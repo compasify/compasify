@@ -542,6 +542,7 @@ describe('ProjectIssuePreview defaults and full Jira detail', () => {
         expect(html).toContain('data-testid="child-issues-toggle-btn"');
         expect(html).toContain('data-testid="child-status-select-201"');
         expect(html).toContain('data-testid="add-subtask-toggle"');
+        expect(html).toContain('data-testid="child-issues-more-btn"');
         expect(html).toContain('aria-label="issues.addChildIssue"');
         expect(html).not.toContain('<span>issues.addChildIssue</span>');
         expect(html).toContain('data-testid="advanced-scheduling-toggle-btn"');

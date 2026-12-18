@@ -3,10 +3,14 @@ import {
     ArrowDown,
     ArrowUp,
     Check,
+    ChevronDown,
+    ChevronUp,
     ExternalLink,
     GitFork,
     Globe,
+    Info,
     Lock,
+    Pin,
     Plus,
     Search,
     Shield,
@@ -29,6 +33,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
+import {
+    DEFAULT_CONTEXT_FIELDS,
+    DEFAULT_HIDDEN_FIELDS,
+    DETAILS_SYSTEM_FIELDS,
+    normalizeDetailsFieldKey,
+} from '@/lib/issueLayout';
 import type { UserSummary } from '@/types/auth';
 import type { IssueTypeDto } from '@/types/issue';
 import type {
@@ -44,23 +54,27 @@ import type {
     WorkTypeSettingEntry,
 } from '@/types/org';
 
-const DEFAULT_CONTEXT_FIELDS = ['status', 'assignee', 'priority', 'labels', 'due_date', 'parent'];
-const DEFAULT_HIDDEN_FIELDS = ['reporter', 'start_date', 'story_points'];
-const AVAILABLE_SYSTEM_FIELDS: { key: string; label: string }[] = [
-    { key: 'status', label: 'Status' },
-    { key: 'assignee', label: 'Assignee' },
-    { key: 'priority', label: 'Priority' },
-    { key: 'labels', label: 'Labels' },
-    { key: 'due_date', label: 'Due date' },
-    { key: 'start_date', label: 'Start date' },
-    { key: 'parent', label: 'Parent' },
-    { key: 'reporter', label: 'Reporter' },
-    { key: 'story_points', label: 'Story points' },
-    { key: 'components', label: 'Components' },
-    { key: 'fix_versions', label: 'Fix versions' },
-    { key: 'original_estimate', label: 'Original estimate' },
-    { key: 'time_tracking', label: 'Time tracking' },
-];
+function normalizeSavedFieldList(raw: readonly string[] | undefined, fallback: readonly string[]): string[] {
+    if (!raw) return [...fallback];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const item of raw) {
+        const normalized = normalizeDetailsFieldKey(item);
+        if (!normalized || seen.has(normalized)) continue;
+        seen.add(normalized);
+        out.push(normalized);
+    }
+    return out;
+}
+
+function reorderList(list: readonly string[], index: number, delta: -1 | 1): string[] {
+    const nextIndex = index + delta;
+    if (nextIndex < 0 || nextIndex >= list.length) return [...list];
+    const copy = [...list];
+    const [moved] = copy.splice(index, 1);
+    copy.splice(nextIndex, 0, moved);
+    return copy;
+}
 
 export function IssueTypesAndCategoriesSection({
     project,
@@ -110,18 +124,26 @@ export function IssueTypesAndCategoriesSection({
     const [draftRoles, setDraftRoles] = useState<number[] | null>(null);
     const [savingLayout, setSavingLayout] = useState(false);
 
-    const contextFields = draftContext ?? savedConfig.context_fields ?? DEFAULT_CONTEXT_FIELDS;
-    const hiddenFields = draftHidden ?? savedConfig.hidden_fields ?? DEFAULT_HIDDEN_FIELDS;
+    const contextFields = draftContext ?? normalizeSavedFieldList(savedConfig.context_fields, DEFAULT_CONTEXT_FIELDS);
+    const hiddenFields =
+        draftHidden ??
+        normalizeSavedFieldList(savedConfig.hidden_fields, DEFAULT_HIDDEN_FIELDS).filter(
+            (k) => !contextFields.includes(k),
+        );
     const restrictedRoleIds = draftRoles ?? savedConfig.restricted_role_ids ?? [];
 
     const hasUnsavedLayout = draftContext !== null || draftHidden !== null || draftRoles !== null;
 
     const allFieldChoices = useMemo(() => {
+        const systemChoices = DETAILS_SYSTEM_FIELDS.map((f) => ({
+            key: f.key,
+            label: t(f.labelKey) || f.fallbackLabel,
+        }));
         const enabledCustom = customFields
             .filter((cf) => cf.enabled_in_project)
             .map((cf) => ({ key: `cf:${cf.field_key}`, label: cf.name }));
-        return [...AVAILABLE_SYSTEM_FIELDS, ...enabledCustom];
-    }, [customFields]);
+        return [...systemChoices, ...enabledCustom];
+    }, [customFields, t]);
 
     const fieldLabel = (key: string) => allFieldChoices.find((f) => f.key === key)?.label ?? key;
 
@@ -157,6 +179,7 @@ export function IssueTypesAndCategoriesSection({
                     setDraftContext(null);
                     setDraftHidden(null);
                     setDraftRoles(null);
+                    toast.success(t('projects.workTypes.layoutSaved'));
                 },
                 onError: (errors) => {
                     const first = Object.values(errors)[0];
@@ -320,19 +343,58 @@ export function IssueTypesAndCategoriesSection({
                                 </div>
 
                                 {/* Context fields */}
-                                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
-                                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                        {t('projects.workTypes.contextFields')}
-                                    </p>
+                                <div
+                                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5"
+                                    data-testid="work-type-context-fields"
+                                >
+                                    <div className="mb-2 flex items-center justify-between gap-2">
+                                        <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                            <Pin className="size-3 text-[var(--accent-fg)]" />
+                                            <span>{t('projects.workTypes.contextFields')}</span>
+                                        </p>
+                                        <Badge variant="outline" className="text-[10px]">
+                                            {t('issues.detailsSidebar.pinnedByAdmin')}
+                                        </Badge>
+                                    </div>
+                                    <div className="mb-3 flex items-start gap-2 rounded-md border border-blue-200/70 bg-blue-50/70 px-2.5 py-2 text-[11px] leading-snug text-blue-900 dark:border-blue-800/60 dark:bg-blue-950/40 dark:text-blue-200">
+                                        <Info className="mt-0.5 size-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                                        <span>{t('projects.workTypes.contextFieldsInfo')}</span>
+                                    </div>
                                     <div className="space-y-1.5">
-                                        {contextFields.map((key) => (
+                                        {contextFields.map((key, idx) => (
                                             <div
                                                 key={key}
                                                 className="flex items-center justify-between rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs"
                                             >
                                                 <span className="font-medium">{fieldLabel(key)}</span>
-                                                {canAdminister && key !== 'status' && (
-                                                    <div className="flex items-center gap-1">
+                                                {canAdminister && (
+                                                    <div className="flex items-center gap-0.5">
+                                                        <Button
+                                                            type="button"
+                                                            size="icon"
+                                                            variant="ghost"
+                                                            className="size-6"
+                                                            disabled={idx === 0}
+                                                            title={t('issues.detailsSidebar.moveUp')}
+                                                            onClick={() =>
+                                                                setDraftContext(reorderList(contextFields, idx, -1))
+                                                            }
+                                                        >
+                                                            <ChevronUp className="size-3" />
+                                                        </Button>
+                                                        <Button
+                                                            type="button"
+                                                            size="icon"
+                                                            variant="ghost"
+                                                            className="size-6"
+                                                            disabled={idx === contextFields.length - 1}
+                                                            title={t('issues.detailsSidebar.moveDown')}
+                                                            onClick={() =>
+                                                                setDraftContext(reorderList(contextFields, idx, 1))
+                                                            }
+                                                        >
+                                                            <ChevronDown className="size-3" />
+                                                        </Button>
                                                         <Button
                                                             type="button"
                                                             size="icon"
@@ -351,6 +413,7 @@ export function IssueTypesAndCategoriesSection({
                                                             size="icon"
                                                             variant="ghost"
                                                             className="size-6 text-[var(--danger-fg)]"
+                                                            title={t('common.remove')}
                                                             onClick={() =>
                                                                 setDraftContext(contextFields.filter((f) => f !== key))
                                                             }
@@ -365,9 +428,15 @@ export function IssueTypesAndCategoriesSection({
                                 </div>
 
                                 {/* Hide when empty */}
-                                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
-                                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                <div
+                                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5"
+                                    data-testid="work-type-hidden-fields"
+                                >
+                                    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                                         {t('projects.workTypes.hideWhenEmpty')}
+                                    </p>
+                                    <p className="mb-2.5 text-[11px] text-[var(--text-muted)]">
+                                        {t('projects.workTypes.hideWhenEmptyHint')}
                                     </p>
                                     {hiddenFields.length === 0 ? (
                                         <p className="text-xs text-[var(--text-muted)]">
@@ -375,14 +444,40 @@ export function IssueTypesAndCategoriesSection({
                                         </p>
                                     ) : (
                                         <div className="space-y-1.5">
-                                            {hiddenFields.map((key) => (
+                                            {hiddenFields.map((key, idx) => (
                                                 <div
                                                     key={key}
                                                     className="flex items-center justify-between rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs"
                                                 >
                                                     <span>{fieldLabel(key)}</span>
                                                     {canAdminister && (
-                                                        <div className="flex items-center gap-1">
+                                                        <div className="flex items-center gap-0.5">
+                                                            <Button
+                                                                type="button"
+                                                                size="icon"
+                                                                variant="ghost"
+                                                                className="size-6"
+                                                                disabled={idx === 0}
+                                                                title={t('issues.detailsSidebar.moveUp')}
+                                                                onClick={() =>
+                                                                    setDraftHidden(reorderList(hiddenFields, idx, -1))
+                                                                }
+                                                            >
+                                                                <ChevronUp className="size-3" />
+                                                            </Button>
+                                                            <Button
+                                                                type="button"
+                                                                size="icon"
+                                                                variant="ghost"
+                                                                className="size-6"
+                                                                disabled={idx === hiddenFields.length - 1}
+                                                                title={t('issues.detailsSidebar.moveDown')}
+                                                                onClick={() =>
+                                                                    setDraftHidden(reorderList(hiddenFields, idx, 1))
+                                                                }
+                                                            >
+                                                                <ChevronDown className="size-3" />
+                                                            </Button>
                                                             <Button
                                                                 type="button"
                                                                 size="icon"
@@ -403,6 +498,7 @@ export function IssueTypesAndCategoriesSection({
                                                                 size="icon"
                                                                 variant="ghost"
                                                                 className="size-6 text-[var(--danger-fg)]"
+                                                                title={t('common.remove')}
                                                                 onClick={() =>
                                                                     setDraftHidden(
                                                                         hiddenFields.filter((f) => f !== key),

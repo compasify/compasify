@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import type { AttachmentDto } from '@/types/issue';
@@ -80,6 +81,7 @@ export function AttachmentLightbox({
 
     useEffect(() => {
         setExpanded(true);
+        setPanelOpen(false);
     }, [issueId]);
 
     useEffect(() => {
@@ -111,6 +113,7 @@ export function AttachmentLightbox({
         const list = Array.from(files);
         if (list.length === 0) return;
         setUploading(true);
+        setPanelOpen(false);
         const uploadNext = (idx: number) => {
             const file = list[idx];
             if (!file) {
@@ -228,162 +231,184 @@ export function AttachmentLightbox({
                     {canAddAnything && (
                         <div className="flex items-center gap-1 print:hidden">
                             <input ref={inputRef} type="file" multiple className="hidden" onChange={handleFileChange} />
-                            <Tooltip>
-                                <TooltipTrigger asChild>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={() => {
-                                            setLinkError('');
-                                            setExpanded(true);
-                                            if (!panelOpen) {
-                                                setActiveTab(canEdit ? 'file' : 'link');
-                                            }
-                                            setPanelOpen((open) => !open);
-                                        }}
-                                        data-testid="add-attachment-toggle"
-                                        aria-label={t('issues.addAttachment')}
-                                        aria-expanded={panelOpen}
-                                        className="h-7 w-7 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                                    >
-                                        {panelOpen ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                                    </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>{t('issues.addAttachment')}</TooltipContent>
-                            </Tooltip>
+                            <Popover
+                                open={panelOpen}
+                                onOpenChange={(open) => {
+                                    setLinkError('');
+                                    if (open) {
+                                        setExpanded(true);
+                                        if (!canEdit && canLink) {
+                                            setActiveTab('link');
+                                        } else if (canEdit && !canLink) {
+                                            setActiveTab('file');
+                                        }
+                                    }
+                                    setPanelOpen(open);
+                                }}
+                            >
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <PopoverTrigger asChild>
+                                            <Button
+                                                type="button"
+                                                variant={panelOpen ? 'secondary' : 'ghost'}
+                                                size="icon"
+                                                data-testid="add-attachment-toggle"
+                                                aria-label={t('issues.addAttachment')}
+                                                aria-expanded={panelOpen}
+                                                className="h-7 w-7 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                            >
+                                                {panelOpen ? (
+                                                    <X className="h-3.5 w-3.5" />
+                                                ) : (
+                                                    <Plus className="h-3.5 w-3.5" />
+                                                )}
+                                            </Button>
+                                        </PopoverTrigger>
+                                    </TooltipTrigger>
+                                    <TooltipContent>{t('issues.addAttachment')}</TooltipContent>
+                                </Tooltip>
+
+                                <PopoverContent
+                                    align="end"
+                                    sideOffset={6}
+                                    data-testid="attachment-add-panel"
+                                    className="w-[380px] max-w-[calc(100vw-2rem)] space-y-3 p-3"
+                                >
+                                    {canEdit && canLink && (
+                                        <div
+                                            role="tablist"
+                                            className="grid grid-cols-2 rounded-md bg-[var(--bg-subtle)] p-0.5 text-xs"
+                                        >
+                                            <button
+                                                type="button"
+                                                role="tab"
+                                                aria-selected={activeTab === 'file'}
+                                                data-testid="attachment-tab-upload"
+                                                onClick={() => setActiveTab('file')}
+                                                className={`cursor-pointer rounded px-2.5 py-1.5 font-medium transition-colors ${
+                                                    activeTab === 'file'
+                                                        ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs'
+                                                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                                                }`}
+                                            >
+                                                {t('issues.attachmentTabs.uploadFiles')}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                role="tab"
+                                                aria-selected={activeTab === 'link'}
+                                                data-testid="attachment-tab-link"
+                                                onClick={() => {
+                                                    setLinkError('');
+                                                    setActiveTab('link');
+                                                }}
+                                                className={`cursor-pointer rounded px-2.5 py-1.5 font-medium transition-colors ${
+                                                    activeTab === 'link'
+                                                        ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs'
+                                                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                                                }`}
+                                            >
+                                                {t('issues.attachmentTabs.addLink')}
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    {activeTab === 'file' && canEdit ? (
+                                        <div
+                                            data-testid="attachment-dropzone"
+                                            onDragOver={(e) => {
+                                                e.preventDefault();
+                                                if (!isDragging) setIsDragging(true);
+                                            }}
+                                            onDrop={handleDrop}
+                                            className={`flex flex-col items-center justify-center gap-2 rounded-md border border-dashed px-4 py-6 text-center transition-colors ${
+                                                isDragging
+                                                    ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/50'
+                                                    : 'border-[var(--border-default)] bg-[var(--bg-surface)]/60'
+                                            }`}
+                                        >
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                disabled={uploading}
+                                                onClick={() => inputRef.current?.click()}
+                                                data-testid="upload-attachment-btn"
+                                                className="h-8 gap-1.5 text-xs"
+                                            >
+                                                <Upload className="h-3.5 w-3.5" />
+                                                <span>{uploading ? t('common.loading') : t('issues.uploadFile')}</span>
+                                            </Button>
+                                            <p className="text-xs text-[var(--text-muted)]">
+                                                {isDragging
+                                                    ? t('issues.attachmentDropActive')
+                                                    : t('issues.attachmentDragHint')}
+                                            </p>
+                                        </div>
+                                    ) : (
+                                        canLink && (
+                                            <form
+                                                onSubmit={submitWebLink}
+                                                className="space-y-2.5"
+                                                data-testid="attachment-add-link-form"
+                                            >
+                                                <div className="relative flex items-center">
+                                                    <Globe className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
+                                                    <Input
+                                                        type="url"
+                                                        value={linkUrl}
+                                                        onChange={(e) => {
+                                                            setLinkUrl(e.target.value);
+                                                            if (linkError) setLinkError('');
+                                                        }}
+                                                        placeholder={t('issues.attachmentLinkPlaceholder')}
+                                                        aria-label={t('issues.webLinkUrlLabel')}
+                                                        data-testid="attachment-web-link-url-input"
+                                                        className="h-9 pr-9 pl-8 text-xs"
+                                                        autoFocus
+                                                        required
+                                                    />
+                                                    <button
+                                                        type="submit"
+                                                        disabled={!linkUrl.trim() || submittingLink}
+                                                        aria-label={t('common.add')}
+                                                        data-testid="attachment-web-link-submit-btn"
+                                                        className="absolute right-1.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--accent-subtle)] hover:text-[var(--accent-fg)] disabled:cursor-not-allowed disabled:opacity-40"
+                                                    >
+                                                        <CornerDownLeft className="h-3.5 w-3.5" />
+                                                    </button>
+                                                </div>
+                                                <div className="space-y-1">
+                                                    <Label
+                                                        htmlFor={`attachment-link-title-${issueId}`}
+                                                        className="text-[11px] font-medium text-[var(--text-muted)]"
+                                                    >
+                                                        {t('issues.attachmentDisplayNameLabel')}
+                                                    </Label>
+                                                    <Input
+                                                        id={`attachment-link-title-${issueId}`}
+                                                        value={linkTitle}
+                                                        onChange={(e) => setLinkTitle(e.target.value)}
+                                                        placeholder={t('issues.webLinkTitlePlaceholder')}
+                                                        data-testid="attachment-web-link-title-input"
+                                                        className="h-8 text-xs"
+                                                        maxLength={255}
+                                                    />
+                                                </div>
+                                                {linkError && (
+                                                    <p role="alert" className="text-[11px] text-[var(--danger-fg)]">
+                                                        {linkError}
+                                                    </p>
+                                                )}
+                                            </form>
+                                        )
+                                    )}
+                                </PopoverContent>
+                            </Popover>
                         </div>
                     )}
                 </div>
-
-                {expanded && panelOpen && canAddAnything && (
-                    <div
-                        data-testid="attachment-add-panel"
-                        className="space-y-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 shadow-xs"
-                    >
-                        {canEdit && canLink && (
-                            <div
-                                role="tablist"
-                                className="grid grid-cols-2 rounded-md bg-[var(--bg-subtle)] p-0.5 text-xs"
-                            >
-                                <button
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={activeTab === 'file'}
-                                    data-testid="attachment-tab-upload"
-                                    onClick={() => setActiveTab('file')}
-                                    className={`cursor-pointer rounded px-2.5 py-1.5 font-medium transition-colors ${
-                                        activeTab === 'file'
-                                            ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs'
-                                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                                    }`}
-                                >
-                                    {t('issues.attachmentTabs.uploadFiles')}
-                                </button>
-                                <button
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={activeTab === 'link'}
-                                    data-testid="attachment-tab-link"
-                                    onClick={() => {
-                                        setLinkError('');
-                                        setActiveTab('link');
-                                    }}
-                                    className={`cursor-pointer rounded px-2.5 py-1.5 font-medium transition-colors ${
-                                        activeTab === 'link'
-                                            ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs'
-                                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                                    }`}
-                                >
-                                    {t('issues.attachmentTabs.addLink')}
-                                </button>
-                            </div>
-                        )}
-
-                        {activeTab === 'file' && canEdit ? (
-                            <div
-                                data-testid="attachment-dropzone"
-                                className={`flex flex-col items-center justify-center gap-2 rounded-md border border-dashed px-4 py-6 text-center transition-colors ${
-                                    isDragging
-                                        ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/50'
-                                        : 'border-[var(--border-default)] bg-[var(--bg-canvas)]/60'
-                                }`}
-                            >
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    disabled={uploading}
-                                    onClick={() => inputRef.current?.click()}
-                                    data-testid="upload-attachment-btn"
-                                    className="h-8 gap-1.5 text-xs"
-                                >
-                                    <Upload className="h-3.5 w-3.5" />
-                                    <span>{uploading ? t('common.loading') : t('issues.uploadFile')}</span>
-                                </Button>
-                                <p className="text-xs text-[var(--text-muted)]">
-                                    {isDragging ? t('issues.attachmentDropActive') : t('issues.attachmentDragHint')}
-                                </p>
-                            </div>
-                        ) : (
-                            canLink && (
-                                <form
-                                    onSubmit={submitWebLink}
-                                    className="space-y-2.5"
-                                    data-testid="attachment-add-link-form"
-                                >
-                                    <div className="relative flex items-center">
-                                        <Globe className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
-                                        <Input
-                                            type="url"
-                                            value={linkUrl}
-                                            onChange={(e) => {
-                                                setLinkUrl(e.target.value);
-                                                if (linkError) setLinkError('');
-                                            }}
-                                            placeholder={t('issues.attachmentLinkPlaceholder')}
-                                            aria-label={t('issues.webLinkUrlLabel')}
-                                            data-testid="attachment-web-link-url-input"
-                                            className="h-9 pr-9 pl-8 text-xs"
-                                            required
-                                        />
-                                        <button
-                                            type="submit"
-                                            disabled={!linkUrl.trim() || submittingLink}
-                                            aria-label={t('common.add')}
-                                            data-testid="attachment-web-link-submit-btn"
-                                            className="absolute right-1.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--accent-subtle)] hover:text-[var(--accent-fg)] disabled:cursor-not-allowed disabled:opacity-40"
-                                        >
-                                            <CornerDownLeft className="h-3.5 w-3.5" />
-                                        </button>
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label
-                                            htmlFor={`attachment-link-title-${issueId}`}
-                                            className="text-[11px] font-medium text-[var(--text-muted)]"
-                                        >
-                                            {t('issues.attachmentDisplayNameLabel')}
-                                        </Label>
-                                        <Input
-                                            id={`attachment-link-title-${issueId}`}
-                                            value={linkTitle}
-                                            onChange={(e) => setLinkTitle(e.target.value)}
-                                            placeholder={t('issues.webLinkTitlePlaceholder')}
-                                            data-testid="attachment-web-link-title-input"
-                                            className="h-8 text-xs"
-                                            maxLength={255}
-                                        />
-                                    </div>
-                                    {linkError && (
-                                        <p role="alert" className="text-[11px] text-[var(--danger-fg)]">
-                                            {linkError}
-                                        </p>
-                                    )}
-                                </form>
-                            )
-                        )}
-                    </div>
-                )}
 
                 {expanded && attachments.length > 0 && (
                     <div className="grid gap-2.5 sm:grid-cols-3">

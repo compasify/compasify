@@ -599,8 +599,8 @@ export function TipTapEditor({
     placeholder,
     minHeight = '140px',
     testId,
-    enableAi = false,
-    aiEnabled = false,
+    enableAi = true,
+    aiEnabled = true,
     aiProjectId,
     aiContextTitle,
     aiLabel,
@@ -797,7 +797,7 @@ export function TipTapEditor({
             data-testid={testId}
             className="rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] focus-within:border-[var(--accent-primary)] focus-within:ring-1 focus-within:ring-[var(--accent-primary)]"
         >
-            <div className="flex flex-wrap items-center gap-0.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1">
+            <div className="flex flex-wrap items-center gap-0.5 rounded-t-[calc(0.375rem-1px)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1">
                 {enableAi && (
                     <>
                         <EditorAiMenu

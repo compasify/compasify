@@ -1223,10 +1223,8 @@ async fn apply_settings(
                 merged.remove(type_key);
                 continue;
             }
-            if !cfg.is_object() {
-                invalid!(work_type_settings => format!("Work type config for '{type_key}' must be an object."));
-            }
-            merged.insert(type_key.clone(), cfg.clone());
+            let sanitized = sanitize_work_type_entry(type_key, cfg)?;
+            merged.insert(type_key.clone(), sanitized);
         }
         let next_wt = Value::Object(merged);
         update!(project {
@@ -1440,4 +1438,100 @@ pub async fn background(Authenticated(user): Authenticated<User>, project: Proje
         .filter(|name| !name.is_empty() && !name.contains('/') && !name.contains('\\') && !name.contains(".."))
         .or_abort(404)?;
     storage::disk("local")?.response(&format!("project-backgrounds/{filename}"))
+}
+
+fn is_valid_layout_field_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 64
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b':'))
+}
+
+fn sanitize_layout_field_list(type_key: &str, field_name: &str, raw: &Value) -> laravel::Result<Vec<Value>> {
+    let Some(items) = raw.as_array() else {
+        invalid!(work_type_settings => format!("'{field_name}' for work type '{type_key}' must be an array."));
+    };
+    if items.len() > 100 {
+        invalid!(work_type_settings => format!("'{field_name}' for work type '{type_key}' exceeds 100 entries."));
+    }
+    let mut out = Vec::with_capacity(items.len());
+    let mut seen = std::collections::HashSet::with_capacity(items.len());
+    for item in items {
+        let Some(s) = item.as_str() else {
+            invalid!(work_type_settings => format!("'{field_name}' for work type '{type_key}' must contain strings."));
+        };
+        let trimmed = s.trim();
+        if !is_valid_layout_field_key(trimmed) {
+            invalid!(work_type_settings => format!("Invalid field key '{trimmed}' in '{field_name}'."));
+        }
+        if seen.insert(trimmed.to_owned()) {
+            out.push(Value::String(trimmed.to_owned()));
+        }
+    }
+    Ok(out)
+}
+
+fn sanitize_work_type_entry(type_key: &str, cfg: &Value) -> laravel::Result<Value> {
+    let Some(obj) = cfg.as_object() else {
+        invalid!(work_type_settings => format!("Work type config for '{type_key}' must be an object."));
+    };
+    let mut next = obj.clone();
+    for list_key in ["description_fields", "context_fields", "hidden_fields"] {
+        if let Some(raw_list) = obj.get(list_key) {
+            let cleaned = sanitize_layout_field_list(type_key, list_key, raw_list)?;
+            next.insert(list_key.to_owned(), Value::Array(cleaned));
+        }
+    }
+    if let Some(raw_roles) = obj.get("restricted_role_ids") {
+        let Some(arr) = raw_roles.as_array() else {
+            invalid!(work_type_settings => format!("'restricted_role_ids' for work type '{type_key}' must be an array."));
+        };
+        let mut cleaned_roles = Vec::with_capacity(arr.len());
+        let mut seen = std::collections::HashSet::with_capacity(arr.len());
+        for entry in arr {
+            let Some(id) = entry.as_u64() else {
+                invalid!(work_type_settings => format!("'restricted_role_ids' for work type '{type_key}' must contain positive integers."));
+            };
+            if seen.insert(id) {
+                cleaned_roles.push(Value::from(id));
+            }
+        }
+        next.insert("restricted_role_ids".to_owned(), Value::Array(cleaned_roles));
+    }
+    Ok(Value::Object(next))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_work_type_entry_deduplicates_and_validates_field_lists() {
+        let input = serde_json::json!({
+            "context_fields": ["assignee", "priority", "assignee", "cf:client_code"],
+            "hidden_fields": ["reporter", "components"],
+            "restricted_role_ids": [2, 5, 2],
+        });
+        let cleaned = sanitize_work_type_entry("1", &input).expect("valid work type entry");
+        assert_eq!(
+            cleaned["context_fields"],
+            serde_json::json!(["assignee", "priority", "cf:client_code"])
+        );
+        assert_eq!(cleaned["hidden_fields"], serde_json::json!(["reporter", "components"]));
+        assert_eq!(cleaned["restricted_role_ids"], serde_json::json!([2, 5]));
+    }
+
+    #[test]
+    fn sanitize_work_type_entry_rejects_invalid_field_keys() {
+        let bad = serde_json::json!({
+            "context_fields": ["assignee", "bad key!"],
+        });
+        assert!(sanitize_work_type_entry("1", &bad).is_err());
+
+        let non_array = serde_json::json!({
+            "hidden_fields": "reporter",
+        });
+        assert!(sanitize_work_type_entry("1", &non_array).is_err());
+    }
 }
