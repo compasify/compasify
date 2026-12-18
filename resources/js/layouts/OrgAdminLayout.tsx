@@ -70,7 +70,8 @@ export function OrgAdminLayout({
 }) {
     const { t } = useTranslation();
     const { url, props } = usePage<SharedPageProps>();
-    const [path, queryString = ''] = url.split('?');
+    const [withoutHash] = url.split('#');
+    const [path, queryString = ''] = withoutHash.split('?');
     const queryTab = new URLSearchParams(queryString).get('tab');
     const activeOrg = props.auth?.activeOrganization ?? null;
     const user = props.auth?.user ?? null;

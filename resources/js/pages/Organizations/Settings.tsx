@@ -286,6 +286,7 @@ function Settings({ organization, iconUrl, canManage, canCreateOrganization, aiC
 
                 {organization && canManage && (
                     <AiProviderSettingsCard
+                        id="ai-settings"
                         scope="organization"
                         initialConfig={aiConfig ?? { ...DEFAULT_ORG_AI_CONFIG, organization_id: organization.id }}
                         canManage={canManage}

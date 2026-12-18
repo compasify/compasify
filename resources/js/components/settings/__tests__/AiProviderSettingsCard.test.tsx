@@ -29,6 +29,7 @@ describe('AiProviderSettingsCard', () => {
     it('renders fetch-models action and model inputs when manageable', () => {
         const html = renderToStaticMarkup(
             <AiProviderSettingsCard
+                id="ai-settings"
                 scope="organization"
                 initialConfig={baseConfig}
                 endpointBase="/organizations/settings/ai"
@@ -36,6 +37,7 @@ describe('AiProviderSettingsCard', () => {
             />,
         );
 
+        expect(html).toContain('id="ai-settings"');
         expect(html).toContain('data-testid="ai-fetch-models-btn-organization"');
         expect(html).toContain('data-testid="ai-chat-model-input-organization"');
         expect(html).toContain('data-testid="ai-embedding-model-input-organization"');

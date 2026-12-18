@@ -192,11 +192,13 @@ const DEFAULT_URLS: Record<AiProviderType, string> = {
 };
 
 export function AiProviderSettingsCard({
+    id,
     scope,
     initialConfig,
     endpointBase,
     canManage = true,
 }: {
+    id?: string;
     scope: 'system' | 'organization';
     initialConfig: AiProviderConfigSummary;
     endpointBase: string;
@@ -410,7 +412,7 @@ export function AiProviderSettingsCard({
     });
 
     return (
-        <Card data-testid={`ai-provider-settings-card-${scope}`}>
+        <Card id={id} className={id ? 'scroll-mt-6' : undefined} data-testid={`ai-provider-settings-card-${scope}`}>
             <CardHeader>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <CardTitle className="flex items-center gap-2 text-base">
