@@ -34,12 +34,12 @@ pub use compasify_work::http::handlers::{
     issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_placements,
     issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_web_links,
     issue_worklogs, jql_autocomplete, my_tasks, notification_preferences, notification_schemes, notifications,
-    option_bundles, planning, pmo_governance, project_archived_issues, project_archives, project_blueprints,
-    project_boards, project_calendar, project_favorites, project_feedback, project_forms, project_inbox,
-    project_preferences, project_roles, project_settings, project_shares, project_shortcuts, project_teams,
-    project_view_configs, proofing_approvals, public_boards, public_forms, recurring_tasks, reports, resource_planner,
-    saved_filters, sprint_completions, sprint_starts, table_views, timesheets, workflow_field_rules, workflow_schemes,
-    workflows, your_work,
+    option_bundles, planning, pmo_governance, project_access_requests, project_archived_issues, project_archives,
+    project_blueprints, project_boards, project_calendar, project_custom_filters, project_favorites, project_feedback,
+    project_fields, project_forms, project_inbox, project_preferences, project_roles, project_settings, project_shares,
+    project_shortcuts, project_teams, project_view_configs, proofing_approvals, public_boards, public_forms,
+    recurring_tasks, reports, resource_planner, saved_filters, sprint_completions, sprint_starts, table_views,
+    timesheets, workflow_field_rules, workflow_schemes, workflows, your_work,
 };
 pub mod dev_mailbox;
 pub mod groups;

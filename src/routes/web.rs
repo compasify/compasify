@@ -20,14 +20,14 @@ use crate::http::handlers::{
     page_change_requests, page_collab, page_comments, page_databases, page_exports, page_imports, page_issue_links,
     page_labels, page_macros, page_openapi, page_public_links, page_spaces, page_synced_blocks, page_tree,
     page_versions, page_watchers, pages, permission_schemes, planning, pmo_governance, profile, profile_locales,
-    project_apps, project_archived_issues, project_archives, project_blueprints, project_boards, project_calendar,
-    project_favorites, project_feedback, project_forms, project_inbox, project_memories, project_roles,
-    project_settings, project_shares, project_shortcuts, project_teams, project_templates, project_view_configs,
-    project_views, projects, proofing_approvals, public_boards, public_forms, quick_search, recurring_tasks,
-    redmine_sync, releases, reports, resource_planner, saved_filters, setup, space_git_sync, space_guests,
-    sprint_completions, sprint_starts, sprints, sync_wizard, system_branding_assets, system_settings, system_test_mail,
-    table_views, teams, timesheets, trash, webhooks, welcome, workflow_field_rules, workflow_schemes, workflows,
-    workspace_trash, your_work,
+    project_access_requests, project_apps, project_archived_issues, project_archives, project_blueprints,
+    project_boards, project_calendar, project_custom_filters, project_favorites, project_feedback, project_fields,
+    project_forms, project_inbox, project_memories, project_roles, project_settings, project_shares, project_shortcuts,
+    project_teams, project_templates, project_view_configs, project_views, projects, proofing_approvals, public_boards,
+    public_forms, quick_search, recurring_tasks, redmine_sync, releases, reports, resource_planner, saved_filters,
+    setup, space_git_sync, space_guests, sprint_completions, sprint_starts, sprints, sync_wizard,
+    system_branding_assets, system_settings, system_test_mail, table_views, teams, timesheets, trash, webhooks,
+    welcome, workflow_field_rules, workflow_schemes, workflows, workspace_trash, your_work,
 };
 use crate::http::middleware::block_guest_workspace_routes;
 
@@ -345,7 +345,30 @@ pub fn routes(route: &mut Router) {
 
             route.post("/projects/{project}/templates", project_templates::store);
             route.post("/projects/{project}/roles", project_roles::store);
+            route.patch(
+                "/projects/{project}/roles/{project_role_assignment}",
+                project_roles::update,
+            );
             route.delete("/projects/{project}/roles", project_roles::destroy);
+            route.post("/projects/{project}/access-requests", project_access_requests::store);
+            route.post(
+                "/projects/{project}/access-requests/{project_access_request}/approve",
+                project_access_requests::approve,
+            );
+            route.post(
+                "/projects/{project}/access-requests/{project_access_request}/deny",
+                project_access_requests::deny,
+            );
+            route.post("/projects/{project}/custom-filters", project_custom_filters::store);
+            route.patch(
+                "/projects/{project}/custom-filters/{board_quick_filter}",
+                project_custom_filters::update,
+            );
+            route.delete(
+                "/projects/{project}/custom-filters/{board_quick_filter}",
+                project_custom_filters::destroy,
+            );
+            route.patch("/projects/{project}/fields/{custom_field}", project_fields::update);
             route.post("/projects/{project}/archive", project_archives::store);
             route.delete("/projects/{project}/archive", project_archives::destroy);
 

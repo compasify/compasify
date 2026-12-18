@@ -1,8 +1,6 @@
-import { Link, router, usePage } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import {
     Activity,
-    AlertTriangle,
-    Blocks,
     BookOpen,
     Bot,
     Briefcase,
@@ -10,7 +8,6 @@ import {
     Clock,
     Compass,
     DollarSign,
-    FileText,
     Files,
     Filter,
     FolderKanban,
@@ -23,25 +20,20 @@ import {
     Lightbulb,
     ListChecks,
     ListTodo,
-    Palette,
     PenTool,
     Plus,
     Scale,
     Settings,
-    Shield,
     SlidersHorizontal,
     Star,
-    Tag,
     Target,
     Trash2,
     UserCheck,
     Users,
     Zap,
 } from 'lucide-react';
-import { type MouseEvent, useEffect, useState } from 'react';
 import { ProjectAvatar } from '@/components/icons/JiraIcons';
 import { PluginIcon } from '@/components/integrations/PluginUiSlotRenderer';
-import { AdminSidebarMenu, type AdminSubMenuItem } from '@/components/shell/AdminSidebarMenu';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps } from '@/types/auth';
 import type { Project } from '@/types/org';
@@ -52,23 +44,7 @@ const linkClass =
 export function AppNavigation({ project, onNavigate }: { project?: Project | null; onNavigate?: () => void }) {
     const { t } = useTranslation();
     const { url, props } = usePage<SharedPageProps>();
-    const [path, queryString = ''] = url.split('?');
-    const [liveSettingsSection, setLiveSettingsSection] = useState<string | null>(() =>
-        new URLSearchParams(queryString).get('section'),
-    );
-
-    useEffect(() => {
-        setLiveSettingsSection(new URLSearchParams(queryString).get('section'));
-    }, [queryString]);
-
-    useEffect(() => {
-        function onSectionChange(event: Event) {
-            const next = (event as CustomEvent<string>).detail;
-            if (typeof next === 'string') setLiveSettingsSection(next);
-        }
-        window.addEventListener('compasify:project-settings-section', onSectionChange);
-        return () => window.removeEventListener('compasify:project-settings-section', onSectionChange);
-    }, []);
+    const [path] = url.split('?');
 
     const starred = new Set(props.starredProjectIds);
     const projects = (props.navProjects ?? [])
@@ -94,55 +70,6 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
     ];
     const base = `/projects/${project?.id}`;
     const onProjectSettings = Boolean(project) && path === `${base}/settings`;
-    const activeSettingsSection = onProjectSettings ? liveSettingsSection || 'general' : null;
-
-    function navigateSettings(event: MouseEvent<HTMLAnchorElement>, href: string, onSelect?: () => void) {
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-            return;
-        }
-        if (onSelect) {
-            event.preventDefault();
-            onSelect();
-            onNavigate?.();
-            return;
-        }
-        if (typeof router.visit === 'function') {
-            event.preventDefault();
-            onNavigate?.();
-            router.visit(href);
-        }
-    }
-
-    function selectProjectSettingsSection(section: string) {
-        setLiveSettingsSection(section);
-        if (typeof window !== 'undefined') {
-            const nextUrl = new URL(window.location.href);
-            nextUrl.searchParams.set('section', section);
-            window.history.replaceState(window.history.state, '', nextUrl.toString());
-            window.dispatchEvent(new CustomEvent('compasify:project-settings-section', { detail: section }));
-        }
-    }
-
-    const projectSettingsItems: AdminSubMenuItem[] = project
-        ? [
-              { id: 'general', label: t('projects.settingsNav.general'), icon: Settings },
-              { id: 'schemes', label: t('projects.settingsNav.schemes'), icon: Shield },
-              { id: 'issues', label: t('projects.settingsNav.issues'), icon: Tag },
-              { id: 'access', label: t('projects.settingsNav.access'), icon: Users },
-              { id: 'integrations', label: t('projects.settingsNav.integrations'), icon: Blocks },
-              { id: 'appearance', label: t('projects.settingsNav.appearance'), icon: Palette },
-              { id: 'templates', label: t('projects.settingsNav.templates'), icon: FileText },
-              { id: 'agents', label: t('projects.settingsNav.agents'), icon: Bot },
-              { id: 'danger', label: t('projects.settingsNav.danger'), icon: AlertTriangle },
-          ].map((item) => ({
-              id: `project-settings-${item.id}`,
-              label: item.label,
-              href: `${base}/settings?section=${item.id}`,
-              icon: item.icon,
-              active: activeSettingsSection === item.id,
-              onSelect: onProjectSettings ? () => selectProjectSettingsSection(item.id) : undefined,
-          }))
-        : [];
 
     const tools = project
         ? [
@@ -274,13 +201,16 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
                         <ChevronRight className="ml-auto size-4 shrink-0 group-open:rotate-90" />
                     </summary>
                     <div className="mt-0.5 space-y-0.5">
-                        <AdminSidebarMenu
-                            id="project-settings"
-                            label={t('projects.sidebar.settings')}
-                            icon={Settings}
-                            items={projectSettingsItems}
-                            onNavigate={navigateSettings}
-                        />
+                        <Link
+                            href={`${base}/settings`}
+                            onClick={onNavigate}
+                            data-testid="project-settings-link"
+                            aria-current={onProjectSettings ? 'page' : undefined}
+                            className={linkClass}
+                        >
+                            <Settings className="size-4 shrink-0" />
+                            {t('projects.sidebar.settings')}
+                        </Link>
                     </div>
                     {tools.map(({ href, icon: Icon, label }) => (
                         <Link

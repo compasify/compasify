@@ -1,6 +1,6 @@
 use laravel::http::Created;
 use laravel::inertia;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::json;
@@ -19,6 +19,13 @@ pub struct AssignProjectRoleInput {
     pub subject_type: SubjectType,
     #[validate(required)]
     pub subject_id: u64,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateProjectRoleInput {
+    #[validate(required)]
+    pub project_role_id: u64,
 }
 
 #[laravel::input]
@@ -112,6 +119,70 @@ pub async fn store(
     }
 
     inertia::flash("toast", "Project role assigned.")?;
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    mut assignment: ProjectRoleAssignment,
+    input: ValidRequest<UpdateProjectRoleInput>,
+) -> laravel::Result<Response> {
+    user.authorize(ProjectPolicy::administer, &project).await?;
+    if assignment.project_id != project.id {
+        return Err(laravel::abort(404));
+    }
+    let (form, request) = input.into_parts();
+
+    let valid_role = ProjectRole::query()
+        .filter(ProjectRole::id.eq(form.project_role_id) & ProjectRole::organization_id.eq(project.organization_id))
+        .exists()
+        .await?;
+    if !valid_role {
+        invalid!(project_role_id => "Invalid project role for this organization.");
+    }
+
+    if assignment.project_role_id != form.project_role_id {
+        let subject_id = assignment.subject_id;
+        let duplicate = ProjectRoleAssignment::first_where(
+            ProjectRoleAssignment::project_id.eq(project.id)
+                & ProjectRoleAssignment::project_role_id.eq(form.project_role_id)
+                & ProjectRoleAssignment::subject_type.eq(assignment.subject_type)
+                & ProjectRoleAssignment::subject_id.eq(subject_id),
+        )
+        .await?;
+
+        if duplicate.is_some() {
+            assignment.delete().await?;
+        } else {
+            update!(assignment {
+                project_role_id: form.project_role_id,
+            })
+            .await?;
+        }
+
+        let _ = AuditLogger::record(
+            project.organization_id,
+            Some(user.id),
+            "project_roles",
+            "project_role.updated",
+            Some("Project"),
+            Some(project.id),
+            format!(
+                "Updated project role assignment to role #{} on {}",
+                form.project_role_id, project.key
+            ),
+            serde_json::json!({ "role_id": form.project_role_id, "subject_id": subject_id }),
+            None,
+        )
+        .await;
+    }
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(json!({ "updated": true })).into_response());
+    }
+
+    inertia::flash("toast", "Project role updated.")?;
     Ok(Redirect::back().into_response())
 }
 

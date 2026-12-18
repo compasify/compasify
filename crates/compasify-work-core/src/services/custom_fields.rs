@@ -83,8 +83,21 @@ impl CustomFieldService {
                 .collect()
         };
 
+        let disabled_field_ids: HashSet<u64> = Project::find(project_id)
+            .await?
+            .and_then(|p| {
+                p.feature_flags
+                    .get("disabled_custom_field_ids")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(Value::as_u64).collect())
+            })
+            .unwrap_or_default();
+
         let mut resolved = Vec::new();
         for cf in fields {
+            if disabled_field_ids.contains(&cf.id) {
+                continue;
+            }
             if let Some((is_required, default_value)) = match_context(&cf.contexts, project_id, issue_type_id) {
                 let effective_opts_val = cf
                     .option_bundle_id

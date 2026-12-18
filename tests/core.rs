@@ -46,6 +46,8 @@ mod m9_goals_test;
 mod m9_table_lens_test;
 #[path = "core/planning_issue_guards.rs"]
 mod planning_issue_guards;
+#[path = "core/project_settings_extended.rs"]
+mod project_settings_extended;
 #[path = "core/project_template_catalog.rs"]
 mod project_template_catalog;
 #[path = "core/schedule_exchange.rs"]

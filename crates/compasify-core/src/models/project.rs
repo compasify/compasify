@@ -83,6 +83,10 @@ pub struct Project {
     pub background: Option<String>,
     #[default]
     pub view_config: Value,
+    #[default]
+    pub feature_flags: Value,
+    #[default]
+    pub work_type_settings: Value,
     pub lead_id: Option<u64>,
     #[default]
     pub default_assignee: DefaultAssignee,
@@ -155,6 +159,67 @@ impl Project {
         }
         Ok(project)
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectAccessRequestStatus {
+    #[default]
+    Pending,
+    Approved,
+    Denied,
+}
+
+#[model]
+pub struct ProjectAccessRequest {
+    pub id: u64,
+    pub organization_id: u64,
+    pub project_id: u64,
+    pub user_id: u64,
+    pub requested_role_id: Option<u64>,
+    pub message: Option<String>,
+    #[default]
+    pub status: ProjectAccessRequestStatus,
+    pub reviewed_by: Option<u64>,
+    pub reviewed_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub project: BelongsTo<Project>,
+    #[belongs_to]
+    pub user: BelongsTo<User>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEmailAuditStatus {
+    Sent,
+    Actionable,
+    Blocked,
+    NonActionable,
+    Bounced,
+    Deferred,
+}
+
+#[model]
+pub struct ProjectEmailAuditLog {
+    pub id: u64,
+    pub organization_id: u64,
+    pub project_id: u64,
+    pub issue_id: Option<u64>,
+    pub issue_key: Option<String>,
+    pub recipient_user_id: Option<u64>,
+    pub recipient_name: String,
+    pub recipient_email: String,
+    pub event_type: String,
+    pub status: ProjectEmailAuditStatus,
+    pub details: String,
+    #[default]
+    pub created_at: Timestamp,
+
+    #[belongs_to]
+    pub project: BelongsTo<Project>,
 }
 
 #[model]

@@ -1,5 +1,15 @@
-import { router } from '@inertiajs/react';
-import { Activity, BookOpen, GitBranch, MessageSquare, Plus, Trash2, Webhook } from 'lucide-react';
+import { Link, router } from '@inertiajs/react';
+import {
+    Activity,
+    BookOpen,
+    ExternalLink,
+    GitBranch,
+    MessageSquare,
+    Plus,
+    ShieldAlert,
+    Trash2,
+    Webhook,
+} from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -18,7 +28,7 @@ import type {
     GitLabInstanceDto,
     GitLabRepoMappingDto,
 } from '@/types/enterprise-integrations';
-import type { Project } from '@/types/org';
+import type { Project, ProjectDevIntegrationDto } from '@/types/org';
 
 export function ProjectIntegrationsSection({
     project,
@@ -30,6 +40,7 @@ export function ProjectIntegrationsSection({
     chatConnections,
     chatProjectChannels,
     ciAlertReceivers,
+    devIntegrations = [],
 }: {
     project: Project;
     canAdminister: boolean;
@@ -40,6 +51,7 @@ export function ProjectIntegrationsSection({
     chatConnections: ChatConnectionDto[];
     chatProjectChannels: ChatProjectChannelDto[];
     ciAlertReceivers: CiAlertReceiverDto[];
+    devIntegrations?: ProjectDevIntegrationDto[];
 }) {
     const { t } = useTranslation();
 
@@ -160,108 +172,141 @@ export function ProjectIntegrationsSection({
         );
     };
 
-    return (
-        <div className="grid gap-6 lg:grid-cols-2" data-testid="project-enterprise-integrations">
-            {/* Confluence Space Mapping */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                        <BookOpen className="size-4 text-[var(--accent-fg)]" />
-                        <span>{t('enterpriseIntegrations.confluence.spaceMappingsTitle')}</span>
-                    </CardTitle>
-                    <CardDescription>{t('enterpriseIntegrations.confluence.spaceMappingsDesc')}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                    {canAdminister && confluenceInstances.length > 0 && (
-                        <form onSubmit={addConfluenceMapping} className="grid gap-2 sm:grid-cols-3">
-                            <Select value={confInstanceId} onValueChange={setConfInstanceId}>
-                                <SelectTrigger className="h-8 text-xs">
-                                    <SelectValue placeholder={t('enterpriseIntegrations.confluence.instanceLabel')} />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {confluenceInstances.map((inst) => (
-                                        <SelectItem key={inst.id} value={String(inst.id)}>
-                                            {inst.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                            <Input
-                                value={confSpaceKey}
-                                onChange={(e) => setConfSpaceKey(e.target.value)}
-                                placeholder={t('enterpriseIntegrations.confluence.spaceKey')}
-                                className="h-8 text-xs"
-                                required
-                            />
-                            <div className="flex gap-1.5">
-                                <Input
-                                    value={confSpaceName}
-                                    onChange={(e) => setConfSpaceName(e.target.value)}
-                                    placeholder={t('enterpriseIntegrations.confluence.spaceName')}
-                                    className="h-8 text-xs"
-                                />
-                                <Button type="submit" size="sm" className="h-8 shrink-0 text-xs">
-                                    <Plus className="size-3.5" />
-                                </Button>
-                            </div>
-                        </form>
-                    )}
-                    {confluenceSpaceMappings.length === 0 ? (
-                        <p className="text-xs text-[var(--text-muted)]">
-                            {t('enterpriseIntegrations.confluence.noSpaceMappings')}
-                        </p>
-                    ) : (
-                        <div className="divide-y divide-[var(--border-subtle)] text-xs">
-                            {confluenceSpaceMappings.map((m) => (
-                                <div key={m.id} className="flex items-center justify-between py-2">
-                                    <div className="flex items-center gap-2">
-                                        <Badge variant="outline" className="font-mono text-[10px]">
-                                            {m.space_key}
-                                        </Badge>
-                                        <span>{m.space_name || m.space_key}</span>
-                                    </div>
-                                    {canAdminister && (
-                                        <Button
-                                            type="button"
-                                            size="icon"
-                                            variant="ghost"
-                                            className="h-7 w-7 text-[var(--danger-fg)]"
-                                            onClick={() =>
-                                                router.delete(
-                                                    `/projects/${project.id}/confluence/space-mappings/${m.id}`,
-                                                    { preserveScroll: true, onError: showInertiaError },
-                                                )
-                                            }
-                                        >
-                                            <Trash2 className="size-3.5" />
-                                        </Button>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </CardContent>
-            </Card>
+    const activeDevCount = devIntegrations.filter((d) => d.is_active).length + gitlabRepoMappings.length;
 
-            {/* GitLab Repo Mapping */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                        <GitBranch className="size-4 text-[var(--accent-fg)]" />
-                        <span>{t('enterpriseIntegrations.gitlab.repoMappingsTitle')}</span>
-                    </CardTitle>
-                    <CardDescription>{t('enterpriseIntegrations.gitlab.repoMappingsDesc')}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                    {canAdminister && gitlabInstances.length > 0 && (
-                        <form onSubmit={addGitLabMapping} className="space-y-2">
-                            <div className="grid gap-2 sm:grid-cols-2">
-                                <Select value={glInstanceId} onValueChange={setGlInstanceId}>
+    return (
+        <div className="space-y-6" data-testid="project-enterprise-integrations">
+            {/* Jira-style Toolchain Lifecycle Overview */}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="project-toolchain-overview">
+                <Card>
+                    <CardContent className="space-y-1.5 pt-4">
+                        <div className="flex items-center justify-between">
+                            <BookOpen className="size-4 text-[var(--accent-fg)]" />
+                            <Badge
+                                variant={confluenceSpaceMappings.length > 0 ? 'success' : 'outline'}
+                                className="text-[10px]"
+                            >
+                                {confluenceSpaceMappings.length > 0
+                                    ? `${confluenceSpaceMappings.length} ${t('projects.toolchain.connected')}`
+                                    : t('projects.toolchain.available')}
+                            </Badge>
+                        </div>
+                        <p className="text-xs font-semibold text-[var(--text-primary)]">
+                            {t('projects.toolchain.docsTitle')}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-muted)]">{t('projects.toolchain.docsDesc')}</p>
+                        <Link
+                            href={`/projects/${project.id}/confluence`}
+                            className="inline-flex items-center gap-1 pt-1 text-[11px] font-medium text-[var(--accent-fg)] hover:underline"
+                        >
+                            <span>{t('projects.toolchain.viewPages')}</span>
+                            <ExternalLink className="size-3" />
+                        </Link>
+                    </CardContent>
+                </Card>
+
+                <Card>
+                    <CardContent className="space-y-1.5 pt-4">
+                        <div className="flex items-center justify-between">
+                            <GitBranch className="size-4 text-[var(--accent-fg)]" />
+                            <Badge variant={activeDevCount > 0 ? 'success' : 'outline'} className="text-[10px]">
+                                {activeDevCount > 0
+                                    ? `${activeDevCount} ${t('projects.toolchain.connected')}`
+                                    : t('projects.toolchain.available')}
+                            </Badge>
+                        </div>
+                        <p className="text-xs font-semibold text-[var(--text-primary)]">
+                            {t('projects.toolchain.scmTitle')}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-muted)]">{t('projects.toolchain.scmDesc')}</p>
+                        <Link
+                            href={`/projects/${project.id}/development`}
+                            className="inline-flex items-center gap-1 pt-1 text-[11px] font-medium text-[var(--accent-fg)] hover:underline"
+                        >
+                            <span>{t('projects.toolchain.viewCode')}</span>
+                            <ExternalLink className="size-3" />
+                        </Link>
+                    </CardContent>
+                </Card>
+
+                <Card>
+                    <CardContent className="space-y-1.5 pt-4">
+                        <div className="flex items-center justify-between">
+                            <ShieldAlert className="size-4 text-[var(--accent-fg)]" />
+                            <Badge
+                                variant={ciAlertReceivers.length > 0 ? 'success' : 'outline'}
+                                className="text-[10px]"
+                            >
+                                {ciAlertReceivers.length > 0
+                                    ? `${ciAlertReceivers.length} ${t('projects.toolchain.connected')}`
+                                    : t('projects.toolchain.available')}
+                            </Badge>
+                        </div>
+                        <p className="text-xs font-semibold text-[var(--text-primary)]">
+                            {t('projects.toolchain.ciIncidentsTitle')}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                            {t('projects.toolchain.ciIncidentsDesc')}
+                        </p>
+                        <Link
+                            href={`/projects/${project.id}/deployments`}
+                            className="inline-flex items-center gap-1 pt-1 text-[11px] font-medium text-[var(--accent-fg)] hover:underline"
+                        >
+                            <span>{t('projects.toolchain.viewDeployments')}</span>
+                            <ExternalLink className="size-3" />
+                        </Link>
+                    </CardContent>
+                </Card>
+
+                <Card>
+                    <CardContent className="space-y-1.5 pt-4">
+                        <div className="flex items-center justify-between">
+                            <MessageSquare className="size-4 text-[var(--accent-fg)]" />
+                            <Badge
+                                variant={chatProjectChannels.length > 0 ? 'success' : 'outline'}
+                                className="text-[10px]"
+                            >
+                                {chatProjectChannels.length > 0
+                                    ? `${chatProjectChannels.length} ${t('projects.toolchain.connected')}`
+                                    : t('projects.toolchain.available')}
+                            </Badge>
+                        </div>
+                        <p className="text-xs font-semibold text-[var(--text-primary)]">
+                            {t('projects.toolchain.chatTitle')}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-muted)]">{t('projects.toolchain.chatDesc')}</p>
+                        <Link
+                            href="/admin/integrations"
+                            className="inline-flex items-center gap-1 pt-1 text-[11px] font-medium text-[var(--accent-fg)] hover:underline"
+                        >
+                            <span>{t('projects.toolchain.orgIntegrations')}</span>
+                            <ExternalLink className="size-3" />
+                        </Link>
+                    </CardContent>
+                </Card>
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-2">
+                {/* Confluence Space Mapping */}
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-base">
+                            <BookOpen className="size-4 text-[var(--accent-fg)]" />
+                            <span>{t('enterpriseIntegrations.confluence.spaceMappingsTitle')}</span>
+                        </CardTitle>
+                        <CardDescription>{t('enterpriseIntegrations.confluence.spaceMappingsDesc')}</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                        {canAdminister && confluenceInstances.length > 0 && (
+                            <form onSubmit={addConfluenceMapping} className="grid gap-2 sm:grid-cols-3">
+                                <Select value={confInstanceId} onValueChange={setConfInstanceId}>
                                     <SelectTrigger className="h-8 text-xs">
-                                        <SelectValue placeholder={t('enterpriseIntegrations.gitlab.instanceLabel')} />
+                                        <SelectValue
+                                            placeholder={t('enterpriseIntegrations.confluence.instanceLabel')}
+                                        />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        {gitlabInstances.map((inst) => (
+                                        {confluenceInstances.map((inst) => (
                                             <SelectItem key={inst.id} value={String(inst.id)}>
                                                 {inst.name}
                                             </SelectItem>
@@ -269,120 +314,40 @@ export function ProjectIntegrationsSection({
                                     </SelectContent>
                                 </Select>
                                 <Input
-                                    value={glRepoPath}
-                                    onChange={(e) => setGlRepoPath(e.target.value)}
-                                    placeholder={t('enterpriseIntegrations.gitlab.pathWithNamespace')}
+                                    value={confSpaceKey}
+                                    onChange={(e) => setConfSpaceKey(e.target.value)}
+                                    placeholder={t('enterpriseIntegrations.confluence.spaceKey')}
                                     className="h-8 text-xs"
                                     required
                                 />
-                                <Input
-                                    value={glProjectId}
-                                    onChange={(e) => setGlProjectId(e.target.value)}
-                                    placeholder={t('enterpriseIntegrations.gitlab.gitlabProjectId')}
-                                    className="h-8 text-xs"
-                                />
-                                <Input
-                                    value={glDefaultBranch}
-                                    onChange={(e) => setGlDefaultBranch(e.target.value)}
-                                    placeholder={t('enterpriseIntegrations.gitlab.defaultBranch')}
-                                    className="h-8 text-xs"
-                                />
-                            </div>
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex flex-wrap items-center gap-4 text-xs">
-                                    <label className="flex items-center gap-1.5">
-                                        <Switch checked={glSmartCommits} onCheckedChange={setGlSmartCommits} />
-                                        <span>{t('enterpriseIntegrations.gitlab.smartCommitsEnabled')}</span>
-                                    </label>
-                                    <label className="flex items-center gap-1.5">
-                                        <Switch checked={glBidirectional} onCheckedChange={setGlBidirectional} />
-                                        <span>{t('enterpriseIntegrations.gitlab.bidirectionalSync')}</span>
-                                    </label>
+                                <div className="flex gap-1.5">
+                                    <Input
+                                        value={confSpaceName}
+                                        onChange={(e) => setConfSpaceName(e.target.value)}
+                                        placeholder={t('enterpriseIntegrations.confluence.spaceName')}
+                                        className="h-8 text-xs"
+                                    />
+                                    <Button type="submit" size="sm" className="h-8 shrink-0 text-xs">
+                                        <Plus className="size-3.5" />
+                                    </Button>
                                 </div>
-                                <Button type="submit" size="sm" className="h-8 text-xs">
-                                    <Plus className="mr-1 size-3.5" />
-                                    {t('enterpriseIntegrations.gitlab.addRepoMapping')}
-                                </Button>
-                            </div>
-                        </form>
-                    )}
-                    {gitlabRepoMappings.length === 0 ? (
-                        <p className="text-xs text-[var(--text-muted)]">
-                            {t('enterpriseIntegrations.gitlab.noRepoMappings')}
-                        </p>
-                    ) : (
-                        <div className="divide-y divide-[var(--border-subtle)] text-xs">
-                            {gitlabRepoMappings.map((rm) => (
-                                <div key={rm.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                                    <div className="min-w-0 space-y-0.5">
+                            </form>
+                        )}
+                        {confluenceSpaceMappings.length === 0 ? (
+                            <p className="text-xs text-[var(--text-muted)]">
+                                {t('enterpriseIntegrations.confluence.noSpaceMappings')}
+                            </p>
+                        ) : (
+                            <div className="divide-y divide-[var(--border-subtle)] text-xs">
+                                {confluenceSpaceMappings.map((m) => (
+                                    <div key={m.id} className="flex items-center justify-between py-2">
                                         <div className="flex items-center gap-2">
-                                            <span className="font-mono font-semibold text-[var(--text-primary)]">
-                                                {rm.path_with_namespace}
-                                            </span>
-                                            <Badge variant="outline" className="text-[10px]">
-                                                {rm.default_branch}
+                                            <Badge variant="outline" className="font-mono text-[10px]">
+                                                {m.space_key}
                                             </Badge>
-                                            <Badge
-                                                variant={rm.remote_webhook_id ? 'success' : 'default'}
-                                                className="text-[10px]"
-                                            >
-                                                {rm.remote_webhook_id
-                                                    ? t('enterpriseIntegrations.gitlab.webhookActive', {
-                                                          id: rm.remote_webhook_id,
-                                                      })
-                                                    : t('enterpriseIntegrations.gitlab.webhookNone')}
-                                            </Badge>
+                                            <span>{m.space_name || m.space_key}</span>
                                         </div>
-                                    </div>
-                                    {canAdminister && (
-                                        <div className="flex items-center gap-2">
-                                            <label className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-                                                <Switch
-                                                    checked={rm.bidirectional_issue_sync}
-                                                    onCheckedChange={(checked) =>
-                                                        router.patch(
-                                                            `/projects/${project.id}/gitlab/repo-mappings/${rm.id}`,
-                                                            { bidirectional_issue_sync: checked },
-                                                            { preserveScroll: true, onError: showInertiaError },
-                                                        )
-                                                    }
-                                                />
-                                                <span>{t('enterpriseIntegrations.gitlab.syncShort')}</span>
-                                            </label>
-                                            {rm.remote_webhook_id ? (
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="outline"
-                                                    className="h-7 text-[11px]"
-                                                    onClick={() =>
-                                                        router.delete(
-                                                            `/projects/${project.id}/gitlab/repo-mappings/${rm.id}/webhook`,
-                                                            { preserveScroll: true, onError: showInertiaError },
-                                                        )
-                                                    }
-                                                >
-                                                    <Webhook className="mr-1 size-3" />
-                                                    {t('enterpriseIntegrations.gitlab.removeWebhook')}
-                                                </Button>
-                                            ) : (
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="outline"
-                                                    className="h-7 text-[11px]"
-                                                    onClick={() =>
-                                                        router.post(
-                                                            `/projects/${project.id}/gitlab/repo-mappings/${rm.id}/webhook`,
-                                                            {},
-                                                            { preserveScroll: true, onError: showInertiaError },
-                                                        )
-                                                    }
-                                                >
-                                                    <Webhook className="mr-1 size-3" />
-                                                    {t('enterpriseIntegrations.gitlab.registerWebhook')}
-                                                </Button>
-                                            )}
+                                        {canAdminister && (
                                             <Button
                                                 type="button"
                                                 size="icon"
@@ -390,208 +355,382 @@ export function ProjectIntegrationsSection({
                                                 className="h-7 w-7 text-[var(--danger-fg)]"
                                                 onClick={() =>
                                                     router.delete(
-                                                        `/projects/${project.id}/gitlab/repo-mappings/${rm.id}`,
+                                                        `/projects/${project.id}/confluence/space-mappings/${m.id}`,
                                                         { preserveScroll: true, onError: showInertiaError },
                                                     )
                                                 }
                                             >
                                                 <Trash2 className="size-3.5" />
                                             </Button>
-                                        </div>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </CardContent>
-            </Card>
-
-            {/* ChatOps Project Channels */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                        <MessageSquare className="size-4 text-[var(--accent-fg)]" />
-                        <span>{t('enterpriseIntegrations.chatops.projectChannelsTitle')}</span>
-                    </CardTitle>
-                    <CardDescription>{t('enterpriseIntegrations.chatops.projectChannelsDesc')}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                    {canAdminister && chatConnections.length > 0 && (
-                        <form onSubmit={addChatChannel} className="grid gap-2 sm:grid-cols-3">
-                            <Select value={chatConnId} onValueChange={setChatConnId}>
-                                <SelectTrigger className="h-8 text-xs">
-                                    <SelectValue placeholder={t('enterpriseIntegrations.chatops.connectionLabel')} />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {chatConnections.map((c) => (
-                                        <SelectItem key={c.id} value={String(c.id)}>
-                                            {c.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                            <Input
-                                value={chatChannelId}
-                                onChange={(e) => setChatChannelId(e.target.value)}
-                                placeholder={t('enterpriseIntegrations.chatops.channelId')}
-                                className="h-8 text-xs"
-                                required
-                            />
-                            <div className="flex gap-1.5">
-                                <Input
-                                    value={chatChannelName}
-                                    onChange={(e) => setChatChannelName(e.target.value)}
-                                    placeholder={t('enterpriseIntegrations.chatops.channelName')}
-                                    className="h-8 text-xs"
-                                />
-                                <Button type="submit" size="sm" className="h-8 shrink-0 text-xs">
-                                    <Plus className="size-3.5" />
-                                </Button>
-                            </div>
-                        </form>
-                    )}
-                    {chatProjectChannels.length === 0 ? (
-                        <p className="text-xs text-[var(--text-muted)]">
-                            {t('enterpriseIntegrations.chatops.noChannels')}
-                        </p>
-                    ) : (
-                        <div className="divide-y divide-[var(--border-subtle)] text-xs">
-                            {chatProjectChannels.map((ch) => (
-                                <div key={ch.id} className="flex items-center justify-between py-2">
-                                    <div className="flex items-center gap-2">
-                                        <Badge variant="outline" className="font-mono text-[10px]">
-                                            {ch.channel_id}
-                                        </Badge>
-                                        <span>{ch.channel_name}</span>
+                                        )}
                                     </div>
-                                    {canAdminister && (
-                                        <Button
-                                            type="button"
-                                            size="icon"
-                                            variant="ghost"
-                                            className="h-7 w-7 text-[var(--danger-fg)]"
-                                            onClick={() =>
-                                                router.delete(`/projects/${project.id}/chat-channels/${ch.id}`, {
-                                                    preserveScroll: true,
-                                                    onError: showInertiaError,
-                                                })
-                                            }
-                                        >
-                                            <Trash2 className="size-3.5" />
-                                        </Button>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </CardContent>
-            </Card>
+                                ))}
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
 
-            {/* Project CI / Alert Receivers */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                        <Activity className="size-4 text-[var(--accent-fg)]" />
-                        <span>{t('enterpriseIntegrations.ciAlerts.title')}</span>
-                    </CardTitle>
-                    <CardDescription>{t('enterpriseIntegrations.ciAlerts.subtitle')}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                    {canAdminister && (
-                        <form onSubmit={addProjectReceiver} className="grid gap-2 sm:grid-cols-3">
-                            <Select
-                                value={recKind}
-                                onValueChange={(v) => {
-                                    const k = v as 'ci' | 'alert';
-                                    setRecKind(k);
-                                    setRecProvider(k === 'ci' ? 'jenkins' : 'sentry');
-                                }}
-                            >
-                                <SelectTrigger className="h-8 text-xs">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="alert">
-                                        {t('enterpriseIntegrations.ciAlerts.kindAlert')}
-                                    </SelectItem>
-                                    <SelectItem value="ci">{t('enterpriseIntegrations.ciAlerts.kindCi')}</SelectItem>
-                                </SelectContent>
-                            </Select>
-                            <Select value={recProvider} onValueChange={setRecProvider}>
-                                <SelectTrigger className="h-8 text-xs">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {recKind === 'ci' ? (
-                                        <>
-                                            <SelectItem value="jenkins">Jenkins</SelectItem>
-                                            <SelectItem value="github_actions">GitHub Actions</SelectItem>
-                                            <SelectItem value="gitlab_ci">GitLab CI</SelectItem>
-                                            <SelectItem value="generic">{t('ui.genericCi')}</SelectItem>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <SelectItem value="sentry">Sentry</SelectItem>
-                                            <SelectItem value="prometheus">Prometheus</SelectItem>
-                                            <SelectItem value="grafana">Grafana</SelectItem>
-                                            <SelectItem value="generic">{t('ui.genericAlert')}</SelectItem>
-                                        </>
-                                    )}
-                                </SelectContent>
-                            </Select>
-                            <div className="flex gap-1.5">
+                {/* GitLab Repo Mapping */}
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-base">
+                            <GitBranch className="size-4 text-[var(--accent-fg)]" />
+                            <span>{t('enterpriseIntegrations.gitlab.repoMappingsTitle')}</span>
+                        </CardTitle>
+                        <CardDescription>{t('enterpriseIntegrations.gitlab.repoMappingsDesc')}</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                        {canAdminister && gitlabInstances.length > 0 && (
+                            <form onSubmit={addGitLabMapping} className="space-y-2">
+                                <div className="grid gap-2 sm:grid-cols-2">
+                                    <Select value={glInstanceId} onValueChange={setGlInstanceId}>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue
+                                                placeholder={t('enterpriseIntegrations.gitlab.instanceLabel')}
+                                            />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {gitlabInstances.map((inst) => (
+                                                <SelectItem key={inst.id} value={String(inst.id)}>
+                                                    {inst.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                    <Input
+                                        value={glRepoPath}
+                                        onChange={(e) => setGlRepoPath(e.target.value)}
+                                        placeholder={t('enterpriseIntegrations.gitlab.pathWithNamespace')}
+                                        className="h-8 text-xs"
+                                        required
+                                    />
+                                    <Input
+                                        value={glProjectId}
+                                        onChange={(e) => setGlProjectId(e.target.value)}
+                                        placeholder={t('enterpriseIntegrations.gitlab.gitlabProjectId')}
+                                        className="h-8 text-xs"
+                                    />
+                                    <Input
+                                        value={glDefaultBranch}
+                                        onChange={(e) => setGlDefaultBranch(e.target.value)}
+                                        placeholder={t('enterpriseIntegrations.gitlab.defaultBranch')}
+                                        className="h-8 text-xs"
+                                    />
+                                </div>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-4 text-xs">
+                                        <label className="flex items-center gap-1.5">
+                                            <Switch checked={glSmartCommits} onCheckedChange={setGlSmartCommits} />
+                                            <span>{t('enterpriseIntegrations.gitlab.smartCommitsEnabled')}</span>
+                                        </label>
+                                        <label className="flex items-center gap-1.5">
+                                            <Switch checked={glBidirectional} onCheckedChange={setGlBidirectional} />
+                                            <span>{t('enterpriseIntegrations.gitlab.bidirectionalSync')}</span>
+                                        </label>
+                                    </div>
+                                    <Button type="submit" size="sm" className="h-8 text-xs">
+                                        <Plus className="mr-1 size-3.5" />
+                                        {t('enterpriseIntegrations.gitlab.addRepoMapping')}
+                                    </Button>
+                                </div>
+                            </form>
+                        )}
+                        {gitlabRepoMappings.length === 0 ? (
+                            <p className="text-xs text-[var(--text-muted)]">
+                                {t('enterpriseIntegrations.gitlab.noRepoMappings')}
+                            </p>
+                        ) : (
+                            <div className="divide-y divide-[var(--border-subtle)] text-xs">
+                                {gitlabRepoMappings.map((rm) => (
+                                    <div key={rm.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                                        <div className="min-w-0 space-y-0.5">
+                                            <div className="flex items-center gap-2">
+                                                <span className="font-mono font-semibold text-[var(--text-primary)]">
+                                                    {rm.path_with_namespace}
+                                                </span>
+                                                <Badge variant="outline" className="text-[10px]">
+                                                    {rm.default_branch}
+                                                </Badge>
+                                                <Badge
+                                                    variant={rm.remote_webhook_id ? 'success' : 'default'}
+                                                    className="text-[10px]"
+                                                >
+                                                    {rm.remote_webhook_id
+                                                        ? t('enterpriseIntegrations.gitlab.webhookActive', {
+                                                              id: rm.remote_webhook_id,
+                                                          })
+                                                        : t('enterpriseIntegrations.gitlab.webhookNone')}
+                                                </Badge>
+                                            </div>
+                                        </div>
+                                        {canAdminister && (
+                                            <div className="flex items-center gap-2">
+                                                <label className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                                                    <Switch
+                                                        checked={rm.bidirectional_issue_sync}
+                                                        onCheckedChange={(checked) =>
+                                                            router.patch(
+                                                                `/projects/${project.id}/gitlab/repo-mappings/${rm.id}`,
+                                                                { bidirectional_issue_sync: checked },
+                                                                { preserveScroll: true, onError: showInertiaError },
+                                                            )
+                                                        }
+                                                    />
+                                                    <span>{t('enterpriseIntegrations.gitlab.syncShort')}</span>
+                                                </label>
+                                                {rm.remote_webhook_id ? (
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        className="h-7 text-[11px]"
+                                                        onClick={() =>
+                                                            router.delete(
+                                                                `/projects/${project.id}/gitlab/repo-mappings/${rm.id}/webhook`,
+                                                                { preserveScroll: true, onError: showInertiaError },
+                                                            )
+                                                        }
+                                                    >
+                                                        <Webhook className="mr-1 size-3" />
+                                                        {t('enterpriseIntegrations.gitlab.removeWebhook')}
+                                                    </Button>
+                                                ) : (
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        className="h-7 text-[11px]"
+                                                        onClick={() =>
+                                                            router.post(
+                                                                `/projects/${project.id}/gitlab/repo-mappings/${rm.id}/webhook`,
+                                                                {},
+                                                                { preserveScroll: true, onError: showInertiaError },
+                                                            )
+                                                        }
+                                                    >
+                                                        <Webhook className="mr-1 size-3" />
+                                                        {t('enterpriseIntegrations.gitlab.registerWebhook')}
+                                                    </Button>
+                                                )}
+                                                <Button
+                                                    type="button"
+                                                    size="icon"
+                                                    variant="ghost"
+                                                    className="h-7 w-7 text-[var(--danger-fg)]"
+                                                    onClick={() =>
+                                                        router.delete(
+                                                            `/projects/${project.id}/gitlab/repo-mappings/${rm.id}`,
+                                                            { preserveScroll: true, onError: showInertiaError },
+                                                        )
+                                                    }
+                                                >
+                                                    <Trash2 className="size-3.5" />
+                                                </Button>
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+
+                {/* ChatOps Project Channels */}
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-base">
+                            <MessageSquare className="size-4 text-[var(--accent-fg)]" />
+                            <span>{t('enterpriseIntegrations.chatops.projectChannelsTitle')}</span>
+                        </CardTitle>
+                        <CardDescription>{t('enterpriseIntegrations.chatops.projectChannelsDesc')}</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                        {canAdminister && chatConnections.length > 0 && (
+                            <form onSubmit={addChatChannel} className="grid gap-2 sm:grid-cols-3">
+                                <Select value={chatConnId} onValueChange={setChatConnId}>
+                                    <SelectTrigger className="h-8 text-xs">
+                                        <SelectValue
+                                            placeholder={t('enterpriseIntegrations.chatops.connectionLabel')}
+                                        />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {chatConnections.map((c) => (
+                                            <SelectItem key={c.id} value={String(c.id)}>
+                                                {c.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
                                 <Input
-                                    value={recName}
-                                    onChange={(e) => setRecName(e.target.value)}
-                                    placeholder={t('enterpriseIntegrations.ciAlerts.name')}
+                                    value={chatChannelId}
+                                    onChange={(e) => setChatChannelId(e.target.value)}
+                                    placeholder={t('enterpriseIntegrations.chatops.channelId')}
                                     className="h-8 text-xs"
                                     required
                                 />
-                                <Button type="submit" size="sm" className="h-8 shrink-0 text-xs">
-                                    <Plus className="size-3.5" />
-                                </Button>
-                            </div>
-                        </form>
-                    )}
-                    {ciAlertReceivers.length === 0 ? (
-                        <p className="text-xs text-[var(--text-muted)]">{t('enterpriseIntegrations.ciAlerts.empty')}</p>
-                    ) : (
-                        <div className="divide-y divide-[var(--border-subtle)] text-xs">
-                            {ciAlertReceivers.map((rec) => (
-                                <div key={rec.id} className="flex items-center justify-between gap-2 py-2">
-                                    <div className="min-w-0">
-                                        <div className="flex items-center gap-2">
-                                            <Badge variant="outline" className="text-[10px] uppercase">
-                                                {rec.kind} · {rec.provider}
-                                            </Badge>
-                                            <span className="font-medium">{rec.name}</span>
-                                        </div>
-                                        <p className="truncate font-mono text-[10px] text-[var(--text-muted)]">
-                                            {rec.webhook_url}
-                                        </p>
-                                    </div>
-                                    {canAdminister && (
-                                        <Button
-                                            type="button"
-                                            size="icon"
-                                            variant="ghost"
-                                            className="h-7 w-7 text-[var(--danger-fg)]"
-                                            onClick={() =>
-                                                router.delete(`/projects/${project.id}/ci-alert-receivers/${rec.id}`, {
-                                                    preserveScroll: true,
-                                                    onError: showInertiaError,
-                                                })
-                                            }
-                                        >
-                                            <Trash2 className="size-3.5" />
-                                        </Button>
-                                    )}
+                                <div className="flex gap-1.5">
+                                    <Input
+                                        value={chatChannelName}
+                                        onChange={(e) => setChatChannelName(e.target.value)}
+                                        placeholder={t('enterpriseIntegrations.chatops.channelName')}
+                                        className="h-8 text-xs"
+                                    />
+                                    <Button type="submit" size="sm" className="h-8 shrink-0 text-xs">
+                                        <Plus className="size-3.5" />
+                                    </Button>
                                 </div>
-                            ))}
-                        </div>
-                    )}
-                </CardContent>
-            </Card>
+                            </form>
+                        )}
+                        {chatProjectChannels.length === 0 ? (
+                            <p className="text-xs text-[var(--text-muted)]">
+                                {t('enterpriseIntegrations.chatops.noChannels')}
+                            </p>
+                        ) : (
+                            <div className="divide-y divide-[var(--border-subtle)] text-xs">
+                                {chatProjectChannels.map((ch) => (
+                                    <div key={ch.id} className="flex items-center justify-between py-2">
+                                        <div className="flex items-center gap-2">
+                                            <Badge variant="outline" className="font-mono text-[10px]">
+                                                {ch.channel_id}
+                                            </Badge>
+                                            <span>{ch.channel_name}</span>
+                                        </div>
+                                        {canAdminister && (
+                                            <Button
+                                                type="button"
+                                                size="icon"
+                                                variant="ghost"
+                                                className="h-7 w-7 text-[var(--danger-fg)]"
+                                                onClick={() =>
+                                                    router.delete(`/projects/${project.id}/chat-channels/${ch.id}`, {
+                                                        preserveScroll: true,
+                                                        onError: showInertiaError,
+                                                    })
+                                                }
+                                            >
+                                                <Trash2 className="size-3.5" />
+                                            </Button>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+
+                {/* Project CI / Alert Receivers */}
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-base">
+                            <Activity className="size-4 text-[var(--accent-fg)]" />
+                            <span>{t('enterpriseIntegrations.ciAlerts.title')}</span>
+                        </CardTitle>
+                        <CardDescription>{t('enterpriseIntegrations.ciAlerts.subtitle')}</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                        {canAdminister && (
+                            <form onSubmit={addProjectReceiver} className="grid gap-2 sm:grid-cols-3">
+                                <Select
+                                    value={recKind}
+                                    onValueChange={(v) => {
+                                        const k = v as 'ci' | 'alert';
+                                        setRecKind(k);
+                                        setRecProvider(k === 'ci' ? 'jenkins' : 'sentry');
+                                    }}
+                                >
+                                    <SelectTrigger className="h-8 text-xs">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="alert">
+                                            {t('enterpriseIntegrations.ciAlerts.kindAlert')}
+                                        </SelectItem>
+                                        <SelectItem value="ci">
+                                            {t('enterpriseIntegrations.ciAlerts.kindCi')}
+                                        </SelectItem>
+                                    </SelectContent>
+                                </Select>
+                                <Select value={recProvider} onValueChange={setRecProvider}>
+                                    <SelectTrigger className="h-8 text-xs">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {recKind === 'ci' ? (
+                                            <>
+                                                <SelectItem value="jenkins">Jenkins</SelectItem>
+                                                <SelectItem value="github_actions">GitHub Actions</SelectItem>
+                                                <SelectItem value="gitlab_ci">GitLab CI</SelectItem>
+                                                <SelectItem value="generic">{t('ui.genericCi')}</SelectItem>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <SelectItem value="sentry">Sentry</SelectItem>
+                                                <SelectItem value="prometheus">Prometheus</SelectItem>
+                                                <SelectItem value="grafana">Grafana</SelectItem>
+                                                <SelectItem value="generic">{t('ui.genericAlert')}</SelectItem>
+                                            </>
+                                        )}
+                                    </SelectContent>
+                                </Select>
+                                <div className="flex gap-1.5">
+                                    <Input
+                                        value={recName}
+                                        onChange={(e) => setRecName(e.target.value)}
+                                        placeholder={t('enterpriseIntegrations.ciAlerts.name')}
+                                        className="h-8 text-xs"
+                                        required
+                                    />
+                                    <Button type="submit" size="sm" className="h-8 shrink-0 text-xs">
+                                        <Plus className="size-3.5" />
+                                    </Button>
+                                </div>
+                            </form>
+                        )}
+                        {ciAlertReceivers.length === 0 ? (
+                            <p className="text-xs text-[var(--text-muted)]">
+                                {t('enterpriseIntegrations.ciAlerts.empty')}
+                            </p>
+                        ) : (
+                            <div className="divide-y divide-[var(--border-subtle)] text-xs">
+                                {ciAlertReceivers.map((rec) => (
+                                    <div key={rec.id} className="flex items-center justify-between gap-2 py-2">
+                                        <div className="min-w-0">
+                                            <div className="flex items-center gap-2">
+                                                <Badge variant="outline" className="text-[10px] uppercase">
+                                                    {rec.kind} · {rec.provider}
+                                                </Badge>
+                                                <span className="font-medium">{rec.name}</span>
+                                            </div>
+                                            <p className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                                                {rec.webhook_url}
+                                            </p>
+                                        </div>
+                                        {canAdminister && (
+                                            <Button
+                                                type="button"
+                                                size="icon"
+                                                variant="ghost"
+                                                className="h-7 w-7 text-[var(--danger-fg)]"
+                                                onClick={() =>
+                                                    router.delete(
+                                                        `/projects/${project.id}/ci-alert-receivers/${rec.id}`,
+                                                        {
+                                                            preserveScroll: true,
+                                                            onError: showInertiaError,
+                                                        },
+                                                    )
+                                                }
+                                            >
+                                                <Trash2 className="size-3.5" />
+                                            </Button>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+            </div>
         </div>
     );
 }

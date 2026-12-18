@@ -9,14 +9,17 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
-use crate::actions::projects::create::{CreateProjectParams, create_project};
+use crate::actions::projects::create::{CreateProjectParams, create_project, ensure_project_default_board};
 use crate::actions::projects::from_template::{CreateProjectFromTemplateParams, create_project_from_template};
+use crate::http::handlers::project_fields::is_field_enabled_in_project;
 use crate::models::{
-    Attachment, ChatConnection, ChatProjectChannel, CiAlertReceiver, ConfluenceInstance, ConfluenceSpaceMapping,
-    DefaultAssignee, FieldScreenScheme, GitLabInstance, GitLabRepoMapping, Group, Issue, IssueSecurityScheme,
-    IssueType, NotificationScheme, Organization, OrganizationMember, OrganizationPolicy, PermissionScheme, Project,
-    ProjectAccessLevel, ProjectCategory, ProjectPolicy, ProjectRole, ProjectRoleAssignment, ProjectTemplate,
-    SubjectType, User, WorkflowScheme,
+    Attachment, AutomationRule, AutomationRuleRun, BoardQuickFilter, ChatConnection, ChatProjectChannel,
+    CiAlertReceiver, ConfluenceInstance, ConfluenceSpaceMapping, CustomField, CustomFieldEntityScope, DefaultAssignee,
+    DevIntegration, FieldScreenScheme, GitLabInstance, GitLabRepoMapping, GovernanceBundle, GovernanceBundleProject,
+    GovernanceBundleSyncRun, Group, Issue, IssueSecurityScheme, IssueType, MailIngestConfig, NotificationScheme,
+    Organization, OrganizationMember, OrganizationPolicy, PermissionScheme, PluginInstallation, Priority, Project,
+    ProjectAccessLevel, ProjectAccessRequest, ProjectCategory, ProjectEmailAuditLog, ProjectPolicy, ProjectRole,
+    ProjectRoleAssignment, ProjectTemplate, SubjectType, User, Workflow, WorkflowScheme,
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::enterprise_integrations::{
@@ -110,6 +113,8 @@ pub struct UpdateProjectSettingsInput {
     pub parent_project_id: Sometimes<Option<u64>>,
     pub inherit_members: Sometimes<bool>,
     pub background: Sometimes<Option<String>>,
+    pub feature_flags: Sometimes<Value>,
+    pub work_type_settings: Sometimes<Value>,
 }
 
 #[laravel::input]
@@ -444,17 +449,45 @@ pub async fn settings(Authenticated(user): Authenticated<User>, project: Project
         .get()
         .await?;
 
-    let notification_schemes = NotificationScheme::query()
+    let notification_schemes_raw = NotificationScheme::query()
         .filter(NotificationScheme::organization_id.eq(project.organization_id))
+        .with(NotificationScheme::rules)
         .order_by(NotificationScheme::id)
         .get()
         .await?;
+    let notification_schemes: Vec<serde_json::Value> = notification_schemes_raw
+        .into_iter()
+        .map(|s| {
+            serde_json::json!({
+                "id": s.id,
+                "organization_id": s.organization_id,
+                "name": s.name,
+                "description": s.description,
+                "is_default": s.is_default,
+                "rules": s.rules.to_vec(),
+            })
+        })
+        .collect();
 
-    let workflow_schemes = WorkflowScheme::query()
+    let workflow_schemes_raw = WorkflowScheme::query()
         .filter(WorkflowScheme::organization_id.eq(project.organization_id))
+        .with(WorkflowScheme::entries)
         .order_by(WorkflowScheme::id)
         .get()
         .await?;
+    let workflow_schemes: Vec<serde_json::Value> = workflow_schemes_raw
+        .iter()
+        .map(|ws| {
+            serde_json::json!({
+                "id": ws.id,
+                "organization_id": ws.organization_id,
+                "name": ws.name,
+                "description": ws.description,
+                "is_default": ws.is_default,
+                "entries": ws.entries.to_vec(),
+            })
+        })
+        .collect();
 
     let field_screen_schemes = FieldScreenScheme::query()
         .filter(FieldScreenScheme::organization_id.eq(project.organization_id))
@@ -611,13 +644,254 @@ pub async fn settings(Authenticated(user): Authenticated<User>, project: Project
         .collect();
 
     let issue_templates = crate::http::handlers::issue_templates::templates_for_project(&project, None).await?;
+    let priorities = Priority::query()
+        .filter(Priority::organization_id.eq(project.organization_id))
+        .order_by(Priority::rank)
+        .get()
+        .await?;
+
+    let email_audit_logs = ProjectEmailAuditLog::query()
+        .filter(ProjectEmailAuditLog::project_id.eq(project.id))
+        .order_by(ProjectEmailAuditLog::created_at.desc())
+        .limit(100)
+        .get()
+        .await?;
+
+    let project_inbound_email = MailIngestConfig::query()
+        .filter(
+            MailIngestConfig::organization_id.eq(project.organization_id)
+                & MailIngestConfig::project_id.eq(project.id)
+                & MailIngestConfig::is_active.eq(true),
+        )
+        .order_by(MailIngestConfig::id.asc())
+        .first()
+        .await?
+        .map(|cfg| cfg.ingest_address);
+
+    let access_requests_raw = ProjectAccessRequest::query()
+        .filter(ProjectAccessRequest::project_id.eq(project.id))
+        .order_by(ProjectAccessRequest::created_at.desc())
+        .limit(100)
+        .get()
+        .await?;
+    let access_requests: Vec<serde_json::Value> = access_requests_raw
+        .into_iter()
+        .map(|req| {
+            let requester = users.iter().find(|u| u.id == req.user_id);
+            let role_name = req
+                .requested_role_id
+                .and_then(|rid| roles.iter().find(|r| r.id == rid))
+                .map(|r| r.name.clone());
+            serde_json::json!({
+                "id": req.id,
+                "user_id": req.user_id,
+                "user_name": requester.map(|u| u.name.clone()).unwrap_or_else(|| format!("User #{}", req.user_id)),
+                "user_email": requester.map(|u| u.email.clone()).unwrap_or_default(),
+                "requested_role_id": req.requested_role_id,
+                "requested_role_name": role_name,
+                "message": req.message,
+                "status": req.status,
+                "created_at": req.created_at,
+                "reviewed_at": req.reviewed_at,
+            })
+        })
+        .collect();
+
+    let custom_fields_raw = CustomField::query()
+        .filter(
+            CustomField::organization_id.eq(project.organization_id)
+                & CustomField::entity_scope.eq(CustomFieldEntityScope::Issue),
+        )
+        .with(CustomField::contexts)
+        .order_by(CustomField::name.asc())
+        .get()
+        .await?;
+    let custom_fields: Vec<serde_json::Value> = custom_fields_raw
+        .into_iter()
+        .map(|cf| {
+            let ctxs = cf.contexts.to_vec();
+            let enabled = is_field_enabled_in_project(&project, &ctxs, cf.id);
+            let is_global = ctxs.is_empty()
+                || ctxs.iter().any(|c| {
+                    c.project_ids
+                        .as_ref()
+                        .and_then(Value::as_array)
+                        .is_none_or(|a| a.is_empty())
+                });
+            serde_json::json!({
+                "id": cf.id,
+                "name": cf.name,
+                "field_key": cf.field_key,
+                "field_type": cf.field_type,
+                "description": cf.description,
+                "is_computed": cf.is_computed,
+                "enabled_in_project": enabled,
+                "is_global": is_global,
+            })
+        })
+        .collect();
+
+    let default_board = ensure_project_default_board(&project).await?;
+    let custom_filters = BoardQuickFilter::query()
+        .filter(BoardQuickFilter::board_id.eq(default_board.id))
+        .order_by(BoardQuickFilter::position.asc())
+        .order_by(BoardQuickFilter::id.asc())
+        .get()
+        .await?;
+
+    let bound_bundle_ids: Vec<u64> = GovernanceBundleProject::query()
+        .filter(GovernanceBundleProject::project_id.eq(project.id))
+        .pluck(GovernanceBundleProject::bundle_id)
+        .await?;
+    let governance_bundles: Vec<serde_json::Value> = if bound_bundle_ids.is_empty() {
+        Vec::new()
+    } else {
+        let bundles = GovernanceBundle::query()
+            .filter(GovernanceBundle::id.is_in(&bound_bundle_ids))
+            .order_by(GovernanceBundle::name.asc())
+            .get()
+            .await?;
+        let sync_runs = GovernanceBundleSyncRun::query()
+            .filter(GovernanceBundleSyncRun::bundle_id.is_in(&bound_bundle_ids))
+            .order_by(GovernanceBundleSyncRun::id.desc())
+            .limit(30)
+            .get()
+            .await?;
+        bundles
+            .into_iter()
+            .map(|b| {
+                let last_run = sync_runs.iter().find(|r| r.bundle_id == b.id);
+                serde_json::json!({
+                    "id": b.id,
+                    "name": b.name,
+                    "description": b.description,
+                    "version": b.version,
+                    "bundle_config": b.bundle_config,
+                    "last_sync_status": last_run.map(|r| r.status),
+                    "last_synced_at": last_run.map(|r| r.created_at),
+                })
+            })
+            .collect()
+    };
+
+    let automation_rules_raw = AutomationRule::query()
+        .filter(AutomationRule::organization_id.eq(project.organization_id) & AutomationRule::project_id.eq(project.id))
+        .order_by(AutomationRule::id.desc())
+        .limit(50)
+        .get()
+        .await?;
+    let automation_rule_ids: Vec<u64> = automation_rules_raw.iter().map(|r| r.id).collect();
+    let automation_recent_runs: Vec<serde_json::Value> = if automation_rule_ids.is_empty() {
+        Vec::new()
+    } else {
+        AutomationRuleRun::query()
+            .filter(AutomationRuleRun::automation_rule_id.is_in(&automation_rule_ids))
+            .order_by(AutomationRuleRun::started_at.desc())
+            .limit(20)
+            .get()
+            .await?
+            .into_iter()
+            .map(|run| {
+                let rule_name = automation_rules_raw
+                    .iter()
+                    .find(|r| r.id == run.automation_rule_id)
+                    .map(|r| r.name.clone())
+                    .unwrap_or_else(|| format!("Rule #{}", run.automation_rule_id));
+                serde_json::json!({
+                    "id": run.id,
+                    "automation_rule_id": run.automation_rule_id,
+                    "rule_name": rule_name,
+                    "status": run.status,
+                    "duration_ms": run.duration_ms,
+                    "error_message": run.error_message,
+                    "started_at": run.started_at,
+                })
+            })
+            .collect()
+    };
+    let automation_rules: Vec<serde_json::Value> = automation_rules_raw
+        .into_iter()
+        .map(|r| {
+            serde_json::json!({
+                "id": r.id,
+                "name": r.name,
+                "description": r.description,
+                "is_enabled": r.is_enabled,
+                "trigger_type": r.trigger_type,
+                "last_triggered_at": r.last_triggered_at,
+            })
+        })
+        .collect();
+
+    let org_workflows = Workflow::query()
+        .filter(Workflow::organization_id.eq(project.organization_id))
+        .order_by(Workflow::id.asc())
+        .get()
+        .await?;
+    let workflows: Vec<serde_json::Value> = org_workflows
+        .into_iter()
+        .map(|w| {
+            serde_json::json!({
+                "id": w.id,
+                "name": w.name,
+                "description": w.description,
+                "is_default": w.is_default,
+            })
+        })
+        .collect();
+
+    let installed_apps_raw = PluginInstallation::query()
+        .filter(
+            PluginInstallation::organization_id.eq(project.organization_id)
+                & (PluginInstallation::project_id.is_null() | PluginInstallation::project_id.eq(project.id)),
+        )
+        .order_by(PluginInstallation::display_name.asc())
+        .get()
+        .await?;
+    let installed_apps: Vec<serde_json::Value> = installed_apps_raw
+        .into_iter()
+        .map(|app| {
+            serde_json::json!({
+                "id": app.id,
+                "plugin_id": app.plugin_id,
+                "display_name": app.display_name,
+                "category": app.category,
+                "enabled": app.enabled,
+                "project_scoped": app.project_id.is_some(),
+            })
+        })
+        .collect();
+
+    let dev_integrations_raw = DevIntegration::query()
+        .filter(DevIntegration::organization_id.eq(project.organization_id))
+        .order_by(DevIntegration::name.asc())
+        .get()
+        .await?;
+    let dev_integrations: Vec<serde_json::Value> = dev_integrations_raw
+        .into_iter()
+        .map(|di| {
+            serde_json::json!({
+                "id": di.id,
+                "provider": di.provider,
+                "name": di.name,
+                "repo_filter": di.repo_filter,
+                "is_active": di.is_active,
+            })
+        })
+        .collect();
 
     let agent_runtime = crate::services::agent_runtime_settings::project_preference(project.id).await?;
+    let avatar_url = project.avatar_url();
+    let mut project_val = serde_json::to_value(&project)?;
+    if let Some(obj) = project_val.as_object_mut() {
+        obj.insert("avatar_url".to_owned(), serde_json::json!(avatar_url));
+    }
     Ok(inertia::render(
         "Projects/Settings",
         props! {
-            "project" => project,
+            "project" => project_val,
             "issueTemplates" => issue_templates,
+            "priorities" => priorities,
             "schemes" => schemes,
             "categories" => categories,
             "notificationSchemes" => notification_schemes,
@@ -641,6 +915,17 @@ pub async fn settings(Authenticated(user): Authenticated<User>, project: Project
             "chatConnections" => chat_connections,
             "chatProjectChannels" => chat_project_channels,
             "ciAlertReceivers" => ci_alert_receivers,
+            "emailAuditLogs" => email_audit_logs,
+            "projectInboundEmail" => project_inbound_email,
+            "accessRequests" => access_requests,
+            "customFields" => custom_fields,
+            "customFilters" => custom_filters,
+            "governanceBundles" => governance_bundles,
+            "automationRules" => automation_rules,
+            "automationRecentRuns" => automation_recent_runs,
+            "workflows" => workflows,
+            "installedApps" => installed_apps,
+            "devIntegrations" => dev_integrations,
         },
     ))
 }
@@ -896,6 +1181,56 @@ async fn apply_settings(
         }
         update!(project {
             background: normalized.as_deref(),
+        })
+        .await?;
+    }
+    if let Sometimes::Present(incoming_flags) = input.feature_flags {
+        let Some(incoming_obj) = incoming_flags.as_object() else {
+            invalid!(feature_flags => "feature_flags must be a JSON object.");
+        };
+        let mut merged = project.feature_flags.as_object().cloned().unwrap_or_default();
+        for (k, v) in incoming_obj {
+            if k == "disabled_custom_field_ids" {
+                continue;
+            }
+            if k.len() > 64 || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                invalid!(feature_flags => format!("Invalid feature flag key: '{k}'."));
+            }
+            if v.is_null() {
+                merged.remove(k);
+            } else if v.is_boolean() || v.is_string() {
+                merged.insert(k.clone(), v.clone());
+            } else {
+                invalid!(feature_flags => format!("Invalid value for feature flag '{k}'."));
+            }
+        }
+        let next_flags = Value::Object(merged);
+        update!(project {
+            feature_flags: next_flags,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(incoming_wt) = input.work_type_settings {
+        let Some(incoming_obj) = incoming_wt.as_object() else {
+            invalid!(work_type_settings => "work_type_settings must be a JSON object.");
+        };
+        let mut merged = project.work_type_settings.as_object().cloned().unwrap_or_default();
+        for (type_key, cfg) in incoming_obj {
+            if type_key.parse::<u64>().is_err() {
+                invalid!(work_type_settings => format!("Invalid work type key: '{type_key}'."));
+            }
+            if cfg.is_null() {
+                merged.remove(type_key);
+                continue;
+            }
+            if !cfg.is_object() {
+                invalid!(work_type_settings => format!("Work type config for '{type_key}' must be an object."));
+            }
+            merged.insert(type_key.clone(), cfg.clone());
+        }
+        let next_wt = Value::Object(merged);
+        update!(project {
+            work_type_settings: next_wt,
         })
         .await?;
     }

@@ -326,6 +326,124 @@ export interface ProjectFeedbackDto {
     updated_at: string;
 }
 
+export interface ProjectFeatureFlags {
+    sprints?: boolean;
+    estimation?: boolean;
+    estimation_unit?: 'story_points' | 'time' | 'tshirt';
+    standups?: boolean;
+    disabled_custom_field_ids?: number[];
+    [key: string]: unknown;
+}
+
+export interface WorkTypeSettingEntry {
+    description_fields?: string[];
+    context_fields?: string[];
+    hidden_fields?: string[];
+    restricted_role_ids?: number[];
+}
+
+export interface ProjectAccessRequestDto {
+    id: number;
+    user_id: number;
+    user_name: string;
+    user_email: string;
+    requested_role_id: number | null;
+    requested_role_name: string | null;
+    message: string | null;
+    status: 'pending' | 'approved' | 'denied';
+    created_at: string;
+    reviewed_at: string | null;
+}
+
+export interface ProjectEmailAuditLogDto {
+    id: number;
+    organization_id: number;
+    project_id: number;
+    issue_id: number | null;
+    issue_key: string | null;
+    recipient_user_id: number | null;
+    recipient_name: string;
+    recipient_email: string;
+    event_type: string;
+    status: 'sent' | 'actionable' | 'blocked' | 'non_actionable' | 'bounced' | 'deferred';
+    details: string;
+    created_at: string;
+}
+
+export interface ProjectCustomFieldDto {
+    id: number;
+    name: string;
+    field_key: string;
+    field_type: string;
+    description: string | null;
+    is_computed: boolean;
+    enabled_in_project: boolean;
+    is_global: boolean;
+}
+
+export interface ProjectCustomFilterDto {
+    id: number;
+    board_id: number;
+    name: string;
+    description: string | null;
+    filter_spec: Record<string, unknown>;
+    jql: string | null;
+    position: number;
+}
+
+export interface ProjectGovernanceBundleDto {
+    id: number;
+    name: string;
+    description: string | null;
+    version: number;
+    bundle_config: Record<string, unknown>;
+    last_sync_status: string | null;
+    last_synced_at: string | null;
+}
+
+export interface ProjectAutomationRuleSummaryDto {
+    id: number;
+    name: string;
+    description: string | null;
+    is_enabled: boolean;
+    trigger_type: string;
+    last_triggered_at: string | null;
+}
+
+export interface ProjectAutomationRunSummaryDto {
+    id: number;
+    automation_rule_id: number;
+    rule_name: string;
+    status: string;
+    duration_ms: number | null;
+    error_message: string | null;
+    started_at: string;
+}
+
+export interface ProjectWorkflowSummaryDto {
+    id: number;
+    name: string;
+    description: string | null;
+    is_default: boolean;
+}
+
+export interface ProjectInstalledAppDto {
+    id: number;
+    plugin_id: string;
+    display_name: string;
+    category: string;
+    enabled: boolean;
+    project_scoped: boolean;
+}
+
+export interface ProjectDevIntegrationDto {
+    id: number;
+    provider: string;
+    name: string;
+    repo_filter: string | null;
+    is_active: boolean;
+}
+
 export interface Project {
     id: number;
     organization_id: number;
@@ -340,6 +458,8 @@ export interface Project {
     enabled_views?: string[];
     background?: string | null;
     view_config?: ProjectViewConfig;
+    feature_flags?: ProjectFeatureFlags;
+    work_type_settings?: Record<string, WorkTypeSettingEntry>;
     lead_id: number | null;
     default_assignee: 'unassigned' | 'project_lead';
     avatar_color: string;

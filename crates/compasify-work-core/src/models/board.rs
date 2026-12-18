@@ -140,6 +140,7 @@ pub struct BoardQuickFilter {
     pub id: u64,
     pub board_id: u64,
     pub name: String,
+    pub description: Option<String>,
     #[default]
     pub filter_spec: Value,
     pub jql: Option<String>,

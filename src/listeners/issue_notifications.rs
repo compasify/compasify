@@ -12,7 +12,8 @@ use crate::mail::IssueNotificationMail;
 use crate::models::{
     GroupMember, Issue, IssuePolicy, IssueWatcher, Notification, NotificationChannel, NotificationEmailMode,
     NotificationEventType, NotificationMute, NotificationPreference, NotificationRecipientType, NotificationScheme,
-    NotificationSchemeRule, OrganizationMember, Project, ProjectRoleAssignment, SubjectType, TeamMember, User,
+    NotificationSchemeRule, OrganizationMember, Project, ProjectEmailAuditLog, ProjectEmailAuditStatus,
+    ProjectRoleAssignment, SubjectType, TeamMember, User,
 };
 use crate::services::dev_mailbox;
 
@@ -307,6 +308,22 @@ pub async fn dispatch_notifications(
                 deliver_after,
             )
             .await;
+            if allow_instant_email {
+                let _ = create!(ProjectEmailAuditLog {
+                    organization_id: issue.organization_id,
+                    project_id: issue.project_id,
+                    issue_id: Some(issue.id),
+                    issue_key: Some(issue.key.as_str()),
+                    recipient_user_id: Some(recipient.id),
+                    recipient_name: recipient.name.as_str(),
+                    recipient_email: recipient.email.as_str(),
+                    event_type: event_type.as_str(),
+                    status: ProjectEmailAuditStatus::Deferred,
+                    details: "Deferred until recipient's configured working hours.",
+                    created_at: laravel::now(),
+                })
+                .await;
+            }
             continue;
         }
 
@@ -353,7 +370,43 @@ pub async fn dispatch_notifications(
                 message_id: outbound_message_id.clone(),
                 reply_to: reply_to.clone(),
             };
-            let sent = mail::to(&recipient).send(mail_item).await?;
+            let sent = match mail::to(&recipient).send(mail_item).await {
+                Ok(sent) => {
+                    let _ = create!(ProjectEmailAuditLog {
+                        organization_id: issue.organization_id,
+                        project_id: issue.project_id,
+                        issue_id: Some(issue.id),
+                        issue_key: Some(issue.key.as_str()),
+                        recipient_user_id: Some(recipient.id),
+                        recipient_name: recipient.name.as_str(),
+                        recipient_email: recipient.email.as_str(),
+                        event_type: event_type.as_str(),
+                        status: ProjectEmailAuditStatus::Sent,
+                        details: format!("Delivered notification email: {email_subject}"),
+                        created_at: laravel::now(),
+                    })
+                    .await;
+                    sent
+                }
+                Err(err) => {
+                    let err_msg = format!("Email delivery failed: {err}");
+                    let _ = create!(ProjectEmailAuditLog {
+                        organization_id: issue.organization_id,
+                        project_id: issue.project_id,
+                        issue_id: Some(issue.id),
+                        issue_key: Some(issue.key.as_str()),
+                        recipient_user_id: Some(recipient.id),
+                        recipient_name: recipient.name.as_str(),
+                        recipient_email: recipient.email.as_str(),
+                        event_type: event_type.as_str(),
+                        status: ProjectEmailAuditStatus::Actionable,
+                        details: err_msg,
+                        created_at: laravel::now(),
+                    })
+                    .await;
+                    return Err(err.into());
+                }
+            };
             if let Some(provider_mid) = sent.id().map(str::trim).filter(|s| !s.is_empty()) {
                 let norm_mid = provider_mid.trim_start_matches('<').trim_end_matches('>').to_owned();
                 let oid = issue.organization_id as i64;

@@ -1,13 +1,20 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { AlertTriangle, Blocks, Bot, FileText, Palette, Settings, Shield, Tag, Users } from 'lucide-react';
+import { Archive, ArchiveRestore, MoreHorizontal, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { ProjectAvatar } from '@/components/icons/JiraIcons';
 import {
     AgentsSettingsSection,
     AppearanceSettingsSection,
     DangerZoneSection,
     TemplatesSettingsSection,
 } from '@/components/projects/settings/AppearanceTemplatesAgentsDangerSections';
+import {
+    AppsSettingsSection,
+    AutomationSettingsSection,
+} from '@/components/projects/settings/AutomationAndAppsSections';
+import {
+    CustomFiltersSection,
+    FeaturesSettingsSection,
+} from '@/components/projects/settings/FeaturesAndFiltersSections';
 import {
     GeneralSettingsSection,
     SchemesSettingsSection,
@@ -16,19 +23,32 @@ import {
     AccessAndPermissionsSection,
     IssueTypesAndCategoriesSection,
 } from '@/components/projects/settings/IssueTypesAndAccessSections';
+import {
+    EmailAuditSection,
+    FieldsSettingsSection,
+    NotificationsSettingsSection,
+} from '@/components/projects/settings/NotificationsAndFieldsSections';
 import { ProjectIntegrationsSection } from '@/components/projects/settings/ProjectIntegrationsSection';
 import type { AgentRuntimeSetting } from '@/components/settings/AgentRuntimePreference';
 import { DeleteProjectDialog } from '@/components/shell/ProjectTabs';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
-import { ProjectLayout } from '@/layouts/ProjectLayout';
-import { cn } from '@/lib/utils';
+import {
+    ProjectSettingsLayout,
+    type ProjectSettingsSection,
+    VALID_PROJECT_SETTINGS_SECTIONS,
+} from '@/layouts/ProjectSettingsLayout';
 import type { UserSummary } from '@/types/auth';
 import type { WorkflowSchemeDto } from '@/types/board';
 import type {
@@ -47,39 +67,26 @@ import {
     type NotificationSchemeDto,
     type PermissionSchemeDto,
     type Project,
+    type ProjectAccessRequestDto,
+    type ProjectAutomationRuleSummaryDto,
+    type ProjectAutomationRunSummaryDto,
     type ProjectCategory,
+    type ProjectCustomFieldDto,
+    type ProjectCustomFilterDto,
+    type ProjectDevIntegrationDto,
+    type ProjectEmailAuditLogDto,
+    type ProjectGovernanceBundleDto,
+    type ProjectInstalledAppDto,
     type ProjectRole,
+    type ProjectWorkflowSummaryDto,
     type RoleAssignmentDto,
 } from '@/types/org';
 import type { FieldScreenSchemeDto, IssueSecuritySchemeDto } from '@/types/search';
 
-type ProjectSettingsSection =
-    | 'general'
-    | 'schemes'
-    | 'issues'
-    | 'access'
-    | 'integrations'
-    | 'appearance'
-    | 'templates'
-    | 'agents'
-    | 'danger';
-
-const VALID_SECTIONS = new Set<ProjectSettingsSection>([
-    'general',
-    'schemes',
-    'issues',
-    'access',
-    'integrations',
-    'appearance',
-    'templates',
-    'agents',
-    'danger',
-]);
-
 function getInitialSection(): ProjectSettingsSection {
     if (typeof window === 'undefined') return 'general';
     const param = new URLSearchParams(window.location.search).get('section') as ProjectSettingsSection | null;
-    return param && VALID_SECTIONS.has(param) ? param : 'general';
+    return param && VALID_PROJECT_SETTINGS_SECTIONS.has(param) ? param : 'general';
 }
 
 export default function ProjectSettings({
@@ -109,6 +116,17 @@ export default function ProjectSettings({
     ciAlertReceivers = [],
     issueTemplates,
     priorities = [],
+    emailAuditLogs = [],
+    projectInboundEmail = null,
+    accessRequests = [],
+    customFields = [],
+    customFilters = [],
+    governanceBundles = [],
+    automationRules = [],
+    automationRecentRuns = [],
+    workflows = [],
+    installedApps = [],
+    devIntegrations = [],
 }: {
     project: Project;
     schemes: PermissionSchemeDto[];
@@ -136,9 +154,22 @@ export default function ProjectSettings({
     ciAlertReceivers?: CiAlertReceiverDto[];
     issueTemplates?: IssueTemplateDto[];
     priorities?: PriorityDto[];
+    emailAuditLogs?: ProjectEmailAuditLogDto[];
+    projectInboundEmail?: string | null;
+    accessRequests?: ProjectAccessRequestDto[];
+    customFields?: ProjectCustomFieldDto[];
+    customFilters?: ProjectCustomFilterDto[];
+    governanceBundles?: ProjectGovernanceBundleDto[];
+    automationRules?: ProjectAutomationRuleSummaryDto[];
+    automationRecentRuns?: ProjectAutomationRunSummaryDto[];
+    workflows?: ProjectWorkflowSummaryDto[];
+    installedApps?: ProjectInstalledAppDto[];
+    devIntegrations?: ProjectDevIntegrationDto[];
 }) {
     const { t } = useTranslation();
     const [activeSection, setActiveSection] = useState<ProjectSettingsSection>(getInitialSection);
+    const [selectedWorkTypeId, setSelectedWorkTypeId] = useState<number | null>(null);
+    const [addWorkTypeOpen, setAddWorkTypeOpen] = useState(false);
     const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
     const [deleteProjectOpen, setDeleteProjectOpen] = useState(false);
 
@@ -146,27 +177,19 @@ export default function ProjectSettings({
         function handlePopState() {
             setActiveSection(getInitialSection());
         }
-        function handleSidebarSelect(event: Event) {
-            const next = (event as CustomEvent<string>).detail as ProjectSettingsSection;
-            if (VALID_SECTIONS.has(next)) {
-                setActiveSection(next);
-            }
-        }
         window.addEventListener('popstate', handlePopState);
-        window.addEventListener('compasify:project-settings-section', handleSidebarSelect);
-        return () => {
-            window.removeEventListener('popstate', handlePopState);
-            window.removeEventListener('compasify:project-settings-section', handleSidebarSelect);
-        };
+        return () => window.removeEventListener('popstate', handlePopState);
     }, []);
 
     function selectSection(section: ProjectSettingsSection) {
         setActiveSection(section);
+        if (section !== 'issues') {
+            setSelectedWorkTypeId(null);
+        }
         if (typeof window !== 'undefined') {
             const url = new URL(window.location.href);
             url.searchParams.set('section', section);
             window.history.replaceState(window.history.state, '', url.toString());
-            window.dispatchEvent(new CustomEvent('compasify:project-settings-section', { detail: section }));
         }
     }
 
@@ -192,42 +215,54 @@ export default function ProjectSettings({
         }
     };
 
-    const sectionNav: {
-        id: ProjectSettingsSection;
-        label: string;
-        icon: typeof Settings;
-    }[] = [
-        { id: 'general', label: t('projects.settingsNav.general'), icon: Settings },
-        { id: 'schemes', label: t('projects.settingsNav.schemes'), icon: Shield },
-        { id: 'issues', label: t('projects.settingsNav.issues'), icon: Tag },
-        { id: 'access', label: t('projects.settingsNav.access'), icon: Users },
-        { id: 'integrations', label: t('projects.settingsNav.integrations'), icon: Blocks },
-        { id: 'appearance', label: t('projects.settingsNav.appearance'), icon: Palette },
-        { id: 'templates', label: t('projects.settingsNav.templates'), icon: FileText },
-        { id: 'agents', label: t('projects.settingsNav.agents'), icon: Bot },
-        { id: 'danger', label: t('projects.settingsNav.danger'), icon: AlertTriangle },
-    ];
-
     const sectionMeta: Record<ProjectSettingsSection, { title: string; subtitle: string }> = {
         general: {
             title: t('projects.settingsHeaders.generalTitle'),
             subtitle: t('projects.settingsHeaders.generalSubtitle'),
         },
-        schemes: {
-            title: t('projects.settingsHeaders.schemesTitle'),
-            subtitle: t('projects.settingsHeaders.schemesSubtitle'),
+        access: {
+            title: t('projects.settingsHeaders.accessTitle'),
+            subtitle: t('projects.settingsHeaders.accessSubtitle'),
+        },
+        features: {
+            title: t('projects.settingsHeaders.featuresTitle'),
+            subtitle: t('projects.settingsHeaders.featuresSubtitle'),
+        },
+        notifications: {
+            title: t('projects.settingsHeaders.notificationsTitle'),
+            subtitle: t('projects.settingsHeaders.notificationsSubtitle'),
+        },
+        'email-audit': {
+            title: t('projects.settingsHeaders.emailAuditTitle'),
+            subtitle: t('projects.settingsHeaders.emailAuditSubtitle'),
         },
         issues: {
             title: t('projects.settingsHeaders.issuesTitle'),
             subtitle: t('projects.settingsHeaders.issuesSubtitle'),
         },
-        access: {
-            title: t('projects.settingsHeaders.accessTitle'),
-            subtitle: t('projects.settingsHeaders.accessSubtitle'),
+        fields: {
+            title: t('projects.settingsHeaders.fieldsTitle'),
+            subtitle: t('projects.settingsHeaders.fieldsSubtitle'),
+        },
+        'custom-filters': {
+            title: t('projects.settingsHeaders.customFiltersTitle'),
+            subtitle: t('projects.settingsHeaders.customFiltersSubtitle'),
+        },
+        automation: {
+            title: t('projects.settingsHeaders.automationTitle'),
+            subtitle: t('projects.settingsHeaders.automationSubtitle'),
+        },
+        schemes: {
+            title: t('projects.settingsHeaders.schemesTitle'),
+            subtitle: t('projects.settingsHeaders.schemesSubtitle'),
         },
         integrations: {
             title: t('projects.settingsHeaders.integrationsTitle'),
             subtitle: t('projects.settingsHeaders.integrationsSubtitle'),
+        },
+        apps: {
+            title: t('projects.settingsHeaders.appsTitle'),
+            subtitle: t('projects.settingsHeaders.appsSubtitle'),
         },
         appearance: {
             title: t('projects.settingsHeaders.appearanceTitle'),
@@ -248,152 +283,218 @@ export default function ProjectSettings({
     };
 
     const currentMeta = sectionMeta[activeSection];
+    const pendingRequestsCount = accessRequests.filter((r) => r.status === 'pending').length;
+    const emailAuditIssuesCount = emailAuditLogs.filter(
+        (l) => l.status === 'actionable' || l.status === 'bounced' || l.status === 'blocked',
+    ).length;
+
+    const detailsHeaderActions =
+        activeSection === 'general' && canAdminister ? (
+            <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        aria-label={t('common.moreOptions')}
+                        data-testid="details-more-options-btn"
+                    >
+                        <MoreHorizontal className="size-4" />
+                    </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={toggleArchive} className="gap-2">
+                        {project.archived_at ? (
+                            <>
+                                <ArchiveRestore className="size-3.5" />
+                                <span>{t('projects.restoreProject')}</span>
+                            </>
+                        ) : (
+                            <>
+                                <Archive className="size-3.5" />
+                                <span>{t('projects.archiveProject')}</span>
+                            </>
+                        )}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                        onClick={() => setDeleteProjectOpen(true)}
+                        className="gap-2 text-[var(--danger-fg)]"
+                    >
+                        <Trash2 className="size-3.5" />
+                        <span>{t('projects.deleteDialog.submit')}</span>
+                    </DropdownMenuItem>
+                </DropdownMenuContent>
+            </DropdownMenu>
+        ) : undefined;
 
     return (
-        <ProjectLayout project={project}>
+        <ProjectSettingsLayout
+            project={project}
+            activeSection={activeSection}
+            onSelectSection={selectSection}
+            issueTypes={issueTypes}
+            selectedWorkTypeId={selectedWorkTypeId}
+            onSelectWorkType={(id) => setSelectedWorkTypeId(id)}
+            onOpenAddWorkType={() => setAddWorkTypeOpen(true)}
+            pendingAccessRequestsCount={pendingRequestsCount}
+            emailAuditIssuesCount={emailAuditIssuesCount}
+            policiesCount={governanceBundles.length}
+            canAdminister={canAdminister}
+            title={currentMeta.title}
+            subtitle={currentMeta.subtitle}
+            headerActions={detailsHeaderActions}
+        >
             <Head title={`${project.key} · ${currentMeta.title}`} />
 
-            <div className="mx-auto max-w-5xl space-y-6">
-                {/* Mobile section switcher */}
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:hidden">
-                    {sectionNav.map((item) => {
-                        const Icon = item.icon;
-                        const active = item.id === activeSection;
-                        return (
-                            <button
-                                key={item.id}
-                                type="button"
-                                onClick={() => selectSection(item.id)}
-                                className={cn(
-                                    'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
-                                    active
-                                        ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                        : 'border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]',
-                                )}
-                            >
-                                <Icon className="size-3.5 shrink-0" />
-                                <span>{item.label}</span>
-                            </button>
-                        );
-                    })}
-                </div>
+            {activeSection === 'general' && (
+                <GeneralSettingsSection
+                    project={project}
+                    users={users}
+                    categories={categories}
+                    canAdminister={canAdminister}
+                />
+            )}
 
-                {/* Clean enterprise section header */}
-                <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
-                    <div className="flex min-w-0 items-center gap-3.5">
-                        <ProjectAvatar
-                            projectId={project.id}
-                            projectKey={project.key}
-                            name={project.name}
-                            color={project.avatar_color}
-                            avatarUrl={project.avatar_url}
-                            avatarPath={project.avatar_path}
-                            size="lg"
-                        />
-                        <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                                <h1 className="truncate text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-                                    {currentMeta.title}
-                                </h1>
-                                <Badge variant="outline" className="font-mono text-[11px]">
-                                    {project.key}
-                                </Badge>
-                                {project.archived_at && <Badge variant="warning">{t('projects.archivedBadge')}</Badge>}
-                            </div>
-                            <p className="mt-0.5 text-sm text-[var(--text-muted)]">{currentMeta.subtitle}</p>
-                        </div>
-                    </div>
-                </header>
+            {activeSection === 'access' && (
+                <AccessAndPermissionsSection
+                    project={project}
+                    roles={roles}
+                    groups={groups}
+                    users={users}
+                    roleAssignments={roleAssignments}
+                    accessRequests={accessRequests}
+                    grantedPermissions={grantedPermissions}
+                    canAdminister={canAdminister}
+                />
+            )}
 
-                {activeSection === 'general' && (
-                    <GeneralSettingsSection
-                        project={project}
-                        users={users}
-                        categories={categories}
-                        canAdminister={canAdminister}
-                    />
-                )}
+            {activeSection === 'features' && (
+                <FeaturesSettingsSection project={project} canAdminister={canAdminister} />
+            )}
 
-                {activeSection === 'schemes' && (
-                    <SchemesSettingsSection
-                        project={project}
-                        schemes={schemes}
-                        notificationSchemes={notificationSchemes}
-                        workflowSchemes={workflowSchemes}
-                        fieldScreenSchemes={fieldScreenSchemes}
-                        issueSecuritySchemes={issueSecuritySchemes}
-                        canManageSchemes={canManageSchemes}
-                    />
-                )}
+            {activeSection === 'notifications' && (
+                <NotificationsSettingsSection
+                    project={project}
+                    notificationSchemes={notificationSchemes}
+                    roles={roles}
+                    groups={groups}
+                    projectInboundEmail={projectInboundEmail}
+                    canManageSchemes={canManageSchemes}
+                    onGoToApps={() => selectSection('apps')}
+                />
+            )}
 
-                {activeSection === 'issues' && (
-                    <IssueTypesAndCategoriesSection
-                        project={project}
-                        categories={categories}
-                        issueTypes={issueTypes}
-                        canAdminister={canAdminister}
-                    />
-                )}
+            {activeSection === 'email-audit' && <EmailAuditSection logs={emailAuditLogs} />}
 
-                {activeSection === 'access' && (
-                    <AccessAndPermissionsSection
-                        project={project}
-                        roles={roles}
-                        groups={groups}
-                        users={users}
-                        roleAssignments={roleAssignments}
-                        grantedPermissions={grantedPermissions}
-                        canAdminister={canAdminister}
-                    />
-                )}
+            {activeSection === 'issues' && (
+                <IssueTypesAndCategoriesSection
+                    project={project}
+                    categories={categories}
+                    issueTypes={issueTypes}
+                    roles={roles}
+                    customFields={customFields}
+                    workflows={workflows}
+                    selectedWorkTypeId={selectedWorkTypeId}
+                    onSelectWorkType={setSelectedWorkTypeId}
+                    addModalOpen={addWorkTypeOpen}
+                    onAddModalOpenChange={setAddWorkTypeOpen}
+                    canAdminister={canAdminister}
+                />
+            )}
 
-                {activeSection === 'integrations' && (
-                    <ProjectIntegrationsSection
-                        project={project}
-                        canAdminister={canAdminister}
-                        confluenceInstances={confluenceInstances}
-                        confluenceSpaceMappings={confluenceSpaceMappings}
-                        gitlabInstances={gitlabInstances}
-                        gitlabRepoMappings={gitlabRepoMappings}
-                        chatConnections={chatConnections}
-                        chatProjectChannels={chatProjectChannels}
-                        ciAlertReceivers={ciAlertReceivers}
-                    />
-                )}
+            {activeSection === 'fields' && (
+                <FieldsSettingsSection
+                    project={project}
+                    customFields={customFields}
+                    canAdminister={canAdminister}
+                    canManageSchemes={canManageSchemes}
+                />
+            )}
 
-                {activeSection === 'appearance' && (
-                    <AppearanceSettingsSection project={project} canAdminister={canAdminister} />
-                )}
+            {activeSection === 'custom-filters' && (
+                <CustomFiltersSection project={project} customFilters={customFilters} canAdminister={canAdminister} />
+            )}
 
-                {activeSection === 'templates' && (
-                    <TemplatesSettingsSection
-                        project={project}
-                        issueTemplates={issueTemplates}
-                        issueTypes={issueTypes}
-                        priorities={priorities}
-                        canAdminister={canAdminister}
-                        onOpenSaveTemplate={() => setSaveTemplateOpen(true)}
-                    />
-                )}
+            {activeSection === 'automation' && (
+                <AutomationSettingsSection
+                    project={project}
+                    rules={automationRules}
+                    recentRuns={automationRecentRuns}
+                    canAdminister={canAdminister}
+                />
+            )}
 
-                {activeSection === 'agents' && (
-                    <AgentsSettingsSection
-                        project={project}
-                        agentRuntime={agentRuntime}
-                        canAdminister={canAdminister}
-                        canManageAgents={canManageAgents}
-                    />
-                )}
+            {activeSection === 'schemes' && (
+                <SchemesSettingsSection
+                    project={project}
+                    schemes={schemes}
+                    notificationSchemes={notificationSchemes}
+                    workflowSchemes={workflowSchemes}
+                    fieldScreenSchemes={fieldScreenSchemes}
+                    issueSecuritySchemes={issueSecuritySchemes}
+                    governanceBundles={governanceBundles}
+                    canManageSchemes={canManageSchemes}
+                />
+            )}
 
-                {activeSection === 'danger' && (
-                    <DangerZoneSection
-                        project={project}
-                        canAdminister={canAdminister}
-                        onToggleArchive={toggleArchive}
-                        onOpenDelete={() => setDeleteProjectOpen(true)}
-                    />
-                )}
-            </div>
+            {activeSection === 'integrations' && (
+                <ProjectIntegrationsSection
+                    project={project}
+                    canAdminister={canAdminister}
+                    confluenceInstances={confluenceInstances}
+                    confluenceSpaceMappings={confluenceSpaceMappings}
+                    gitlabInstances={gitlabInstances}
+                    gitlabRepoMappings={gitlabRepoMappings}
+                    chatConnections={chatConnections}
+                    chatProjectChannels={chatProjectChannels}
+                    ciAlertReceivers={ciAlertReceivers}
+                    devIntegrations={devIntegrations}
+                />
+            )}
+
+            {activeSection === 'apps' && (
+                <AppsSettingsSection
+                    project={project}
+                    installedApps={installedApps}
+                    chatConnections={chatConnections}
+                    chatProjectChannels={chatProjectChannels}
+                    canAdminister={canAdminister}
+                    onGoToIntegrations={() => selectSection('integrations')}
+                />
+            )}
+
+            {activeSection === 'appearance' && (
+                <AppearanceSettingsSection project={project} canAdminister={canAdminister} />
+            )}
+
+            {activeSection === 'templates' && (
+                <TemplatesSettingsSection
+                    project={project}
+                    issueTemplates={issueTemplates}
+                    issueTypes={issueTypes}
+                    priorities={priorities}
+                    canAdminister={canAdminister}
+                    onOpenSaveTemplate={() => setSaveTemplateOpen(true)}
+                />
+            )}
+
+            {activeSection === 'agents' && (
+                <AgentsSettingsSection
+                    project={project}
+                    agentRuntime={agentRuntime}
+                    canAdminister={canAdminister}
+                    canManageAgents={canManageAgents}
+                />
+            )}
+
+            {activeSection === 'danger' && (
+                <DangerZoneSection
+                    project={project}
+                    canAdminister={canAdminister}
+                    onToggleArchive={toggleArchive}
+                    onOpenDelete={() => setDeleteProjectOpen(true)}
+                />
+            )}
 
             <DeleteProjectDialog project={project} open={deleteProjectOpen} onOpenChange={setDeleteProjectOpen} />
 
@@ -455,6 +556,6 @@ export default function ProjectSettings({
                     </form>
                 </DialogContent>
             </Dialog>
-        </ProjectLayout>
+        </ProjectSettingsLayout>
     );
 }

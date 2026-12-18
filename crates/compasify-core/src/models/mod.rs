@@ -36,9 +36,9 @@ pub use plugin::{
     PluginInstallationPolicy, PluginSyncLog, PluginSyncLogFactory,
 };
 pub use project::{
-    DefaultAssignee, Project, ProjectAccessLevel, ProjectCategory, ProjectCategoryFactory, ProjectFactory,
-    ProjectPolicy, ProjectRoleAssignment, ProjectRoleAssignmentFactory, ProjectTemplate, RoleAssignmentDto,
-    SubjectType,
+    DefaultAssignee, Project, ProjectAccessLevel, ProjectAccessRequest, ProjectAccessRequestStatus, ProjectCategory,
+    ProjectCategoryFactory, ProjectEmailAuditLog, ProjectEmailAuditStatus, ProjectFactory, ProjectPolicy,
+    ProjectRoleAssignment, ProjectRoleAssignmentFactory, ProjectTemplate, RoleAssignmentDto, SubjectType,
 };
 pub use project_memory::{MemoryRevision, ProjectMemory};
 pub use system_setting::SystemSetting;
