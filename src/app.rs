@@ -3,9 +3,12 @@ use laravel::config::{Config, Env};
 use laravel::container::Registrar;
 use laravel::cookie::EncryptCookies;
 use laravel::foundation::{ApplicationBuilder, ServiceProvider};
+use laravel::http::middleware::{ConvertEmptyStringsToNull, TrimStrings};
 use laravel::{Application, inertia, model};
 
-use crate::http::middleware::{HandleInertiaRequests, ensure_active_user, example_middleware, maintenance_mode};
+use crate::http::middleware::{
+    HandleInertiaRequests, ensure_active_user, example_middleware, maintenance_mode, normalize_input,
+};
 use crate::models::User;
 use crate::routes;
 use crate::services::system_mail::SystemMailTransport;
@@ -95,6 +98,9 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_middleware(|middleware, _| {
             middleware.prepend(crate::http::handlers::wasm_apps::isolate);
+            middleware.remove::<TrimStrings>();
+            middleware.remove::<ConvertEmptyStringsToNull>();
+            middleware.append(normalize_input);
             middleware.replace(EncryptCookies::except(["theme", "locale", "density"]));
             middleware.web(|web| {
                 web.append(ensure_active_user::ensure_active_user)
