@@ -454,6 +454,11 @@ pub fn routes(route: &mut Router) {
             route.patch("/issues/{issue}/description", issue_descriptions::update);
             route.post("/issues/{issue}/move", issue_moves::store);
             route.post("/issues/{issue}/clone", issue_clones::store);
+            route.get("/issues/{issue}/workflow", workflows::issue_workflow);
+            route.post(
+                "/issues/{issue}/workflow/statuses",
+                workflows::attach_status_to_issue_workflow,
+            );
 
             route.get("/mentions/search", mentions::index);
 
@@ -544,6 +549,7 @@ pub fn routes(route: &mut Router) {
             route.patch("/organizations/workflows/{workflow}", workflows::update);
             route.delete("/organizations/workflows/{workflow}", workflows::destroy);
             route.post("/organizations/statuses", workflows::store_status);
+            route.patch("/organizations/statuses/{status}", workflows::update_status);
 
             route.get("/organizations/workflow-schemes", workflow_schemes::index);
             route.post("/organizations/workflow-schemes", workflow_schemes::store);

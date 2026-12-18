@@ -32,6 +32,60 @@ pub enum IssueLinkType {
     Duplicates,
     RelatesTo,
     Causes,
+    ConnectsTo,
+    Implements,
+    Reviews,
+    MergedInto,
+}
+
+impl IssueLinkType {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Blocks => "blocks",
+            Self::Precedes => "precedes",
+            Self::CopiedTo => "copied_to",
+            Self::Clones => "clones",
+            Self::Duplicates => "duplicates",
+            Self::RelatesTo => "relates_to",
+            Self::Causes => "causes",
+            Self::ConnectsTo => "connects_to",
+            Self::Implements => "implements",
+            Self::Reviews => "reviews",
+            Self::MergedInto => "merged_into",
+        }
+    }
+
+    pub const fn outward_label(self) -> &'static str {
+        match self {
+            Self::Blocks => "blocks",
+            Self::Precedes => "precedes",
+            Self::CopiedTo => "copied to",
+            Self::Clones => "clones",
+            Self::Duplicates => "duplicates",
+            Self::RelatesTo => "relates to",
+            Self::Causes => "causes",
+            Self::ConnectsTo => "connects to",
+            Self::Implements => "implements",
+            Self::Reviews => "reviews",
+            Self::MergedInto => "merged into",
+        }
+    }
+
+    pub const fn inward_label(self) -> &'static str {
+        match self {
+            Self::Blocks => "is blocked by",
+            Self::Precedes => "follows",
+            Self::CopiedTo => "copied from",
+            Self::Clones => "is cloned by",
+            Self::Duplicates => "is duplicated by",
+            Self::RelatesTo => "relates to",
+            Self::Causes => "is caused by",
+            Self::ConnectsTo => "is connected to",
+            Self::Implements => "is implemented by",
+            Self::Reviews => "is reviewed by",
+            Self::MergedInto => "merged from",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]

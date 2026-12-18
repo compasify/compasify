@@ -542,7 +542,65 @@ describe('ProjectIssuePreview defaults and full Jira detail', () => {
         expect(html).toContain('data-testid="child-issues-toggle-btn"');
         expect(html).toContain('data-testid="child-status-select-201"');
         expect(html).toContain('data-testid="add-subtask-toggle"');
-        expect(html).toContain('issues.addChildIssue');
+        expect(html).toContain('aria-label="issues.addChildIssue"');
+        expect(html).not.toContain('<span>issues.addChildIssue</span>');
+        expect(html).toContain('data-testid="advanced-scheduling-toggle-btn"');
+        expect(html).toContain('data-testid="linked-docs-toggle-btn"');
+        expect(html).toContain('data-testid="time-tracking-toggle-btn"');
         expect(html).toContain('AL');
+    });
+
+    it('renders icon-only On Hold toggle with aria-label and pressed state for active and paused issues', () => {
+        const activeHtml = renderToStaticMarkup(
+            <IssueDetailView {...detailFixture} issue={{ ...detailFixture.issue, is_on_hold: false }} layout="modal" />,
+        );
+        expect(activeHtml).toContain('data-testid="toggle-on-hold-btn"');
+        expect(activeHtml).toContain('aria-label="powerUx.onHold"');
+        expect(activeHtml).toContain('aria-pressed="false"');
+        expect(activeHtml).not.toContain('<span>powerUx.onHold</span>');
+
+        const pausedHtml = renderToStaticMarkup(
+            <IssueDetailView
+                {...detailFixture}
+                issue={{ ...detailFixture.issue, is_on_hold: true, on_hold_reason: 'Waiting on vendor' }}
+                layout="modal"
+            />,
+        );
+        expect(pausedHtml).toContain('data-testid="toggle-on-hold-btn"');
+        expect(pausedHtml).toContain('aria-label="powerUx.resume"');
+        expect(pausedHtml).toContain('aria-pressed="true"');
+        expect(pausedHtml).not.toContain('<span>powerUx.resume</span>');
+    });
+
+    it('applies status category tint classes to the status bar and button for to_do, in_progress, and done', () => {
+        const todoHtml = renderToStaticMarkup(
+            <IssueDetailView
+                {...detailFixture}
+                issue={{ ...detailFixture.issue, status: { ...detailFixture.issue.status, category: 'to_do' } }}
+                layout="modal"
+            />,
+        );
+        expect(todoHtml).toContain('data-status-category="to_do"');
+        expect(todoHtml).toContain('bg-slate-100/85');
+
+        const inProgressHtml = renderToStaticMarkup(
+            <IssueDetailView
+                {...detailFixture}
+                issue={{ ...detailFixture.issue, status: { ...detailFixture.issue.status, category: 'in_progress' } }}
+                layout="modal"
+            />,
+        );
+        expect(inProgressHtml).toContain('data-status-category="in_progress"');
+        expect(inProgressHtml).toContain('bg-blue-50/95');
+
+        const doneHtml = renderToStaticMarkup(
+            <IssueDetailView
+                {...detailFixture}
+                issue={{ ...detailFixture.issue, status: { ...detailFixture.issue.status, category: 'done' } }}
+                layout="modal"
+            />,
+        );
+        expect(doneHtml).toContain('data-status-category="done"');
+        expect(doneHtml).toContain('bg-emerald-50/95');
     });
 });

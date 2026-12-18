@@ -277,7 +277,18 @@ export interface AttachmentDto {
     created_at: string;
 }
 
-export type IssueLinkType = 'blocks' | 'precedes' | 'copied_to' | 'clones' | 'duplicates' | 'relates_to' | 'causes';
+export type IssueLinkType =
+    | 'blocks'
+    | 'precedes'
+    | 'copied_to'
+    | 'clones'
+    | 'duplicates'
+    | 'relates_to'
+    | 'causes'
+    | 'connects_to'
+    | 'implements'
+    | 'reviews'
+    | 'merged_into';
 
 export interface IssueLinkDto {
     id: number;

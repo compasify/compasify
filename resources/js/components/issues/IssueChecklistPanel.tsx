@@ -20,6 +20,8 @@ import {
     ArrowDown,
     ArrowUp,
     Check,
+    ChevronDown,
+    ChevronRight,
     GitBranchPlus,
     GripVertical,
     ListChecks,
@@ -44,7 +46,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type { UserSummary } from '@/types/auth';
@@ -414,6 +416,7 @@ export function IssueChecklistPanel({
     canEdit,
     isSubtask = false,
     compact = false,
+    defaultAddingNonce = 0,
     onSubtaskCreated,
 }: {
     issueId: number;
@@ -422,16 +425,31 @@ export function IssueChecklistPanel({
     canEdit: boolean;
     isSubtask?: boolean;
     compact?: boolean;
+    defaultAddingNonce?: number;
     onSubtaskCreated?: () => void;
 }) {
     const { t } = useTranslation();
     const [items, setItems] = useState<ChecklistItemDto[]>(initialItems ?? []);
     const [loading, setLoading] = useState(initialItems === undefined);
+    const [expanded, setExpanded] = useState(true);
+    const [adding, setAdding] = useState(defaultAddingNonce > 0);
     const [newTitle, setNewTitle] = useState('');
     const [newAssigneeId, setNewAssigneeId] = useState<string>('unassigned');
     const [newDueDate, setNewDueDate] = useState<string>('');
     const [submitting, setSubmitting] = useState(false);
     const [busyId, setBusyId] = useState<number | null>(null);
+
+    useEffect(() => {
+        setExpanded(true);
+        setAdding(false);
+    }, [issueId]);
+
+    useEffect(() => {
+        if (defaultAddingNonce > 0) {
+            setExpanded(true);
+            setAdding(true);
+        }
+    }, [defaultAddingNonce]);
 
     const sensors = useSensors(
         useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -654,101 +672,152 @@ export function IssueChecklistPanel({
     };
 
     return (
-        <section className="space-y-2.5" data-testid="issue-checklist-panel">
-            <div className="flex items-center gap-2">
-                <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    <ListChecks className="h-3.5 w-3.5" />
-                    <span>{t('checklists.title')}</span>
-                    {totalCount > 0 && (
-                        <span
-                            data-testid="checklist-progress-label"
-                            className="ml-0.5 rounded-full bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[11px] font-medium normal-case text-[var(--text-secondary)]"
-                        >
-                            {completedCount}/{totalCount}
-                        </span>
-                    )}
-                </h3>
-            </div>
-
-            {loading ? (
-                <div className="py-3 text-xs text-[var(--text-muted)]">{t('common.loading')}</div>
-            ) : items.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)]">{t('checklists.empty')}</p>
-            ) : (
-                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-                    <SortableContext items={items.map((i) => i.id)} strategy={verticalListSortingStrategy}>
-                        <div className="space-y-1.5">
-                            {items.map((item, idx) => (
-                                <SortableChecklistRow
-                                    key={item.id}
-                                    item={item}
-                                    index={idx}
-                                    total={items.length}
-                                    canEdit={canEdit}
-                                    isSubtask={isSubtask}
-                                    compact={compact}
-                                    users={users}
-                                    busyId={busyId}
-                                    onToggle={(row, checked) => void handleToggle(row, checked)}
-                                    onSaveTitle={handleSaveTitle}
-                                    onAssign={(row, uid) => void handleAssign(row, uid)}
-                                    onSetDueDate={(row, date) => void handleSetDueDate(row, date)}
-                                    onDelete={(row) => void handleDelete(row)}
-                                    onMove={handleMove}
-                                    onConvert={(row) => void handleConvert(row)}
-                                />
-                            ))}
-                        </div>
-                    </SortableContext>
-                </DndContext>
-            )}
-
-            {canEdit && (
-                <form onSubmit={(e) => void handleAdd(e)} className="flex flex-wrap items-center gap-1.5 pt-1">
-                    <Input
-                        value={newTitle}
-                        onChange={(e) => setNewTitle(e.target.value)}
-                        placeholder={t('checklists.addPlaceholder')}
-                        className="h-8 flex-1 min-w-[160px] text-xs"
-                        data-testid="checklist-add-input"
-                    />
-                    {!compact && users.length > 0 && (
-                        <Select value={newAssigneeId} onValueChange={setNewAssigneeId}>
-                            <SelectTrigger className="h-8 w-36 text-xs" aria-label={t('checklists.assigneeLabel')}>
-                                <SelectValue placeholder={t('checklists.unassigned')} />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="unassigned">{t('checklists.unassigned')}</SelectItem>
-                                {users.map((u) => (
-                                    <SelectItem key={u.id} value={String(u.id)}>
-                                        {u.name}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    )}
-                    {!compact && (
-                        <Input
-                            type="date"
-                            value={newDueDate}
-                            onChange={(e) => setNewDueDate(e.target.value)}
-                            className="h-8 w-36 text-xs"
-                            aria-label={t('issues.dueDate')}
-                        />
-                    )}
-                    <Button
-                        type="submit"
-                        size="sm"
-                        variant="outline"
-                        disabled={submitting || !newTitle.trim()}
-                        className="h-8 gap-1 text-xs"
-                        data-testid="checklist-add-submit"
+        <TooltipProvider>
+            <section className="space-y-2.5" data-testid="issue-checklist-panel">
+                <div className="flex items-center justify-between gap-2">
+                    <button
+                        type="button"
+                        data-testid="checklist-toggle-btn"
+                        aria-expanded={expanded}
+                        onClick={() => setExpanded((prev) => !prev)}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded py-0.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
                     >
-                        <Plus className="h-3.5 w-3.5" />
-                        <span>{t('checklists.addButton')}</span>
-                    </Button>
-                </form>
-            )}
-        </section>
+                        <ListChecks className="h-3.5 w-3.5" />
+                        <span>{t('checklists.title')}</span>
+                        {totalCount > 0 && (
+                            <span
+                                data-testid="checklist-progress-label"
+                                className="ml-0.5 rounded-full bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[11px] font-medium normal-case text-[var(--text-secondary)]"
+                            >
+                                {completedCount}/{totalCount}
+                            </span>
+                        )}
+                        {expanded ? (
+                            <ChevronDown className="size-3.5 print:hidden" />
+                        ) : (
+                            <ChevronRight className="size-3.5 print:hidden" />
+                        )}
+                    </button>
+                    {canEdit && (
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    onClick={() => {
+                                        setExpanded(true);
+                                        setAdding((prev) => !prev);
+                                    }}
+                                    data-testid="add-checklist-toggle"
+                                    aria-label={t('issues.addChecklistItem')}
+                                    aria-expanded={adding}
+                                    className="h-7 w-7 text-[var(--text-muted)] hover:text-[var(--text-primary)] print:hidden"
+                                >
+                                    {adding ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                                </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>{t('issues.addChecklistItem')}</TooltipContent>
+                        </Tooltip>
+                    )}
+                </div>
+
+                {expanded && (
+                    <>
+                        {loading ? (
+                            <div className="py-3 text-xs text-[var(--text-muted)]">{t('common.loading')}</div>
+                        ) : items.length === 0 ? (
+                            !adding && <p className="text-xs text-[var(--text-muted)]">{t('checklists.empty')}</p>
+                        ) : (
+                            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                                <SortableContext items={items.map((i) => i.id)} strategy={verticalListSortingStrategy}>
+                                    <div className="space-y-1.5">
+                                        {items.map((item, idx) => (
+                                            <SortableChecklistRow
+                                                key={item.id}
+                                                item={item}
+                                                index={idx}
+                                                total={items.length}
+                                                canEdit={canEdit}
+                                                isSubtask={isSubtask}
+                                                compact={compact}
+                                                users={users}
+                                                busyId={busyId}
+                                                onToggle={(row, checked) => void handleToggle(row, checked)}
+                                                onSaveTitle={handleSaveTitle}
+                                                onAssign={(row, uid) => void handleAssign(row, uid)}
+                                                onSetDueDate={(row, date) => void handleSetDueDate(row, date)}
+                                                onDelete={(row) => void handleDelete(row)}
+                                                onMove={handleMove}
+                                                onConvert={(row) => void handleConvert(row)}
+                                            />
+                                        ))}
+                                    </div>
+                                </SortableContext>
+                            </DndContext>
+                        )}
+
+                        {canEdit && adding && (
+                            <form
+                                onSubmit={(e) => void handleAdd(e)}
+                                className="flex flex-wrap items-center gap-1.5 pt-1 print:hidden"
+                            >
+                                <Input
+                                    value={newTitle}
+                                    onChange={(e) => setNewTitle(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Escape') {
+                                            setAdding(false);
+                                        }
+                                    }}
+                                    autoFocus
+                                    placeholder={t('checklists.addPlaceholder')}
+                                    className="h-8 flex-1 min-w-[160px] text-xs"
+                                    data-testid="checklist-add-input"
+                                />
+                                {!compact && users.length > 0 && (
+                                    <Select value={newAssigneeId} onValueChange={setNewAssigneeId}>
+                                        <SelectTrigger
+                                            className="h-8 w-36 text-xs"
+                                            aria-label={t('checklists.assigneeLabel')}
+                                        >
+                                            <SelectValue placeholder={t('checklists.unassigned')} />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="unassigned">{t('checklists.unassigned')}</SelectItem>
+                                            {users.map((u) => (
+                                                <SelectItem key={u.id} value={String(u.id)}>
+                                                    {u.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                )}
+                                {!compact && (
+                                    <Input
+                                        type="date"
+                                        value={newDueDate}
+                                        onChange={(e) => setNewDueDate(e.target.value)}
+                                        className="h-8 w-36 text-xs"
+                                        aria-label={t('issues.dueDate')}
+                                    />
+                                )}
+                                <Button
+                                    type="submit"
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={submitting || !newTitle.trim()}
+                                    className="h-8 gap-1 text-xs"
+                                    data-testid="checklist-add-submit"
+                                >
+                                    <Plus className="h-3.5 w-3.5" />
+                                    <span>{t('checklists.addButton')}</span>
+                                </Button>
+                            </form>
+                        )}
+                    </>
+                )}
+            </section>
+        </TooltipProvider>
     );
 }

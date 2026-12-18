@@ -1922,15 +1922,7 @@ async fn resolve_related_issues(issue: &Issue, relation: &str, link_type: Option
 }
 
 fn link_type_wire(t: crate::models::IssueLinkType) -> &'static str {
-    match t {
-        crate::models::IssueLinkType::Blocks => "blocks",
-        crate::models::IssueLinkType::Precedes => "precedes",
-        crate::models::IssueLinkType::CopiedTo => "copied_to",
-        crate::models::IssueLinkType::Clones => "clones",
-        crate::models::IssueLinkType::Duplicates => "duplicates",
-        crate::models::IssueLinkType::RelatesTo => "relates_to",
-        crate::models::IssueLinkType::Causes => "causes",
-    }
+    t.as_str()
 }
 
 #[doc(hidden)]

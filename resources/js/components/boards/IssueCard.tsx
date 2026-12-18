@@ -275,7 +275,9 @@ export function IssueCard({
                                     {t('powerUx.onHold')}
                                 </span>
                             </TooltipTrigger>
-                            <TooltipContent>{issue.on_hold_reason || t('powerUx.onHold')}</TooltipContent>
+                            <TooltipContent className="max-w-xs leading-snug">
+                                {issue.on_hold_reason || t('powerUx.onHoldTooltip')}
+                            </TooltipContent>
                         </Tooltip>
                     )}
                     {showLabels &&

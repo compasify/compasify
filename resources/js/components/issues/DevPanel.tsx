@@ -3,6 +3,8 @@ import {
     Activity,
     AlertTriangle,
     CheckCircle2,
+    ChevronDown,
+    ChevronRight,
     ExternalLink,
     GitBranch,
     GitCommit,
@@ -63,6 +65,7 @@ export function DevPanel({
     const prs = links.filter((l) => l.kind === 'pull_request');
     const ciRuns = links.filter((l) => l.kind === 'ci_run');
 
+    const [expanded, setExpanded] = useState(true);
     const [branchModalOpen, setBranchModalOpen] = useState(false);
     const [mrModalOpen, setMrModalOpen] = useState(false);
     const [selectedMappingId, setSelectedMappingId] = useState(
@@ -147,10 +150,21 @@ export function DevPanel({
     return (
         <div className="space-y-3" data-testid="dev-panel">
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                <button
+                    type="button"
+                    data-testid="dev-panel-toggle-btn"
+                    aria-expanded={expanded}
+                    onClick={() => setExpanded((prev) => !prev)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:text-[var(--accent-fg)]"
+                >
                     <GitBranch className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
                     <span>{t('platform.devPanel.title')}</span>
-                </span>
+                    {expanded ? (
+                        <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                    ) : (
+                        <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                    )}
+                </button>
                 <div className="flex items-center gap-1">
                     {showGitLabActions && (
                         <>
@@ -200,208 +214,219 @@ export function DevPanel({
                     </Badge>
                 </div>
             </div>
-            {!compact && projectId && issueKey && (
-                <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--accent-fg)]">
-                    <Link href={developmentUrl(projectId, 'development', issueKey)} className="hover:underline">
-                        {t('projects.views.development')}
-                    </Link>
-                    <Link href={developmentUrl(projectId, 'deployments', issueKey)} className="hover:underline">
-                        {t('enterpriseIntegrations.sidebar.deployments')}
-                    </Link>
-                </div>
-            )}
+            {expanded && (
+                <>
+                    {!compact && projectId && issueKey && (
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--accent-fg)]">
+                            <Link href={developmentUrl(projectId, 'development', issueKey)} className="hover:underline">
+                                {t('projects.views.development')}
+                            </Link>
+                            <Link href={developmentUrl(projectId, 'deployments', issueKey)} className="hover:underline">
+                                {t('enterpriseIntegrations.sidebar.deployments')}
+                            </Link>
+                        </div>
+                    )}
 
-            {totalCount === 0 ? (
-                <p className="text-xs text-[var(--text-muted)]">{t('platform.devPanel.empty')}</p>
-            ) : (
-                <div className="space-y-2.5 text-xs">
-                    {prs.length > 0 && (
-                        <div className="space-y-1">
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('platform.devPanel.pullRequests')} ({prs.length})
-                            </span>
-                            {prs.slice(0, compact ? 2 : 8).map((pr) => {
-                                const meta = pr.metadata ?? {};
-                                const isDraft = Boolean(meta.draft);
-                                const hasConflicts = Boolean(meta.has_conflicts);
-                                const approvalsCount =
-                                    typeof meta.approvals_count === 'number' ? meta.approvals_count : null;
-                                const approvalsReq =
-                                    typeof meta.approvals_required === 'number' ? meta.approvals_required : null;
-                                return (
-                                    <a
-                                        key={pr.id}
-                                        href={externalDevelopmentUrl(pr.url)}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
-                                    >
-                                        <span className="flex min-w-0 items-center gap-1.5">
-                                            <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
-                                            <span className="truncate font-medium text-[var(--text-primary)]">
-                                                {pr.title}
+                    {totalCount === 0 ? (
+                        <p className="text-xs text-[var(--text-muted)]">{t('platform.devPanel.empty')}</p>
+                    ) : (
+                        <div className="space-y-2.5 text-xs">
+                            {prs.length > 0 && (
+                                <div className="space-y-1">
+                                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                        {t('platform.devPanel.pullRequests')} ({prs.length})
+                                    </span>
+                                    {prs.slice(0, compact ? 2 : 8).map((pr) => {
+                                        const meta = pr.metadata ?? {};
+                                        const isDraft = Boolean(meta.draft);
+                                        const hasConflicts = Boolean(meta.has_conflicts);
+                                        const approvalsCount =
+                                            typeof meta.approvals_count === 'number' ? meta.approvals_count : null;
+                                        const approvalsReq =
+                                            typeof meta.approvals_required === 'number'
+                                                ? meta.approvals_required
+                                                : null;
+                                        return (
+                                            <a
+                                                key={pr.id}
+                                                href={externalDevelopmentUrl(pr.url)}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
+                                            >
+                                                <span className="flex min-w-0 items-center gap-1.5">
+                                                    <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                                                    <span className="truncate font-medium text-[var(--text-primary)]">
+                                                        {pr.title}
+                                                    </span>
+                                                </span>
+                                                <span className="flex shrink-0 items-center gap-1">
+                                                    {isDraft && (
+                                                        <Badge variant="outline" className="text-[9px]">
+                                                            {t('enterpriseIntegrations.gitlab.mrDraftBadge')}
+                                                        </Badge>
+                                                    )}
+                                                    {hasConflicts && (
+                                                        <Badge variant="danger" className="text-[9px]">
+                                                            <AlertTriangle className="mr-0.5 h-2.5 w-2.5" />
+                                                            {t('enterpriseIntegrations.gitlab.mrConflictsBadge')}
+                                                        </Badge>
+                                                    )}
+                                                    {approvalsCount !== null &&
+                                                        approvalsReq !== null &&
+                                                        approvalsReq > 0 && (
+                                                            <Badge variant="outline" className="text-[9px]">
+                                                                <CheckCircle2 className="mr-0.5 h-2.5 w-2.5" />
+                                                                {t('enterpriseIntegrations.gitlab.mrApprovals', {
+                                                                    count: approvalsCount,
+                                                                    required: approvalsReq,
+                                                                })}
+                                                            </Badge>
+                                                        )}
+                                                    <Badge
+                                                        variant={statusBadgeVariant(pr.status)}
+                                                        className="text-[10px]"
+                                                    >
+                                                        {pr.status}
+                                                    </Badge>
+                                                    <ExternalLink className="h-3 w-3 text-[var(--text-muted)]" />
+                                                </span>
+                                            </a>
+                                        );
+                                    })}
+                                </div>
+                            )}
+
+                            {branches.length > 0 && (
+                                <div className="space-y-1">
+                                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                        {t('platform.devPanel.branches')} ({branches.length})
+                                    </span>
+                                    {branches.slice(0, compact ? 2 : 6).map((b) => (
+                                        <a
+                                            key={b.id}
+                                            href={externalDevelopmentUrl(b.url)}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
+                                        >
+                                            <span className="flex min-w-0 items-center gap-1.5">
+                                                <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                                <span className="truncate font-mono text-[11px]">{b.title}</span>
                                             </span>
-                                        </span>
-                                        <span className="flex shrink-0 items-center gap-1">
-                                            {isDraft && (
-                                                <Badge variant="outline" className="text-[9px]">
-                                                    {t('enterpriseIntegrations.gitlab.mrDraftBadge')}
-                                                </Badge>
-                                            )}
-                                            {hasConflicts && (
-                                                <Badge variant="danger" className="text-[9px]">
-                                                    <AlertTriangle className="mr-0.5 h-2.5 w-2.5" />
-                                                    {t('enterpriseIntegrations.gitlab.mrConflictsBadge')}
-                                                </Badge>
-                                            )}
-                                            {approvalsCount !== null && approvalsReq !== null && approvalsReq > 0 && (
-                                                <Badge variant="outline" className="text-[9px]">
-                                                    <CheckCircle2 className="mr-0.5 h-2.5 w-2.5" />
-                                                    {t('enterpriseIntegrations.gitlab.mrApprovals', {
-                                                        count: approvalsCount,
-                                                        required: approvalsReq,
-                                                    })}
-                                                </Badge>
-                                            )}
-                                            <Badge variant={statusBadgeVariant(pr.status)} className="text-[10px]">
-                                                {pr.status}
+                                            <Badge variant="outline" className="text-[10px]">
+                                                {b.status}
                                             </Badge>
-                                            <ExternalLink className="h-3 w-3 text-[var(--text-muted)]" />
-                                        </span>
-                                    </a>
-                                );
-                            })}
+                                        </a>
+                                    ))}
+                                </div>
+                            )}
+
+                            {commits.length > 0 && !compact && (
+                                <div className="space-y-1">
+                                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                        {t('platform.devPanel.commits')} ({commits.length})
+                                    </span>
+                                    {commits.slice(0, 6).map((c) => (
+                                        <a
+                                            key={c.id}
+                                            href={externalDevelopmentUrl(c.url)}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
+                                        >
+                                            <span className="flex min-w-0 items-center gap-1.5">
+                                                <GitCommit className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                                <span className="truncate">{c.title}</span>
+                                            </span>
+                                            <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+                                                {c.external_id.slice(0, 7)}
+                                            </span>
+                                        </a>
+                                    ))}
+                                </div>
+                            )}
+
+                            {(ciRuns.length > 0 || pipelines.length > 0) && (
+                                <div className="space-y-1">
+                                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                        {t('platform.devPanel.ciStatus')} ({ciRuns.length + pipelines.length})
+                                    </span>
+                                    {pipelines.slice(0, compact ? 2 : 5).map((pl) => (
+                                        <a
+                                            key={`pl-${pl.id}`}
+                                            href={externalDevelopmentUrl(pl.web_url)}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
+                                        >
+                                            <span className="flex min-w-0 items-center gap-1.5">
+                                                <Activity className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                                                <span className="truncate font-mono text-[11px]">
+                                                    #{pl.external_id} · {pl.git_ref}
+                                                </span>
+                                            </span>
+                                            <Badge variant={statusBadgeVariant(pl.status)} className="text-[10px]">
+                                                {pl.status}
+                                            </Badge>
+                                        </a>
+                                    ))}
+                                    {ciRuns.slice(0, compact ? 2 : 5).map((ci) => (
+                                        <a
+                                            key={ci.id}
+                                            href={externalDevelopmentUrl(ci.url)}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
+                                        >
+                                            <span className="flex min-w-0 items-center gap-1.5">
+                                                <Activity className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                                <span className="truncate">{ci.title}</span>
+                                            </span>
+                                            <Badge variant={statusBadgeVariant(ci.status)} className="text-[10px]">
+                                                {ci.status}
+                                            </Badge>
+                                        </a>
+                                    ))}
+                                </div>
+                            )}
+
+                            {deployments.length > 0 && !compact && (
+                                <div className="space-y-1">
+                                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                        {t('enterpriseIntegrations.gitlab.deploymentsTitle')} ({deployments.length})
+                                    </span>
+                                    {deployments.slice(0, 5).map((dep) => (
+                                        <a
+                                            key={`dep-${dep.id}`}
+                                            href={externalDevelopmentUrl(dep.web_url)}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
+                                        >
+                                            <span className="flex min-w-0 items-center gap-1.5">
+                                                <Rocket className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                                                <span className="truncate font-medium">{dep.environment_name}</span>
+                                                <span className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                                                    {dep.git_ref}
+                                                </span>
+                                            </span>
+                                            <Badge variant={statusBadgeVariant(dep.status)} className="text-[10px]">
+                                                {dep.status}
+                                            </Badge>
+                                        </a>
+                                    ))}
+                                </div>
+                            )}
                         </div>
                     )}
 
-                    {branches.length > 0 && (
-                        <div className="space-y-1">
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('platform.devPanel.branches')} ({branches.length})
-                            </span>
-                            {branches.slice(0, compact ? 2 : 6).map((b) => (
-                                <a
-                                    key={b.id}
-                                    href={externalDevelopmentUrl(b.url)}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
-                                >
-                                    <span className="flex min-w-0 items-center gap-1.5">
-                                        <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                                        <span className="truncate font-mono text-[11px]">{b.title}</span>
-                                    </span>
-                                    <Badge variant="outline" className="text-[10px]">
-                                        {b.status}
-                                    </Badge>
-                                </a>
-                            ))}
-                        </div>
+                    {!compact && issueKey && gitlabMappings.length > 0 && (
+                        <p className="rounded bg-[var(--bg-subtle)] px-2 py-1 font-mono text-[10px] text-[var(--text-muted)]">
+                            {t('enterpriseIntegrations.gitlab.smartCommitHint', { key: issueKey })}
+                        </p>
                     )}
-
-                    {commits.length > 0 && !compact && (
-                        <div className="space-y-1">
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('platform.devPanel.commits')} ({commits.length})
-                            </span>
-                            {commits.slice(0, 6).map((c) => (
-                                <a
-                                    key={c.id}
-                                    href={externalDevelopmentUrl(c.url)}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
-                                >
-                                    <span className="flex min-w-0 items-center gap-1.5">
-                                        <GitCommit className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                                        <span className="truncate">{c.title}</span>
-                                    </span>
-                                    <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
-                                        {c.external_id.slice(0, 7)}
-                                    </span>
-                                </a>
-                            ))}
-                        </div>
-                    )}
-
-                    {(ciRuns.length > 0 || pipelines.length > 0) && (
-                        <div className="space-y-1">
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('platform.devPanel.ciStatus')} ({ciRuns.length + pipelines.length})
-                            </span>
-                            {pipelines.slice(0, compact ? 2 : 5).map((pl) => (
-                                <a
-                                    key={`pl-${pl.id}`}
-                                    href={externalDevelopmentUrl(pl.web_url)}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
-                                >
-                                    <span className="flex min-w-0 items-center gap-1.5">
-                                        <Activity className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
-                                        <span className="truncate font-mono text-[11px]">
-                                            #{pl.external_id} · {pl.git_ref}
-                                        </span>
-                                    </span>
-                                    <Badge variant={statusBadgeVariant(pl.status)} className="text-[10px]">
-                                        {pl.status}
-                                    </Badge>
-                                </a>
-                            ))}
-                            {ciRuns.slice(0, compact ? 2 : 5).map((ci) => (
-                                <a
-                                    key={ci.id}
-                                    href={externalDevelopmentUrl(ci.url)}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
-                                >
-                                    <span className="flex min-w-0 items-center gap-1.5">
-                                        <Activity className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                                        <span className="truncate">{ci.title}</span>
-                                    </span>
-                                    <Badge variant={statusBadgeVariant(ci.status)} className="text-[10px]">
-                                        {ci.status}
-                                    </Badge>
-                                </a>
-                            ))}
-                        </div>
-                    )}
-
-                    {deployments.length > 0 && !compact && (
-                        <div className="space-y-1">
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('enterpriseIntegrations.gitlab.deploymentsTitle')} ({deployments.length})
-                            </span>
-                            {deployments.slice(0, 5).map((dep) => (
-                                <a
-                                    key={`dep-${dep.id}`}
-                                    href={externalDevelopmentUrl(dep.web_url)}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
-                                >
-                                    <span className="flex min-w-0 items-center gap-1.5">
-                                        <Rocket className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
-                                        <span className="truncate font-medium">{dep.environment_name}</span>
-                                        <span className="truncate font-mono text-[10px] text-[var(--text-muted)]">
-                                            {dep.git_ref}
-                                        </span>
-                                    </span>
-                                    <Badge variant={statusBadgeVariant(dep.status)} className="text-[10px]">
-                                        {dep.status}
-                                    </Badge>
-                                </a>
-                            ))}
-                        </div>
-                    )}
-                </div>
-            )}
-
-            {!compact && issueKey && gitlabMappings.length > 0 && (
-                <p className="rounded bg-[var(--bg-subtle)] px-2 py-1 font-mono text-[10px] text-[var(--text-muted)]">
-                    {t('enterpriseIntegrations.gitlab.smartCommitHint', { key: issueKey })}
-                </p>
+                </>
             )}
 
             {/* Create Branch Modal */}

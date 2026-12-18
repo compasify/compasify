@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { BookOpen, ExternalLink, Eye, Link2, Plus, Search, Trash2 } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronRight, ExternalLink, Eye, Link2, Plus, Search, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -38,6 +38,7 @@ export function ConfluencePagesPanel({
 }) {
     const { t } = useTranslation();
 
+    const [expanded, setExpanded] = useState(true);
     const [linkModalOpen, setLinkModalOpen] = useState(false);
     const [createModalOpen, setCreateModalOpen] = useState(false);
     const [instanceId, setInstanceId] = useState(instances[0]?.id ? String(instances[0].id) : '');
@@ -193,10 +194,21 @@ export function ConfluencePagesPanel({
     return (
         <div className="border-t border-[var(--border-subtle)] pt-3 space-y-2.5" data-testid="confluence-pages-panel">
             <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                <button
+                    type="button"
+                    data-testid="confluence-pages-toggle-btn"
+                    aria-expanded={expanded}
+                    onClick={() => setExpanded((prev) => !prev)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:text-[var(--accent-fg)]"
+                >
                     <BookOpen className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
                     <span>{t('enterpriseIntegrations.confluence.linkedPagesTitle')}</span>
-                </span>
+                    {expanded ? (
+                        <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                    ) : (
+                        <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                    )}
+                </button>
                 <div className="flex items-center gap-1">
                     {canEdit && instances.length > 0 && (
                         <>
@@ -234,65 +246,66 @@ export function ConfluencePagesPanel({
                 </div>
             </div>
 
-            {links.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)]">
-                    {t('enterpriseIntegrations.confluence.noLinkedPages')}
-                </p>
-            ) : (
-                <div className="space-y-1.5 text-xs">
-                    {links.map((lnk) => (
-                        <div
-                            key={lnk.id}
-                            className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5"
-                            data-testid={`confluence-link-item-${lnk.id}`}
-                        >
-                            <div className="min-w-0 flex-1">
-                                <a
-                                    href={lnk.page_url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="flex items-center gap-1.5 font-medium text-[var(--text-primary)] hover:underline"
-                                >
-                                    <Badge variant="outline" className="shrink-0 font-mono text-[9px]">
-                                        {lnk.space_key}
-                                    </Badge>
-                                    <span className="truncate">{lnk.title}</span>
-                                    <ExternalLink className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
-                                </a>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1">
-                                <Button
-                                    type="button"
-                                    size="icon"
-                                    variant="ghost"
-                                    disabled={previewLoading}
-                                    onClick={() => void openPreview(lnk)}
-                                    title={t('enterpriseIntegrations.confluence.previewPage')}
-                                    aria-label={t('enterpriseIntegrations.confluence.previewPage')}
-                                    data-testid={`preview-confluence-link-${lnk.id}`}
-                                    className="h-6 w-6"
-                                >
-                                    <Eye className="h-3 w-3" />
-                                </Button>
-                                {canEdit && (
+            {expanded &&
+                (links.length === 0 ? (
+                    <p className="text-xs text-[var(--text-muted)]">
+                        {t('enterpriseIntegrations.confluence.noLinkedPages')}
+                    </p>
+                ) : (
+                    <div className="space-y-1.5 text-xs">
+                        {links.map((lnk) => (
+                            <div
+                                key={lnk.id}
+                                className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5"
+                                data-testid={`confluence-link-item-${lnk.id}`}
+                            >
+                                <div className="min-w-0 flex-1">
+                                    <a
+                                        href={lnk.page_url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="flex items-center gap-1.5 font-medium text-[var(--text-primary)] hover:underline"
+                                    >
+                                        <Badge variant="outline" className="shrink-0 font-mono text-[9px]">
+                                            {lnk.space_key}
+                                        </Badge>
+                                        <span className="truncate">{lnk.title}</span>
+                                        <ExternalLink className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                                    </a>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1">
                                     <Button
                                         type="button"
                                         size="icon"
                                         variant="ghost"
-                                        onClick={() => unlink(lnk)}
-                                        title={t('enterpriseIntegrations.confluence.unlinkPage')}
-                                        aria-label={t('enterpriseIntegrations.confluence.unlinkPage')}
-                                        data-testid={`unlink-confluence-link-${lnk.id}`}
-                                        className="h-6 w-6 text-[var(--danger-fg)]"
+                                        disabled={previewLoading}
+                                        onClick={() => void openPreview(lnk)}
+                                        title={t('enterpriseIntegrations.confluence.previewPage')}
+                                        aria-label={t('enterpriseIntegrations.confluence.previewPage')}
+                                        data-testid={`preview-confluence-link-${lnk.id}`}
+                                        className="h-6 w-6"
                                     >
-                                        <Trash2 className="h-3 w-3" />
+                                        <Eye className="h-3 w-3" />
                                     </Button>
-                                )}
+                                    {canEdit && (
+                                        <Button
+                                            type="button"
+                                            size="icon"
+                                            variant="ghost"
+                                            onClick={() => unlink(lnk)}
+                                            title={t('enterpriseIntegrations.confluence.unlinkPage')}
+                                            aria-label={t('enterpriseIntegrations.confluence.unlinkPage')}
+                                            data-testid={`unlink-confluence-link-${lnk.id}`}
+                                            className="h-6 w-6 text-[var(--danger-fg)]"
+                                        >
+                                            <Trash2 className="h-3 w-3" />
+                                        </Button>
+                                    )}
+                                </div>
                             </div>
-                        </div>
-                    ))}
-                </div>
-            )}
+                        ))}
+                    </div>
+                ))}
 
             {/* Search & Link Page Modal */}
             <Dialog open={linkModalOpen} onOpenChange={setLinkModalOpen}>

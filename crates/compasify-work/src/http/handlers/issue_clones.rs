@@ -190,15 +190,7 @@ pub async fn store(
             {
                 continue;
             }
-            let kind_key = match link.link_type {
-                IssueLinkType::Blocks => "blocks",
-                IssueLinkType::Precedes => "precedes",
-                IssueLinkType::CopiedTo => "copied_to",
-                IssueLinkType::Clones => "clones",
-                IssueLinkType::Duplicates => "duplicates",
-                IssueLinkType::RelatesTo => "relates_to",
-                IssueLinkType::Causes => "causes",
-            };
+            let kind_key = link.link_type.as_str();
             if !seen.insert((src_id, dst_id, kind_key)) {
                 continue;
             }

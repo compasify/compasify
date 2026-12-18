@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { ArrowUpDown, Clock, History, MessageSquare, Trash2 } from 'lucide-react';
+import { ArrowUpDown, ChevronDown, ChevronRight, Clock, History, MessageSquare, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -99,13 +99,19 @@ export function ActivityStream({
 }) {
     const { t } = useTranslation();
     const [activeTab, setActiveTab] = useState<ActivityTab>(defaultTab);
+    const [expanded, setExpanded] = useState(true);
     const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
     const [composerNonce, setComposerNonce] = useState(0);
     const lastFocusRef = useRef(0);
 
     useEffect(() => {
+        setExpanded(true);
+    }, [issueId]);
+
+    useEffect(() => {
         if (!focusCommentNonce || focusCommentNonce === lastFocusRef.current) return;
         lastFocusRef.current = focusCommentNonce;
+        setExpanded(true);
         setActiveTab((prev) => (prev === 'all' || prev === 'comments' ? prev : 'comments'));
         setComposerNonce(focusCommentNonce);
     }, [focusCommentNonce]);
@@ -227,122 +233,135 @@ export function ActivityStream({
 
     return (
         <div className="space-y-3" data-testid="activity-stream">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                {t('issues.activity')}
-            </h3>
-
-            <Tabs
-                value={activeTab}
-                onValueChange={(value) => {
-                    setActiveTab(value as ActivityTab);
-                    setComposerNonce(0);
-                }}
+            <button
+                type="button"
+                data-testid="activity-toggle-btn"
+                aria-expanded={expanded}
+                onClick={() => setExpanded((prev) => !prev)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded py-0.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
             >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                    <TabsList>
-                        <TabsTrigger value="all" className="text-xs">
-                            {t('issues.tabAll')}
-                        </TabsTrigger>
-                        <TabsTrigger value="comments" className="gap-1 text-xs">
-                            <MessageSquare className="h-3 w-3" />
-                            <span>
-                                {t('issues.tabComments')} ({comments.length})
-                            </span>
-                        </TabsTrigger>
-                        <TabsTrigger value="history" className="gap-1 text-xs">
-                            <History className="h-3 w-3" />
-                            <span>
-                                {t('issues.tabHistory')} ({activities.length})
-                            </span>
-                        </TabsTrigger>
-                        {worklogs && (
-                            <TabsTrigger value="worklog" className="gap-1 text-xs">
-                                <Clock className="h-3 w-3" />
+                <span>{t('issues.activity')}</span>
+                {expanded ? (
+                    <ChevronDown className="size-3.5 print:hidden" />
+                ) : (
+                    <ChevronRight className="size-3.5 print:hidden" />
+                )}
+            </button>
+
+            {expanded && (
+                <Tabs
+                    value={activeTab}
+                    onValueChange={(value) => {
+                        setActiveTab(value as ActivityTab);
+                        setComposerNonce(0);
+                    }}
+                >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <TabsList>
+                            <TabsTrigger value="all" className="text-xs">
+                                {t('issues.tabAll')}
+                            </TabsTrigger>
+                            <TabsTrigger value="comments" className="gap-1 text-xs">
+                                <MessageSquare className="h-3 w-3" />
                                 <span>
-                                    {t('issues.tabWorklog')} ({worklogs.length})
+                                    {t('issues.tabComments')} ({comments.length})
                                 </span>
                             </TabsTrigger>
+                            <TabsTrigger value="history" className="gap-1 text-xs">
+                                <History className="h-3 w-3" />
+                                <span>
+                                    {t('issues.tabHistory')} ({activities.length})
+                                </span>
+                            </TabsTrigger>
+                            {worklogs && (
+                                <TabsTrigger value="worklog" className="gap-1 text-xs">
+                                    <Clock className="h-3 w-3" />
+                                    <span>
+                                        {t('issues.tabWorklog')} ({worklogs.length})
+                                    </span>
+                                </TabsTrigger>
+                            )}
+                        </TabsList>
+
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            data-testid="activity-sort-btn"
+                            aria-label={t(sortOrder === 'desc' ? 'issues.newestFirst' : 'issues.oldestFirst')}
+                            onClick={() => setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
+                            className="h-7 gap-1.5 px-2 text-xs text-[var(--text-secondary)] print:hidden"
+                        >
+                            <ArrowUpDown className="size-3.5" />
+                            <span>{t(sortOrder === 'desc' ? 'issues.newestFirst' : 'issues.oldestFirst')}</span>
+                        </Button>
+                    </div>
+
+                    <TabsContent value="all" className="space-y-4 pt-3">
+                        {canComment && (
+                            <CommentSection
+                                issueId={issueId}
+                                comments={[]}
+                                canComment={canComment}
+                                hideEmpty
+                                openComposerNonce={activeTab === 'all' ? composerNonce : 0}
+                                onUpdated={onUpdated}
+                            />
                         )}
-                    </TabsList>
-
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        data-testid="activity-sort-btn"
-                        aria-label={t(sortOrder === 'desc' ? 'issues.newestFirst' : 'issues.oldestFirst')}
-                        onClick={() => setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
-                        className="h-7 gap-1.5 px-2 text-xs text-[var(--text-secondary)] print:hidden"
-                    >
-                        <ArrowUpDown className="size-3.5" />
-                        <span>{t(sortOrder === 'desc' ? 'issues.newestFirst' : 'issues.oldestFirst')}</span>
-                    </Button>
-                </div>
-
-                <TabsContent value="all" className="space-y-4 pt-3">
-                    {canComment && (
-                        <CommentSection
-                            issueId={issueId}
-                            comments={[]}
-                            canComment={canComment}
-                            hideEmpty
-                            openComposerNonce={activeTab === 'all' ? composerNonce : 0}
-                            onUpdated={onUpdated}
-                        />
-                    )}
-                    {mergedTimeline.length === 0 ? (
-                        <p className="py-4 text-xs text-[var(--text-muted)]">{t('issues.noActivity')}</p>
-                    ) : (
-                        <div className="space-y-3" data-testid="activity-merged-timeline">
-                            {mergedTimeline.map((entry) => {
-                                if (entry.kind === 'comment') {
-                                    return (
-                                        <CommentSection
-                                            key={entry.key}
-                                            issueId={issueId}
-                                            comments={[entry.comment]}
-                                            canComment={canComment}
-                                            showComposer={false}
-                                            hideEmpty
-                                            onUpdated={onUpdated}
-                                        />
-                                    );
-                                }
-                                if (entry.kind === 'worklog') return renderWorklogItem(entry.worklog);
-                                return renderActivityItem(entry.activity);
-                            })}
-                        </div>
-                    )}
-                </TabsContent>
-
-                <TabsContent value="comments" className="pt-3">
-                    <CommentSection
-                        issueId={issueId}
-                        comments={sortedComments}
-                        canComment={canComment}
-                        openComposerNonce={activeTab === 'comments' ? composerNonce : 0}
-                        onUpdated={onUpdated}
-                    />
-                </TabsContent>
-
-                <TabsContent value="history" className="pt-3">
-                    {sortedActivities.length === 0 ? (
-                        <p className="py-4 text-xs text-[var(--text-muted)]">{t('issues.noActivity')}</p>
-                    ) : (
-                        <div className="space-y-2.5">{sortedActivities.map(renderActivityItem)}</div>
-                    )}
-                </TabsContent>
-
-                {worklogs && (
-                    <TabsContent value="worklog" className="pt-3">
-                        {sortedWorklogs.length === 0 ? (
-                            <p className="py-4 text-xs text-[var(--text-muted)]">{t('issues.noWorklogs')}</p>
+                        {mergedTimeline.length === 0 ? (
+                            <p className="py-4 text-xs text-[var(--text-muted)]">{t('issues.noActivity')}</p>
                         ) : (
-                            <div className="space-y-2.5">{sortedWorklogs.map(renderWorklogItem)}</div>
+                            <div className="space-y-3" data-testid="activity-merged-timeline">
+                                {mergedTimeline.map((entry) => {
+                                    if (entry.kind === 'comment') {
+                                        return (
+                                            <CommentSection
+                                                key={entry.key}
+                                                issueId={issueId}
+                                                comments={[entry.comment]}
+                                                canComment={canComment}
+                                                showComposer={false}
+                                                hideEmpty
+                                                onUpdated={onUpdated}
+                                            />
+                                        );
+                                    }
+                                    if (entry.kind === 'worklog') return renderWorklogItem(entry.worklog);
+                                    return renderActivityItem(entry.activity);
+                                })}
+                            </div>
                         )}
                     </TabsContent>
-                )}
-            </Tabs>
+
+                    <TabsContent value="comments" className="pt-3">
+                        <CommentSection
+                            issueId={issueId}
+                            comments={sortedComments}
+                            canComment={canComment}
+                            openComposerNonce={activeTab === 'comments' ? composerNonce : 0}
+                            onUpdated={onUpdated}
+                        />
+                    </TabsContent>
+
+                    <TabsContent value="history" className="pt-3">
+                        {sortedActivities.length === 0 ? (
+                            <p className="py-4 text-xs text-[var(--text-muted)]">{t('issues.noActivity')}</p>
+                        ) : (
+                            <div className="space-y-2.5">{sortedActivities.map(renderActivityItem)}</div>
+                        )}
+                    </TabsContent>
+
+                    {worklogs && (
+                        <TabsContent value="worklog" className="pt-3">
+                            {sortedWorklogs.length === 0 ? (
+                                <p className="py-4 text-xs text-[var(--text-muted)]">{t('issues.noWorklogs')}</p>
+                            ) : (
+                                <div className="space-y-2.5">{sortedWorklogs.map(renderWorklogItem)}</div>
+                            )}
+                        </TabsContent>
+                    )}
+                </Tabs>
+            )}
         </div>
     );
 }

@@ -122,4 +122,24 @@ describe('IssueChecklistPanel', () => {
         expect(html).toContain('aria-label="checklists.unassigned"');
         expect(html).not.toContain('>Luu Van Doanh (HN | ACME)<');
     });
+
+    it('hides the add form by default behind an icon-only + toggle and renders collapse chevron', () => {
+        const closedHtml = renderToStaticMarkup(
+            <TooltipProvider>
+                <IssueChecklistPanel issueId={42} initialItems={items} users={users} canEdit />
+            </TooltipProvider>,
+        );
+        expect(closedHtml).toContain('data-testid="checklist-toggle-btn"');
+        expect(closedHtml).toContain('aria-expanded="true"');
+        expect(closedHtml).toContain('data-testid="add-checklist-toggle"');
+        expect(closedHtml).toContain('aria-label="issues.addChecklistItem"');
+        expect(closedHtml).not.toContain('data-testid="checklist-add-input"');
+
+        const openHtml = renderToStaticMarkup(
+            <TooltipProvider>
+                <IssueChecklistPanel issueId={42} initialItems={items} users={users} canEdit defaultAddingNonce={1} />
+            </TooltipProvider>,
+        );
+        expect(openHtml).toContain('data-testid="checklist-add-input"');
+    });
 });

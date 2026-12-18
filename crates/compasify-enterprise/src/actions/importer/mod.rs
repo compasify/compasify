@@ -415,15 +415,7 @@ pub async fn insert_issue_link_if_missing(
     if source_issue_id == target_issue_id {
         return Ok(false);
     }
-    let lt_str = match link_type {
-        crate::models::IssueLinkType::Blocks => "blocks",
-        crate::models::IssueLinkType::Precedes => "precedes",
-        crate::models::IssueLinkType::CopiedTo => "copied_to",
-        crate::models::IssueLinkType::Clones => "clones",
-        crate::models::IssueLinkType::Duplicates => "duplicates",
-        crate::models::IssueLinkType::RelatesTo => "relates_to",
-        crate::models::IssueLinkType::Causes => "causes",
-    };
+    let lt_str = link_type.as_str();
     let sid = source_issue_id as i64;
     let tid = target_issue_id as i64;
     let uid = created_by as i64;

@@ -21,6 +21,7 @@ import {
     FlagOff,
     GitBranch,
     Globe,
+    HelpCircle,
     Layers,
     Link2,
     ListChecks,
@@ -33,6 +34,7 @@ import {
     Terminal,
     ThumbsUp,
     Trash2,
+    X,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -70,6 +72,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
@@ -108,8 +111,35 @@ import { IssueChecklistPanel } from './IssueChecklistPanel';
 import { IssueLinksPanel } from './IssueLinksPanel';
 import { IssueCustomFields } from './IssueCustomFields';
 import { PresenceBar } from './PresenceBar';
+import {
+    AddStatusModal,
+    EditStatusModal,
+    StatusCategoryIcon,
+    statusBarToneClass,
+    statusButtonToneClass,
+    statusLozengeToneClass,
+    ViewWorkflowModal,
+} from './StatusWorkflowModals';
 import { WatchersVotersBar } from './WatchersVotersBar';
 import { WorklogModal } from './WorklogModal';
+
+function FieldHint({ text }: { text: string }) {
+    return (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <button
+                    type="button"
+                    aria-label={text}
+                    onClick={(e) => e.stopPropagation()}
+                    className="inline-flex cursor-help items-center text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] print:hidden"
+                >
+                    <HelpCircle className="h-3 w-3" />
+                </button>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-xs leading-snug">{text}</TooltipContent>
+        </Tooltip>
+    );
+}
 
 function formatMinutes(minutes: number | null): string {
     if (!minutes || minutes <= 0) return '0m';
@@ -253,12 +283,22 @@ export function IssueDetailView({
     const [showAllChildren, setShowAllChildren] = useState(false);
     const [childrenExpanded, setChildrenExpanded] = useState(true);
     const [detailsExpanded, setDetailsExpanded] = useState(true);
+    const [advancedSchedulingExpanded, setAdvancedSchedulingExpanded] = useState(false);
+    const [linkedDocsExpanded, setLinkedDocsExpanded] = useState(true);
+    const [timeTrackingExpanded, setTimeTrackingExpanded] = useState(true);
+    const [checklistAddNonce, setChecklistAddNonce] = useState(0);
     const [commentFocusNonce, setCommentFocusNonce] = useState(0);
     const [revealedSections, setRevealedSections] = useState(() => ({
         checklist: false,
         attachments: initialAction === 'attachment',
         links: initialAction === 'link' || initialAction === 'web-link',
     }));
+    const [attachmentAddRequest, setAttachmentAddRequest] = useState<{ mode: 'file' | 'link' | null; nonce: number }>(
+        () => ({
+            mode: initialAction === 'attachment' ? 'file' : null,
+            nonce: initialAction === 'attachment' ? 1 : 0,
+        }),
+    );
     const [linkAddRequest, setLinkAddRequest] = useState<{ mode: 'issue' | 'web' | null; nonce: number }>(() => ({
         mode: initialAction === 'link' ? 'issue' : initialAction === 'web-link' ? 'web' : null,
         nonce: initialAction === 'link' || initialAction === 'web-link' ? 1 : 0,
@@ -290,6 +330,9 @@ export function IssueDetailView({
     const [transitionModalOpen, setTransitionModalOpen] = useState(false);
     const [transitionErr, setTransitionErr] = useState<string | null>(null);
     const [transitioning, setTransitioning] = useState(false);
+    const [addStatusOpen, setAddStatusOpen] = useState(false);
+    const [editStatusOpen, setEditStatusOpen] = useState(false);
+    const [viewWorkflowOpen, setViewWorkflowOpen] = useState(false);
 
     const editingDescRef = useRef(editingDescription);
     editingDescRef.current = editingDescription;
@@ -298,6 +341,9 @@ export function IssueDetailView({
         setShowAllChildren(false);
         setChildrenExpanded(true);
         setDescriptionExpanded(true);
+        setAdvancedSchedulingExpanded(false);
+        setLinkedDocsExpanded(true);
+        setTimeTrackingExpanded(true);
         setAddingSubtask(false);
         setSubtaskSummary('');
         setRevealedSections({
@@ -869,12 +915,6 @@ export function IssueDetailView({
     const canAddParent = permissions.canEdit && !isEpic && !isSubtask && metadata.epics.length > 0;
     const canMove = permissions.canEdit && otherProjects.length > 0;
     const hasLifecycleActions = canAddParent || canClone || canMove || permissions.canEdit || permissions.canDelete;
-    const statusDotClass =
-        issue.status.category === 'done'
-            ? 'bg-[#1F845A]'
-            : issue.status.category === 'in_progress'
-              ? 'bg-[#0C66E4]'
-              : 'border border-dashed border-[var(--text-muted)] bg-transparent';
     const exportHref = (format: 'excel_csv' | 'csv' | 'json') =>
         `/issues/export?${new URLSearchParams({ jql: `key = "${issue.key}"`, format }).toString()}`;
 
@@ -883,7 +923,18 @@ export function IssueDetailView({
     });
     shortcutHandlersRef.current = {
         handle: (key: string) => {
-            if (worklogOpen || moveOpen || deleteConfirmOpen || cloneOpen || transitionModalOpen) return false;
+            if (
+                worklogOpen ||
+                moveOpen ||
+                deleteConfirmOpen ||
+                cloneOpen ||
+                transitionModalOpen ||
+                addStatusOpen ||
+                editStatusOpen ||
+                viewWorkflowOpen
+            ) {
+                return false;
+            }
             if (key === 'w') {
                 toggleWatch();
                 return true;
@@ -922,57 +973,124 @@ export function IssueDetailView({
         return () => window.removeEventListener('keydown', onKeyDown);
     }, []);
 
+    const statusBarTone = statusBarToneClass(issue.status.category);
+    const statusBtnTone = statusButtonToneClass(issue.status.category);
+
     const statusActionBar = (
         <div
             className={
                 layout === 'modal'
-                    ? 'sticky top-0 z-10 shrink-0 space-y-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 px-5 py-3 backdrop-blur-xs print:static print:bg-transparent print:px-0'
-                    : 'space-y-1.5'
+                    ? `sticky top-0 z-10 shrink-0 space-y-1.5 border-b px-5 py-3 backdrop-blur-xs transition-colors print:static print:bg-transparent print:px-0 ${statusBarTone}`
+                    : `space-y-1.5 rounded-lg border px-3 py-2 transition-colors print:border-0 print:bg-transparent print:px-0 ${statusBarTone}`
             }
             data-testid="issue-status-bar"
+            data-status-category={issue.status.category}
         >
             <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
-                    {availableTransitions.length > 0 ? (
-                        <Select disabled={!permissions.canTransition} value="" onValueChange={handleTransitionSelect}>
-                            <SelectTrigger
-                                className="h-8 w-auto min-w-[104px] max-w-full gap-1.5 px-2.5 text-xs font-semibold"
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <button
+                                type="button"
                                 data-testid="issue-status-select"
+                                data-status-category={issue.status.category}
+                                aria-label={t('issues.statusActions.changeStatus', { status: issue.status.name })}
+                                className={`inline-flex h-8 w-auto min-w-[104px] max-w-full cursor-pointer items-center justify-between gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors ${statusBtnTone}`}
                             >
-                                <span className={`size-2.5 shrink-0 rounded-full ${statusDotClass}`} />
-                                <SelectValue placeholder={issue.status.name} />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {availableTransitions.map((tr) => (
-                                    <SelectItem key={tr.id} value={String(tr.id)} disabled={!tr.allowed}>
-                                        {tr.name} → {tr.to_status.name}
-                                        {!tr.allowed && tr.denial_reason ? ` (${tr.denial_reason})` : ''}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    ) : (
-                        <Select
-                            disabled={!permissions.canTransition}
-                            value={String(issue.status_id)}
-                            onValueChange={(val) => patchIssue({ status_id: Number(val) })}
-                        >
-                            <SelectTrigger
-                                className="h-8 w-auto min-w-[104px] max-w-full gap-1.5 px-2.5 text-xs font-semibold"
-                                data-testid="issue-status-select"
+                                <span className="inline-flex min-w-0 items-center gap-1.5">
+                                    <StatusCategoryIcon category={issue.status.category} className="size-3.5" />
+                                    <span className="truncate">{issue.status.name}</span>
+                                </span>
+                                <ChevronDown className="size-3.5 shrink-0 opacity-75" />
+                            </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start" className="w-60 text-xs" data-testid="issue-status-menu">
+                            {permissions.canTransition &&
+                                (availableTransitions.length > 0
+                                    ? availableTransitions.map((tr) => {
+                                          const showTransitionName =
+                                              tr.name.trim().toLowerCase() !== tr.to_status.name.trim().toLowerCase();
+                                          return (
+                                              <DropdownMenuItem
+                                                  key={tr.id}
+                                                  disabled={!tr.allowed}
+                                                  onSelect={() => handleTransitionSelect(String(tr.id))}
+                                                  className="flex flex-col items-start gap-0.5 py-1.5"
+                                              >
+                                                  <span className="inline-flex items-center gap-1.5">
+                                                      <span
+                                                          className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs font-semibold ${statusLozengeToneClass(tr.to_status.category)}`}
+                                                      >
+                                                          <StatusCategoryIcon
+                                                              category={tr.to_status.category}
+                                                              className="size-3"
+                                                          />
+                                                          <span>{tr.to_status.name}</span>
+                                                      </span>
+                                                      {showTransitionName && (
+                                                          <span className="text-[11px] text-[var(--text-muted)]">
+                                                              {tr.name}
+                                                          </span>
+                                                      )}
+                                                  </span>
+                                                  {!tr.allowed && tr.denial_reason && (
+                                                      <span className="text-[10px] text-[var(--text-muted)]">
+                                                          {tr.denial_reason}
+                                                      </span>
+                                                  )}
+                                              </DropdownMenuItem>
+                                          );
+                                      })
+                                    : metadata.statuses
+                                          .filter((st) => st.id !== issue.status_id)
+                                          .map((st) => (
+                                              <DropdownMenuItem
+                                                  key={st.id}
+                                                  onSelect={() => patchIssue({ status_id: st.id })}
+                                                  className="py-1.5"
+                                              >
+                                                  <span
+                                                      className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs font-semibold ${statusLozengeToneClass(st.category)}`}
+                                                  >
+                                                      <StatusCategoryIcon category={st.category} className="size-3" />
+                                                      <span>{st.name}</span>
+                                                  </span>
+                                              </DropdownMenuItem>
+                                          )))}
+                            {permissions.canTransition && <DropdownMenuSeparator />}
+                            {canAccessAdmin && (
+                                <>
+                                    <DropdownMenuItem
+                                        data-testid="status-menu-add-status"
+                                        onSelect={() => {
+                                            skipQuickAddFocusRef.current = true;
+                                            setAddStatusOpen(true);
+                                        }}
+                                    >
+                                        {t('issues.statusActions.addStatus')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        data-testid="status-menu-edit-status"
+                                        onSelect={() => {
+                                            skipQuickAddFocusRef.current = true;
+                                            setEditStatusOpen(true);
+                                        }}
+                                    >
+                                        {t('issues.statusActions.editStatus')}
+                                    </DropdownMenuItem>
+                                </>
+                            )}
+                            <DropdownMenuItem
+                                data-testid="status-menu-view-workflow"
+                                onSelect={() => {
+                                    skipQuickAddFocusRef.current = true;
+                                    setViewWorkflowOpen(true);
+                                }}
                             >
-                                <span className={`size-2.5 shrink-0 rounded-full ${statusDotClass}`} />
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {metadata.statuses.map((st) => (
-                                    <SelectItem key={st.id} value={String(st.id)}>
-                                        {st.name}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    )}
+                                {t('issues.statusActions.viewWorkflow')}
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
                     {issue.is_flagged && (
                         <span
                             title={t('issues.flaggedBadge')}
@@ -1333,29 +1451,58 @@ export function IssueDetailView({
                     />
                     {permissions.canEdit && (
                         <>
-                            <Button
-                                type="button"
-                                variant={issue.is_on_hold ? 'secondary' : 'ghost'}
-                                size="sm"
-                                onClick={() => patchIssue({ is_on_hold: !issue.is_on_hold })}
-                                data-testid="toggle-on-hold-btn"
-                                className="h-8 gap-1 text-xs"
-                            >
-                                <PauseCircle className="h-3.5 w-3.5" />
-                                <span>{issue.is_on_hold ? t('powerUx.resume') : t('powerUx.onHold')}</span>
-                            </Button>
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => setCommandWindowOpen(true)}
-                                data-testid="open-command-window-btn"
-                                aria-label={t('powerUx.commandWindowTitle')}
-                                title={`${t('powerUx.commandWindowTitle')} (Ctrl+Alt+J)`}
-                                className="h-8 w-8"
-                            >
-                                <Terminal className="h-4 w-4" />
-                            </Button>
+                            <TooltipProvider>
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <Button
+                                            type="button"
+                                            variant={issue.is_on_hold ? 'secondary' : 'ghost'}
+                                            size="icon"
+                                            onClick={() => patchIssue({ is_on_hold: !issue.is_on_hold })}
+                                            data-testid="toggle-on-hold-btn"
+                                            aria-label={issue.is_on_hold ? t('powerUx.resume') : t('powerUx.onHold')}
+                                            aria-pressed={Boolean(issue.is_on_hold)}
+                                            className={
+                                                issue.is_on_hold
+                                                    ? 'h-8 w-8 text-amber-600 dark:text-amber-400'
+                                                    : 'h-8 w-8'
+                                            }
+                                        >
+                                            <PauseCircle className="h-4 w-4" />
+                                        </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent className="max-w-xs space-y-0.5 leading-snug">
+                                        <p className="font-semibold">
+                                            {issue.is_on_hold ? t('powerUx.resume') : t('powerUx.onHold')}
+                                        </p>
+                                        <p className="font-normal opacity-90">
+                                            {issue.is_on_hold ? t('powerUx.resumeTooltip') : t('powerUx.onHoldTooltip')}
+                                        </p>
+                                        {issue.is_on_hold && issue.on_hold_reason && (
+                                            <p className="font-normal opacity-75">{issue.on_hold_reason}</p>
+                                        )}
+                                    </TooltipContent>
+                                </Tooltip>
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            onClick={() => setCommandWindowOpen(true)}
+                                            data-testid="open-command-window-btn"
+                                            aria-label={t('powerUx.commandWindowTitle')}
+                                            className="h-8 w-8"
+                                        >
+                                            <Terminal className="h-4 w-4" />
+                                        </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent className="max-w-xs space-y-0.5 leading-snug">
+                                        <p className="font-semibold">{t('powerUx.commandWindowTitle')}</p>
+                                        <p className="font-normal opacity-90">{t('powerUx.commandWindowDesc')}</p>
+                                    </TooltipContent>
+                                </Tooltip>
+                            </TooltipProvider>
                         </>
                     )}
                     {headerControls}
@@ -1476,14 +1623,12 @@ export function IssueDetailView({
                                             {permissions.canEdit && (
                                                 <DropdownMenuItem
                                                     onSelect={() => {
-                                                        if (typeof document === 'undefined') return;
                                                         skipQuickAddFocusRef.current = true;
                                                         revealSection('attachments');
-                                                        const section =
-                                                            document.getElementById('issue-attachments-section');
-                                                        section
-                                                            ?.querySelector<HTMLInputElement>('input[type="file"]')
-                                                            ?.click();
+                                                        setAttachmentAddRequest((prev) => ({
+                                                            mode: 'file',
+                                                            nonce: prev.nonce + 1,
+                                                        }));
                                                         scrollToSection('issue-attachments-section');
                                                     }}
                                                 >
@@ -1495,12 +1640,15 @@ export function IssueDetailView({
                                                 <DropdownMenuItem
                                                     onSelect={() => {
                                                         skipQuickAddFocusRef.current = true;
-                                                        revealSection('links');
-                                                        setLinkAddRequest((prev) => ({
-                                                            mode: 'web',
+                                                        revealSection('attachments');
+                                                        setAttachmentAddRequest((prev) => ({
+                                                            mode: 'link',
                                                             nonce: prev.nonce + 1,
                                                         }));
-                                                        scrollToSection('issue-links-section', 'input');
+                                                        scrollToSection(
+                                                            'issue-attachments-section',
+                                                            '[data-testid="attachment-web-link-url-input"]',
+                                                        );
                                                     }}
                                                 >
                                                     <Globe className="size-3.5 text-[var(--text-muted)]" />
@@ -1550,6 +1698,7 @@ export function IssueDetailView({
                                                     onSelect={() => {
                                                         skipQuickAddFocusRef.current = true;
                                                         revealSection('checklist');
+                                                        setChecklistAddNonce((n) => n + 1);
                                                         scrollToSection(
                                                             'issue-checklist-section',
                                                             '[data-testid="checklist-add-input"]',
@@ -1707,6 +1856,7 @@ export function IssueDetailView({
                                 users={metadata.users}
                                 canEdit={permissions.canEdit}
                                 isSubtask={isSubtask}
+                                defaultAddingNonce={checklistAddNonce}
                                 onSubtaskCreated={() =>
                                     onMutated
                                         ? onMutated(false)
@@ -1728,13 +1878,8 @@ export function IssueDetailView({
                                         data-testid="child-issues-toggle-btn"
                                         aria-expanded={childrenExpanded}
                                         onClick={() => setChildrenExpanded((prev) => !prev)}
-                                        className="flex cursor-pointer items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+                                        className="inline-flex cursor-pointer items-center gap-1.5 rounded py-0.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
                                     >
-                                        {childrenExpanded ? (
-                                            <ChevronDown className="h-3.5 w-3.5 print:hidden" />
-                                        ) : (
-                                            <ChevronRight className="h-3.5 w-3.5 print:hidden" />
-                                        )}
                                         {isEpic ? (
                                             <Layers className="h-3.5 w-3.5" />
                                         ) : (
@@ -1744,6 +1889,11 @@ export function IssueDetailView({
                                             {isEpic ? t('issues.childIssues') : t('issues.subtasks')} (
                                             {childItems.length})
                                         </span>
+                                        {childrenExpanded ? (
+                                            <ChevronDown className="size-3.5 print:hidden" />
+                                        ) : (
+                                            <ChevronRight className="size-3.5 print:hidden" />
+                                        )}
                                     </button>
                                     <div className="flex items-center gap-1 print:hidden">
                                         {childItems.length > 0 && (
@@ -1755,20 +1905,36 @@ export function IssueDetailView({
                                             />
                                         )}
                                         {canAddSubtask && (
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() => {
-                                                    setChildrenExpanded(true);
-                                                    setAddingSubtask((s) => !s);
-                                                }}
-                                                data-testid="add-subtask-toggle"
-                                                className="h-7 gap-1 text-xs"
-                                            >
-                                                <Plus className="h-3.5 w-3.5" />
-                                                <span>{t(isEpic ? 'issues.addChildIssue' : 'issues.addSubtask')}</span>
-                                            </Button>
+                                            <TooltipProvider>
+                                                <Tooltip>
+                                                    <TooltipTrigger asChild>
+                                                        <Button
+                                                            type="button"
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            onClick={() => {
+                                                                setChildrenExpanded(true);
+                                                                setAddingSubtask((s) => !s);
+                                                            }}
+                                                            data-testid="add-subtask-toggle"
+                                                            aria-label={t(
+                                                                isEpic ? 'issues.addChildIssue' : 'issues.addSubtask',
+                                                            )}
+                                                            aria-expanded={addingSubtask}
+                                                            className="h-7 w-7 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                                        >
+                                                            {addingSubtask ? (
+                                                                <X className="h-3.5 w-3.5" />
+                                                            ) : (
+                                                                <Plus className="h-3.5 w-3.5" />
+                                                            )}
+                                                        </Button>
+                                                    </TooltipTrigger>
+                                                    <TooltipContent>
+                                                        {t(isEpic ? 'issues.addChildIssue' : 'issues.addSubtask')}
+                                                    </TooltipContent>
+                                                </Tooltip>
+                                            </TooltipProvider>
                                         )}
                                     </div>
                                 </div>
@@ -1881,6 +2047,10 @@ export function IssueDetailView({
                                 issueId={issue.id}
                                 attachments={attachments}
                                 canEdit={permissions.canEdit}
+                                canLink={permissions.canLink}
+                                defaultAdding={attachmentAddRequest.mode}
+                                defaultAddingNonce={attachmentAddRequest.nonce}
+                                onWebLinkAdded={() => revealSection('links')}
                                 onUpdated={notifyInertiaMutated}
                             />
                         </div>
@@ -1894,6 +2064,9 @@ export function IssueDetailView({
                         >
                             <IssueLinksPanel
                                 issueId={issue.id}
+                                projectId={issue.project_id}
+                                issueTypes={metadata.issueTypes}
+                                canCreateIssue={permissions.canEdit}
                                 links={links}
                                 webLinks={webLinks}
                                 canLink={permissions.canLink}
@@ -1924,744 +2097,867 @@ export function IssueDetailView({
                     {layout !== 'sidebar' && statusActionBar}
 
                     <div className={detailsBodyClass}>
-                        <Card>
-                            <CardHeader className="p-0">
-                                <button
-                                    type="button"
-                                    data-testid="details-toggle-btn"
-                                    aria-expanded={detailsExpanded}
-                                    onClick={() => setDetailsExpanded((prev) => !prev)}
-                                    className="flex w-full cursor-pointer items-center justify-between px-4 py-3 text-left transition-colors hover:bg-[var(--bg-hover)]/50"
-                                >
-                                    <CardTitle className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                        {t('issues.details')}
-                                    </CardTitle>
-                                    {detailsExpanded ? (
-                                        <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
-                                    ) : (
-                                        <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
-                                    )}
-                                </button>
-                            </CardHeader>
-                            <CardContent
-                                className={
-                                    detailsExpanded
-                                        ? 'space-y-3.5 px-4 pb-4 text-xs'
-                                        : 'hidden space-y-3.5 px-4 pb-4 text-xs print:block'
-                                }
-                            >
-                                <div className="grid grid-cols-3 items-start gap-2">
-                                    <span className="pt-1.5 text-[var(--text-muted)]">{t('issues.assignee')}</span>
-
-                                    <div className="col-span-2">
-                                        <Select
-                                            disabled={!permissions.canAssign}
-                                            value={issue.assignee_id ? String(issue.assignee_id) : 'unassigned'}
-                                            onValueChange={(val) =>
-                                                patchIssue({ assignee_id: val === 'unassigned' ? null : Number(val) })
-                                            }
-                                        >
-                                            <SelectTrigger className="h-8 text-xs" data-testid="issue-assignee-select">
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="unassigned">
-                                                    {t('globalCreate.unassigned')}
-                                                </SelectItem>
-                                                {metadata.users.map((u) => (
-                                                    <SelectItem key={u.id} value={String(u.id)}>
-                                                        {u.name}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                        {canAssignToMe && (
-                                            <button
-                                                type="button"
-                                                data-testid="assign-to-me-btn"
-                                                onClick={() =>
-                                                    currentUserId && patchIssue({ assignee_id: currentUserId })
-                                                }
-                                                className="mt-1 cursor-pointer text-[11px] font-medium text-[var(--accent-fg)] hover:underline print:hidden"
-                                            >
-                                                {t('agile.board.assignToMe')}
-                                            </button>
+                        <TooltipProvider>
+                            <Card>
+                                <CardHeader className="p-0">
+                                    <button
+                                        type="button"
+                                        data-testid="details-toggle-btn"
+                                        aria-expanded={detailsExpanded}
+                                        onClick={() => setDetailsExpanded((prev) => !prev)}
+                                        className="flex w-full cursor-pointer items-center justify-between px-4 py-3 text-left transition-colors hover:bg-[var(--bg-hover)]/50"
+                                    >
+                                        <CardTitle className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                            {t('issues.details')}
+                                        </CardTitle>
+                                        {detailsExpanded ? (
+                                            <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                                        ) : (
+                                            <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
                                         )}
-                                    </div>
-                                </div>
+                                    </button>
+                                </CardHeader>
+                                <CardContent
+                                    className={
+                                        detailsExpanded
+                                            ? 'space-y-3.5 px-4 pb-4 text-xs'
+                                            : 'hidden space-y-3.5 px-4 pb-4 text-xs print:block'
+                                    }
+                                >
+                                    <div className="grid grid-cols-3 items-start gap-2">
+                                        <span className="pt-1.5 text-[var(--text-muted)]">{t('issues.assignee')}</span>
 
-                                <div className="grid grid-cols-3 items-center gap-2">
-                                    <span className="text-[var(--text-muted)]">{t('issues.team')}</span>
-                                    <div className="col-span-2">
-                                        <Select
-                                            disabled={!permissions.canAssign}
-                                            value={issue.team_id ? String(issue.team_id) : 'none'}
-                                            onValueChange={(val) =>
-                                                patchIssue({ team_id: val === 'none' ? null : Number(val) })
-                                            }
-                                        >
-                                            <SelectTrigger className="h-8 text-xs">
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="none">{t('globalCreate.noTeam')}</SelectItem>
-                                                {metadata.teams.map((tm) => (
-                                                    <SelectItem key={tm.id} value={String(tm.id)}>
-                                                        @{tm.handle}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                </div>
-
-                                <div className="grid grid-cols-3 items-center gap-2">
-                                    <span className="text-[var(--text-muted)]">{t('issues.reporter')}</span>
-                                    <span className="col-span-2 font-medium text-[var(--text-primary)]">
-                                        {issue.reporter.name}
-                                    </span>
-                                </div>
-
-                                <div className="grid grid-cols-3 items-center gap-2">
-                                    <span className="text-[var(--text-muted)]">{t('issues.priority')}</span>
-                                    <div className="col-span-2">
-                                        <Select
-                                            disabled={!permissions.canEdit}
-                                            value={String(issue.priority_id)}
-                                            onValueChange={(val) => patchIssue({ priority_id: Number(val) })}
-                                        >
-                                            <SelectTrigger className="h-8 text-xs" data-testid="issue-priority-select">
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {metadata.priorities.map((pr) => (
-                                                    <SelectItem key={pr.id} value={String(pr.id)}>
-                                                        <span className="inline-flex items-center gap-1.5">
-                                                            <PriorityIcon slug={pr.slug} color={pr.color} size={13} />
-                                                            <span>{pr.name}</span>
-                                                        </span>
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                </div>
-
-                                {!isEpic && !isSubtask && (
-                                    <div id="issue-epic-section" className="grid grid-cols-3 items-center gap-2">
-                                        <span className="text-[var(--text-muted)]">{t('issues.epicLink')}</span>
                                         <div className="col-span-2">
                                             <Select
-                                                disabled={!permissions.canEdit}
-                                                value={issue.epic_id ? String(issue.epic_id) : 'none'}
+                                                disabled={!permissions.canAssign}
+                                                value={issue.assignee_id ? String(issue.assignee_id) : 'unassigned'}
                                                 onValueChange={(val) =>
-                                                    patchIssue({ epic_id: val === 'none' ? null : Number(val) })
+                                                    patchIssue({
+                                                        assignee_id: val === 'unassigned' ? null : Number(val),
+                                                    })
+                                                }
+                                            >
+                                                <SelectTrigger
+                                                    className="h-8 text-xs"
+                                                    data-testid="issue-assignee-select"
+                                                >
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="unassigned">
+                                                        {t('globalCreate.unassigned')}
+                                                    </SelectItem>
+                                                    {metadata.users.map((u) => (
+                                                        <SelectItem key={u.id} value={String(u.id)}>
+                                                            {u.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                            {canAssignToMe && (
+                                                <button
+                                                    type="button"
+                                                    data-testid="assign-to-me-btn"
+                                                    onClick={() =>
+                                                        currentUserId && patchIssue({ assignee_id: currentUserId })
+                                                    }
+                                                    className="mt-1 cursor-pointer text-[11px] font-medium text-[var(--accent-fg)] hover:underline print:hidden"
+                                                >
+                                                    {t('agile.board.assignToMe')}
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-3 items-center gap-2">
+                                        <span className="text-[var(--text-muted)]">{t('issues.team')}</span>
+                                        <div className="col-span-2">
+                                            <Select
+                                                disabled={!permissions.canAssign}
+                                                value={issue.team_id ? String(issue.team_id) : 'none'}
+                                                onValueChange={(val) =>
+                                                    patchIssue({ team_id: val === 'none' ? null : Number(val) })
                                                 }
                                             >
                                                 <SelectTrigger className="h-8 text-xs">
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="none">{t('common.none')}</SelectItem>
-                                                    {metadata.epics.map((ep) => (
-                                                        <SelectItem key={ep.id} value={String(ep.id)}>
-                                                            {ep.key} — {ep.summary}
+                                                    <SelectItem value="none">{t('globalCreate.noTeam')}</SelectItem>
+                                                    {metadata.teams.map((tm) => (
+                                                        <SelectItem key={tm.id} value={String(tm.id)}>
+                                                            @{tm.handle}
                                                         </SelectItem>
                                                     ))}
                                                 </SelectContent>
                                             </Select>
                                         </div>
                                     </div>
-                                )}
 
-                                {metadata.projects.length > 1 && (
-                                    <div className="space-y-1.5">
-                                        <span className="text-[var(--text-muted)]">
-                                            {t('planning.multiHomingProjects')}
-                                        </span>
-                                        <div className="flex flex-wrap items-center gap-1.5">
-                                            {(issue.placements ?? []).map((pl) => (
-                                                <Badge key={pl.id} variant="outline" className="gap-1 text-[11px]">
-                                                    <span>
-                                                        {pl.project_key} · {pl.project_name}
-                                                    </span>
-                                                    {permissions.canEdit && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                                router.delete(
-                                                                    `/issues/${issue.id}/placements/${pl.project_id}`,
-                                                                    {
-                                                                        preserveScroll: true,
-                                                                    },
-                                                                )
-                                                            }
-                                                            className="cursor-pointer text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
-                                                            aria-label={t('common.remove')}
-                                                        >
-                                                            ×
-                                                        </button>
-                                                    )}
-                                                </Badge>
-                                            ))}
-                                            {permissions.canEdit && (
-                                                <Select
-                                                    value=""
-                                                    onValueChange={(val) => {
-                                                        if (!val) return;
-                                                        router.post(
-                                                            `/issues/${issue.id}/placements`,
-                                                            { project_id: Number(val) },
-                                                            { preserveScroll: true },
-                                                        );
-                                                    }}
-                                                >
-                                                    <SelectTrigger className="h-7 w-40 text-xs">
-                                                        <SelectValue placeholder={t('planning.addPlacement')} />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        {metadata.projects
-                                                            .filter(
-                                                                (p) =>
-                                                                    p.id !== issue.project_id &&
-                                                                    !(issue.placements ?? []).some(
-                                                                        (pl) => pl.project_id === p.id,
-                                                                    ),
-                                                            )
-                                                            .map((p) => (
-                                                                <SelectItem key={p.id} value={String(p.id)}>
-                                                                    {p.key} · {p.name}
-                                                                </SelectItem>
-                                                            ))}
-                                                    </SelectContent>
-                                                </Select>
-                                            )}
-                                        </div>
-                                    </div>
-                                )}
-
-                                <div className="grid grid-cols-3 items-center gap-2">
-                                    <span className="text-[var(--text-muted)]">{t('issues.storyPoints')}</span>
-                                    <div className="col-span-2">
-                                        <Input
-                                            type="number"
-                                            step="0.5"
-                                            min="0"
-                                            disabled={!permissions.canEdit}
-                                            value={storyPointsDraft}
-                                            onChange={(e) => setStoryPointsDraft(e.target.value)}
-                                            onBlur={() => {
-                                                const val = storyPointsDraft.trim();
-                                                const next = val ? Number(val) : null;
-                                                if (next !== issue.story_points) {
-                                                    patchIssue({ story_points: next });
-                                                }
-                                            }}
-                                            className="h-8 text-xs"
-                                        />
-                                    </div>
-                                </div>
-
-                                {metadata.sprints && metadata.sprints.length > 0 && (
                                     <div className="grid grid-cols-3 items-center gap-2">
-                                        <span className="text-[var(--text-muted)]">{t('ui.sprintLabel')}</span>
+                                        <span className="text-[var(--text-muted)]">{t('issues.reporter')}</span>
+                                        <span className="col-span-2 font-medium text-[var(--text-primary)]">
+                                            {issue.reporter.name}
+                                        </span>
+                                    </div>
+
+                                    <div className="grid grid-cols-3 items-center gap-2">
+                                        <span className="text-[var(--text-muted)]">{t('issues.priority')}</span>
                                         <div className="col-span-2">
                                             <Select
                                                 disabled={!permissions.canEdit}
-                                                value={issue.sprint_id ? String(issue.sprint_id) : 'none'}
-                                                onValueChange={(val) =>
-                                                    patchIssue({ sprint_id: val === 'none' ? null : Number(val) })
-                                                }
+                                                value={String(issue.priority_id)}
+                                                onValueChange={(val) => patchIssue({ priority_id: Number(val) })}
                                             >
                                                 <SelectTrigger
                                                     className="h-8 text-xs"
-                                                    data-testid="issue-sprint-select"
+                                                    data-testid="issue-priority-select"
                                                 >
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="none">{t('common.none')}</SelectItem>
-                                                    {metadata.sprints.map((sp) => (
-                                                        <SelectItem key={sp.id} value={String(sp.id)}>
-                                                            {sp.name}
+                                                    {metadata.priorities.map((pr) => (
+                                                        <SelectItem key={pr.id} value={String(pr.id)}>
+                                                            <span className="inline-flex items-center gap-1.5">
+                                                                <PriorityIcon
+                                                                    slug={pr.slug}
+                                                                    color={pr.color}
+                                                                    size={13}
+                                                                />
+                                                                <span>{pr.name}</span>
+                                                            </span>
                                                         </SelectItem>
                                                     ))}
                                                 </SelectContent>
                                             </Select>
                                         </div>
                                     </div>
-                                )}
 
-                                {metadata.components.length > 0 && (
-                                    <div className="grid grid-cols-3 items-start gap-2">
-                                        <span className="pt-1 text-[var(--text-muted)]">{t('issues.components')}</span>
-                                        <div className="col-span-2 flex flex-wrap gap-1">
-                                            {metadata.components.map((c) => {
-                                                const active = issue.components.some((ic) => ic.id === c.id);
-                                                return (
-                                                    <button
-                                                        key={c.id}
-                                                        type="button"
-                                                        disabled={!permissions.canEdit}
-                                                        onClick={() => toggleRelation('component_ids', c.id)}
-                                                        className={`rounded border px-1.5 py-0.5 text-[10px] cursor-pointer ${
-                                                            active
-                                                                ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)] font-semibold'
-                                                                : 'border-[var(--border-default)] text-[var(--text-muted)]'
-                                                        }`}
+                                    {!isEpic && !isSubtask && (
+                                        <div id="issue-epic-section" className="grid grid-cols-3 items-center gap-2">
+                                            <span className="text-[var(--text-muted)]">{t('issues.epicLink')}</span>
+                                            <div className="col-span-2">
+                                                <Select
+                                                    disabled={!permissions.canEdit}
+                                                    value={issue.epic_id ? String(issue.epic_id) : 'none'}
+                                                    onValueChange={(val) =>
+                                                        patchIssue({ epic_id: val === 'none' ? null : Number(val) })
+                                                    }
+                                                >
+                                                    <SelectTrigger className="h-8 text-xs">
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="none">{t('common.none')}</SelectItem>
+                                                        {metadata.epics.map((ep) => (
+                                                            <SelectItem key={ep.id} value={String(ep.id)}>
+                                                                {ep.key} — {ep.summary}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {metadata.projects.length > 1 && (
+                                        <div className="space-y-1.5">
+                                            <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                                                <span>{t('planning.multiHomingProjects')}</span>
+                                                <FieldHint text={t('planning.multiHomingProjectsTooltip')} />
+                                            </span>
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                {(issue.placements ?? []).map((pl) => (
+                                                    <Badge key={pl.id} variant="outline" className="gap-1 text-[11px]">
+                                                        <span>
+                                                            {pl.project_key} · {pl.project_name}
+                                                        </span>
+                                                        {permissions.canEdit && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    router.delete(
+                                                                        `/issues/${issue.id}/placements/${pl.project_id}`,
+                                                                        {
+                                                                            preserveScroll: true,
+                                                                        },
+                                                                    )
+                                                                }
+                                                                className="cursor-pointer text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                                                                aria-label={t('common.remove')}
+                                                            >
+                                                                ×
+                                                            </button>
+                                                        )}
+                                                    </Badge>
+                                                ))}
+                                                {permissions.canEdit && (
+                                                    <Select
+                                                        value=""
+                                                        onValueChange={(val) => {
+                                                            if (!val) return;
+                                                            router.post(
+                                                                `/issues/${issue.id}/placements`,
+                                                                { project_id: Number(val) },
+                                                                { preserveScroll: true },
+                                                            );
+                                                        }}
                                                     >
-                                                        {c.name}
-                                                    </button>
-                                                );
-                                            })}
+                                                        <SelectTrigger className="h-7 w-40 text-xs">
+                                                            <SelectValue placeholder={t('planning.addPlacement')} />
+                                                        </SelectTrigger>
+                                                        <SelectContent>
+                                                            {metadata.projects
+                                                                .filter(
+                                                                    (p) =>
+                                                                        p.id !== issue.project_id &&
+                                                                        !(issue.placements ?? []).some(
+                                                                            (pl) => pl.project_id === p.id,
+                                                                        ),
+                                                                )
+                                                                .map((p) => (
+                                                                    <SelectItem key={p.id} value={String(p.id)}>
+                                                                        {p.key} · {p.name}
+                                                                    </SelectItem>
+                                                                ))}
+                                                        </SelectContent>
+                                                    </Select>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    <div className="grid grid-cols-3 items-center gap-2">
+                                        <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                                            <span>{t('issues.storyPoints')}</span>
+                                            <FieldHint text={t('issues.storyPointsTooltip')} />
+                                        </span>
+                                        <div className="col-span-2">
+                                            <Input
+                                                type="number"
+                                                step="0.5"
+                                                min="0"
+                                                disabled={!permissions.canEdit}
+                                                value={storyPointsDraft}
+                                                onChange={(e) => setStoryPointsDraft(e.target.value)}
+                                                onBlur={() => {
+                                                    const val = storyPointsDraft.trim();
+                                                    const next = val ? Number(val) : null;
+                                                    if (next !== issue.story_points) {
+                                                        patchIssue({ story_points: next });
+                                                    }
+                                                }}
+                                                className="h-8 text-xs"
+                                            />
                                         </div>
                                     </div>
-                                )}
 
-                                {metadata.versions.length > 0 && (
-                                    <>
+                                    {metadata.sprints && metadata.sprints.length > 0 && (
+                                        <div className="grid grid-cols-3 items-center gap-2">
+                                            <span className="text-[var(--text-muted)]">{t('ui.sprintLabel')}</span>
+                                            <div className="col-span-2">
+                                                <Select
+                                                    disabled={!permissions.canEdit}
+                                                    value={issue.sprint_id ? String(issue.sprint_id) : 'none'}
+                                                    onValueChange={(val) =>
+                                                        patchIssue({ sprint_id: val === 'none' ? null : Number(val) })
+                                                    }
+                                                >
+                                                    <SelectTrigger
+                                                        className="h-8 text-xs"
+                                                        data-testid="issue-sprint-select"
+                                                    >
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="none">{t('common.none')}</SelectItem>
+                                                        {metadata.sprints.map((sp) => (
+                                                            <SelectItem key={sp.id} value={String(sp.id)}>
+                                                                {sp.name}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {metadata.components.length > 0 && (
                                         <div className="grid grid-cols-3 items-start gap-2">
                                             <span className="pt-1 text-[var(--text-muted)]">
-                                                {t('issues.fixVersions')}
+                                                {t('issues.components')}
                                             </span>
                                             <div className="col-span-2 flex flex-wrap gap-1">
-                                                {metadata.versions.map((v) => {
-                                                    const active = issue.fix_versions.some((iv) => iv.id === v.id);
+                                                {metadata.components.map((c) => {
+                                                    const active = issue.components.some((ic) => ic.id === c.id);
                                                     return (
                                                         <button
-                                                            key={v.id}
+                                                            key={c.id}
                                                             type="button"
                                                             disabled={!permissions.canEdit}
-                                                            onClick={() => toggleRelation('fix_version_ids', v.id)}
+                                                            onClick={() => toggleRelation('component_ids', c.id)}
                                                             className={`rounded border px-1.5 py-0.5 text-[10px] cursor-pointer ${
                                                                 active
                                                                     ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)] font-semibold'
                                                                     : 'border-[var(--border-default)] text-[var(--text-muted)]'
                                                             }`}
                                                         >
-                                                            {v.name}
+                                                            {c.name}
                                                         </button>
                                                     );
                                                 })}
                                             </div>
                                         </div>
+                                    )}
 
-                                        <div className="grid grid-cols-3 items-start gap-2">
-                                            <span className="pt-1 text-[var(--text-muted)]">
-                                                {t('issues.affectsVersions')}
-                                            </span>
-                                            <div className="col-span-2 flex flex-wrap gap-1">
-                                                {metadata.versions.map((v) => {
-                                                    const active = issue.affects_versions.some((iv) => iv.id === v.id);
-                                                    return (
-                                                        <button
-                                                            key={v.id}
-                                                            type="button"
-                                                            disabled={!permissions.canEdit}
-                                                            onClick={() => toggleRelation('affects_version_ids', v.id)}
-                                                            className={`rounded border px-1.5 py-0.5 text-[10px] cursor-pointer ${
-                                                                active
-                                                                    ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)] font-semibold'
-                                                                    : 'border-[var(--border-default)] text-[var(--text-muted)]'
-                                                            }`}
-                                                        >
-                                                            {v.name}
-                                                        </button>
-                                                    );
-                                                })}
+                                    {metadata.versions.length > 0 && (
+                                        <>
+                                            <div className="grid grid-cols-3 items-start gap-2">
+                                                <span className="pt-1 text-[var(--text-muted)]">
+                                                    {t('issues.fixVersions')}
+                                                </span>
+                                                <div className="col-span-2 flex flex-wrap gap-1">
+                                                    {metadata.versions.map((v) => {
+                                                        const active = issue.fix_versions.some((iv) => iv.id === v.id);
+                                                        return (
+                                                            <button
+                                                                key={v.id}
+                                                                type="button"
+                                                                disabled={!permissions.canEdit}
+                                                                onClick={() => toggleRelation('fix_version_ids', v.id)}
+                                                                className={`rounded border px-1.5 py-0.5 text-[10px] cursor-pointer ${
+                                                                    active
+                                                                        ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)] font-semibold'
+                                                                        : 'border-[var(--border-default)] text-[var(--text-muted)]'
+                                                                }`}
+                                                            >
+                                                                {v.name}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
                                             </div>
-                                        </div>
-                                    </>
-                                )}
 
-                                <div className="grid grid-cols-3 items-start gap-2">
-                                    <span className="pt-1 text-[var(--text-muted)]">{t('issues.labels')}</span>
-                                    <div className="col-span-2 space-y-1.5">
-                                        <div className="flex flex-wrap gap-1">
-                                            {issue.labels.map((l) => (
-                                                <Badge key={l.id} variant="outline" className="gap-1 text-[10px]">
-                                                    <span>{l.name}</span>
-                                                    {permissions.canEdit && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => removeLabel(l.name)}
-                                                            className="hover:text-[var(--danger-fg)] cursor-pointer"
-                                                        >
-                                                            ×
-                                                        </button>
-                                                    )}
-                                                </Badge>
-                                            ))}
-                                        </div>
-                                        {permissions.canEdit && (
-                                            <form onSubmit={addLabel} className="flex gap-1">
-                                                <Input
-                                                    value={newLabel}
-                                                    onChange={(e) => setNewLabel(e.target.value)}
-                                                    placeholder={t('ui.addLabelPlaceholder')}
-                                                    className="h-7 text-xs"
-                                                />
-                                            </form>
-                                        )}
-                                    </div>
-                                </div>
-
-                                <div className="grid grid-cols-3 items-center gap-2">
-                                    <span className="text-[var(--text-muted)]">{t('issues.startDate')}</span>
-                                    <div className="col-span-2">
-                                        <Input
-                                            type="date"
-                                            disabled={!permissions.canEdit}
-                                            value={startDateDraft}
-                                            onChange={(e) => {
-                                                setStartDateDraft(e.target.value);
-                                                patchIssue({ start_date: e.target.value || null });
-                                            }}
-                                            className="h-8 text-xs"
-                                        />
-                                    </div>
-                                </div>
-
-                                <div className="grid grid-cols-3 items-center gap-2">
-                                    <span className="text-[var(--text-muted)]">{t('issues.dueDate')}</span>
-                                    <div className="col-span-2">
-                                        <Input
-                                            type="date"
-                                            disabled={!permissions.canEdit}
-                                            value={dueDateDraft}
-                                            onChange={(e) => {
-                                                setDueDateDraft(e.target.value);
-                                                patchIssue({ due_date: e.target.value || null });
-                                            }}
-                                            className="h-8 text-xs"
-                                        />
-                                    </div>
-                                </div>
-
-                                <details className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 px-2.5 py-2">
-                                    <summary className="cursor-pointer text-[11px] font-semibold text-[var(--text-secondary)]">
-                                        {t('planning.advancedScheduling')}
-                                    </summary>
-                                    <div className="mt-2.5 space-y-2.5 text-xs">
-                                        <div className="grid grid-cols-3 items-center gap-2">
-                                            <span className="text-[var(--text-muted)]">
-                                                {t('planning.schedulingMode')}
-                                            </span>
-                                            <div className="col-span-2">
-                                                <Select
-                                                    disabled={!permissions.canEdit}
-                                                    value={issue.scheduling_mode ?? 'auto'}
-                                                    onValueChange={(val) => patchIssue({ scheduling_mode: val })}
-                                                >
-                                                    <SelectTrigger className="h-7 text-xs">
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value="auto">{t('planning.modeAuto')}</SelectItem>
-                                                        <SelectItem value="manual">
-                                                            {t('planning.modeManual')}
-                                                        </SelectItem>
-                                                    </SelectContent>
-                                                </Select>
+                                            <div className="grid grid-cols-3 items-start gap-2">
+                                                <span className="pt-1 text-[var(--text-muted)]">
+                                                    {t('issues.affectsVersions')}
+                                                </span>
+                                                <div className="col-span-2 flex flex-wrap gap-1">
+                                                    {metadata.versions.map((v) => {
+                                                        const active = issue.affects_versions.some(
+                                                            (iv) => iv.id === v.id,
+                                                        );
+                                                        return (
+                                                            <button
+                                                                key={v.id}
+                                                                type="button"
+                                                                disabled={!permissions.canEdit}
+                                                                onClick={() =>
+                                                                    toggleRelation('affects_version_ids', v.id)
+                                                                }
+                                                                className={`rounded border px-1.5 py-0.5 text-[10px] cursor-pointer ${
+                                                                    active
+                                                                        ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)] font-semibold'
+                                                                        : 'border-[var(--border-default)] text-[var(--text-muted)]'
+                                                                }`}
+                                                            >
+                                                                {v.name}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
                                             </div>
-                                        </div>
-                                        <div className="grid grid-cols-3 items-center gap-2">
-                                            <span className="text-[var(--text-muted)]">
-                                                {t('planning.constraintType')}
-                                            </span>
-                                            <div className="col-span-2">
-                                                <Select
-                                                    disabled={!permissions.canEdit}
-                                                    value={issue.constraint_type ?? 'asap'}
-                                                    onValueChange={(val) => patchIssue({ constraint_type: val })}
-                                                >
-                                                    <SelectTrigger className="h-7 text-xs">
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value="asap">ASAP</SelectItem>
-                                                        <SelectItem value="alap">ALAP</SelectItem>
-                                                        <SelectItem value="snet">SNET</SelectItem>
-                                                        <SelectItem value="snlt">SNLT</SelectItem>
-                                                        <SelectItem value="fnet">FNET</SelectItem>
-                                                        <SelectItem value="fnlt">FNLT</SelectItem>
-                                                        <SelectItem value="mso">MSO</SelectItem>
-                                                        <SelectItem value="mfo">MFO</SelectItem>
-                                                    </SelectContent>
-                                                </Select>
+                                        </>
+                                    )}
+
+                                    <div className="grid grid-cols-3 items-start gap-2">
+                                        <span className="pt-1 text-[var(--text-muted)]">{t('issues.labels')}</span>
+                                        <div className="col-span-2 space-y-1.5">
+                                            <div className="flex flex-wrap gap-1">
+                                                {issue.labels.map((l) => (
+                                                    <Badge key={l.id} variant="outline" className="gap-1 text-[10px]">
+                                                        <span>{l.name}</span>
+                                                        {permissions.canEdit && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => removeLabel(l.name)}
+                                                                className="hover:text-[var(--danger-fg)] cursor-pointer"
+                                                            >
+                                                                ×
+                                                            </button>
+                                                        )}
+                                                    </Badge>
+                                                ))}
                                             </div>
+                                            {permissions.canEdit && (
+                                                <form onSubmit={addLabel} className="flex gap-1">
+                                                    <Input
+                                                        value={newLabel}
+                                                        onChange={(e) => setNewLabel(e.target.value)}
+                                                        placeholder={t('ui.addLabelPlaceholder')}
+                                                        className="h-7 text-xs"
+                                                    />
+                                                </form>
+                                            )}
                                         </div>
-                                        {issue.constraint_type &&
-                                            issue.constraint_type !== 'asap' &&
-                                            issue.constraint_type !== 'alap' && (
+                                    </div>
+
+                                    <div className="grid grid-cols-3 items-center gap-2">
+                                        <span className="text-[var(--text-muted)]">{t('issues.startDate')}</span>
+                                        <div className="col-span-2">
+                                            <Input
+                                                type="date"
+                                                disabled={!permissions.canEdit}
+                                                value={startDateDraft}
+                                                onChange={(e) => {
+                                                    setStartDateDraft(e.target.value);
+                                                    patchIssue({ start_date: e.target.value || null });
+                                                }}
+                                                className="h-8 text-xs"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-3 items-center gap-2">
+                                        <span className="text-[var(--text-muted)]">{t('issues.dueDate')}</span>
+                                        <div className="col-span-2">
+                                            <Input
+                                                type="date"
+                                                disabled={!permissions.canEdit}
+                                                value={dueDateDraft}
+                                                onChange={(e) => {
+                                                    setDueDateDraft(e.target.value);
+                                                    patchIssue({ due_date: e.target.value || null });
+                                                }}
+                                                className="h-8 text-xs"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 px-2.5 py-2">
+                                        <div className="flex items-center justify-between gap-1.5">
+                                            <button
+                                                type="button"
+                                                data-testid="advanced-scheduling-toggle-btn"
+                                                aria-expanded={advancedSchedulingExpanded}
+                                                onClick={() => setAdvancedSchedulingExpanded((prev) => !prev)}
+                                                className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                                            >
+                                                <span>{t('planning.advancedScheduling')}</span>
+                                                {advancedSchedulingExpanded ? (
+                                                    <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                                                ) : (
+                                                    <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                                                )}
+                                            </button>
+                                            <FieldHint text={t('planning.advancedSchedulingTooltip')} />
+                                        </div>
+                                        {advancedSchedulingExpanded && (
+                                            <div className="mt-2.5 space-y-2.5 text-xs">
                                                 <div className="grid grid-cols-3 items-center gap-2">
-                                                    <span className="text-[var(--text-muted)]">
-                                                        {t('planning.constraintDate')}
+                                                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                                                        <span>{t('planning.schedulingMode')}</span>
+                                                        <FieldHint text={t('planning.schedulingModeTooltip')} />
+                                                    </span>
+                                                    <div className="col-span-2">
+                                                        <Select
+                                                            disabled={!permissions.canEdit}
+                                                            value={issue.scheduling_mode ?? 'auto'}
+                                                            onValueChange={(val) =>
+                                                                patchIssue({ scheduling_mode: val })
+                                                            }
+                                                        >
+                                                            <SelectTrigger className="h-7 text-xs">
+                                                                <SelectValue />
+                                                            </SelectTrigger>
+                                                            <SelectContent>
+                                                                <SelectItem value="auto">
+                                                                    {t('planning.modeAuto')}
+                                                                </SelectItem>
+                                                                <SelectItem value="manual">
+                                                                    {t('planning.modeManual')}
+                                                                </SelectItem>
+                                                            </SelectContent>
+                                                        </Select>
+                                                    </div>
+                                                </div>
+                                                <div className="grid grid-cols-3 items-center gap-2">
+                                                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                                                        <span>{t('planning.constraintType')}</span>
+                                                        <FieldHint text={t('planning.constraintTypeTooltip')} />
+                                                    </span>
+                                                    <div className="col-span-2">
+                                                        <Select
+                                                            disabled={!permissions.canEdit}
+                                                            value={issue.constraint_type ?? 'asap'}
+                                                            onValueChange={(val) =>
+                                                                patchIssue({ constraint_type: val })
+                                                            }
+                                                        >
+                                                            <SelectTrigger className="h-7 text-xs">
+                                                                <SelectValue />
+                                                            </SelectTrigger>
+                                                            <SelectContent>
+                                                                <SelectItem value="asap">
+                                                                    {t('planning.constraints.asap')}
+                                                                </SelectItem>
+                                                                <SelectItem value="alap">
+                                                                    {t('planning.constraints.alap')}
+                                                                </SelectItem>
+                                                                <SelectItem value="snet">
+                                                                    {t('planning.constraints.snet')}
+                                                                </SelectItem>
+                                                                <SelectItem value="snlt">
+                                                                    {t('planning.constraints.snlt')}
+                                                                </SelectItem>
+                                                                <SelectItem value="fnet">
+                                                                    {t('planning.constraints.fnet')}
+                                                                </SelectItem>
+                                                                <SelectItem value="fnlt">
+                                                                    {t('planning.constraints.fnlt')}
+                                                                </SelectItem>
+                                                                <SelectItem value="mso">
+                                                                    {t('planning.constraints.mso')}
+                                                                </SelectItem>
+                                                                <SelectItem value="mfo">
+                                                                    {t('planning.constraints.mfo')}
+                                                                </SelectItem>
+                                                            </SelectContent>
+                                                        </Select>
+                                                    </div>
+                                                </div>
+                                                {issue.constraint_type &&
+                                                    issue.constraint_type !== 'asap' &&
+                                                    issue.constraint_type !== 'alap' && (
+                                                        <div className="grid grid-cols-3 items-center gap-2">
+                                                            <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                                                                <span>{t('planning.constraintDate')}</span>
+                                                                <FieldHint text={t('planning.constraintDateTooltip')} />
+                                                            </span>
+                                                            <div className="col-span-2">
+                                                                <Input
+                                                                    type="date"
+                                                                    disabled={!permissions.canEdit}
+                                                                    value={issue.constraint_date ?? ''}
+                                                                    onChange={(e) =>
+                                                                        patchIssue({
+                                                                            constraint_date: e.target.value || null,
+                                                                        })
+                                                                    }
+                                                                    className="h-7 text-xs"
+                                                                />
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                <div className="grid grid-cols-3 items-center gap-2">
+                                                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                                                        <span>{t('planning.deadlineDate')}</span>
+                                                        <FieldHint text={t('planning.deadlineDateTooltip')} />
                                                     </span>
                                                     <div className="col-span-2">
                                                         <Input
                                                             type="date"
                                                             disabled={!permissions.canEdit}
-                                                            value={issue.constraint_date ?? ''}
+                                                            value={issue.deadline_date ?? ''}
                                                             onChange={(e) =>
-                                                                patchIssue({ constraint_date: e.target.value || null })
+                                                                patchIssue({ deadline_date: e.target.value || null })
                                                             }
                                                             className="h-7 text-xs"
                                                         />
                                                     </div>
                                                 </div>
-                                            )}
-                                        <div className="grid grid-cols-3 items-center gap-2">
-                                            <span className="text-[var(--text-muted)]">
-                                                {t('planning.deadlineDate')}
-                                            </span>
-                                            <div className="col-span-2">
-                                                <Input
-                                                    type="date"
-                                                    disabled={!permissions.canEdit}
-                                                    value={issue.deadline_date ?? ''}
-                                                    onChange={(e) =>
-                                                        patchIssue({ deadline_date: e.target.value || null })
-                                                    }
-                                                    className="h-7 text-xs"
-                                                />
+                                                <div className="grid grid-cols-3 items-center gap-2">
+                                                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                                                        <span>{t('planning.taskType')}</span>
+                                                        <FieldHint text={t('planning.taskTypeTooltip')} />
+                                                    </span>
+                                                    <div className="col-span-2">
+                                                        <Select
+                                                            disabled={!permissions.canEdit}
+                                                            value={issue.task_type ?? 'fixed_units'}
+                                                            onValueChange={(val) => patchIssue({ task_type: val })}
+                                                        >
+                                                            <SelectTrigger className="h-7 text-xs">
+                                                                <SelectValue />
+                                                            </SelectTrigger>
+                                                            <SelectContent>
+                                                                <SelectItem value="fixed_units">
+                                                                    {t('planning.taskTypes.fixed_units')}
+                                                                </SelectItem>
+                                                                <SelectItem value="fixed_duration">
+                                                                    {t('planning.taskTypes.fixed_duration')}
+                                                                </SelectItem>
+                                                                <SelectItem value="fixed_work">
+                                                                    {t('planning.taskTypes.fixed_work')}
+                                                                </SelectItem>
+                                                            </SelectContent>
+                                                        </Select>
+                                                    </div>
+                                                </div>
+                                                <div className="flex flex-wrap gap-3 pt-1">
+                                                    <label className="flex items-center gap-1.5 text-[11px]">
+                                                        <input
+                                                            type="checkbox"
+                                                            disabled={!permissions.canEdit}
+                                                            checked={Boolean(issue.is_milestone)}
+                                                            onChange={(e) =>
+                                                                patchIssue({ is_milestone: e.target.checked })
+                                                            }
+                                                        />
+                                                        <span>{t('planning.milestoneTask')}</span>
+                                                        <FieldHint text={t('planning.milestoneTaskTooltip')} />
+                                                    </label>
+                                                    <label className="flex items-center gap-1.5 text-[11px]">
+                                                        <input
+                                                            type="checkbox"
+                                                            disabled={!permissions.canEdit}
+                                                            checked={Boolean(issue.effort_driven)}
+                                                            onChange={(e) =>
+                                                                patchIssue({ effort_driven: e.target.checked })
+                                                            }
+                                                        />
+                                                        <span>{t('planning.effortDriven')}</span>
+                                                        <FieldHint text={t('planning.effortDrivenTooltip')} />
+                                                    </label>
+                                                    <label className="flex items-center gap-1.5 text-[11px]">
+                                                        <input
+                                                            type="checkbox"
+                                                            disabled={!permissions.canEdit}
+                                                            checked={Boolean(issue.is_inactive)}
+                                                            onChange={(e) =>
+                                                                patchIssue({ is_inactive: e.target.checked })
+                                                            }
+                                                        />
+                                                        <span>{t('planning.inactiveTask')}</span>
+                                                        <FieldHint text={t('planning.inactiveTaskTooltip')} />
+                                                    </label>
+                                                </div>
                                             </div>
-                                        </div>
-                                        <div className="grid grid-cols-3 items-center gap-2">
-                                            <span className="text-[var(--text-muted)]">{t('planning.taskType')}</span>
+                                        )}
+                                    </div>
+
+                                    {metadata.securityLevels && metadata.securityLevels.length > 0 && (
+                                        <div
+                                            id="issue-security-level-section"
+                                            className="grid grid-cols-3 items-center gap-2"
+                                        >
+                                            <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                                                <span>{t('search.admin.securityLevel')}</span>
+                                                <FieldHint text={t('issues.securityLevelTooltip')} />
+                                            </span>
                                             <div className="col-span-2">
                                                 <Select
                                                     disabled={!permissions.canEdit}
-                                                    value={issue.task_type ?? 'fixed_units'}
-                                                    onValueChange={(val) => patchIssue({ task_type: val })}
+                                                    value={
+                                                        issue.security_level_id
+                                                            ? String(issue.security_level_id)
+                                                            : 'none'
+                                                    }
+                                                    onValueChange={(val) =>
+                                                        patchIssue({
+                                                            security_level_id: val === 'none' ? null : Number(val),
+                                                        })
+                                                    }
                                                 >
-                                                    <SelectTrigger className="h-7 text-xs">
+                                                    <SelectTrigger className="h-8 text-xs">
                                                         <SelectValue />
                                                     </SelectTrigger>
                                                     <SelectContent>
-                                                        <SelectItem value="fixed_units">Fixed Units</SelectItem>
-                                                        <SelectItem value="fixed_duration">Fixed Duration</SelectItem>
-                                                        <SelectItem value="fixed_work">Fixed Work</SelectItem>
+                                                        <SelectItem value="none">
+                                                            {t('search.admin.noSecurityLevel')}
+                                                        </SelectItem>
+                                                        {metadata.securityLevels.map((lv) => (
+                                                            <SelectItem key={lv.id} value={String(lv.id)}>
+                                                                {lv.name}
+                                                            </SelectItem>
+                                                        ))}
                                                     </SelectContent>
                                                 </Select>
                                             </div>
                                         </div>
-                                        <div className="flex flex-wrap gap-3 pt-1">
-                                            <label className="flex items-center gap-1.5 text-[11px]">
-                                                <input
-                                                    type="checkbox"
-                                                    disabled={!permissions.canEdit}
-                                                    checked={Boolean(issue.is_milestone)}
-                                                    onChange={(e) => patchIssue({ is_milestone: e.target.checked })}
-                                                />
-                                                {t('planning.milestoneTask')}
-                                            </label>
-                                            <label className="flex items-center gap-1.5 text-[11px]">
-                                                <input
-                                                    type="checkbox"
-                                                    disabled={!permissions.canEdit}
-                                                    checked={Boolean(issue.effort_driven)}
-                                                    onChange={(e) => patchIssue({ effort_driven: e.target.checked })}
-                                                />
-                                                {t('planning.effortDriven')}
-                                            </label>
-                                            <label className="flex items-center gap-1.5 text-[11px]">
-                                                <input
-                                                    type="checkbox"
-                                                    disabled={!permissions.canEdit}
-                                                    checked={Boolean(issue.is_inactive)}
-                                                    onChange={(e) => patchIssue({ is_inactive: e.target.checked })}
-                                                />
-                                                {t('planning.inactiveTask')}
-                                            </label>
-                                        </div>
-                                    </div>
-                                </details>
-
-                                {metadata.securityLevels && metadata.securityLevels.length > 0 && (
-                                    <div
-                                        id="issue-security-level-section"
-                                        className="grid grid-cols-3 items-center gap-2"
-                                    >
-                                        <span className="text-[var(--text-muted)]">
-                                            {t('search.admin.securityLevel')}
-                                        </span>
-                                        <div className="col-span-2">
-                                            <Select
-                                                disabled={!permissions.canEdit}
-                                                value={
-                                                    issue.security_level_id ? String(issue.security_level_id) : 'none'
-                                                }
-                                                onValueChange={(val) =>
-                                                    patchIssue({
-                                                        security_level_id: val === 'none' ? null : Number(val),
-                                                    })
-                                                }
-                                            >
-                                                <SelectTrigger className="h-8 text-xs">
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="none">
-                                                        {t('search.admin.noSecurityLevel')}
-                                                    </SelectItem>
-                                                    {metadata.securityLevels.map((lv) => (
-                                                        <SelectItem key={lv.id} value={String(lv.id)}>
-                                                            {lv.name}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                    </div>
-                                )}
-
-                                <IssueCustomFields
-                                    key={issue.id}
-                                    issueId={issue.id}
-                                    fields={metadata.customFields ?? []}
-                                    values={issue.custom_fields}
-                                    users={metadata.users}
-                                    canEdit={permissions.canEdit}
-                                    onSaved={() =>
-                                        onMutated ? onMutated(false) : router.reload({ only: ['issue', 'activities'] })
-                                    }
-                                />
-
-                                {/* Development Panel */}
-                                <div className="border-t border-[var(--border-subtle)] pt-3">
-                                    <DevPanel
-                                        links={devLinks}
-                                        canEdit={permissions.canEdit}
-                                        issueId={issue.id}
-                                        issueKey={issue.key}
-                                        projectId={issue.project_id}
-                                        gitlabMappings={gitlabMappings}
-                                        pipelines={devPipelines}
-                                        deployments={devDeployments}
-                                        onUpdated={notifyInertiaMutated}
-                                    />
-                                </div>
-
-                                {/* Confluence Pages Panel */}
-                                <ConfluencePagesPanel
-                                    issueId={issue.id}
-                                    issueKey={issue.key}
-                                    issueSummary={issue.summary}
-                                    projectId={issue.project_id}
-                                    links={confluenceLinks}
-                                    instances={confluenceInstances}
-                                    canEdit={permissions.canEdit}
-                                    onUpdated={notifyInertiaMutated}
-                                />
-
-                                {/* Native Docs mentioning this issue */}
-                                <div
-                                    className="border-t border-[var(--border-subtle)] pt-3 space-y-2"
-                                    data-testid="issue-linked-docs"
-                                >
-                                    <span className="flex items-center gap-1 font-medium text-[var(--text-secondary)]">
-                                        <FileText className="h-3.5 w-3.5" />
-                                        <span>
-                                            {t('docs.issuePanel.title')} ({linkedDocs.length})
-                                        </span>
-                                    </span>
-                                    {linkedDocs.length === 0 ? (
-                                        <p className="text-xs text-[var(--text-muted)]">{t('docs.issuePanel.empty')}</p>
-                                    ) : (
-                                        <ul className="space-y-1">
-                                            {linkedDocs.map((doc) => (
-                                                <li key={doc.id}>
-                                                    <Link
-                                                        href={doc.url}
-                                                        onClick={isOverlay ? onClose : undefined}
-                                                        data-testid={`issue-linked-doc-${doc.id}`}
-                                                        className="flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                                                    >
-                                                        <span className="w-4 text-center">
-                                                            {doc.icon_emoji ?? '📄'}
-                                                        </span>
-                                                        <span className="min-w-0 flex-1 truncate font-medium">
-                                                            {doc.title || t('docs.untitled')}
-                                                        </span>
-                                                        <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
-                                                            {doc.project_key ?? t('docs.scopeWorkspace')}
-                                                        </span>
-                                                    </Link>
-                                                </li>
-                                            ))}
-                                        </ul>
                                     )}
-                                </div>
 
-                                {/* Plugin Issue Detail Panels */}
-                                <PluginIssueDetailPanels
-                                    slots={resolvedPluginSlots}
-                                    context={
-                                        pageProps.auth?.user && pageProps.auth.activeOrganization && !issue.archived_at
-                                            ? {
-                                                  issue: issue.id,
-                                                  actor: pageProps.auth.user.id,
-                                                  organization: pageProps.auth.activeOrganization.id,
-                                                  project: issue.project_id,
-                                                  canEdit: permissions.canEdit,
-                                              }
-                                            : undefined
-                                    }
-                                />
+                                    <IssueCustomFields
+                                        key={issue.id}
+                                        issueId={issue.id}
+                                        fields={metadata.customFields ?? []}
+                                        values={issue.custom_fields}
+                                        users={metadata.users}
+                                        canEdit={permissions.canEdit}
+                                        onSaved={() =>
+                                            onMutated
+                                                ? onMutated(false)
+                                                : router.reload({ only: ['issue', 'activities'] })
+                                        }
+                                    />
 
-                                {/* Time Tracking */}
-                                <div className="border-t border-[var(--border-subtle)] pt-3 space-y-2">
-                                    <div className="flex items-center justify-between">
-                                        <span className="flex items-center gap-1 font-medium text-[var(--text-secondary)]">
-                                            <Clock className="h-3.5 w-3.5" />
-                                            <span>{t('issues.timeTracking')}</span>
-                                        </span>
-                                        {permissions.canWork && (
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="ghost"
-                                                onClick={() => setWorklogOpen(true)}
-                                                data-testid="open-worklog-btn"
-                                                className="h-6 px-2 text-[11px] text-[var(--accent-fg)]"
-                                            >
-                                                {t('issues.logWork')}
-                                            </Button>
-                                        )}
-                                    </div>
-                                    <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                                        <div
-                                            className="h-full bg-[var(--accent-primary)] transition-all"
-                                            style={{ width: `${spentPct}%` }}
+                                    {/* Development Panel */}
+                                    <div className="border-t border-[var(--border-subtle)] pt-3">
+                                        <DevPanel
+                                            links={devLinks}
+                                            canEdit={permissions.canEdit}
+                                            issueId={issue.id}
+                                            issueKey={issue.key}
+                                            projectId={issue.project_id}
+                                            gitlabMappings={gitlabMappings}
+                                            pipelines={devPipelines}
+                                            deployments={devDeployments}
+                                            onUpdated={notifyInertiaMutated}
                                         />
                                     </div>
-                                    <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
-                                        <span>
-                                            {t('issues.timeSpent')}: {formatMinutes(issue.time_spent_minutes)}
-                                        </span>
-                                        <span>
-                                            {t('issues.remainingEstimate')}:{' '}
-                                            {formatMinutes(issue.remaining_estimate_minutes)}
-                                        </span>
-                                    </div>
-                                </div>
 
-                                <div className="border-t border-[var(--border-subtle)] pt-2.5 space-y-1 text-[11px] text-[var(--text-muted)]">
-                                    <p>
-                                        {t('issues.created')}: {new Date(issue.created_at).toLocaleString()}
-                                    </p>
-                                    <p>
-                                        {t('issues.updated')}: {new Date(issue.updated_at).toLocaleString()}
-                                    </p>
-                                    {issue.resolved_at && (
+                                    {/* Confluence Pages Panel */}
+                                    <ConfluencePagesPanel
+                                        issueId={issue.id}
+                                        issueKey={issue.key}
+                                        issueSummary={issue.summary}
+                                        projectId={issue.project_id}
+                                        links={confluenceLinks}
+                                        instances={confluenceInstances}
+                                        canEdit={permissions.canEdit}
+                                        onUpdated={notifyInertiaMutated}
+                                    />
+
+                                    {/* Native Docs mentioning this issue */}
+                                    <div
+                                        className="border-t border-[var(--border-subtle)] pt-3 space-y-2"
+                                        data-testid="issue-linked-docs"
+                                    >
+                                        <button
+                                            type="button"
+                                            data-testid="linked-docs-toggle-btn"
+                                            aria-expanded={linkedDocsExpanded}
+                                            onClick={() => setLinkedDocsExpanded((prev) => !prev)}
+                                            className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                                        >
+                                            <FileText className="h-3.5 w-3.5" />
+                                            <span>
+                                                {t('docs.issuePanel.title')} ({linkedDocs.length})
+                                            </span>
+                                            {linkedDocsExpanded ? (
+                                                <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                                            ) : (
+                                                <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                                            )}
+                                        </button>
+                                        {linkedDocsExpanded &&
+                                            (linkedDocs.length === 0 ? (
+                                                <p className="text-xs text-[var(--text-muted)]">
+                                                    {t('docs.issuePanel.empty')}
+                                                </p>
+                                            ) : (
+                                                <ul className="space-y-1">
+                                                    {linkedDocs.map((doc) => (
+                                                        <li key={doc.id}>
+                                                            <Link
+                                                                href={doc.url}
+                                                                onClick={isOverlay ? onClose : undefined}
+                                                                data-testid={`issue-linked-doc-${doc.id}`}
+                                                                className="flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                                                            >
+                                                                <span className="w-4 text-center">
+                                                                    {doc.icon_emoji ?? '📄'}
+                                                                </span>
+                                                                <span className="min-w-0 flex-1 truncate font-medium">
+                                                                    {doc.title || t('docs.untitled')}
+                                                                </span>
+                                                                <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+                                                                    {doc.project_key ?? t('docs.scopeWorkspace')}
+                                                                </span>
+                                                            </Link>
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            ))}
+                                    </div>
+
+                                    {/* Plugin Issue Detail Panels */}
+                                    <PluginIssueDetailPanels
+                                        slots={resolvedPluginSlots}
+                                        context={
+                                            pageProps.auth?.user &&
+                                            pageProps.auth.activeOrganization &&
+                                            !issue.archived_at
+                                                ? {
+                                                      issue: issue.id,
+                                                      actor: pageProps.auth.user.id,
+                                                      organization: pageProps.auth.activeOrganization.id,
+                                                      project: issue.project_id,
+                                                      canEdit: permissions.canEdit,
+                                                  }
+                                                : undefined
+                                        }
+                                    />
+
+                                    {/* Time Tracking */}
+                                    <div className="border-t border-[var(--border-subtle)] pt-3 space-y-2">
+                                        <div className="flex items-center justify-between">
+                                            <button
+                                                type="button"
+                                                data-testid="time-tracking-toggle-btn"
+                                                aria-expanded={timeTrackingExpanded}
+                                                onClick={() => setTimeTrackingExpanded((prev) => !prev)}
+                                                className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                                            >
+                                                <Clock className="h-3.5 w-3.5" />
+                                                <span>{t('issues.timeTracking')}</span>
+                                                {timeTrackingExpanded ? (
+                                                    <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                                                ) : (
+                                                    <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                                                )}
+                                            </button>
+                                            {permissions.canWork && (
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    onClick={() => setWorklogOpen(true)}
+                                                    data-testid="open-worklog-btn"
+                                                    className="h-6 px-2 text-[11px] text-[var(--accent-fg)]"
+                                                >
+                                                    {t('issues.logWork')}
+                                                </Button>
+                                            )}
+                                        </div>
+                                        {timeTrackingExpanded && (
+                                            <>
+                                                <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                                                    <div
+                                                        className="h-full bg-[var(--accent-primary)] transition-all"
+                                                        style={{ width: `${spentPct}%` }}
+                                                    />
+                                                </div>
+                                                <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
+                                                    <span>
+                                                        {t('issues.timeSpent')}:{' '}
+                                                        {formatMinutes(issue.time_spent_minutes)}
+                                                    </span>
+                                                    <span>
+                                                        {t('issues.remainingEstimate')}:{' '}
+                                                        {formatMinutes(issue.remaining_estimate_minutes)}
+                                                    </span>
+                                                </div>
+                                            </>
+                                        )}
+                                    </div>
+
+                                    <div className="border-t border-[var(--border-subtle)] pt-2.5 space-y-1 text-[11px] text-[var(--text-muted)]">
                                         <p>
-                                            {t('issues.resolved')}: {new Date(issue.resolved_at).toLocaleString()}
+                                            {t('issues.created')}: {new Date(issue.created_at).toLocaleString()}
                                         </p>
-                                    )}
-                                </div>
-                            </CardContent>
-                        </Card>
+                                        <p>
+                                            {t('issues.updated')}: {new Date(issue.updated_at).toLocaleString()}
+                                        </p>
+                                        {issue.resolved_at && (
+                                            <p>
+                                                {t('issues.resolved')}: {new Date(issue.resolved_at).toLocaleString()}
+                                            </p>
+                                        )}
+                                    </div>
+                                </CardContent>
+                            </Card>
+                        </TooltipProvider>
                     </div>
                 </div>
             </div>
@@ -2722,6 +3018,31 @@ export function IssueDetailView({
                 issueKey={issue.key}
                 open={commandWindowOpen}
                 onOpenChange={setCommandWindowOpen}
+            />
+
+            <AddStatusModal
+                issueId={issue.id}
+                open={addStatusOpen}
+                onOpenChange={setAddStatusOpen}
+                statuses={metadata.statuses}
+                onSaved={notifyInertiaMutated}
+            />
+
+            <EditStatusModal
+                open={editStatusOpen}
+                onOpenChange={setEditStatusOpen}
+                statuses={metadata.statuses}
+                initialStatusId={issue.status_id}
+                onSaved={notifyInertiaMutated}
+            />
+
+            <ViewWorkflowModal
+                issueId={issue.id}
+                projectId={issue.project_id}
+                issueType={issue.issue_type}
+                currentStatus={issue.status}
+                open={viewWorkflowOpen}
+                onOpenChange={setViewWorkflowOpen}
             />
 
             <Dialog open={cloneOpen} onOpenChange={(open) => !cloneSubmitting && setCloneOpen(open)}>

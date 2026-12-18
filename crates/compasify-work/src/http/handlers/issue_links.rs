@@ -18,6 +18,7 @@ pub struct StoreIssueLinkInput {
     pub target_issue_id: Option<u64>,
     pub target_key: Option<String>,
     pub link_type: IssueLinkType,
+    pub direction: Option<String>,
     pub dependency_type: Option<DependencyKind>,
     pub lag_value: Option<f64>,
     pub lag_unit: Option<LagUnit>,
@@ -71,6 +72,12 @@ pub async fn store(
     user.authorize(IssuePolicy::link, &issue).await?;
     let (form, request) = input.into_parts();
 
+    let is_inward = match form.direction.as_deref() {
+        None | Some("outward") => false,
+        Some("inward") => form.link_type != IssueLinkType::RelatesTo,
+        Some(_) => invalid!(direction => "Direction must be 'outward' or 'inward'."),
+    };
+
     let is_schedule_link = matches!(form.link_type, IssueLinkType::Blocks | IssueLinkType::Precedes);
     let dependency_type = if is_schedule_link {
         form.dependency_type.unwrap_or(DependencyKind::Fs)
@@ -123,10 +130,16 @@ pub async fn store(
             invalid!(target_key => "An issue cannot be linked to itself.");
         }
 
+        let (source_issue, target_issue) = if is_inward {
+            (&target, &issue)
+        } else {
+            (&issue, &target)
+        };
+
         let exists = IssueLink::query()
             .filter(
-                IssueLink::source_issue_id.eq(issue.id)
-                    & IssueLink::target_issue_id.eq(target.id)
+                IssueLink::source_issue_id.eq(source_issue.id)
+                    & IssueLink::target_issue_id.eq(target_issue.id)
                     & IssueLink::link_type.eq(form.link_type),
             )
             .exists()
@@ -136,8 +149,8 @@ pub async fn store(
         }
         if is_schedule_link
             && crate::actions::issues::dependencies::closes_cycle_for_kind(
-                &issue,
-                &target,
+                source_issue,
+                target_issue,
                 false,
                 dependency_type,
                 None,
@@ -148,8 +161,8 @@ pub async fn store(
         }
 
         let link = create!(IssueLink {
-            source_issue_id: issue.id,
-            target_issue_id: target.id,
+            source_issue_id: source_issue.id,
+            target_issue_id: target_issue.id,
             link_type: form.link_type,
             delay_days,
             dependency_type,
@@ -161,6 +174,12 @@ pub async fn store(
         })
         .await?;
 
+        let relation_label = if is_inward {
+            form.link_type.inward_label()
+        } else {
+            form.link_type.outward_label()
+        };
+
         create!(IssueActivity {
             issue_id: issue.id,
             actor_id: Some(user.id),
@@ -168,12 +187,13 @@ pub async fn store(
             field_name: Some("link"),
             new_value: Some(json!({
                 "target": target.key,
+                "direction": if is_inward { "inward" } else { "outward" },
                 "dependency_type": dependency_type,
                 "lag_value": lag_value,
                 "lag_unit": lag_unit,
                 "lag_basis": lag_basis,
             })),
-            new_display: Some(format!("{:?} {}", form.link_type, target.key)),
+            new_display: Some(format!("{} {}", relation_label, target.key)),
             created_at: laravel::now(),
         })
         .await?;

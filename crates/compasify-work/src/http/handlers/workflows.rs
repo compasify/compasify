@@ -9,11 +9,12 @@ use serde_json::{Value, json};
 
 use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
 use crate::models::{
-    FieldScreen, Group, OrganizationPolicy, Project, ProjectPolicy, ProjectRole, Resolution, Status, StatusCategory,
-    User, Workflow, WorkflowSchemeEntry, WorkflowStatus, WorkflowTransition,
+    FieldScreen, Group, Issue, IssuePolicy, IssueType, Organization, OrganizationPolicy, Project, ProjectPolicy,
+    ProjectRole, Resolution, Status, StatusCategory, User, Workflow, WorkflowSchemeEntry, WorkflowStatus,
+    WorkflowTransition,
 };
 use crate::services::audit_logger::AuditLogger;
-use crate::services::workflow_engine::HandoffContract;
+use crate::services::workflow_engine::{HandoffContract, WorkflowEngine};
 
 #[derive(Serialize)]
 pub struct WorkflowDto {
@@ -162,6 +163,27 @@ pub struct StoreStatusInput {
     #[validate(required, max_length(80))]
     pub name: String,
     pub category: StatusCategory,
+    #[validate(max_length(400))]
+    pub description: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateStatusInput {
+    #[validate(max_length(80))]
+    pub name: Sometimes<String>,
+    pub category: Sometimes<StatusCategory>,
+    #[validate(max_length(400))]
+    pub description: Sometimes<Option<String>>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct AttachIssueWorkflowStatusInput {
+    pub status_id: Option<u64>,
+    #[validate(max_length(80))]
+    pub name: Option<String>,
+    pub category: Option<StatusCategory>,
     #[validate(max_length(400))]
     pub description: Option<String>,
 }
@@ -593,5 +615,274 @@ pub async fn store_status(
     }
 
     inertia::flash("toast", format!("Status '{}' created.", status.name))?;
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn update_status(
+    Authenticated(mut user): Authenticated<User>,
+    mut status: Status,
+    input: ValidRequest<UpdateStatusInput>,
+) -> laravel::Result<Response> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    if status.organization_id != org.id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
+    let (form, request) = input.into_parts();
+
+    let next_name = match form.name {
+        Sometimes::Present(raw) => {
+            let trimmed = raw.trim().to_owned();
+            if trimmed.is_empty() {
+                invalid!(name => "Status name is required.");
+            }
+            trimmed
+        }
+        Sometimes::Missing => status.name.clone(),
+    };
+    let next_category = match form.category {
+        Sometimes::Present(cat) => cat,
+        Sometimes::Missing => status.category,
+    };
+    let next_description = match form.description {
+        Sometimes::Present(raw) => raw
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        Sometimes::Missing => status.description.clone(),
+    };
+
+    let next_slug = if status.is_system || next_name == status.name {
+        status.slug.clone()
+    } else {
+        let candidate = next_name.slug();
+        if candidate.is_empty() {
+            invalid!(name => "Status name must contain alphanumeric characters.");
+        }
+        let conflict = Status::query()
+            .filter(Status::organization_id.eq(org.id) & Status::slug.eq(&candidate) & Status::id.ne(status.id))
+            .exists()
+            .await?;
+        if conflict {
+            invalid!(name => "A status with this name already exists.");
+        }
+        candidate
+    };
+
+    let name_conflict = Status::query()
+        .filter(Status::organization_id.eq(org.id) & Status::name.eq(&next_name) & Status::id.ne(status.id))
+        .exists()
+        .await?;
+    if name_conflict {
+        invalid!(name => "A status with this name already exists.");
+    }
+
+    update!(status {
+        name: next_name,
+        slug: next_slug,
+        category: next_category,
+        description: next_description,
+    })
+    .await?;
+
+    let _ = AuditLogger::record_from_request(
+        &request,
+        org.id,
+        user.id,
+        "workflows",
+        "status.updated",
+        Some("Status"),
+        Some(status.id),
+        format!("Updated status '{}'", status.name),
+        json!({ "category": status.category }),
+    )
+    .await;
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(status).into_response());
+    }
+
+    inertia::flash("toast", format!("Status '{}' updated.", status.name))?;
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn issue_workflow(Authenticated(user): Authenticated<User>, issue: Issue) -> laravel::Result<Json<Value>> {
+    user.authorize(IssuePolicy::view, &issue).await?;
+
+    let project = Project::find(issue.project_id).await?.or_abort(404)?;
+    let org = Organization::find(issue.organization_id).await?.or_abort(404)?;
+    let current_status = Status::find(issue.status_id).await?.or_abort(404)?;
+    let issue_type = IssueType::find(issue.issue_type_id).await?.or_abort(404)?;
+    let can_manage = user.can(OrganizationPolicy::manage_schemes, &org).await?;
+
+    let all_statuses = Status::query()
+        .filter(Status::organization_id.eq(org.id))
+        .order_by(Status::id)
+        .get()
+        .await?;
+    let status_map: std::collections::HashMap<u64, Status> = all_statuses.iter().cloned().map(|s| (s.id, s)).collect();
+
+    let resolved = WorkflowEngine::resolve_workflow(&project, issue.issue_type_id).await?;
+    let workflow_dto = if let Some(wf) = resolved {
+        let ws_rows = WorkflowStatus::query()
+            .filter(WorkflowStatus::workflow_id.eq(wf.id))
+            .order_by(WorkflowStatus::id)
+            .get()
+            .await?;
+        let tr_rows = WorkflowTransition::query()
+            .filter(WorkflowTransition::workflow_id.eq(wf.id))
+            .order_by(WorkflowTransition::id)
+            .get()
+            .await?;
+        let ws_dtos: Vec<WorkflowStatusDto> = ws_rows
+            .into_iter()
+            .filter_map(|ws| {
+                status_map.get(&ws.status_id).cloned().map(|st| WorkflowStatusDto {
+                    id: ws.id,
+                    workflow_id: ws.workflow_id,
+                    status_id: ws.status_id,
+                    pos_x: ws.pos_x,
+                    pos_y: ws.pos_y,
+                    is_initial: ws.is_initial,
+                    status: st,
+                })
+            })
+            .collect();
+        Some(WorkflowDto {
+            id: wf.id,
+            organization_id: wf.organization_id,
+            name: wf.name,
+            description: wf.description,
+            is_default: wf.is_default,
+            statuses: ws_dtos,
+            transitions: tr_rows.into_iter().map(editor_transition).collect(),
+        })
+    } else {
+        None
+    };
+
+    let available_transitions = WorkflowEngine::available_transitions(&user, &project, &issue).await?;
+    let edit_url = match &workflow_dto {
+        Some(wf) => format!(
+            "/organizations/workflows?project_id={}&workflow_id={}",
+            project.id, wf.id
+        ),
+        None => format!("/organizations/workflows?project_id={}", project.id),
+    };
+
+    Ok(Json(json!({
+        "workflow": workflow_dto,
+        "issue_type": issue_type,
+        "current_status": current_status,
+        "available_transitions": available_transitions,
+        "all_statuses": all_statuses,
+        "can_manage": can_manage,
+        "edit_url": edit_url,
+    })))
+}
+
+pub async fn attach_status_to_issue_workflow(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+    input: ValidRequest<AttachIssueWorkflowStatusInput>,
+) -> laravel::Result<Response> {
+    user.authorize(IssuePolicy::view, &issue).await?;
+    let org = Organization::find(issue.organization_id).await?.or_abort(404)?;
+    user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
+    let project = Project::find(issue.project_id).await?.or_abort(404)?;
+    let (form, request) = input.into_parts();
+
+    let status = if let Some(sid) = form.status_id {
+        match Status::first_where(Status::id.eq(sid) & Status::organization_id.eq(org.id)).await? {
+            Some(existing) => existing,
+            None => invalid!(status_id => "Selected status was not found in this organization."),
+        }
+    } else if let Some(raw_name) = form.name {
+        let name = raw_name.trim().to_owned();
+        let slug = name.slug();
+        if slug.is_empty() {
+            invalid!(name => "Status name must contain alphanumeric characters.");
+        }
+        let category = form.category.unwrap_or(StatusCategory::InProgress);
+        let description = form.description.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let Some(created) = Status::insert_if_slug_available(org.id, &name, &slug, category, description).await? else {
+            invalid!(name => "A status with this name already exists.");
+        };
+        created
+    } else {
+        invalid!(name => "Select an existing status or enter a new status name.");
+    };
+
+    let resolved_wf = WorkflowEngine::resolve_workflow(&project, issue.issue_type_id).await?;
+    let mut workflow_id: Option<u64> = None;
+    let mut added_to_workflow = false;
+
+    if let Some(wf) = resolved_wf {
+        workflow_id = Some(wf.id);
+        let existing_nodes = WorkflowStatus::query()
+            .filter(WorkflowStatus::workflow_id.eq(wf.id))
+            .get()
+            .await?;
+        let already_in_wf = existing_nodes.iter().any(|n| n.status_id == status.id);
+
+        if !already_in_wf {
+            let next_x = existing_nodes.iter().map(|n| n.pos_x).max().map_or(120, |x| x + 180);
+            let is_initial = existing_nodes.is_empty();
+            create!(WorkflowStatus {
+                workflow_id: wf.id,
+                status_id: status.id,
+                pos_x: next_x,
+                pos_y: 160,
+                is_initial,
+            })
+            .await?;
+            added_to_workflow = true;
+        }
+
+        let has_incoming = WorkflowTransition::query()
+            .filter(WorkflowTransition::workflow_id.eq(wf.id) & WorkflowTransition::to_status_id.eq(status.id))
+            .exists()
+            .await?;
+        if !has_incoming {
+            create!(WorkflowTransition {
+                workflow_id: wf.id,
+                from_status_id: None,
+                to_status_id: status.id,
+                name: status.name.clone(),
+                description: None,
+                transition_fields: json!([]),
+                conditions: json!([]),
+                validators: json!([]),
+                post_functions: json!([]),
+                field_screen_id: None,
+            })
+            .await?;
+        }
+    }
+
+    let _ = AuditLogger::record_from_request(
+        &request,
+        org.id,
+        user.id,
+        "workflows",
+        "workflow.status_added",
+        Some("Status"),
+        Some(status.id),
+        format!("Added status '{}' to workflow", status.name),
+        json!({ "workflow_id": workflow_id, "added_to_workflow": added_to_workflow }),
+    )
+    .await;
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Created(json!({
+            "status": status,
+            "workflow_id": workflow_id,
+            "added_to_workflow": added_to_workflow,
+        }))
+        .into_response());
+    }
+
+    inertia::flash("toast", format!("Status '{}' added.", status.name))?;
     Ok(Redirect::back().into_response())
 }

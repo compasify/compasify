@@ -1031,15 +1031,7 @@ async fn render_issue_relations(
     let mut links = Vec::new();
     for l in outgoing_links {
         if let Some(target) = linked_map.get(&l.target_issue_id).cloned() {
-            let label = match l.link_type {
-                IssueLinkType::Blocks => "blocks",
-                IssueLinkType::Precedes => "precedes",
-                IssueLinkType::CopiedTo => "copied to",
-                IssueLinkType::Clones => "clones",
-                IssueLinkType::Duplicates => "duplicates",
-                IssueLinkType::RelatesTo => "relates to",
-                IssueLinkType::Causes => "causes",
-            };
+            let label = l.link_type.outward_label();
             links.push(IssueLinkDto {
                 id: l.id,
                 direction: "outward",
@@ -1056,15 +1048,7 @@ async fn render_issue_relations(
     }
     for l in incoming_links {
         if let Some(source) = linked_map.get(&l.source_issue_id).cloned() {
-            let label = match l.link_type {
-                IssueLinkType::Blocks => "is blocked by",
-                IssueLinkType::Precedes => "follows",
-                IssueLinkType::CopiedTo => "copied from",
-                IssueLinkType::Clones => "is cloned by",
-                IssueLinkType::Duplicates => "is duplicated by",
-                IssueLinkType::RelatesTo => "relates to",
-                IssueLinkType::Causes => "is caused by",
-            };
+            let label = l.link_type.inward_label();
             links.push(IssueLinkDto {
                 id: l.id,
                 direction: "inward",
