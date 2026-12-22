@@ -10,8 +10,11 @@ export type CreatePageOptions = {
     templateId?: number | null;
     templateInputs?: Record<string, string>;
     title?: string;
+    iconEmoji?: string;
     contentJson?: TipTapDoc | null;
     contentType?: PageContentType;
+    externalUrl?: string;
+    setAsSpaceHome?: boolean;
     spaceId?: number | null;
     spaceKey?: string | null;
     navigate?: boolean;
@@ -30,8 +33,11 @@ export function useCreatePage(space: DocsSpace) {
             body.template_inputs = options.templateInputs;
         }
         if (options.title) body.title = options.title;
+        if (options.iconEmoji) body.icon_emoji = options.iconEmoji;
         if (options.contentJson) body.content_json = options.contentJson;
         if (options.contentType) body.content_type = options.contentType;
+        if (options.externalUrl) body.external_url = options.externalUrl;
+        if (options.setAsSpaceHome) body.set_as_space_home = true;
         const effectiveSpaceId = options.spaceId ?? space.id;
         const effectiveSpaceKey = options.spaceKey ?? space.key;
         if (effectiveSpaceId) body.space_id = effectiveSpaceId;
@@ -48,7 +54,10 @@ export function useCreatePage(space: DocsSpace) {
             return null;
         }
         if (options.navigate !== false) {
-            router.visit(res.data.url);
+            const isRich =
+                !res.data.content_type || res.data.content_type === 'page' || res.data.content_type === 'blog_post';
+            const targetUrl = isRich ? `${res.data.url}${res.data.url.includes('?') ? '&' : '?'}edit=1` : res.data.url;
+            router.visit(targetUrl);
         }
         return res.data;
     };

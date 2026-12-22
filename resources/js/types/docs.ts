@@ -5,7 +5,7 @@ import type { Project } from './org';
 export type PageScope = 'workspace' | 'project';
 export type PageAccess = 'public' | 'private';
 export type PageSpaceKind = 'workspace' | 'project' | 'team' | 'personal';
-export type PageContentType = 'page' | 'blog_post';
+export type PageContentType = 'page' | 'blog_post' | 'folder' | 'database' | 'smart_link';
 export type PageApprovalStatus = 'draft' | 'in_review' | 'approved' | 'changes_requested';
 export type PageVerificationStatus = 'unverified' | 'verified' | 'needs_review';
 export type TipTapDoc = Record<string, unknown>;
@@ -31,6 +31,7 @@ export interface SpaceSidebarLink {
 
 export interface PageSpaceSettings {
     approval_edit_behavior?: 'mark_edited' | 'reset_status';
+    default_open_mode?: 'view' | 'edit';
     default_verify_days?: number;
     allow_public_links?: boolean;
     allow_guest_access?: boolean;
@@ -136,6 +137,7 @@ export interface PageTreeItem {
     sort_order: string;
     owned_by_id: number;
     is_favorite: boolean;
+    external_url?: string | null;
     updated_at: string;
     url: string;
 }
@@ -147,15 +149,33 @@ export interface PageLabelDto {
     color: string | null;
 }
 
+export type PageWidthMode = 'narrow' | 'wide' | 'max';
+export type PageTitleAlign = 'left' | 'center';
+export type PageCoverWidth = 'full' | 'fixed';
+
+export interface PageBannerStatus {
+    label: string;
+    color: 'neutral' | 'yellow' | 'blue' | 'green' | 'purple' | 'red';
+}
+
 export interface PageViewProps {
     full_width?: boolean;
+    page_width?: PageWidthMode;
+    title_align?: PageTitleAlign;
+    banner_status?: PageBannerStatus | null;
+    compact_density?: boolean;
     show_cover?: boolean;
     show_outline?: boolean;
+    cover_image_url?: string | null;
+    cover_width?: PageCoverWidth;
+    cover_position?: number;
 }
 
 export interface PageProperties {
     summary?: string | null;
     owner?: string | null;
+    external_url?: string | null;
+    database_id?: number | null;
     custom?: Record<string, string>;
 }
 

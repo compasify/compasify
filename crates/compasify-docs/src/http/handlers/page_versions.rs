@@ -7,13 +7,14 @@ use serde_json::json;
 
 use crate::http::handlers::pages::{version_summary, versions_for, wants_json};
 use crate::models::{Page, PagePolicy, PageVersion, PageVersionReason, User};
-use crate::services::{docs, docs_diff};
+use crate::services::{docs, docs_diff, docs_notifications};
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct StoreVersionInput {
     pub version_name: Option<String>,
     pub version_note: Option<String>,
+    pub notify_watchers: Option<bool>,
 }
 
 #[laravel::input]
@@ -70,14 +71,16 @@ pub async fn store(
     user.authorize(PagePolicy::update, &page).await?;
     let is_json = wants_json(&request);
 
-    let (version_name, version_note) = if request.content().is_some_and(|b| !b.trim_ascii().is_empty()) {
+    let (version_name, version_note, notify_watchers) = if request.content().is_some_and(|b| !b.trim_ascii().is_empty())
+    {
         let form: StoreVersionInput = request.validate().await?;
         (
             normalize_version_name(form.version_name)?,
             normalize_version_note(form.version_note)?,
+            form.notify_watchers.unwrap_or(true),
         )
     } else {
-        (None, None)
+        (None, None, true)
     };
 
     let page_id = page.id;
@@ -95,10 +98,35 @@ pub async fn store(
     })
     .await?;
     version.load(PageVersion::author).await?;
+
+    let notified_watchers = if notify_watchers {
+        match docs_notifications::dispatch_page_published(
+            &page,
+            &user,
+            version_name.as_deref(),
+            version_note.as_deref(),
+        )
+        .await
+        {
+            Ok(count) => count,
+            Err(err) => {
+                tracing::warn!(page_id = page.id, error = %err, "Failed to dispatch watcher notifications on publish");
+                0
+            }
+        }
+    } else {
+        0
+    };
+
     crate::services::docs::dispatch_page_published_event(&page, user.id, version.version_number).await;
 
     if is_json {
-        return Ok(Created(json!({ "version": version_summary(&version) })).into_response());
+        return Ok(Created(json!({
+            "version": version_summary(&version),
+            "notify_watchers": notify_watchers,
+            "notified_watchers": notified_watchers,
+        }))
+        .into_response());
     }
     Ok(Redirect::back().into_response())
 }

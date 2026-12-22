@@ -17,28 +17,35 @@ import { type Editor, EditorContent, Extension, useEditor, useEditorState } from
 import { BubbleMenu } from '@tiptap/react/menus';
 import StarterKit from '@tiptap/starter-kit';
 import Suggestion, { type SuggestionProps } from '@tiptap/suggestion';
+import { redo as yRedo, undo as yUndo, yUndoPluginKey } from 'y-prosemirror';
 import {
     Anchor as AnchorIcon,
+    AtSign,
     Bold,
     BookOpenCheck,
     CalendarDays,
     CheckSquare,
+    ChevronDown,
     ChevronsDownUp,
     Code,
     Code2,
     Columns2,
     Columns3,
     Copy,
+    Database,
+    FileCode2,
     FilePlus2,
     GitBranch,
-    Heading1,
-    Heading2,
-    Heading3,
     Highlighter,
+    History,
     ImagePlus,
+    IndentDecrease,
+    IndentIncrease,
     Italic,
     Lightbulb,
+    Link2,
     List,
+    ListFilter,
     ListOrdered,
     ListTree,
     MessageSquarePlus,
@@ -46,8 +53,12 @@ import {
     Palette,
     PanelTop,
     Paperclip,
-    Plus,
+    Pin,
+    PinOff,
     Quote,
+    Redo2,
+    RefreshCw,
+    RemoveFormatting,
     Rows3,
     Sigma,
     Strikethrough,
@@ -58,8 +69,12 @@ import {
     Tag,
     Tags,
     Trash2,
+    Underline,
+    Undo2,
+    Unlink,
 } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { IssueTypeIcon } from '@/components/icons/JiraIcons';
 import { Button } from '@/components/ui/button';
@@ -72,6 +87,7 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
@@ -91,6 +107,7 @@ import { ContentByLabelNode, InlineTasksReportNode, PagePropertiesReportNode } f
 import { ExcerptIncludeNode, ExcerptNode } from './extensions/ExcerptNodes';
 import { FootnoteDefinitionNode, FootnoteReferenceNode } from './extensions/FootnoteNodes';
 import { ContainerPageLinkPreview } from '@/components/docs/PageLinkPreviewPopover';
+import { EditorInsertMenu } from './EditorInsertMenu';
 import { InlineDatabaseNode } from './extensions/InlineDatabaseNode';
 import { IssueEmbedNode } from './extensions/IssueEmbedNode';
 import { JqlIssuesBlockNode } from './extensions/JqlIssuesBlockNode';
@@ -374,14 +391,177 @@ const IssueSuggestionExtension = Extension.create({
     },
 });
 
+function ShortcutBadge({ keys }: { keys: string }) {
+    return (
+        <kbd className="ml-auto rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-normal text-[var(--text-muted)]">
+            {keys}
+        </kbd>
+    );
+}
+
+function TableSizePopover({ label, onSelect }: { label: string; onSelect: (rows: number, cols: number) => void }) {
+    const [open, setOpen] = useState(false);
+    const [hover, setHover] = useState<{ rows: number; cols: number }>({ rows: 3, cols: 3 });
+    const rowsList = [1, 2, 3, 4, 5];
+    const colsList = [1, 2, 3, 4, 5, 6];
+    return (
+        <Popover open={open} onOpenChange={setOpen}>
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <PopoverTrigger asChild>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={label}
+                            data-testid="toolbar-table-size"
+                            onMouseDown={(e) => e.preventDefault()}
+                            className="h-7 w-5 px-0 text-[var(--text-secondary)]"
+                        >
+                            <ChevronDown className="h-3 w-3" />
+                        </Button>
+                    </PopoverTrigger>
+                </TooltipTrigger>
+                <TooltipContent>{label}</TooltipContent>
+            </Tooltip>
+            <PopoverContent align="start" className="w-auto p-2.5">
+                <div className="mb-1.5 text-center text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
+                    {hover.rows} × {hover.cols}
+                </div>
+                <div className="grid grid-cols-6 gap-1">
+                    {rowsList.map((r) =>
+                        colsList.map((c) => {
+                            const active = r <= hover.rows && c <= hover.cols;
+                            return (
+                                <button
+                                    key={`${r}-${c}`}
+                                    type="button"
+                                    aria-label={`${r} × ${c}`}
+                                    onMouseEnter={() => setHover({ rows: r, cols: c })}
+                                    onClick={() => {
+                                        onSelect(r, c);
+                                        setOpen(false);
+                                    }}
+                                    className={`h-4 w-4 cursor-pointer rounded-[2px] border transition-colors ${
+                                        active
+                                            ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]'
+                                            : 'border-[var(--border-default)] bg-[var(--bg-canvas)] hover:border-[var(--accent-primary)]'
+                                    }`}
+                                />
+                            );
+                        }),
+                    )}
+                </div>
+            </PopoverContent>
+        </Popover>
+    );
+}
+
+function LinkPopover({
+    active,
+    href,
+    label,
+    placeholder,
+    applyLabel,
+    removeLabel,
+    onApply,
+    onRemove,
+}: {
+    active: boolean;
+    href: string;
+    label: string;
+    placeholder: string;
+    applyLabel: string;
+    removeLabel: string;
+    onApply: (url: string) => void;
+    onRemove: () => void;
+}) {
+    const [open, setOpen] = useState(false);
+    const [value, setValue] = useState(href);
+    useEffect(() => {
+        if (open) setValue(href);
+    }, [open, href]);
+    return (
+        <Popover open={open} onOpenChange={setOpen}>
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <PopoverTrigger asChild>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={label}
+                            aria-pressed={active}
+                            data-testid="toolbar-link"
+                            onMouseDown={(e) => e.preventDefault()}
+                            className={`h-7 w-7 ${active ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]' : 'text-[var(--text-secondary)]'}`}
+                        >
+                            <Link2 className="h-3.5 w-3.5" />
+                        </Button>
+                    </PopoverTrigger>
+                </TooltipTrigger>
+                <TooltipContent>{label}</TooltipContent>
+            </Tooltip>
+            <PopoverContent align="start" className="w-72 p-2.5">
+                <form
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        const trimmed = value.trim();
+                        if (!trimmed) {
+                            onRemove();
+                        } else {
+                            onApply(trimmed);
+                        }
+                        setOpen(false);
+                    }}
+                    className="space-y-2"
+                >
+                    <Input
+                        value={value}
+                        onChange={(e) => setValue(e.target.value)}
+                        placeholder={placeholder}
+                        aria-label={label}
+                        className="h-8 text-xs"
+                        autoFocus
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                        {active ? (
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 gap-1 px-2 text-xs text-[var(--danger-fg)]"
+                                onClick={() => {
+                                    onRemove();
+                                    setOpen(false);
+                                }}
+                            >
+                                <Unlink className="h-3 w-3" />
+                                {removeLabel}
+                            </Button>
+                        ) : (
+                            <span />
+                        )}
+                        <Button type="submit" size="sm" className="h-7 px-2.5 text-xs">
+                            {applyLabel}
+                        </Button>
+                    </div>
+                </form>
+            </PopoverContent>
+        </Popover>
+    );
+}
+
 function ToolbarButton({
     active = false,
+    disabled = false,
     label,
     onClick,
     children,
     testId,
 }: {
     active?: boolean;
+    disabled?: boolean;
     label: string;
     onClick: () => void;
     children: React.ReactNode;
@@ -394,6 +574,7 @@ function ToolbarButton({
                     type="button"
                     variant="ghost"
                     size="icon"
+                    disabled={disabled}
                     aria-label={label}
                     aria-pressed={active}
                     data-testid={testId}
@@ -423,6 +604,10 @@ export function DocumentEditor({
     pageTitle,
     currentUser = null,
     collabPlugins = null,
+    toolbarContainer,
+    toolbarPinned = true,
+    onToggleToolbarPin,
+    onOpenHistory,
     onChange,
     onEditorReady,
     onAddComment,
@@ -443,6 +628,10 @@ export function DocumentEditor({
     pageTitle?: string;
     currentUser?: { id: number; name: string } | null;
     collabPlugins?: Plugin[] | null;
+    toolbarContainer?: HTMLElement | null;
+    toolbarPinned?: boolean;
+    onToggleToolbarPin?: () => void;
+    onOpenHistory?: () => void;
     onChange: (doc: TipTapDoc) => void;
     onEditorReady?: (editor: Editor | null) => void;
     onAddComment?: (selection: DocumentEditorSelection) => void;
@@ -897,6 +1086,13 @@ export function DocumentEditor({
         if (!collabPlugins || collabPlugins.length === 0) return null;
         return Extension.create({
             name: 'docYjsCollab',
+            addKeyboardShortcuts() {
+                return {
+                    'Mod-z': () => yUndo(this.editor.state),
+                    'Mod-y': () => yRedo(this.editor.state),
+                    'Mod-Shift-z': () => yRedo(this.editor.state),
+                };
+            },
             addProseMirrorPlugins() {
                 return collabPlugins;
             },
@@ -1193,20 +1389,86 @@ export function DocumentEditor({
         }
     }, [editor, editable]);
 
+    const [yHistoryState, setYHistoryState] = useState<{ canUndo: boolean; canRedo: boolean }>({
+        canUndo: false,
+        canRedo: false,
+    });
+
+    useEffect(() => {
+        if (!editor || !collabEnabled) {
+            setYHistoryState({ canUndo: false, canRedo: false });
+            return;
+        }
+        const yUndoState = yUndoPluginKey.getState(editor.state) as
+            | {
+                  undoManager?: {
+                      undoStack: unknown[];
+                      redoStack: unknown[];
+                      on: (event: string, fn: () => void) => void;
+                      off: (event: string, fn: () => void) => void;
+                  };
+              }
+            | undefined;
+        const manager = yUndoState?.undoManager;
+        if (!manager) {
+            setYHistoryState({ canUndo: false, canRedo: false });
+            return;
+        }
+        const sync = () => {
+            setYHistoryState({
+                canUndo: manager.undoStack.length > 0,
+                canRedo: manager.redoStack.length > 0,
+            });
+        };
+        sync();
+        manager.on('stack-item-added', sync);
+        manager.on('stack-item-popped', sync);
+        manager.on('stack-cleared', sync);
+        return () => {
+            manager.off('stack-item-added', sync);
+            manager.off('stack-item-popped', sync);
+            manager.off('stack-cleared', sync);
+        };
+    }, [editor, collabEnabled]);
+
     const state = useEditorState({
         editor,
         selector: ({ editor: ed }) => {
             if (!ed) return null;
+            const canCommands = ed.can() as unknown as { undo?: () => boolean; redo?: () => boolean };
+            const yUndoState = collabEnabledRef.current
+                ? (yUndoPluginKey.getState(ed.state) as
+                      | { undoManager?: { undoStack: unknown[]; redoStack: unknown[] } }
+                      | undefined)
+                : undefined;
+            const canUndo = yUndoState
+                ? Boolean(yUndoState.undoManager?.undoStack.length)
+                : typeof canCommands.undo === 'function'
+                  ? canCommands.undo()
+                  : false;
+            const canRedo = yUndoState
+                ? Boolean(yUndoState.undoManager?.redoStack.length)
+                : typeof canCommands.redo === 'function'
+                  ? canCommands.redo()
+                  : false;
             return {
                 h1: ed.isActive('heading', { level: 1 }),
                 h2: ed.isActive('heading', { level: 2 }),
                 h3: ed.isActive('heading', { level: 3 }),
+                h4: ed.isActive('heading', { level: 4 }),
+                h5: ed.isActive('heading', { level: 5 }),
+                h6: ed.isActive('heading', { level: 6 }),
                 bold: ed.isActive('bold'),
                 italic: ed.isActive('italic'),
+                underline: ed.isActive('underline'),
                 strike: ed.isActive('strike'),
                 code: ed.isActive('code'),
                 subscript: ed.isActive('subscript'),
                 superscript: ed.isActive('superscript'),
+                link: ed.isActive('link'),
+                linkHref: (ed.getAttributes('link').href as string | undefined) ?? '',
+                canUndo,
+                canRedo,
                 textColor: (ed.getAttributes('textStyle').color as string | undefined) ?? null,
                 highlightColor: ed.isActive('highlight')
                     ? ((ed.getAttributes('highlight').color as string | undefined) ?? '#FFF0B3')
@@ -1244,6 +1506,1014 @@ export function DocumentEditor({
     };
 
     const chain = () => editor.chain().focus();
+    const isDockedToolbar = toolbarContainer !== undefined;
+    const toolbarNode =
+        editable && state
+            ? (() => {
+                  const activeTextStyleLabel = state.h1
+                      ? t('docs.editor.blockMenu.heading1')
+                      : state.h2
+                        ? t('docs.editor.blockMenu.heading2')
+                        : state.h3
+                          ? t('docs.editor.blockMenu.heading3')
+                          : state.h4
+                            ? t('docs.editor.cmdHeading4')
+                            : state.h5
+                              ? t('docs.editor.cmdHeading5')
+                              : state.h6
+                                ? t('docs.editor.cmdHeading6')
+                                : state.blockquote
+                                  ? t('ui.cmdBlockquote')
+                                  : t('docs.editor.blockMenu.paragraph');
+                  const hasMoreFormattingActive = state.strike || state.code || state.subscript || state.superscript;
+                  const indentList = () => {
+                      if (state.taskList) chain().sinkListItem('taskItem').run();
+                      else chain().sinkListItem('listItem').run();
+                  };
+                  const outdentList = () => {
+                      if (state.taskList) chain().liftListItem('taskItem').run();
+                      else chain().liftListItem('listItem').run();
+                  };
+                  const toolbarItems = (
+                      <>
+                          {/* Group 1: AI / Voice */}
+                          <EditorAiMenu
+                              editor={editor}
+                              aiEnabled={aiEnabled}
+                              spaceId={spaceId}
+                              contextTitle={pageTitle}
+                          />
+                          <EditorVoiceButton editor={editor} />
+
+                          <Separator orientation="vertical" className="mx-1 h-4" />
+
+                          {/* Group 2: Text style, inline formatting, lists, colors */}
+                          <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                  <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      onMouseDown={(e) => e.preventDefault()}
+                                      data-testid="toolbar-text-style"
+                                      className="h-7 gap-1 px-2 text-xs font-medium text-[var(--text-primary)]"
+                                  >
+                                      <span>{activeTextStyleLabel}</span>
+                                      <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
+                                  </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="start" className="w-64 p-1">
+                                  {(() => {
+                                      const isNormal =
+                                          !state.h1 &&
+                                          !state.h2 &&
+                                          !state.h3 &&
+                                          !state.h4 &&
+                                          !state.h5 &&
+                                          !state.h6 &&
+                                          !state.blockquote;
+                                      return (
+                                          <DropdownMenuItem
+                                              onSelect={() => chain().setParagraph().run()}
+                                              className={`gap-2.5 border-l-2 py-1.5 pr-2.5 pl-2 ${
+                                                  isNormal
+                                                      ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                                      : 'border-transparent'
+                                              }`}
+                                          >
+                                              <span
+                                                  className={`inline-flex w-6 shrink-0 items-center justify-center font-sans text-sm font-medium ${
+                                                      isNormal ? 'text-[var(--accent-fg)]' : 'text-[var(--text-muted)]'
+                                                  }`}
+                                              >
+                                                  T
+                                              </span>
+                                              <span className="text-sm font-normal">
+                                                  {t('docs.editor.blockMenu.paragraph')}
+                                              </span>
+                                              <ShortcutBadge keys="Ctrl+Alt+0" />
+                                          </DropdownMenuItem>
+                                      );
+                                  })()}
+                                  {([1, 2, 3, 4, 5, 6] as const).map((lvl) => {
+                                      const isActive = state[`h${lvl}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'];
+                                      const label =
+                                          lvl <= 3
+                                              ? t(
+                                                    `docs.editor.blockMenu.heading${lvl}` as
+                                                        | 'docs.editor.blockMenu.heading1'
+                                                        | 'docs.editor.blockMenu.heading2'
+                                                        | 'docs.editor.blockMenu.heading3',
+                                                )
+                                              : t(
+                                                    `docs.editor.cmdHeading${lvl}` as
+                                                        | 'docs.editor.cmdHeading4'
+                                                        | 'docs.editor.cmdHeading5'
+                                                        | 'docs.editor.cmdHeading6',
+                                                );
+                                      const headingClass =
+                                          lvl === 1
+                                              ? 'text-[20px] font-semibold leading-tight'
+                                              : lvl === 2
+                                                ? 'text-[17px] font-semibold leading-tight'
+                                                : lvl === 3
+                                                  ? 'text-[15px] font-semibold leading-tight'
+                                                  : lvl === 4
+                                                    ? 'text-[13.5px] font-semibold leading-tight'
+                                                    : lvl === 5
+                                                      ? 'text-[12.5px] font-semibold leading-tight'
+                                                      : 'text-[11px] font-semibold uppercase tracking-wide';
+                                      return (
+                                          <DropdownMenuItem
+                                              key={lvl}
+                                              onSelect={() => chain().toggleHeading({ level: lvl }).run()}
+                                              className={`gap-2.5 border-l-2 py-1.5 pr-2.5 pl-2 ${
+                                                  isActive
+                                                      ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                                      : 'border-transparent'
+                                              }`}
+                                          >
+                                              <span
+                                                  className={`inline-flex w-6 shrink-0 items-center justify-center font-sans text-xs font-medium ${
+                                                      isActive ? 'text-[var(--accent-fg)]' : 'text-[var(--text-muted)]'
+                                                  }`}
+                                              >
+                                                  H<sub className="text-[9px]">{lvl}</sub>
+                                              </span>
+                                              <span className={headingClass}>{label}</span>
+                                              <ShortcutBadge keys={`Ctrl+Alt+${lvl}`} />
+                                          </DropdownMenuItem>
+                                      );
+                                  })}
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem
+                                      onSelect={() => chain().toggleBlockquote().run()}
+                                      className={`gap-2.5 border-l-2 py-1.5 pr-2.5 pl-2 ${
+                                          state.blockquote
+                                              ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                              : 'border-transparent'
+                                      }`}
+                                  >
+                                      <span
+                                          className={`inline-flex w-6 shrink-0 items-center justify-center ${
+                                              state.blockquote ? 'text-[var(--accent-fg)]' : 'text-[var(--text-muted)]'
+                                          }`}
+                                      >
+                                          <Quote className="h-3.5 w-3.5" />
+                                      </span>
+                                      <span className="text-sm font-normal">{t('ui.cmdBlockquote')}</span>
+                                      <ShortcutBadge keys="Ctrl+Shift+9" />
+                                  </DropdownMenuItem>
+                              </DropdownMenuContent>
+                          </DropdownMenu>
+
+                          <ToolbarButton
+                              active={state.bold}
+                              label={`${t('ui.toolbarBold')} (Ctrl+B)`}
+                              onClick={() => chain().toggleBold().run()}
+                          >
+                              <Bold className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <ToolbarButton
+                              active={state.underline}
+                              label={`${t('docs.editor.underline')} (Ctrl+U)`}
+                              testId="toolbar-underline"
+                              onClick={() => chain().toggleUnderline().run()}
+                          >
+                              <Underline className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <ToolbarButton
+                              active={state.italic}
+                              label={`${t('ui.toolbarItalic')} (Ctrl+I)`}
+                              onClick={() => chain().toggleItalic().run()}
+                          >
+                              <Italic className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <DropdownMenu>
+                              <Tooltip>
+                                  <TooltipTrigger asChild>
+                                      <DropdownMenuTrigger asChild>
+                                          <Button
+                                              type="button"
+                                              variant="ghost"
+                                              size="icon"
+                                              aria-label={t('docs.editor.moreFormatting')}
+                                              data-testid="toolbar-more-formatting"
+                                              onMouseDown={(e) => e.preventDefault()}
+                                              className={`h-7 w-5 px-0 ${
+                                                  hasMoreFormattingActive
+                                                      ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                                      : 'text-[var(--text-secondary)]'
+                                              }`}
+                                          >
+                                              <ChevronDown className="h-3 w-3" />
+                                          </Button>
+                                      </DropdownMenuTrigger>
+                                  </TooltipTrigger>
+                                  <TooltipContent>{t('docs.editor.moreFormatting')}</TooltipContent>
+                              </Tooltip>
+                              <DropdownMenuContent align="start" className="w-64 p-1">
+                                  <DropdownMenuItem
+                                      onSelect={() => chain().toggleBold().run()}
+                                      className={`gap-2.5 border-l-2 py-1.5 pr-2.5 pl-2 ${
+                                          state.bold
+                                              ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                              : 'border-transparent'
+                                      }`}
+                                  >
+                                      <span className="inline-flex w-6 shrink-0 items-center justify-center">
+                                          <Bold className="h-3.5 w-3.5" />
+                                      </span>
+                                      <span>{t('ui.toolbarBold')}</span>
+                                      <ShortcutBadge keys="Ctrl+B" />
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                      onSelect={() => chain().toggleItalic().run()}
+                                      className={`gap-2.5 border-l-2 py-1.5 pr-2.5 pl-2 ${
+                                          state.italic
+                                              ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                              : 'border-transparent'
+                                      }`}
+                                  >
+                                      <span className="inline-flex w-6 shrink-0 items-center justify-center">
+                                          <Italic className="h-3.5 w-3.5" />
+                                      </span>
+                                      <span>{t('ui.toolbarItalic')}</span>
+                                      <ShortcutBadge keys="Ctrl+I" />
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                      onSelect={() => chain().toggleUnderline().run()}
+                                      className={`gap-2.5 border-l-2 py-1.5 pr-2.5 pl-2 ${
+                                          state.underline
+                                              ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                              : 'border-transparent'
+                                      }`}
+                                  >
+                                      <span className="inline-flex w-6 shrink-0 items-center justify-center">
+                                          <Underline className="h-3.5 w-3.5" />
+                                      </span>
+                                      <span>{t('docs.editor.underline')}</span>
+                                      <ShortcutBadge keys="Ctrl+U" />
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                      onSelect={() => chain().toggleStrike().run()}
+                                      className={`gap-2.5 border-l-2 py-1.5 pr-2.5 pl-2 ${
+                                          state.strike
+                                              ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                              : 'border-transparent'
+                                      }`}
+                                  >
+                                      <span className="inline-flex w-6 shrink-0 items-center justify-center">
+                                          <Strikethrough className="h-3.5 w-3.5" />
+                                      </span>
+                                      <span>{t('ui.toolbarStrike')}</span>
+                                      <ShortcutBadge keys="Ctrl+Shift+S" />
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                      onSelect={() => chain().toggleCode().run()}
+                                      className={`gap-2.5 border-l-2 py-1.5 pr-2.5 pl-2 ${
+                                          state.code
+                                              ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                              : 'border-transparent'
+                                      }`}
+                                  >
+                                      <span className="inline-flex w-6 shrink-0 items-center justify-center">
+                                          <Code className="h-3.5 w-3.5" />
+                                      </span>
+                                      <span>{t('docs.editor.inlineCode')}</span>
+                                      <ShortcutBadge keys="Ctrl+Shift+M" />
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                      onSelect={() => chain().toggleSubscript().run()}
+                                      data-testid="toolbar-subscript"
+                                      className={`gap-2.5 border-l-2 py-1.5 pr-2.5 pl-2 ${
+                                          state.subscript
+                                              ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                              : 'border-transparent'
+                                      }`}
+                                  >
+                                      <span className="inline-flex w-6 shrink-0 items-center justify-center">
+                                          <SubscriptIcon className="h-3.5 w-3.5" />
+                                      </span>
+                                      <span>{t('docs.editor.subscript')}</span>
+                                      <ShortcutBadge keys="Ctrl+Shift+," />
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                      onSelect={() => chain().toggleSuperscript().run()}
+                                      data-testid="toolbar-superscript"
+                                      className={`gap-2.5 border-l-2 py-1.5 pr-2.5 pl-2 ${
+                                          state.superscript
+                                              ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                              : 'border-transparent'
+                                      }`}
+                                  >
+                                      <span className="inline-flex w-6 shrink-0 items-center justify-center">
+                                          <SuperscriptIcon className="h-3.5 w-3.5" />
+                                      </span>
+                                      <span>{t('docs.editor.superscript')}</span>
+                                      <ShortcutBadge keys="Ctrl+Shift+." />
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem
+                                      onSelect={() => chain().unsetAllMarks().clearNodes().run()}
+                                      className="gap-2.5 border-l-2 border-transparent py-1.5 pr-2.5 pl-2"
+                                  >
+                                      <span className="inline-flex w-6 shrink-0 items-center justify-center">
+                                          <RemoveFormatting className="h-3.5 w-3.5" />
+                                      </span>
+                                      <span>{t('docs.editor.clearFormatting')}</span>
+                                      <ShortcutBadge keys="Ctrl+\" />
+                                  </DropdownMenuItem>
+                              </DropdownMenuContent>
+                          </DropdownMenu>
+
+                          <ToolbarButton
+                              active={state.bulletList}
+                              label={`${t('ui.cmdBulletList')} (Ctrl+Shift+8)`}
+                              onClick={() => chain().toggleBulletList().run()}
+                          >
+                              <List className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <ToolbarButton
+                              active={state.orderedList}
+                              label={`${t('ui.cmdOrderedList')} (Ctrl+Shift+7)`}
+                              onClick={() => chain().toggleOrderedList().run()}
+                          >
+                              <ListOrdered className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <DropdownMenu>
+                              <Tooltip>
+                                  <TooltipTrigger asChild>
+                                      <DropdownMenuTrigger asChild>
+                                          <Button
+                                              type="button"
+                                              variant="ghost"
+                                              size="icon"
+                                              aria-label={t('docs.editor.listsMenu')}
+                                              data-testid="toolbar-lists-menu"
+                                              onMouseDown={(e) => e.preventDefault()}
+                                              className="h-7 w-5 px-0 text-[var(--text-secondary)]"
+                                          >
+                                              <ChevronDown className="h-3 w-3" />
+                                          </Button>
+                                      </DropdownMenuTrigger>
+                                  </TooltipTrigger>
+                                  <TooltipContent>{t('docs.editor.listsMenu')}</TooltipContent>
+                              </Tooltip>
+                              <DropdownMenuContent align="start" className="w-56">
+                                  <DropdownMenuItem onSelect={() => chain().toggleBulletList().run()}>
+                                      <List className="h-3.5 w-3.5" />
+                                      <span>{t('ui.cmdBulletList')}</span>
+                                      <ShortcutBadge keys="Ctrl+Shift+8" />
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onSelect={() => chain().toggleOrderedList().run()}>
+                                      <ListOrdered className="h-3.5 w-3.5" />
+                                      <span>{t('ui.cmdOrderedList')}</span>
+                                      <ShortcutBadge keys="Ctrl+Shift+7" />
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onSelect={() => chain().toggleTaskList().run()}>
+                                      <CheckSquare className="h-3.5 w-3.5" />
+                                      <span>{t('ui.cmdChecklist')}</span>
+                                      <ShortcutBadge keys="Ctrl+Shift+6" />
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem onSelect={outdentList}>
+                                      <IndentDecrease className="h-3.5 w-3.5" />
+                                      <span>{t('docs.editor.outdent')}</span>
+                                      <ShortcutBadge keys="Shift+Tab" />
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onSelect={indentList}>
+                                      <IndentIncrease className="h-3.5 w-3.5" />
+                                      <span>{t('docs.editor.indent')}</span>
+                                      <ShortcutBadge keys="Tab" />
+                                  </DropdownMenuItem>
+                              </DropdownMenuContent>
+                          </DropdownMenu>
+
+                          <ColorPickerPopover
+                              activeColor={state.textColor}
+                              swatches={TEXT_COLOR_SWATCHES}
+                              label={t('docs.editor.textColor')}
+                              resetLabel={t('docs.editor.clearColor')}
+                              icon={<Palette className="h-3.5 w-3.5" />}
+                              onSelect={(color) => chain().setColor(color).run()}
+                              onReset={() => chain().unsetColor().run()}
+                              testId="toolbar-text-color"
+                          />
+                          <ColorPickerPopover
+                              activeColor={state.highlightColor}
+                              swatches={HIGHLIGHT_COLOR_SWATCHES}
+                              label={t('docs.editor.highlightColor')}
+                              resetLabel={t('docs.editor.clearColor')}
+                              icon={<Highlighter className="h-3.5 w-3.5" />}
+                              onSelect={(color) => chain().setHighlight({ color }).run()}
+                              onReset={() => chain().unsetHighlight().run()}
+                              testId="toolbar-highlight-color"
+                          />
+
+                          <Separator orientation="vertical" className="mx-1 h-4" />
+
+                          {/* Group 3: Insert block elements */}
+                          <ToolbarButton
+                              active={state.taskList}
+                              label={t('ui.cmdChecklist')}
+                              onClick={() => chain().toggleTaskList().run()}
+                          >
+                              <CheckSquare className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <ToolbarButton label={t('ui.cmdUploadImage')} onClick={() => imageInputRef.current?.click()}>
+                              <ImagePlus className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <ToolbarButton
+                              label={`${t('docs.editor.mention')} (@)`}
+                              testId="toolbar-mention"
+                              onClick={() => chain().insertContent('@').run()}
+                          >
+                              <AtSign className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <ToolbarButton
+                              label={t('docs.editor.cmdColumns2')}
+                              testId="toolbar-layout"
+                              onClick={() =>
+                                  chain()
+                                      .insertContent({
+                                          type: 'layoutColumns',
+                                          attrs: { columns: 2 },
+                                          content: [
+                                              { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
+                                              { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
+                                          ],
+                                      })
+                                      .run()
+                              }
+                          >
+                              <Columns2 className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <ToolbarButton
+                              label={t('docs.editor.cmdTabs')}
+                              testId="toolbar-tabs"
+                              onClick={() =>
+                                  chain()
+                                      .insertContent({
+                                          type: 'tabsBlock',
+                                          attrs: { active_tab: 0 },
+                                          content: [
+                                              {
+                                                  type: 'tabPanel',
+                                                  attrs: { title: 'Tab 1' },
+                                                  content: [{ type: 'paragraph' }],
+                                              },
+                                              {
+                                                  type: 'tabPanel',
+                                                  attrs: { title: 'Tab 2' },
+                                                  content: [{ type: 'paragraph' }],
+                                              },
+                                          ],
+                                      })
+                                      .run()
+                              }
+                          >
+                              <PanelTop className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <ToolbarButton
+                              active={state.table}
+                              label={t('ui.cmdTable')}
+                              onClick={() => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
+                          >
+                              <TableIcon className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <TableSizePopover
+                              label={t('docs.editor.tableSize')}
+                              onSelect={(rows, cols) => chain().insertTable({ rows, cols, withHeaderRow: true }).run()}
+                          />
+                          <EditorInsertMenu
+                              items={[
+                                  {
+                                      id: 'mermaid',
+                                      title: t('docs.editor.cmdMermaid'),
+                                      description: t('docs.editor.cmdMermaidDesc'),
+                                      icon: <GitBranch className="h-4 w-4" />,
+                                      iconTileClass:
+                                          'border-[var(--accent-primary)]/30 bg-[var(--accent-subtle)] text-[var(--accent-fg)]',
+                                      keywords: ['diagram', 'chart', 'flowchart', 'mermaid', 'so do'],
+                                      category: 'development',
+                                      testId: 'toolbar-mermaid',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent({
+                                                  type: 'mermaidBlock',
+                                                  attrs: { code: '', view_mode: 'split' },
+                                              })
+                                              .run(),
+                                  },
+                                  {
+                                      id: 'inlineDatabase',
+                                      title: t('docs.editor.cmdInlineDatabase'),
+                                      description: t('docs.editor.cmdInlineDatabaseDesc'),
+                                      icon: <Database className="h-4 w-4" />,
+                                      keywords: ['database', 'table', 'board', 'co so du lieu'],
+                                      category: 'content',
+                                      testId: 'toolbar-inline-database',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent({
+                                                  type: 'inlineDatabase',
+                                                  attrs: { database_id: null, view_id: null },
+                                              })
+                                              .run(),
+                                  },
+                                  {
+                                      id: 'jqlIssues',
+                                      title: t('docs.editor.cmdJqlIssues'),
+                                      description: t('docs.editor.cmdJqlIssuesDesc'),
+                                      icon: <ListFilter className="h-4 w-4" />,
+                                      iconTileClass: 'text-[var(--accent-fg)]',
+                                      keywords: ['jira', 'jql', 'issues', 'work items', 'kanban'],
+                                      category: 'reporting',
+                                      testId: 'toolbar-jql-issues',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent({
+                                                  type: 'jqlIssuesBlock',
+                                                  attrs: { jql: '', view_mode: 'table', limit: 20 },
+                                              })
+                                              .run(),
+                                  },
+                                  {
+                                      id: 'codeBlock',
+                                      title: t('ui.cmdCodeBlock'),
+                                      description: t('ui.cmdCodeBlockDesc'),
+                                      icon: <Code2 className="h-4 w-4" />,
+                                      shortcut: '```',
+                                      keywords: ['code', 'snippet', 'pre'],
+                                      category: 'development',
+                                      onSelect: () => chain().toggleCodeBlock().run(),
+                                  },
+                                  {
+                                      id: 'callout',
+                                      title: t('docs.editor.cmdCallout'),
+                                      description: t('docs.editor.cmdCalloutDesc'),
+                                      icon: <Lightbulb className="h-4 w-4" />,
+                                      iconTileClass: 'text-[var(--info-fg)]',
+                                      keywords: ['info', 'panel', 'note', 'warning', 'callout'],
+                                      category: 'formatting',
+                                      testId: 'toolbar-callout',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent({
+                                                  type: 'callout',
+                                                  attrs: { tone: 'info', icon: CALLOUT_DEFAULT_ICONS.info },
+                                                  content: [{ type: 'paragraph' }],
+                                              })
+                                              .run(),
+                                  },
+                                  {
+                                      id: 'blockquote',
+                                      title: t('ui.cmdBlockquote'),
+                                      description: t('ui.cmdBlockquoteDesc'),
+                                      icon: <Quote className="h-4 w-4" />,
+                                      shortcut: '>',
+                                      keywords: ['quote', 'citation', 'trich dan'],
+                                      category: 'formatting',
+                                      onSelect: () => chain().toggleBlockquote().run(),
+                                  },
+                                  {
+                                      id: 'toggle',
+                                      title: t('docs.editor.cmdToggle'),
+                                      description: t('docs.editor.cmdToggleDesc'),
+                                      icon: <ChevronsDownUp className="h-4 w-4" />,
+                                      keywords: ['expand', 'collapse', 'toggle', 'accordion'],
+                                      category: 'formatting',
+                                      testId: 'toolbar-toggle',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent({
+                                                  type: 'toggleBlock',
+                                                  attrs: { title: '', open: true },
+                                                  content: [{ type: 'paragraph' }],
+                                              })
+                                              .run(),
+                                  },
+                                  {
+                                      id: 'statusBadge',
+                                      title: t('docs.editor.cmdStatusBadge'),
+                                      description: t('docs.editor.cmdStatusBadgeDesc'),
+                                      icon: <Tag className="h-4 w-4" />,
+                                      iconTileClass: 'text-[var(--status-done-fg)]',
+                                      keywords: ['status', 'badge', 'pill', 'trang thai'],
+                                      category: 'formatting',
+                                      testId: 'toolbar-status-badge',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent({
+                                                  type: 'statusBadge',
+                                                  attrs: { label: 'In Progress', color: 'blue' },
+                                              })
+                                              .run(),
+                                  },
+                                  {
+                                      id: 'divider',
+                                      title: t('ui.cmdDivider'),
+                                      description: t('ui.cmdDividerDesc'),
+                                      icon: <Minus className="h-4 w-4" />,
+                                      shortcut: '---',
+                                      keywords: ['divider', 'hr', 'line', 'rule'],
+                                      category: 'formatting',
+                                      onSelect: () => chain().setHorizontalRule().run(),
+                                  },
+                                  {
+                                      id: 'date',
+                                      title: t('docs.editor.cmdDate'),
+                                      description: t('docs.editor.cmdDateDesc'),
+                                      icon: <CalendarDays className="h-4 w-4" />,
+                                      shortcut: '//',
+                                      keywords: ['date', 'calendar', 'today', 'ngay'],
+                                      category: 'formatting',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent([
+                                                  { type: 'dateInline', attrs: { date: todayIsoDate() } },
+                                                  { type: 'text', text: ' ' },
+                                              ])
+                                              .run(),
+                                  },
+                                  {
+                                      id: 'toc',
+                                      title: t('docs.editor.cmdToc'),
+                                      description: t('docs.editor.cmdTocDesc'),
+                                      icon: <ListTree className="h-4 w-4" />,
+                                      keywords: ['toc', 'table of contents', 'outline', 'muc luc'],
+                                      category: 'navigation',
+                                      testId: 'toolbar-toc',
+                                      onSelect: () => chain().insertContent({ type: 'tocBlock' }).run(),
+                                  },
+                                  {
+                                      id: 'file',
+                                      title: t('docs.editor.cmdFile'),
+                                      description: t('docs.editor.cmdFileDesc'),
+                                      icon: <Paperclip className="h-4 w-4" />,
+                                      keywords: ['file', 'upload', 'attachment', 'video', 'pdf'],
+                                      category: 'media',
+                                      onSelect: () => fileInputRef.current?.click(),
+                                  },
+                                  {
+                                      id: 'pageEmbed',
+                                      title: t('docs.editor.cmdPage'),
+                                      description: t('docs.editor.cmdPageDesc'),
+                                      icon: <FilePlus2 className="h-4 w-4" />,
+                                      keywords: ['page', 'link', 'embed', 'doc'],
+                                      category: 'navigation',
+                                      onSelect: () => setPagePickerOpen(true),
+                                  },
+                                  {
+                                      id: 'mathBlock',
+                                      title: t('docs.editor.cmdMathBlock'),
+                                      description: t('docs.editor.cmdMathBlockDesc'),
+                                      icon: <Sigma className="h-4 w-4" />,
+                                      keywords: ['math', 'latex', 'equation', 'formula'],
+                                      category: 'development',
+                                      testId: 'toolbar-math-block',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent({ type: 'mathBlock', attrs: { latex: '' } })
+                                              .run(),
+                                  },
+                                  {
+                                      id: 'columns3',
+                                      title: t('docs.editor.cmdColumns3'),
+                                      description: t('docs.editor.cmdColumns3Desc'),
+                                      icon: <Columns3 className="h-4 w-4" />,
+                                      keywords: ['columns', 'layout', 'grid', '3'],
+                                      category: 'formatting',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent({
+                                                  type: 'layoutColumns',
+                                                  attrs: { columns: 3 },
+                                                  content: [
+                                                      { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
+                                                      { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
+                                                      { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
+                                                  ],
+                                              })
+                                              .run(),
+                                  },
+                                  {
+                                      id: 'anchor',
+                                      title: t('docs.editor.cmdAnchor'),
+                                      description: t('docs.editor.cmdAnchorDesc'),
+                                      icon: <AnchorIcon className="h-4 w-4" />,
+                                      keywords: ['anchor', 'link', 'jump', 'section'],
+                                      category: 'navigation',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent([
+                                                  { type: 'anchor', attrs: { id: 'section' } },
+                                                  { type: 'text', text: ' ' },
+                                              ])
+                                              .run(),
+                                  },
+                                  {
+                                      id: 'footnote',
+                                      title: t('docs.editor.footnoteLabel'),
+                                      description: t('docs.editor.insertFootnoteDesc'),
+                                      icon: <BookOpenCheck className="h-4 w-4" />,
+                                      keywords: ['footnote', 'note', 'reference'],
+                                      category: 'content',
+                                      onSelect: () => insertFootnotePair(editor),
+                                  },
+                                  {
+                                      id: 'syncedBlock',
+                                      title: t('docs.editor.cmdSyncedBlock'),
+                                      description: t('docs.editor.cmdSyncedBlockDesc'),
+                                      icon: <RefreshCw className="h-4 w-4" />,
+                                      keywords: ['synced', 'sync', 'reuse'],
+                                      category: 'content',
+                                      onSelect: () => {
+                                          const syncGroupId =
+                                              typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                                                  ? crypto.randomUUID()
+                                                  : `sync-${Date.now()}`;
+                                          chain()
+                                              .insertContent({
+                                                  type: 'syncedBlock',
+                                                  attrs: { sync_group_id: syncGroupId },
+                                                  content: [{ type: 'paragraph' }],
+                                              })
+                                              .run();
+                                      },
+                                  },
+                                  {
+                                      id: 'openApi',
+                                      title: t('docs.editor.cmdOpenApi'),
+                                      description: t('docs.editor.cmdOpenApiDesc'),
+                                      icon: <FileCode2 className="h-4 w-4" />,
+                                      keywords: ['openapi', 'swagger', 'api', 'yaml', 'json'],
+                                      category: 'development',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent({
+                                                  type: 'openApiBlock',
+                                                  attrs: { source_type: 'inline', spec_text: '' },
+                                              })
+                                              .run(),
+                                  },
+                                  {
+                                      id: 'excerpt',
+                                      title: t('docs.editor.cmdExcerpt'),
+                                      description: t('docs.editor.cmdExcerptDesc'),
+                                      icon: <BookOpenCheck className="h-4 w-4" />,
+                                      keywords: ['excerpt', 'snippet', 'reuse'],
+                                      category: 'content',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent({
+                                                  type: 'excerpt',
+                                                  attrs: { name: null, hidden: false },
+                                                  content: [{ type: 'paragraph' }],
+                                              })
+                                              .run(),
+                                  },
+                                  {
+                                      id: 'excerptInclude',
+                                      title: t('docs.editor.cmdExcerptInclude'),
+                                      description: t('docs.editor.cmdExcerptIncludeDesc'),
+                                      icon: <FilePlus2 className="h-4 w-4" />,
+                                      keywords: ['excerpt', 'include', 'embed'],
+                                      category: 'content',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent({
+                                                  type: 'excerptInclude',
+                                                  attrs: { page_id: null, excerpt_name: null, show_panel: true },
+                                              })
+                                              .run(),
+                                  },
+                                  {
+                                      id: 'contentByLabel',
+                                      title: t('docs.editor.cmdContentByLabel'),
+                                      description: t('docs.editor.cmdContentByLabelDesc'),
+                                      icon: <Tags className="h-4 w-4" />,
+                                      keywords: ['label', 'list', 'macro'],
+                                      category: 'reporting',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent({
+                                                  type: 'contentByLabel',
+                                                  attrs: {
+                                                      labels: [],
+                                                      scope: 'space',
+                                                      limit: 20,
+                                                      show_excerpt: false,
+                                                  },
+                                              })
+                                              .run(),
+                                  },
+                                  {
+                                      id: 'pagePropertiesReport',
+                                      title: t('docs.editor.cmdPagePropertiesReport'),
+                                      description: t('docs.editor.cmdPagePropertiesReportDesc'),
+                                      icon: <TableProperties className="h-4 w-4" />,
+                                      keywords: ['properties', 'report', 'table', 'macro'],
+                                      category: 'reporting',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent({
+                                                  type: 'pagePropertiesReport',
+                                                  attrs: { labels: [], columns: [], limit: 20 },
+                                              })
+                                              .run(),
+                                  },
+                                  {
+                                      id: 'inlineTasksReport',
+                                      title: t('docs.editor.cmdInlineTasksReport'),
+                                      description: t('docs.editor.cmdInlineTasksReportDesc'),
+                                      icon: <CheckSquare className="h-4 w-4" />,
+                                      keywords: ['tasks', 'action items', 'report', 'macro'],
+                                      category: 'reporting',
+                                      onSelect: () =>
+                                          chain()
+                                              .insertContent({
+                                                  type: 'inlineTasksReport',
+                                                  attrs: { scope: 'space', status: 'pending', limit: 50 },
+                                              })
+                                              .run(),
+                                  },
+                              ]}
+                          />
+
+                          {state.codeBlock && (
+                              <>
+                                  <Separator orientation="vertical" className="mx-0.5 h-5" />
+                                  <Select
+                                      value={state.codeLanguage}
+                                      onValueChange={(lang) =>
+                                          chain()
+                                              .updateAttributes('codeBlock', {
+                                                  language: lang === PLAIN_LANGUAGE ? null : lang,
+                                              })
+                                              .run()
+                                      }
+                                  >
+                                      <SelectTrigger
+                                          className="h-7 w-36 text-xs"
+                                          aria-label={t('docs.editor.codeLanguage')}
+                                          data-testid="code-language-select"
+                                      >
+                                          <SelectValue />
+                                      </SelectTrigger>
+                                      <SelectContent className="max-h-72">
+                                          {languages.map((lang) => (
+                                              <SelectItem key={lang} value={lang} className="text-xs">
+                                                  {lang === PLAIN_LANGUAGE ? t('docs.editor.plainText') : lang}
+                                              </SelectItem>
+                                          ))}
+                                      </SelectContent>
+                                  </Select>
+                              </>
+                          )}
+
+                          {state.table && (
+                              <>
+                                  <Separator orientation="vertical" className="mx-0.5 h-5" />
+                                  <ToolbarButton
+                                      label={t('docs.editor.addRow')}
+                                      onClick={() => chain().addRowAfter().run()}
+                                  >
+                                      <Rows3 className="h-3.5 w-3.5" />
+                                  </ToolbarButton>
+                                  <ToolbarButton
+                                      label={t('docs.editor.addColumn')}
+                                      onClick={() => chain().addColumnAfter().run()}
+                                  >
+                                      <Columns3 className="h-3.5 w-3.5" />
+                                  </ToolbarButton>
+                                  <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      className="h-7 px-2 text-xs"
+                                      onClick={() => chain().deleteRow().run()}
+                                  >
+                                      {t('docs.editor.deleteRow')}
+                                  </Button>
+                                  <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      className="h-7 px-2 text-xs"
+                                      onClick={() => chain().deleteColumn().run()}
+                                  >
+                                      {t('docs.editor.deleteColumn')}
+                                  </Button>
+                                  <ToolbarButton
+                                      label={t('docs.editor.deleteTable')}
+                                      onClick={() => chain().deleteTable().run()}
+                                  >
+                                      <Trash2 className="h-3.5 w-3.5 text-[var(--danger-fg)]" />
+                                  </ToolbarButton>
+                              </>
+                          )}
+
+                          {/* Group 4: Link */}
+                          <Separator orientation="vertical" className="mx-1 h-4" />
+                          <LinkPopover
+                              active={state.link}
+                              href={state.linkHref}
+                              label={`${t('docs.editor.link')} (Ctrl+K)`}
+                              placeholder={t('docs.editor.linkUrlPlaceholder')}
+                              applyLabel={t('docs.editor.applyLink')}
+                              removeLabel={t('docs.editor.removeLink')}
+                              onApply={(url) => chain().extendMarkRange('link').setLink({ href: url }).run()}
+                              onRemove={() => chain().extendMarkRange('link').unsetLink().run()}
+                          />
+
+                          {/* Group 5: History & Changes */}
+                          <Separator orientation="vertical" className="mx-1 h-4" />
+                          <ToolbarButton
+                              disabled={!(collabEnabled ? yHistoryState.canUndo : state.canUndo)}
+                              label={`${t('ui.toolbarUndo')} (Ctrl+Z)`}
+                              testId="toolbar-undo"
+                              onClick={() => {
+                                  if (collabEnabledRef.current) {
+                                      yUndo(editor.state);
+                                      editor.view.focus();
+                                  } else {
+                                      (chain() as unknown as { undo?: () => { run: () => boolean } }).undo?.().run();
+                                  }
+                              }}
+                          >
+                              <Undo2 className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <ToolbarButton
+                              disabled={!(collabEnabled ? yHistoryState.canRedo : state.canRedo)}
+                              label={`${t('ui.toolbarRedo')} (Ctrl+Y)`}
+                              testId="toolbar-redo"
+                              onClick={() => {
+                                  if (collabEnabledRef.current) {
+                                      yRedo(editor.state);
+                                      editor.view.focus();
+                                  } else {
+                                      (chain() as unknown as { redo?: () => { run: () => boolean } }).redo?.().run();
+                                  }
+                              }}
+                          >
+                              <Redo2 className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          {onOpenHistory && (
+                              <ToolbarButton
+                                  label={t('docs.editor.viewHistory')}
+                                  testId="toolbar-history"
+                                  onClick={onOpenHistory}
+                              >
+                                  <History className="h-3.5 w-3.5" />
+                              </ToolbarButton>
+                          )}
+
+                          {/* Group 6: Toolbar Pinning */}
+                          {onToggleToolbarPin && (
+                              <>
+                                  <Separator orientation="vertical" className="mx-1 h-4" />
+                                  <ToolbarButton
+                                      active={toolbarPinned}
+                                      label={
+                                          toolbarPinned ? t('docs.editor.unpinToolbar') : t('docs.editor.pinToolbar')
+                                      }
+                                      testId="toolbar-pin-toggle"
+                                      onClick={onToggleToolbarPin}
+                                  >
+                                      {toolbarPinned ? (
+                                          <PinOff className="h-3.5 w-3.5" />
+                                      ) : (
+                                          <Pin className="h-3.5 w-3.5" />
+                                      )}
+                                  </ToolbarButton>
+                              </>
+                          )}
+                      </>
+                  );
+
+                  return isDockedToolbar ? (
+                      <div
+                          className="flex items-center overflow-x-auto border-b border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 py-1.5 scrollbar-none print:hidden"
+                          data-testid="doc-editor-toolbar"
+                      >
+                          <div className="flex shrink-0 items-center gap-0.5">{toolbarItems}</div>
+                      </div>
+                  ) : (
+                      <div
+                          className={
+                              onToggleToolbarPin
+                                  ? 'mb-4 flex flex-wrap items-center gap-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-1 shadow-2xs print:hidden'
+                                  : 'sticky top-2 z-20 -mx-1 mb-4 flex flex-wrap items-center gap-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/95 px-1.5 py-1 shadow-xs backdrop-blur-xs print:hidden'
+                          }
+                          data-testid="doc-editor-toolbar"
+                      >
+                          {toolbarItems}
+                      </div>
+                  );
+              })()
+            : null;
 
     return (
         <div
@@ -1252,485 +2522,11 @@ export function DocumentEditor({
             data-testid="document-editor"
             data-focus-mode={focusMode ? 'true' : 'false'}
         >
-            {editable && state && (
-                <div
-                    className="sticky top-[6.75rem] z-20 -mx-1 mb-4 flex flex-wrap items-center gap-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/95 px-1.5 py-1 shadow-xs backdrop-blur-xs print:hidden"
-                    data-testid="doc-editor-toolbar"
-                >
-                    <EditorAiMenu editor={editor} aiEnabled={aiEnabled} spaceId={spaceId} contextTitle={pageTitle} />
-                    <EditorVoiceButton editor={editor} />
-                    <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-[var(--border-default)]" />
-                    <ToolbarButton
-                        active={state.h1}
-                        label={t('ui.cmdHeading1')}
-                        onClick={() => chain().toggleHeading({ level: 1 }).run()}
-                    >
-                        <Heading1 className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        active={state.h2}
-                        label={t('ui.cmdHeading2')}
-                        onClick={() => chain().toggleHeading({ level: 2 }).run()}
-                    >
-                        <Heading2 className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        active={state.h3}
-                        label={t('docs.editor.cmdHeading3')}
-                        onClick={() => chain().toggleHeading({ level: 3 }).run()}
-                    >
-                        <Heading3 className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <Separator orientation="vertical" className="mx-0.5 h-5" />
-                    <ToolbarButton
-                        active={state.bold}
-                        label={t('ui.toolbarBold')}
-                        onClick={() => chain().toggleBold().run()}
-                    >
-                        <Bold className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        active={state.italic}
-                        label={t('ui.toolbarItalic')}
-                        onClick={() => chain().toggleItalic().run()}
-                    >
-                        <Italic className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        active={state.strike}
-                        label={t('ui.toolbarStrike')}
-                        onClick={() => chain().toggleStrike().run()}
-                    >
-                        <Strikethrough className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        active={state.code}
-                        label={t('docs.editor.inlineCode')}
-                        onClick={() => chain().toggleCode().run()}
-                    >
-                        <Code className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        active={state.subscript}
-                        label={t('docs.editor.subscript')}
-                        testId="toolbar-subscript"
-                        onClick={() => chain().toggleSubscript().run()}
-                    >
-                        <SubscriptIcon className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        active={state.superscript}
-                        label={t('docs.editor.superscript')}
-                        testId="toolbar-superscript"
-                        onClick={() => chain().toggleSuperscript().run()}
-                    >
-                        <SuperscriptIcon className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ColorPickerPopover
-                        activeColor={state.textColor}
-                        swatches={TEXT_COLOR_SWATCHES}
-                        label={t('docs.editor.textColor')}
-                        resetLabel={t('docs.editor.clearColor')}
-                        icon={<Palette className="h-3.5 w-3.5" />}
-                        onSelect={(color) => chain().setColor(color).run()}
-                        onReset={() => chain().unsetColor().run()}
-                        testId="toolbar-text-color"
-                    />
-                    <ColorPickerPopover
-                        activeColor={state.highlightColor}
-                        swatches={HIGHLIGHT_COLOR_SWATCHES}
-                        label={t('docs.editor.highlightColor')}
-                        resetLabel={t('docs.editor.clearColor')}
-                        icon={<Highlighter className="h-3.5 w-3.5" />}
-                        onSelect={(color) => chain().setHighlight({ color }).run()}
-                        onReset={() => chain().unsetHighlight().run()}
-                        testId="toolbar-highlight-color"
-                    />
-                    <Separator orientation="vertical" className="mx-0.5 h-5" />
-                    <ToolbarButton
-                        active={state.bulletList}
-                        label={t('ui.cmdBulletList')}
-                        onClick={() => chain().toggleBulletList().run()}
-                    >
-                        <List className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        active={state.orderedList}
-                        label={t('ui.cmdOrderedList')}
-                        onClick={() => chain().toggleOrderedList().run()}
-                    >
-                        <ListOrdered className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        active={state.taskList}
-                        label={t('ui.cmdChecklist')}
-                        onClick={() => chain().toggleTaskList().run()}
-                    >
-                        <CheckSquare className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        active={state.blockquote}
-                        label={t('ui.cmdBlockquote')}
-                        onClick={() => chain().toggleBlockquote().run()}
-                    >
-                        <Quote className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <Separator orientation="vertical" className="mx-0.5 h-5" />
-                    <ToolbarButton
-                        active={state.callout}
-                        label={t('docs.editor.cmdCallout')}
-                        testId="toolbar-callout"
-                        onClick={() =>
-                            chain()
-                                .insertContent({
-                                    type: 'callout',
-                                    attrs: { tone: 'info', icon: CALLOUT_DEFAULT_ICONS.info },
-                                    content: [{ type: 'paragraph' }],
-                                })
-                                .run()
-                        }
-                    >
-                        <Lightbulb className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        active={state.toggle}
-                        label={t('docs.editor.cmdToggle')}
-                        testId="toolbar-toggle"
-                        onClick={() =>
-                            chain()
-                                .insertContent({
-                                    type: 'toggleBlock',
-                                    attrs: { title: '', open: true },
-                                    content: [{ type: 'paragraph' }],
-                                })
-                                .run()
-                        }
-                    >
-                        <ChevronsDownUp className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        active={state.codeBlock}
-                        label={t('ui.cmdCodeBlock')}
-                        onClick={() => chain().toggleCodeBlock().run()}
-                    >
-                        <Code2 className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        active={state.table}
-                        label={t('ui.cmdTable')}
-                        onClick={() => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
-                    >
-                        <TableIcon className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        label={t('docs.editor.cmdToc')}
-                        testId="toolbar-toc"
-                        onClick={() => chain().insertContent({ type: 'tocBlock' }).run()}
-                    >
-                        <ListTree className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton label={t('ui.cmdDivider')} onClick={() => chain().setHorizontalRule().run()}>
-                        <Minus className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <Separator orientation="vertical" className="mx-0.5 h-5" />
-                    <ToolbarButton label={t('ui.cmdUploadImage')} onClick={() => imageInputRef.current?.click()}>
-                        <ImagePlus className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton label={t('docs.editor.cmdFile')} onClick={() => fileInputRef.current?.click()}>
-                        <Paperclip className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton label={t('docs.editor.cmdPage')} onClick={() => setPagePickerOpen(true)}>
-                        <FilePlus2 className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        label={t('docs.editor.cmdStatusBadge')}
-                        testId="toolbar-status-badge"
-                        onClick={() =>
-                            chain()
-                                .insertContent({ type: 'statusBadge', attrs: { label: 'In Progress', color: 'blue' } })
-                                .run()
-                        }
-                    >
-                        <Tag className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        label={t('docs.editor.cmdMathBlock')}
-                        testId="toolbar-math-block"
-                        onClick={() =>
-                            chain()
-                                .insertContent({ type: 'mathBlock', attrs: { latex: '' } })
-                                .run()
-                        }
-                    >
-                        <Sigma className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <ToolbarButton
-                        label={t('docs.editor.cmdMermaid')}
-                        testId="toolbar-mermaid"
-                        onClick={() =>
-                            chain()
-                                .insertContent({ type: 'mermaidBlock', attrs: { code: '', view_mode: 'split' } })
-                                .run()
-                        }
-                    >
-                        <GitBranch className="h-3.5 w-3.5" />
-                    </ToolbarButton>
-                    <DropdownMenu>
-                        <Tooltip>
-                            <TooltipTrigger asChild>
-                                <DropdownMenuTrigger asChild>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        aria-label={t('docs.editor.blockMenu.addBlockBelow')}
-                                        data-testid="toolbar-insert-macro"
-                                        onMouseDown={(e) => e.preventDefault()}
-                                        className="h-7 w-7 text-[var(--text-secondary)]"
-                                    >
-                                        <Plus className="h-3.5 w-3.5" />
-                                    </Button>
-                                </DropdownMenuTrigger>
-                            </TooltipTrigger>
-                            <TooltipContent>{t('docs.editor.blockMenu.addBlockBelow')}</TooltipContent>
-                        </Tooltip>
-                        <DropdownMenuContent align="start" className="w-56">
-                            <DropdownMenuItem
-                                onSelect={() =>
-                                    chain()
-                                        .insertContent({
-                                            type: 'layoutColumns',
-                                            attrs: { columns: 2 },
-                                            content: [
-                                                { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
-                                                { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
-                                            ],
-                                        })
-                                        .run()
-                                }
-                            >
-                                <Columns2 className="h-3.5 w-3.5" />
-                                {t('docs.editor.cmdColumns2')}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                                onSelect={() =>
-                                    chain()
-                                        .insertContent({
-                                            type: 'layoutColumns',
-                                            attrs: { columns: 3 },
-                                            content: [
-                                                { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
-                                                { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
-                                                { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
-                                            ],
-                                        })
-                                        .run()
-                                }
-                            >
-                                <Columns3 className="h-3.5 w-3.5" />
-                                {t('docs.editor.cmdColumns3')}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                                onSelect={() =>
-                                    chain()
-                                        .insertContent({
-                                            type: 'tabsBlock',
-                                            attrs: { active_tab: 0 },
-                                            content: [
-                                                {
-                                                    type: 'tabPanel',
-                                                    attrs: { title: 'Tab 1' },
-                                                    content: [{ type: 'paragraph' }],
-                                                },
-                                                {
-                                                    type: 'tabPanel',
-                                                    attrs: { title: 'Tab 2' },
-                                                    content: [{ type: 'paragraph' }],
-                                                },
-                                            ],
-                                        })
-                                        .run()
-                                }
-                            >
-                                <PanelTop className="h-3.5 w-3.5" />
-                                {t('docs.editor.cmdTabs')}
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                                onSelect={() =>
-                                    chain()
-                                        .insertContent([
-                                            { type: 'dateInline', attrs: { date: todayIsoDate() } },
-                                            { type: 'text', text: ' ' },
-                                        ])
-                                        .run()
-                                }
-                            >
-                                <CalendarDays className="h-3.5 w-3.5" />
-                                {t('docs.editor.cmdDate')}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                                onSelect={() =>
-                                    chain()
-                                        .insertContent([
-                                            { type: 'anchor', attrs: { id: 'section' } },
-                                            { type: 'text', text: ' ' },
-                                        ])
-                                        .run()
-                                }
-                            >
-                                <AnchorIcon className="h-3.5 w-3.5" />
-                                {t('docs.editor.cmdAnchor')}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => insertFootnotePair(editor)}>
-                                <BookOpenCheck className="h-3.5 w-3.5" />
-                                {t('docs.editor.footnoteLabel')}
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                                onSelect={() =>
-                                    chain()
-                                        .insertContent({
-                                            type: 'excerpt',
-                                            attrs: { name: null, hidden: false },
-                                            content: [{ type: 'paragraph' }],
-                                        })
-                                        .run()
-                                }
-                            >
-                                <BookOpenCheck className="h-3.5 w-3.5" />
-                                {t('docs.editor.cmdExcerpt')}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                                onSelect={() =>
-                                    chain()
-                                        .insertContent({
-                                            type: 'excerptInclude',
-                                            attrs: { page_id: null, excerpt_name: null, show_panel: true },
-                                        })
-                                        .run()
-                                }
-                            >
-                                <FilePlus2 className="h-3.5 w-3.5" />
-                                {t('docs.editor.cmdExcerptInclude')}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                                onSelect={() =>
-                                    chain()
-                                        .insertContent({
-                                            type: 'contentByLabel',
-                                            attrs: { labels: [], scope: 'space', limit: 20, show_excerpt: false },
-                                        })
-                                        .run()
-                                }
-                            >
-                                <Tags className="h-3.5 w-3.5" />
-                                {t('docs.editor.cmdContentByLabel')}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                                onSelect={() =>
-                                    chain()
-                                        .insertContent({
-                                            type: 'pagePropertiesReport',
-                                            attrs: { labels: [], columns: [], limit: 20 },
-                                        })
-                                        .run()
-                                }
-                            >
-                                <TableProperties className="h-3.5 w-3.5" />
-                                {t('docs.editor.cmdPagePropertiesReport')}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                                onSelect={() =>
-                                    chain()
-                                        .insertContent({
-                                            type: 'inlineTasksReport',
-                                            attrs: { scope: 'space', status: 'pending', limit: 50 },
-                                        })
-                                        .run()
-                                }
-                            >
-                                <CheckSquare className="h-3.5 w-3.5" />
-                                {t('docs.editor.cmdInlineTasksReport')}
-                            </DropdownMenuItem>
-                        </DropdownMenuContent>
-                    </DropdownMenu>
-
-                    {state.codeBlock && (
-                        <>
-                            <Separator orientation="vertical" className="mx-0.5 h-5" />
-                            <Select
-                                value={state.codeLanguage}
-                                onValueChange={(lang) =>
-                                    chain()
-                                        .updateAttributes('codeBlock', {
-                                            language: lang === PLAIN_LANGUAGE ? null : lang,
-                                        })
-                                        .run()
-                                }
-                            >
-                                <SelectTrigger
-                                    className="h-7 w-36 text-xs"
-                                    aria-label={t('docs.editor.codeLanguage')}
-                                    data-testid="code-language-select"
-                                >
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent className="max-h-72">
-                                    {languages.map((lang) => (
-                                        <SelectItem key={lang} value={lang} className="text-xs">
-                                            {lang === PLAIN_LANGUAGE ? t('docs.editor.plainText') : lang}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </>
-                    )}
-
-                    {state.table && (
-                        <>
-                            <Separator orientation="vertical" className="mx-0.5 h-5" />
-                            <ToolbarButton label={t('docs.editor.addRow')} onClick={() => chain().addRowAfter().run()}>
-                                <Rows3 className="h-3.5 w-3.5" />
-                            </ToolbarButton>
-                            <ToolbarButton
-                                label={t('docs.editor.addColumn')}
-                                onClick={() => chain().addColumnAfter().run()}
-                            >
-                                <Columns3 className="h-3.5 w-3.5" />
-                            </ToolbarButton>
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="h-7 px-2 text-xs"
-                                onClick={() => chain().deleteRow().run()}
-                            >
-                                {t('docs.editor.deleteRow')}
-                            </Button>
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="h-7 px-2 text-xs"
-                                onClick={() => chain().deleteColumn().run()}
-                            >
-                                {t('docs.editor.deleteColumn')}
-                            </Button>
-                            <ToolbarButton
-                                label={t('docs.editor.deleteTable')}
-                                onClick={() => chain().deleteTable().run()}
-                            >
-                                <Trash2 className="h-3.5 w-3.5 text-[var(--danger-fg)]" />
-                            </ToolbarButton>
-                        </>
-                    )}
-
-                    <span className="ml-auto hidden pr-1 text-[10px] text-[var(--text-muted)] lg:inline">
-                        {t('docs.editor.hint')}
-                    </span>
-                </div>
-            )}
+            {isDockedToolbar
+                ? toolbarContainer && toolbarNode
+                    ? createPortal(toolbarNode, toolbarContainer)
+                    : null
+                : toolbarNode}
 
             <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={handlePick} />
             <input ref={fileInputRef} type="file" className="hidden" onChange={handlePick} />

@@ -1,0 +1,154 @@
+# Compasify Design System (`DESIGN.md`)
+
+Living source of truth for Compasify's UI design system, reusable component conventions, and generalized UI refinements.
+
+> **Scope split**: Keep brand logo specs and static asset inventory in `docs/BRAND_GUIDELINES.md`, product/architecture decisions in `DECISIONS.md`, and UI tokens, component patterns, and visual/interaction refinements here.
+
+## Maintenance Rules
+
+- **Consult before UI work**: Read this file before building new screens or modifying existing UI. Match existing tokens, primitives, and patterns rather than introducing one-off styles.
+- **Generalize UI refinements**: Whenever a UI fix or polish pass establishes a reusable rule (spacing, overflow handling, modal scrolling, form ergonomics, badge semantics, dark-mode contrast, etc.), add or refine a concise rule here automatically—no need to ask the user unless the change conflicts with an existing standard or product decision.
+- **No hardcoded colors**: Use CSS custom properties (`var(--...)`) from `resources/css/app.css` so light mode, dark mode, and print styles stay in sync. Only use explicit hex values when a token does not exist (and promote recurring colors to tokens in `resources/css/app.css` + this file).
+- **Keep it reusable**: Record generalizable rules and conventions, not one-off page-specific implementation trivia.
+
+---
+
+## 1. Foundations & Tokens (`resources/css/app.css`)
+
+Compasify follows a crisp, high-contrast, Jira/Atlassian-inspired visual language built on Tailwind CSS v4 (`@import 'tailwindcss'`), CSS custom properties, and Radix UI primitives.
+
+### Theme & Density Modes
+
+- **Themes**: `light`, `dark`, and `system` via `useTheme()` (`resources/js/hooks/useTheme.ts`). Dark mode toggles `.dark` on `<html>` (`@custom-variant dark (&:where(.dark, .dark *))`). Every new surface, border, text, badge, chart, and editor mark must maintain Light + Dark WCAG AA contrast parity.
+- **Density**: `comfortable` (default) and `compact` (`html.density-compact`) via `useDensity()` (`resources/js/hooks/useDensity.ts`). Use density tokens for dense lists, tables, and board cards:
+  - `--density-row-py`: `0.625rem` (comfortable) / `0.325rem` (compact)
+  - `--density-card-p`: `0.75rem` (comfortable) / `0.5rem` (compact)
+  - `--density-gap`: `0.75rem` (comfortable) / `0.45rem` (compact)
+
+### Color Tokens
+
+| Role | CSS Variable | Light | Dark | Usage |
+|---|---|---|---|---|
+| Canvas | `--bg-canvas` | `#ffffff` | `#1d2125` | Page background, form input background |
+| Surface | `--bg-surface` | `#f7f8f9` | `#22272b` | Sidebars, secondary panels, table headers, callouts |
+| Elevated | `--bg-elevated` | `#ffffff` | `#282e33` | Cards, dialogs, sheets, popovers, dropdowns, TopNav |
+| Subtle | `--bg-subtle` | `#f1f2f4` | `#2c333a` | Secondary buttons, tabs rail, pills, code blocks, skeletons |
+| Hover | `--bg-hover` | `#e9ebee` | `#38414a` | Interactive row/button/menu hover fill |
+| Overlay | `--bg-overlay` | `rgba(9,30,66,0.54)` | `rgba(16,18,20,0.72)` | Dialog, AlertDialog, and Sheet backdrops |
+| Text Primary | `--text-primary` | `#172b4d` | `#dee4ea` | Headings, primary copy, active tab labels |
+| Text Secondary | `--text-secondary` | `#44546f` | `#b6c2cf` | Supporting copy, inactive tabs, ghost button text |
+| Text Muted | `--text-muted` | `#626f86` | `#8c9bab` | Metadata, placeholders, descriptions, secondary icons |
+| Border Default | `--border-default` | `#dfe1e6` | `#38414a` | Standard cards, inputs, dividers, chrome |
+| Border Subtle | `--border-subtle` | `#ebecf0` | `#2c333a` | Soft inner dividers, subtle containers |
+| Border Strong | `--border-strong` | `#b3b9c4` | `#596773` | Hover borders, scrollbars, blockquotes |
+| Accent Primary | `--accent-primary` | `#0c66e4` | `#579dff` | Primary CTA background, active indicators |
+| Accent Hover | `--accent-primary-hover` | `#0055cc` | `#85b8ff` | Primary CTA hover |
+| Accent Subtle | `--accent-subtle` | `#e9f2ff` | `#1c2b41` | Active nav fill, selected cells, mentions |
+| Accent FG | `--accent-fg` | `#0c66e4` | `#579dff` | Links, active indicators, checkmarks |
+| Focus Ring | `--focus-ring` | `#388bff` | `#579dff` | Keyboard `focus-visible` outlines/rings |
+
+### Semantic & Workflow Status Tokens
+
+| State | Background | Foreground |
+|---|---|---|
+| To Do / Neutral | `--status-todo-bg` (`#dfe1e6` / `#2c333a`) | `--status-todo-fg` (`#44546f` / `#b6c2cf`) |
+| In Progress / Info | `--status-in-progress-bg` / `--info-bg` (`#e9f2ff` / `#1c2b41`) | `--status-in-progress-fg` / `--info-fg` (`#0c66e4` / `#579dff`) |
+| Done / Success | `--status-done-bg` / `--success-bg` (`#dcfff1` / `#1c3329`) | `--status-done-fg` / `--success-fg` (`#1f845a` / `#4bce97`) |
+| Warning | `--warning-bg` (`#fff7d6` / `#332e1b`) | `--warning-fg` (`#a54800` / `#f5cd47`) |
+| Danger / Destructive | `--danger-bg` (`#ffeceb` / `#42221f`) | `--danger-fg` (`#ae2e24` / `#f87168`) |
+
+### Typography
+
+- **UI Sans (`--font-sans`)**: `Inter` (`400`, `500`, `600`, `700`). Body defaults to `text-sm` (`14px`); dense controls, tabs, and badges use `text-[13px]` or `text-xs` (`12px`).
+- **Monospace (`--font-mono`)**: `JetBrains Mono` (`400`, `500`) — always use `font-mono` for issue keys (`ENG-42`), JQL, keyboard shortcuts (`⌘K`), IDs, webhooks/tokens, and code snippets.
+- **Section Eyebrows**: `text-[11px]` (`0.6875rem`), `font-semibold`, `uppercase`, `tracking-wider` (`0.05em`), `text-[var(--text-muted)]`.
+
+### Elevation, Radii & Motion
+
+- **Shadows**:
+  - `--shadow-sm` / `shadow-2xs`: buttons, cards, subtle controls, inline issue cards.
+  - `--shadow-md`: popovers, selects, dropdowns, toasts.
+  - `--shadow-lg`: dialogs, alert dialogs, sheets.
+  - `--shadow-card`: Kanban / board cards.
+- **Border Radii**:
+  - `rounded` (`4px`): badges, inline code, small status tags.
+  - `rounded-md` (`6px`): buttons, inputs, textareas, selects, tabs rail, menu items.
+  - `rounded-lg` (`8px`): cards, popovers, select menus, doc blocks.
+  - `rounded-xl` (`12px`): dialogs, alert dialogs, empty state panels.
+- **Transitions**: Keep micro-interactions crisp (`duration-150` for buttons/overlays/popovers, `duration-200 ease-out` for sheets). Avoid bouncy or sluggish animations.
+
+---
+
+## 2. Layout Shells (`resources/js/layouts/`)
+
+Always choose the matching layout shell instead of rebuilding navigation chrome:
+
+- **`AppShell`**: Base authenticated shell.
+  - Sticky `TopNav` (`h-14`, `z-30`, `bg-[var(--bg-elevated)]/95 backdrop-blur-xs`).
+  - Collapsible desktop sidebar (`w-60`, `sticky top-14 h-[calc(100dvh-3.5rem)]`, `bg-[var(--bg-surface)]`, persisted in `localStorage` under `compasify.sidebar.hidden`); mobile uses a left `Sheet` (`w-72`).
+  - Default content container: `max-w-6xl mx-auto min-w-0 w-full flex-1 px-4 py-6 sm:px-6`.
+  - Use `fullBleed` for wide workspace views (boards, timelines, docs) and `fullBleed="viewport"` (`h-dvh overflow-hidden`) for canvas/editor surfaces that own their own scroll regions.
+- **`ProjectLayout`**: Wraps project views with shared filter context, optional `ProjectTabs`, `ProjectIssuePreview`, backdrop styling, and fullscreen mode (`useProjectFullscreen()`).
+- **`ProjectSettingsLayout`**: Dedicated project settings sidebar + section routing.
+- **`OrgAdminLayout`** & **`SystemSettingsLayout`**: Dedicated admin sidebars using `AdminSidebarMenu` (GitLab-style grouped submenus, default `max-w-6xl`).
+- **`AuthLayout`**: Minimal centered shell for sign-in, setup, and auth flows.
+
+---
+
+## 3. Core UI Primitives (`resources/js/components/ui/`)
+
+Always reuse primitives from `@/components/ui/*` (and `cn()` from `@/lib/utils`):
+
+- **Buttons (`button.tsx`)**:
+  - Variants: `default` (primary blue), `destructive` (`#C9372C` / hover `#AE2E24`), `outline`, `secondary`, `ghost`, `link`.
+  - Sizes: `default` (`h-9 px-3.5`), `sm` (`h-8 px-2.5 text-xs`), `lg` (`h-10 px-5`), `icon` (`h-8 w-8`).
+  - Includes `cursor-pointer`, `active:scale-[0.99]`, and `focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]`. Always pass `type="button"` on non-submit buttons inside forms.
+- **Form Controls (`input.tsx`, `textarea.tsx`, `select.tsx`, `combobox.tsx`, `checkbox.tsx`, `switch.tsx`, `label.tsx`)**:
+  - Inputs and `SelectTrigger` share `h-9 rounded-md border-[var(--border-default)] bg-[var(--bg-canvas)] text-sm`.
+  - Use `Select` / `Combobox` instead of raw unstyled `<select>` whenever possible; `SelectTrigger` truncates long labels safely (`[&>span]:min-w-0 [&>span]:truncate`).
+- **Cards (`card.tsx`)**: `rounded-lg border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-2xs`, with `CardHeader` (`p-5 pb-3`) and `CardContent` (`p-5 pt-2`).
+- **Badges (`badge.tsx`)**: Variants `default`, `primary`, `success`, `warning`, `danger`, `outline` (`rounded px-2 py-0.5 text-xs font-semibold`).
+- **Tabs (`tabs.tsx`)**: Segmented rail (`bg-[var(--bg-subtle)] p-1 rounded-md border`) with elevated active trigger (`bg-[var(--bg-elevated)] shadow-2xs`).
+- **Overlays (`dialog.tsx`, `alert-dialog.tsx`, `sheet.tsx`, `popover.tsx`, `dropdown-menu.tsx`, `tooltip.tsx`, `command.tsx`)**:
+  - Backdrop uses `bg-[var(--bg-overlay)] backdrop-blur-[2px] z-50`.
+  - Use `AlertDialog` (never `window.confirm()`) for destructive or irreversible confirmations (`AlertDialogAction` defaults to `variant="destructive"`, `AlertDialogCancel` uses `outline`).
+  - Use `Dialog` for forms/inspectors; use `Sheet` (`right` `w-96`, `left` `w-80`) for side drawers and detail panels.
+- **Feedback & States (`sonner.tsx`, `skeleton.tsx`, `components/empty/EmptyState.tsx`)**:
+  - Toasts via `sonner` (`bottom-right`, `richColors`, `closeButton`, synced with `effectiveTheme`). Flash `toast` -> `toast.success`, `status` -> `toast.info`.
+  - Empty states: reuse `<EmptyState variant="..." />` (dashed `rounded-xl` surface with token-aware SVG illustration, title, description, and optional primary/secondary CTA).
+  - Loading states: reuse `<Skeleton />` (`animate-pulse bg-[var(--bg-subtle)]/90`) or `PageSkeleton`.
+- **Icons**:
+  - Standard UI icons: `lucide-react` (`h-4 w-4` in buttons/nav, `h-3.5 w-3.5` in compact badges/submenus).
+  - Brand & Jira-style issue/project icons: `resources/js/components/icons/JiraIcons.tsx` (`CompasifyLogo`, `IssueTypeIcon`, `ProjectAvatar`).
+
+---
+
+## 4. Rich Text, Docs & Collaboration (`resources/css/app.css`)
+
+- Issue descriptions & comments use `.tiptap-prose` (compact headings, `0.45rem` block rhythm, `.tiptap-mention` pills).
+- Native Docs use `.doc-prose` (`0.9375rem`, `line-height: 1.7`, generous heading rhythm with `scroll-margin-top: 4.5rem`).
+- Reuse existing prose classes for callouts (`.doc-callout-*`), status badges (`.status-badge-*`), embeds (`.doc-issue-card`, `.doc-page-embed`), and collaborative suggestion marks (`.suggestion-insert`, `.suggestion-delete`) so Light, Dark, Focus Mode, and `@media print` all work automatically.
+
+---
+
+## 5. Cross-Cutting UI Rules
+
+- **Bilingual i18n (EN / VI)**: Never hardcode user-visible strings; add keys to both `resources/js/i18n/en.ts` and `resources/js/i18n/vi.ts`. Design layouts (buttons, tabs, table headers, badges) to tolerate longer Vietnamese labels without clipping or wrapping awkwardly.
+- **Accessibility**: Keep `focus-visible` rings intact, provide `aria-label` on icon-only buttons, preserve keyboard shortcuts (`useJiraShortcuts`), and avoid `outline-none` without a visible focus replacement.
+- **Print Safety**: Mark non-printable chrome/toolbars with `data-print-hidden` or `print:hidden` (`@media print` already hides `header`, `aside`, `[data-print-hidden]`, and `[data-sonner-toaster]`).
+
+---
+
+## 6. UI Refinements & Micro-Patterns
+
+Add generalized refinements here whenever UI edits solve recurring layout, overflow, visual, or interaction issues:
+
+- **Scrollable modals with sticky headers**: When a `Dialog` can grow taller than the viewport, pass its header through `DialogContent`'s `header` prop instead of nesting `DialogHeader` inside scrolling children. This keeps the header pinned (`max-h-[90dvh] flex-col overflow-clip`), scrolls only the body with `overscroll-contain scrollbar-thin scrollbar-gutter-stable`, prevents title/close-button collision (`pr-14` + `wrap-anywhere`), and hides the close button in print.
+- **Flex & grid overflow safety**: Always put `min-w-0` on flex/grid containers holding truncated text, inputs, code blocks, or tables (`truncate`, `overflow-x-auto`) so long keys, URLs, or Vietnamese strings never blow out horizontal layouts.
+- **Interactive affordance**: All clickable custom elements (buttons, tabs, triggers, dropdown items, close icons) must have `cursor-pointer` and clear hover + `focus-visible` states; disabled elements use `disabled:pointer-events-none disabled:opacity-50`.
+- **Confirmation footers**: Place cancel and primary/destructive actions in `flex-col-reverse gap-2 sm:flex-row sm:justify-end` so the primary action sits on the right on desktop and on top on mobile.
+- **Lazy-loaded global modals**: Mount heavy global modals (`GlobalCreateModal`, `QuickSearchModal`, `KeyboardShortcutsModal`) lazily inside `<Suspense fallback={null}>` only when open to keep initial shell renders fast.
+- **Project tab filter toolbars & counter contrast**: Reserve `Button variant="default"` (solid `--accent-primary`) for primary CTAs—never for active filter toggles (and never nest `Badge variant="outline"` inside a solid primary button). For segmented type/category filters in project views, use a `bg-[var(--bg-subtle)]` tabs rail with elevated active triggers (`bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs`) and high-contrast counter pills (`bg-[var(--accent-subtle)] text-[var(--accent-fg)]` when active), pair with a clearable `h-8` search input (no separate Submit button), and hide the filter toolbar when the dataset is empty and no filters are active.
+- **Project-scoped sub-workspaces & secondary sidebars**: Wrap project-scoped split-pane views (such as Docs) in `ProjectLayout` with `tabs`, `wide`, `fitViewport`, and `flush` so `ProjectTabs` matches Issues/Board seamlessly without extra outer padding. Use viewport-bounded flex scrolling (`min-h-0 flex-1 overflow-y-auto scrollbar-thin`) for secondary sidebars and document/content panes instead of hardcoded `top-14` sticky offsets, keep secondary sidebar headers compact (space title/switcher + clearable `h-8` search + segmented filter rail + eyebrow section header with inline controls), match `AppNavigation` row rhythm (`py-1.5 text-[13px]`), and place secondary utility links in the sidebar footer. In `PageHeader`-style sub-headers, use `h-12 shrink-0 border-b border-[var(--border-default)] bg-[var(--bg-elevated)]/95` with a subtle vertical divider separating status/presence from actions. Document editors dock their formatting toolbar full-width directly beneath `PageHeader` (`border-b border-[var(--border-default)] bg-[var(--bg-elevated)]`, single-row left-aligned with horizontal overflow and Pin/Unpin persisted in `compasify.docs.toolbarPinned`) instead of floating inside the page canvas.
+- **Progressive disclosure in headers & toolbars**: Keep page headers and index toolbars focused—at most 1 primary CTA plus 1 secondary button or essential icon toggles visible upfront, grouping view modes, utilities, and admin actions into a `More (...)` menu (show workflow/approval/CR status pills on the header only when active or non-empty). In rich-text editor toolbars, collapse headings into a single Text Style dropdown, infrequent inline marks (strikethrough, code, sub/superscript) into a More Formatting menu, and secondary blocks/macros into a rich searchable `+` Insert popover (`EditorInsertMenu`: search input with `↵ Enter` pill, 36×36 bordered icon tiles, title + description, right-aligned shortcut badges, and `View more` toggle) so only core daily actions stay visible.
+- **Docs multi-type creation & View-first/Edit header CTA**: In the Docs sidebar, expose `+ Create` as a typed dropdown (`Page`, `Database`, `Smart Link`, `Folder`, `Blog post`) using shared `PageTypeIcon` indicators consistently across the tree, Overview cards, and Folder grids. On editable non-folder pages, keep the editor mode switcher (`Editing` / `Suggesting` / `Viewing`) inside `PageHeader` rather than floating in the document body: show `Edit` (`E`, with split chevron when suggestions are allowed) in View mode, or the `Update` split button + compact mode dropdown in Edit/Suggest mode, and render `Share` as an icon-only button with tooltip alongside the remaining utility icons (`Star`, `Watch`, `More`). Place Labels + inline `Add a comment` in a clean footer row beneath the page content (`PageFooterBar`), and place `TOC`, `Details`, `Comments`, and `AI Assistant` in a floating vertical pill at the bottom-right of the document area (`PageFloatingControls`, with mobile fallback entries in `More (...)`). Docs pages default to full-width (`page_width: 'max'`, `page.view_props?.full_width !== false`), with a full-bleed cover banner, hover-over-title controls in Edit mode (alignment, emoji/remove emoji, status, cover, compact density `A↓`, width `Narrow` / `Wide` / `Max`), and a single-line byline (`owner`, status pill, analytics link, updated date, reading time) directly below the title.

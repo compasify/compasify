@@ -4,6 +4,8 @@ import {
     ArchiveRestore,
     Bell,
     BellOff,
+    Check,
+    ChevronDown,
     ChevronRight,
     Code2,
     Columns2,
@@ -15,14 +17,17 @@ import {
     Focus,
     FolderInput,
     GitPullRequest,
+    History,
     LayoutTemplate,
     Lock,
     LockOpen,
     Maximize2,
     MessageSquare,
+    MessageSquareDiff,
     Minimize2,
     MoreHorizontal,
     PanelRight,
+    Pencil,
     Share2,
     ShieldCheck,
     Sparkles,
@@ -81,7 +86,7 @@ function IconAction({
                     aria-pressed={active}
                     onClick={onClick}
                     data-testid={testId}
-                    className={`h-8 w-8 ${active ? 'text-[var(--accent-fg)]' : ''}`}
+                    className={`h-8 w-8 ${active ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]' : ''}`}
                 >
                     {children}
                 </Button>
@@ -130,6 +135,13 @@ export function PageHeader({
     onOpenApprovals,
     onOpenChangeRequests,
     onOpenAiAssistant,
+    publishBusy = false,
+    isEditing = true,
+    canSuggest = false,
+    onEnterEdit,
+    onEditorModeChange,
+    onPublishUpdate,
+    onOpenNamedVersion,
     collabStatus,
     editorMode,
     pendingSuggestionsCount = 0,
@@ -174,6 +186,13 @@ export function PageHeader({
     onOpenApprovals?: () => void;
     onOpenChangeRequests?: () => void;
     onOpenAiAssistant?: () => void;
+    publishBusy?: boolean;
+    isEditing?: boolean;
+    canSuggest?: boolean;
+    onEnterEdit?: () => void;
+    onEditorModeChange?: (mode: EditorCollabMode) => void;
+    onPublishUpdate?: (notifyWatchers: boolean) => void;
+    onOpenNamedVersion?: () => void;
     collabStatus?: CollabConnectionStatus;
     editorMode?: EditorCollabMode;
     pendingSuggestionsCount?: number;
@@ -189,7 +208,7 @@ export function PageHeader({
 
     return (
         <div
-            className="sticky top-14 z-20 flex h-13 items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 px-4 backdrop-blur-xs sm:px-6"
+            className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-default)] bg-[var(--bg-elevated)]/95 px-4 backdrop-blur-xs sm:px-6"
             data-testid="page-header"
             data-print-hidden
         >
@@ -242,24 +261,26 @@ export function PageHeader({
                 </span>
             </nav>
 
-            {onOpenApprovals && !isGuest && (
-                <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={onOpenApprovals}
-                    className="hidden h-7 gap-1 px-2 text-xs sm:inline-flex"
-                    data-testid="page-approvals-trigger"
-                >
-                    <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
-                    <ApprovalStatusBadge
-                        status={page.approval_status}
-                        editedAfterApproval={page.edited_after_approval}
-                    />
-                </Button>
-            )}
+            {onOpenApprovals &&
+                !isGuest &&
+                ((page.approval_status && page.approval_status !== 'draft') || page.edited_after_approval) && (
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={onOpenApprovals}
+                        className="hidden h-7 gap-1 px-2 text-xs sm:inline-flex"
+                        data-testid="page-approvals-trigger"
+                    >
+                        <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
+                        <ApprovalStatusBadge
+                            status={page.approval_status}
+                            editedAfterApproval={page.edited_after_approval}
+                        />
+                    </Button>
+                )}
 
-            {onOpenChangeRequests && (
+            {onOpenChangeRequests && changeRequestCount > 0 && (
                 <Button
                     type="button"
                     variant="ghost"
@@ -270,11 +291,9 @@ export function PageHeader({
                 >
                     <GitPullRequest className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
                     <span>{t('docs.changeRequests.headerButton')}</span>
-                    {changeRequestCount > 0 && (
-                        <span className="rounded-full bg-[var(--accent-subtle)] px-1.5 py-0.2 text-[10px] font-semibold text-[var(--accent-fg)] tabular-nums">
-                            {changeRequestCount}
-                        </span>
-                    )}
+                    <span className="rounded-full bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] tabular-nums">
+                        {changeRequestCount}
+                    </span>
                 </Button>
             )}
 
@@ -287,76 +306,230 @@ export function PageHeader({
                 pendingSuggestionsCount={pendingSuggestionsCount}
             />
 
-            {onViewModeChange && (
-                <div
-                    role="group"
-                    aria-label={t('docs.header.viewMode')}
-                    data-testid="doc-view-mode-switcher"
-                    className="hidden items-center rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] p-0.5 sm:inline-flex"
-                >
-                    <button
-                        type="button"
-                        onClick={() => onViewModeChange('rich')}
-                        data-testid="view-mode-rich"
-                        aria-pressed={viewMode === 'rich'}
-                        className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-                            viewMode === 'rich'
-                                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs'
-                                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                        }`}
-                    >
-                        <Eye className="h-3 w-3" />
-                        <span>{t('docs.header.modeRich')}</span>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => onViewModeChange('source')}
-                        data-testid="view-mode-source"
-                        aria-pressed={viewMode === 'source'}
-                        className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-                            viewMode === 'source'
-                                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs'
-                                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                        }`}
-                    >
-                        <Code2 className="h-3 w-3" />
-                        <span>{t('docs.header.modeSource')}</span>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => onViewModeChange('split')}
-                        data-testid="view-mode-split"
-                        aria-pressed={viewMode === 'split'}
-                        className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-                            viewMode === 'split'
-                                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs'
-                                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                        }`}
-                    >
-                        <Columns2 className="h-3 w-3" />
-                        <span>{t('docs.header.modeSplit')}</span>
-                    </button>
-                </div>
-            )}
-
-            <div className="flex shrink-0 items-center gap-0.5">
-                {onToggleFocusMode && (
-                    <IconAction
-                        label={focusMode ? t('docs.header.exitFocusMode') : t('docs.header.focusMode')}
-                        onClick={onToggleFocusMode}
-                        active={focusMode}
-                        testId="page-focus-mode-toggle"
-                    >
-                        <Focus className="h-4 w-4" />
-                    </IconAction>
-                )}
+            <div className="hidden h-4 w-px shrink-0 bg-[var(--border-default)] sm:block" aria-hidden="true" />
+            <div className="flex shrink-0 items-center gap-1">
+                {(() => {
+                    const isUnlockedPage = !page.is_locked && !archived && page.content_type !== 'folder';
+                    const canToggleEdit = permissions.canEdit && isUnlockedPage;
+                    const canSuggestUnlocked = canSuggest && isUnlockedPage;
+                    const showEditSplit = canToggleEdit && !isEditing && Boolean(onEnterEdit || onEditorModeChange);
+                    const showSuggestOnlyEntry =
+                        !canToggleEdit && canSuggestUnlocked && !isEditing && Boolean(onEditorModeChange);
+                    const showPublishSplit = canToggleEdit && isEditing && Boolean(onPublishUpdate);
+                    const showModeDropdown =
+                        isEditing && Boolean(onEditorModeChange) && (canToggleEdit || canSuggestUnlocked);
+                    const currentMode: EditorCollabMode = editorMode ?? (isEditing ? 'editing' : 'viewing');
+                    return (
+                        <>
+                            {showEditSplit && (
+                                <div className="flex shrink-0 items-center" data-testid="page-enter-edit-group">
+                                    <Tooltip>
+                                        <TooltipTrigger asChild>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                onClick={() =>
+                                                    onEditorModeChange ? onEditorModeChange('editing') : onEnterEdit?.()
+                                                }
+                                                data-testid="page-enter-edit"
+                                                className={`h-8 gap-1.5 px-3 text-xs ${
+                                                    canSuggestUnlocked && onEditorModeChange ? 'rounded-r-none' : ''
+                                                }`}
+                                            >
+                                                <Pencil className="h-3.5 w-3.5" />
+                                                <span>{t('docs.header.editPage')}</span>
+                                            </Button>
+                                        </TooltipTrigger>
+                                        <TooltipContent>{t('docs.header.editPageTooltip')}</TooltipContent>
+                                    </Tooltip>
+                                    {canSuggestUnlocked && onEditorModeChange && (
+                                        <DropdownMenu>
+                                            <DropdownMenuTrigger asChild>
+                                                <Button
+                                                    type="button"
+                                                    size="icon"
+                                                    aria-label={t('docs.suggestions.modeGroup')}
+                                                    data-testid="page-mode-menu"
+                                                    className="h-8 w-7 rounded-l-none border-l border-white/25"
+                                                >
+                                                    <ChevronDown className="h-3.5 w-3.5" />
+                                                </Button>
+                                            </DropdownMenuTrigger>
+                                            <DropdownMenuContent align="end" className="w-52">
+                                                <DropdownMenuItem
+                                                    onSelect={() => onEditorModeChange('editing')}
+                                                    data-testid="doc-mode-editing"
+                                                >
+                                                    <Pencil className="h-3.5 w-3.5" />
+                                                    <span className="flex-1">{t('docs.suggestions.mode.editing')}</span>
+                                                    {currentMode === 'editing' && (
+                                                        <Check className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
+                                                    )}
+                                                </DropdownMenuItem>
+                                                <DropdownMenuItem
+                                                    onSelect={() => onEditorModeChange('suggesting')}
+                                                    data-testid="doc-mode-suggesting"
+                                                >
+                                                    <MessageSquareDiff className="h-3.5 w-3.5" />
+                                                    <span className="flex-1">
+                                                        {t('docs.suggestions.mode.suggesting')}
+                                                    </span>
+                                                    {currentMode === 'suggesting' && (
+                                                        <Check className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
+                                                    )}
+                                                </DropdownMenuItem>
+                                                <DropdownMenuItem
+                                                    onSelect={() => onEditorModeChange('viewing')}
+                                                    data-testid="doc-mode-viewing"
+                                                >
+                                                    <Eye className="h-3.5 w-3.5" />
+                                                    <span className="flex-1">{t('docs.suggestions.mode.viewing')}</span>
+                                                    {currentMode === 'viewing' && (
+                                                        <Check className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
+                                                    )}
+                                                </DropdownMenuItem>
+                                            </DropdownMenuContent>
+                                        </DropdownMenu>
+                                    )}
+                                </div>
+                            )}
+                            {showSuggestOnlyEntry && onEditorModeChange && (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={() => onEditorModeChange('suggesting')}
+                                    data-testid="page-enter-suggest"
+                                    className="h-8 gap-1.5 px-3 text-xs"
+                                >
+                                    <MessageSquareDiff className="h-3.5 w-3.5" />
+                                    <span>{t('docs.suggestions.mode.suggesting')}</span>
+                                </Button>
+                            )}
+                            {showPublishSplit && onPublishUpdate && (
+                                <div className="flex shrink-0 items-center" data-testid="page-publish-split">
+                                    <Tooltip>
+                                        <TooltipTrigger asChild>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                disabled={publishBusy}
+                                                onClick={() => onPublishUpdate(true)}
+                                                data-testid="page-publish-update"
+                                                className={`h-8 px-3 text-xs ${onOpenNamedVersion ? 'rounded-r-none' : ''}`}
+                                            >
+                                                {publishBusy ? t('docs.publish.updating') : t('docs.publish.update')}
+                                            </Button>
+                                        </TooltipTrigger>
+                                        <TooltipContent>{t('docs.publish.updateTooltip')}</TooltipContent>
+                                    </Tooltip>
+                                    <DropdownMenu>
+                                        <DropdownMenuTrigger asChild>
+                                            <Button
+                                                type="button"
+                                                size="icon"
+                                                disabled={publishBusy}
+                                                aria-label={t('docs.header.more')}
+                                                data-testid="page-publish-menu"
+                                                className="h-8 w-7 rounded-l-none border-l border-white/25"
+                                            >
+                                                <ChevronDown className="h-3.5 w-3.5" />
+                                            </Button>
+                                        </DropdownMenuTrigger>
+                                        <DropdownMenuContent align="end" className="w-60">
+                                            <DropdownMenuItem
+                                                onSelect={() => onPublishUpdate(false)}
+                                                data-testid="page-publish-silent"
+                                            >
+                                                <BellOff className="h-3.5 w-3.5" />
+                                                {t('docs.publish.updateWithoutNotifying')}
+                                            </DropdownMenuItem>
+                                            {onOpenNamedVersion && (
+                                                <DropdownMenuItem
+                                                    onSelect={onOpenNamedVersion}
+                                                    data-testid="page-publish-named"
+                                                >
+                                                    <History className="h-3.5 w-3.5" />
+                                                    {t('docs.publish.saveNamedVersion')}
+                                                </DropdownMenuItem>
+                                            )}
+                                        </DropdownMenuContent>
+                                    </DropdownMenu>
+                                </div>
+                            )}
+                            {showModeDropdown && onEditorModeChange && (
+                                <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={publishBusy}
+                                            aria-label={t('docs.suggestions.modeGroup')}
+                                            data-testid="doc-editor-mode-toggle"
+                                            className="h-8 gap-1.5 px-2.5 text-xs"
+                                        >
+                                            {currentMode === 'suggesting' ? (
+                                                <MessageSquareDiff className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
+                                            ) : (
+                                                <Pencil className="h-3.5 w-3.5" />
+                                            )}
+                                            <span className="hidden sm:inline">
+                                                {currentMode === 'suggesting'
+                                                    ? t('docs.suggestions.mode.suggesting')
+                                                    : t('docs.suggestions.mode.editing')}
+                                            </span>
+                                            <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
+                                        </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end" className="w-52">
+                                        {canToggleEdit && (
+                                            <DropdownMenuItem
+                                                onSelect={() => onEditorModeChange('editing')}
+                                                data-testid="doc-mode-editing"
+                                            >
+                                                <Pencil className="h-3.5 w-3.5" />
+                                                <span className="flex-1">{t('docs.suggestions.mode.editing')}</span>
+                                                {currentMode === 'editing' && (
+                                                    <Check className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
+                                                )}
+                                            </DropdownMenuItem>
+                                        )}
+                                        {canSuggestUnlocked && (
+                                            <DropdownMenuItem
+                                                onSelect={() => onEditorModeChange('suggesting')}
+                                                data-testid="doc-mode-suggesting"
+                                            >
+                                                <MessageSquareDiff className="h-3.5 w-3.5" />
+                                                <span className="flex-1">{t('docs.suggestions.mode.suggesting')}</span>
+                                                {currentMode === 'suggesting' && (
+                                                    <Check className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
+                                                )}
+                                            </DropdownMenuItem>
+                                        )}
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                            onSelect={() => onEditorModeChange('viewing')}
+                                            data-testid="doc-mode-viewing"
+                                        >
+                                            <Eye className="h-3.5 w-3.5" />
+                                            <span className="flex-1">{t('docs.suggestions.mode.viewing')}</span>
+                                        </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
+                            )}
+                            <IconAction label={t('docs.header.share')} onClick={onShare} testId="page-share">
+                                <Share2 className="h-4 w-4" />
+                            </IconAction>
+                        </>
+                    );
+                })()}
                 <IconAction
                     label={page.is_favorite ? t('docs.header.unfavorite') : t('docs.header.favorite')}
                     onClick={onToggleFavorite}
                     active={page.is_favorite}
                     testId="page-favorite-toggle"
                 >
-                    <Star className={`h-4 w-4 ${page.is_favorite ? 'fill-[#E2B203] text-[#E2B203]' : ''}`} />
+                    <Star className={`h-4 w-4 ${page.is_favorite ? 'fill-amber-400 text-amber-400' : ''}`} />
                 </IconAction>
                 {(onWatchChange || onToggleMute) && (
                     <Popover>
@@ -496,53 +669,6 @@ export function PageHeader({
                         </PopoverContent>
                     </Popover>
                 )}
-                {permissions.canManage && (
-                    <IconAction
-                        label={page.is_locked ? t('docs.header.unlock') : t('docs.header.lock')}
-                        onClick={onToggleLock}
-                        active={page.is_locked}
-                        testId="page-lock-toggle"
-                    >
-                        {page.is_locked ? <Lock className="h-4 w-4" /> : <LockOpen className="h-4 w-4" />}
-                    </IconAction>
-                )}
-                <IconAction label={t('docs.header.share')} onClick={onShare} testId="page-share">
-                    <Share2 className="h-4 w-4" />
-                </IconAction>
-                <Tooltip>
-                    <TooltipTrigger asChild>
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={onOpenComments}
-                            aria-label={t('docs.comments.title')}
-                            data-testid="page-open-comments"
-                            className="h-8 gap-1 px-2"
-                        >
-                            <MessageSquare className="h-4 w-4" />
-                            {commentCount > 0 && <span className="text-xs">{commentCount}</span>}
-                        </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>{t('docs.comments.title')}</TooltipContent>
-                </Tooltip>
-                <IconAction
-                    label={paneOpen ? t('docs.pane.close') : t('docs.pane.open')}
-                    onClick={onTogglePane}
-                    active={paneOpen}
-                    testId="page-pane-toggle"
-                >
-                    <PanelRight className="h-4 w-4" />
-                </IconAction>
-                {onOpenAiAssistant && !isGuest && (
-                    <IconAction
-                        label={t('docs.ai.openButton')}
-                        onClick={onOpenAiAssistant}
-                        testId="page-ai-assistant-trigger"
-                    >
-                        <Sparkles className="h-4 w-4" />
-                    </IconAction>
-                )}
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                         <Button
@@ -556,23 +682,59 @@ export function PageHeader({
                             <MoreHorizontal className="h-4 w-4" />
                         </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-56">
+                    <DropdownMenuContent align="end" className="w-60">
+                        <DropdownMenuItem
+                            onSelect={onOpenComments}
+                            className="sm:hidden"
+                            data-testid="page-open-comments-mobile"
+                        >
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            <span className="flex-1">{t('docs.comments.title')}</span>
+                            {commentCount > 0 && <span className="text-xs tabular-nums">{commentCount}</span>}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                            onSelect={onTogglePane}
+                            className="sm:hidden"
+                            data-testid="page-pane-toggle-mobile"
+                        >
+                            <PanelRight className="h-3.5 w-3.5" />
+                            <span>{paneOpen ? t('docs.pane.close') : t('docs.pane.open')}</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator className="sm:hidden" />
                         {onViewModeChange && (
-                            <div className="sm:hidden">
-                                <DropdownMenuItem onSelect={() => onViewModeChange('rich')}>
+                            <>
+                                <DropdownMenuItem
+                                    onSelect={() => onViewModeChange('rich')}
+                                    data-testid="view-mode-rich"
+                                >
                                     <Eye className="h-3.5 w-3.5" />
-                                    {t('docs.header.modeRich')}
+                                    <span>{t('docs.header.modeRich')}</span>
+                                    {viewMode === 'rich' && (
+                                        <Check className="ml-auto h-3.5 w-3.5 text-[var(--accent-fg)]" />
+                                    )}
                                 </DropdownMenuItem>
-                                <DropdownMenuItem onSelect={() => onViewModeChange('source')}>
+                                <DropdownMenuItem
+                                    onSelect={() => onViewModeChange('source')}
+                                    data-testid="view-mode-source"
+                                >
                                     <Code2 className="h-3.5 w-3.5" />
-                                    {t('docs.header.modeSource')}
+                                    <span>{t('docs.header.modeSource')}</span>
+                                    {viewMode === 'source' && (
+                                        <Check className="ml-auto h-3.5 w-3.5 text-[var(--accent-fg)]" />
+                                    )}
                                 </DropdownMenuItem>
-                                <DropdownMenuItem onSelect={() => onViewModeChange('split')}>
+                                <DropdownMenuItem
+                                    onSelect={() => onViewModeChange('split')}
+                                    data-testid="view-mode-split"
+                                >
                                     <Columns2 className="h-3.5 w-3.5" />
-                                    {t('docs.header.modeSplit')}
+                                    <span>{t('docs.header.modeSplit')}</span>
+                                    {viewMode === 'split' && (
+                                        <Check className="ml-auto h-3.5 w-3.5 text-[var(--accent-fg)]" />
+                                    )}
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
-                            </div>
+                            </>
                         )}
                         {onToggleFocusMode && (
                             <DropdownMenuItem onSelect={onToggleFocusMode} data-testid="page-menu-focus-mode">
@@ -590,16 +752,51 @@ export function PageHeader({
                                 {fullWidth ? t('docs.header.standardWidth') : t('docs.header.fullWidth')}
                             </DropdownMenuItem>
                         )}
+                        {((onOpenAiAssistant && !isGuest) || (onOpenApprovals && !isGuest) || onOpenChangeRequests) && (
+                            <>
+                                <DropdownMenuSeparator />
+                                {onOpenAiAssistant && !isGuest && (
+                                    <DropdownMenuItem
+                                        onSelect={onOpenAiAssistant}
+                                        data-testid="page-ai-assistant-trigger"
+                                    >
+                                        <Sparkles className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
+                                        {t('docs.ai.openButton')}
+                                    </DropdownMenuItem>
+                                )}
+                                {onOpenApprovals && !isGuest && (
+                                    <DropdownMenuItem onSelect={onOpenApprovals} data-testid="page-menu-approvals">
+                                        <ShieldCheck className="h-3.5 w-3.5" />
+                                        {t('docs.approvals.buttonLabel')}
+                                    </DropdownMenuItem>
+                                )}
+                                {onOpenChangeRequests && (
+                                    <DropdownMenuItem
+                                        onSelect={onOpenChangeRequests}
+                                        data-testid="page-menu-change-requests"
+                                    >
+                                        <GitPullRequest className="h-3.5 w-3.5" />
+                                        <span>{t('docs.changeRequests.headerButton')}</span>
+                                        {changeRequestCount > 0 && (
+                                            <span className="ml-auto rounded-full bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] tabular-nums">
+                                                {changeRequestCount}
+                                            </span>
+                                        )}
+                                    </DropdownMenuItem>
+                                )}
+                            </>
+                        )}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onSelect={onCopyLink}>
+                            <Copy className="h-3.5 w-3.5" />
+                            {t('docs.share.copyLink')}
+                        </DropdownMenuItem>
                         {onCopyMarkdown && (
                             <DropdownMenuItem onSelect={onCopyMarkdown} data-testid="page-copy-markdown">
                                 <FileCode2 className="h-3.5 w-3.5" />
                                 {t('docs.header.copyMarkdown')}
                             </DropdownMenuItem>
                         )}
-                        <DropdownMenuItem onSelect={onCopyLink}>
-                            <Copy className="h-3.5 w-3.5" />
-                            {t('docs.share.copyLink')}
-                        </DropdownMenuItem>
                         {permissions.canCreate && onDuplicate && !isGuest && (
                             <DropdownMenuItem onSelect={onDuplicate} data-testid="page-duplicate">
                                 <CopyPlus className="h-3.5 w-3.5" />
@@ -618,12 +815,6 @@ export function PageHeader({
                                 {t('docs.templates.saveAs')}
                             </DropdownMenuItem>
                         )}
-                        {onOpenApprovals && !isGuest && (
-                            <DropdownMenuItem onSelect={onOpenApprovals} data-testid="page-menu-approvals">
-                                <ShieldCheck className="h-3.5 w-3.5" />
-                                {t('docs.approvals.buttonLabel')}
-                            </DropdownMenuItem>
-                        )}
                         {canExport && (
                             <DropdownMenuItem onSelect={onExport} data-testid="page-export">
                                 <Download className="h-3.5 w-3.5" />
@@ -633,6 +824,14 @@ export function PageHeader({
                         {permissions.canManage && (
                             <>
                                 <DropdownMenuSeparator />
+                                <DropdownMenuItem onSelect={onToggleLock} data-testid="page-lock-toggle">
+                                    {page.is_locked ? (
+                                        <LockOpen className="h-3.5 w-3.5" />
+                                    ) : (
+                                        <Lock className="h-3.5 w-3.5" />
+                                    )}
+                                    {page.is_locked ? t('docs.header.unlock') : t('docs.header.lock')}
+                                </DropdownMenuItem>
                                 <DropdownMenuItem onSelect={onToggleArchive} data-testid="page-archive-toggle">
                                     {archived ? (
                                         <ArchiveRestore className="h-3.5 w-3.5" />

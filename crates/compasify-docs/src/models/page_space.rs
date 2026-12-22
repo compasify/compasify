@@ -40,6 +40,9 @@ pub enum PageContentType {
     #[default]
     Page,
     BlogPost,
+    Folder,
+    Database,
+    SmartLink,
 }
 
 impl PageContentType {
@@ -47,7 +50,18 @@ impl PageContentType {
         match self {
             Self::Page => "page",
             Self::BlogPost => "blog_post",
+            Self::Folder => "folder",
+            Self::Database => "database",
+            Self::SmartLink => "smart_link",
         }
+    }
+
+    pub fn can_have_children(self) -> bool {
+        matches!(self, Self::Page | Self::Folder)
+    }
+
+    pub fn is_tree_item(self) -> bool {
+        !matches!(self, Self::BlogPost)
     }
 }
 

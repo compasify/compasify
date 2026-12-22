@@ -181,6 +181,78 @@ pub async fn dispatch_page_updated(page: &Page, actor: &User, skip_user_ids: &[u
     Ok(())
 }
 
+pub async fn dispatch_page_published(
+    page: &Page,
+    actor: &User,
+    version_name: Option<&str>,
+    version_note: Option<&str>,
+) -> laravel::Result<usize> {
+    if is_notifications_suppressed() || page.is_deleted() {
+        return Ok(0);
+    }
+
+    let watcher_ids = PageWatcher::effective_watcher_ids(page).await?;
+    let targets: Vec<u64> = watcher_ids.into_iter().filter(|uid| *uid != actor.id).collect();
+    if targets.is_empty() {
+        return Ok(0);
+    }
+
+    let valid_members = org_member_set(page.organization_id).await?;
+    let project_id = page.project_id().await?;
+    let url = page.url_for(project_id);
+    let full_url = format!("{}{}", laravel::config().app.url.trim_end_matches('/'), url);
+    let title = match version_name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => format!("{} updated \"{}\" ({})", actor.name, page.title, name),
+        None => format!("{} updated \"{}\"", actor.name, page.title),
+    };
+    let body: String = version_note
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(240).collect())
+        .unwrap_or_else(|| format!("{} published an update to \"{}\".", actor.name, page.title));
+
+    let mut notified = 0usize;
+    for uid in targets {
+        if !valid_members.contains(&uid) {
+            continue;
+        }
+        let Some(recipient) = User::find(uid).await? else {
+            continue;
+        };
+        if recipient.suspended_at.is_some() || PagePolicy::view(&recipient, page).await? != Access::allow() {
+            continue;
+        }
+        if PageMute::is_muted(uid, page.id).await? {
+            continue;
+        }
+
+        let pref = NotificationPreference::for_user_in_org(uid, page.organization_id).await?;
+        let allow_in_app = pref.channel_in_app;
+        let allow_instant_email = pref.email_mode == NotificationEmailMode::Instant;
+        if !allow_in_app && !allow_instant_email {
+            continue;
+        }
+
+        deliver_notification(
+            page,
+            Some(actor),
+            &recipient,
+            "page_updated",
+            "Page updated",
+            &title,
+            &body,
+            &url,
+            &full_url,
+            allow_in_app,
+            allow_instant_email,
+        )
+        .await?;
+        notified += 1;
+    }
+
+    Ok(notified)
+}
+
 pub async fn dispatch_page_commented(
     page: &Page,
     actor: &User,

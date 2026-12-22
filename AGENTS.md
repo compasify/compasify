@@ -2,12 +2,23 @@
 
 This is a full-stack Laravel for Rust application with an Inertia + React + TypeScript + Tailwind frontend.
 
-## Product Decisions: SaaS and Self-Hosted
+## Project Decisions (`DECISIONS.md`)
 
-- Support SaaS and downloadable self-hosted deployments from the same codebase. Share domain logic, data models, and authorization policies. Use independent system settings for behavior an operator needs to control; do not introduce a `DEPLOY_MODE` switch.
-- Keep self-service organization creation off by default. A system super-admin can always create organizations and can enable self-service creation for signed-in users from system settings in either deployment. Enforce the same rule on the server and in the UI. Keep first-run setup available, and do not automatically create a workspace when a user signs in or joins an existing organization.
-- Keep project creation scoped to an explicit permission in the target organization and independent of the organization-creation setting. Use groups and projects for teams within an organization, and separate organizations when independent administration, access, or integration settings are needed.
-- Keep SaaS-specific dependencies such as managed billing optional for self-hosted deployments.
+`DECISIONS.md` is the append-only project memory of durable product, architecture, and behavior decisions (including SaaS/self-hosted, organization, and project rules).
+
+- **Read before changing existing behavior**: Check `DECISIONS.md` whenever a task modifies existing behavior, architecture, permissions, contracts, or product direction. Open linked files under `decisions/` only when relevant.
+- **Precedence and immutability**: The newest (bottom-most) entry on a topic is authoritative. Older entries remain as historical log—never delete or rewrite them.
+- **Conflict check**: If a planned change conflicts with an active decision, stop and ask the user (citing the conflicting `D-NNN` entry and trade-off) before modifying code. After user approval, append a new entry noting `(supersedes D-NNN)`.
+- **Auto-record new or extending decisions**: When a chat/coding change introduces a durable new decision not yet in `DECISIONS.md`, or extends an existing decision in the same direction without conflict, append a one-line entry automatically without asking the user. Skip trivial edits, formatting, or routine refactors that establish no durable rule.
+- **Format**: Keep every entry in `DECISIONS.md` to a single line. Create `decisions/D-NNN-slug.md` and link it from that line only when deeper rationale, specs, or examples are needed.
+
+## UI Design System (`DESIGN.md`)
+
+`DESIGN.md` is the living reference for Compasify's design tokens, layouts, UI primitives, and generalized UI refinements.
+
+- **Read before UI changes**: Check `DESIGN.md` before building new screens or modifying UI styles, layouts, or components. Reuse existing CSS variables (`resources/css/app.css`), layouts (`resources/js/layouts/`), and primitives (`resources/js/components/ui/`) instead of introducing one-off styles or hardcoded colors.
+- **Promote reusable UI refinements**: Whenever a UI change or visual fix yields a generalizable rule (spacing, overflow, modal behavior, component polish, dark-mode contrast, i18n layout safety, etc.), update `DESIGN.md` automatically so future work stays consistent. If a requested UI change contradicts an established standard in `DESIGN.md`, check with the user before changing the global rule.
+- **Keep brand assets separate**: Static logo files and brand identity rules live in `docs/BRAND_GUIDELINES.md`.
 
 ## Project Layout
 
@@ -21,6 +32,8 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - `src/events/` & `src/listeners/` — Application events and listeners.
 - `database/migrations/` — SQL migrations.
 - `resources/js/pages/` — Inertia React page components.
+- `DECISIONS.md` & `decisions/` — Append-only project decision log and optional detailed decision notes.
+- `DESIGN.md` — Living UI design system, tokens, component conventions, and generalized UI refinements.
 - `tests/` — Integration tests consolidated into 7 domain binaries (`core`, `docs`, `integrations`, `challenger`, `agents`, `app_platform`, `project_sync`) with test modules under `tests/<domain>/`.
 
 ## Commands

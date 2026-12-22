@@ -1017,6 +1017,16 @@ fn sanitize_space_settings(current: &Value, incoming: &Value) -> laravel::Result
         merged.insert("approval_edit_behavior".to_owned(), json!(mode));
     }
 
+    if let Some(val) = incoming_obj.get("default_open_mode") {
+        let Some(mode) = val.as_str() else {
+            invalid!(settings => "default_open_mode must be view or edit.");
+        };
+        if !matches!(mode, "view" | "edit") {
+            invalid!(settings => "default_open_mode must be view or edit.");
+        }
+        merged.insert("default_open_mode".to_owned(), json!(mode));
+    }
+
     if let Some(val) = incoming_obj.get("default_verify_days") {
         let Some(days) = val.as_i64() else {
             invalid!(settings => "default_verify_days must be an integer.");

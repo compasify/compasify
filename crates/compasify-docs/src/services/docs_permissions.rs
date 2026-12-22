@@ -769,7 +769,7 @@ pub async fn visible_tree_page_ids_in_space(
                AND p.parent_id IS NULL
                AND p.deleted_at IS NULL
                AND p.moved_to_page_id IS NULL
-               AND p.content_type = 'page'
+               AND p.content_type <> 'blog_post'
                AND ({include_archived}::boolean OR p.archived_at IS NULL)
                AND (
                    p.space_id = {sid}
@@ -802,7 +802,7 @@ pub async fn visible_tree_page_ids_in_space(
              WHERE c.organization_id = {oid}
                AND c.deleted_at IS NULL
                AND c.moved_to_page_id IS NULL
-               AND c.content_type = 'page'
+               AND c.content_type <> 'blog_post'
                AND ({include_archived}::boolean OR c.archived_at IS NULL)
                AND t.depth < 64
                AND NOT (c.id = ANY(t.path))

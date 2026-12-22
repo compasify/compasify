@@ -605,6 +605,7 @@ a.doc-issue-card:hover {
 /* Focus Mode & Ergonomic Editor Extensions (Light/Dark parity) */
 body[data-doc-focus-mode='true'] #docs-layout-tree,
 body[data-doc-focus-mode='true'] [data-testid='page-tree-sidebar'],
+body[data-doc-focus-mode='true'] [data-testid='project-tabs'],
 body[data-doc-focus-mode='true'] div:has(> [aria-controls='docs-layout-tree']) {
     display: none !important;
 }
@@ -899,6 +900,14 @@ body[data-doc-focus-mode='true'] div:has(> [aria-controls='docs-layout-tree']) {
     body {
         background: #ffffff !important;
         color: #000000 !important;
+    }
+
+    body:has(.doc-print-root),
+    body:has(.doc-print-root) .h-dvh,
+    body:has(.doc-print-root) .overflow-hidden,
+    body:has(.doc-print-root) .overflow-y-auto {
+        height: auto !important;
+        overflow: visible !important;
     }
 
     .doc-print-root {

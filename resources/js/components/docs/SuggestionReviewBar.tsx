@@ -22,6 +22,7 @@ export interface SuggestionReviewBarProps {
     canEdit: boolean;
     canSuggest: boolean;
     isLocked?: boolean;
+    showModeToggle?: boolean;
     suggestions: SuggestionSummary[];
     onSelectSuggestion?: (suggestion: SuggestionSummary) => void;
     onDecideSuggestion?: (decision: 'accept' | 'reject', suggestionIds: string[]) => Promise<void> | void;
@@ -48,6 +49,7 @@ export function SuggestionReviewBar({
     canEdit,
     canSuggest,
     isLocked = false,
+    showModeToggle = true,
     suggestions,
     onSelectSuggestion,
     onDecideSuggestion,
@@ -123,78 +125,84 @@ export function SuggestionReviewBar({
 
     const allIds = suggestions.map((s) => s.suggestion_id);
 
+    if (!showModeToggle && suggestions.length === 0) {
+        return null;
+    }
+
     return (
         <div className="flex flex-wrap items-center gap-1.5" data-testid="suggestion-review-bar">
-            <div
-                className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5"
-                role="group"
-                aria-label={tr('docs.suggestions.modeGroup')}
-                data-testid="doc-editor-mode-toggle"
-            >
-                {effectiveCanEdit && (
+            {showModeToggle && (
+                <div
+                    className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5"
+                    role="group"
+                    aria-label={tr('docs.suggestions.modeGroup')}
+                    data-testid="doc-editor-mode-toggle"
+                >
+                    {effectiveCanEdit && (
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <button
+                                    type="button"
+                                    onClick={() => onModeChange('editing')}
+                                    data-testid="doc-mode-editing"
+                                    data-active={mode === 'editing' ? 'true' : 'false'}
+                                    className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors ${
+                                        mode === 'editing'
+                                            ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs'
+                                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                                    }`}
+                                >
+                                    <Pencil className="h-3 w-3" />
+                                    <span className="hidden sm:inline">{tr('docs.suggestions.mode.editing')}</span>
+                                </button>
+                            </TooltipTrigger>
+                            <TooltipContent>{tr('docs.suggestions.mode.editingHint')}</TooltipContent>
+                        </Tooltip>
+                    )}
+
+                    {effectiveCanSuggest && (
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <button
+                                    type="button"
+                                    onClick={() => onModeChange('suggesting')}
+                                    data-testid="doc-mode-suggesting"
+                                    data-active={mode === 'suggesting' ? 'true' : 'false'}
+                                    className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors ${
+                                        mode === 'suggesting'
+                                            ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] shadow-xs'
+                                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                                    }`}
+                                >
+                                    <MessageSquareDiff className="h-3 w-3" />
+                                    <span className="hidden sm:inline">{tr('docs.suggestions.mode.suggesting')}</span>
+                                </button>
+                            </TooltipTrigger>
+                            <TooltipContent>{tr('docs.suggestions.mode.suggestingHint')}</TooltipContent>
+                        </Tooltip>
+                    )}
+
                     <Tooltip>
                         <TooltipTrigger asChild>
                             <button
                                 type="button"
-                                onClick={() => onModeChange('editing')}
-                                data-testid="doc-mode-editing"
-                                data-active={mode === 'editing' ? 'true' : 'false'}
+                                onClick={() => onModeChange('viewing')}
+                                data-testid="doc-mode-viewing"
+                                data-active={mode === 'viewing' ? 'true' : 'false'}
                                 className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors ${
-                                    mode === 'editing'
+                                    mode === 'viewing'
                                         ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs'
                                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                                 }`}
                             >
-                                <Pencil className="h-3 w-3" />
-                                <span className="hidden sm:inline">{tr('docs.suggestions.mode.editing')}</span>
+                                <Eye className="h-3 w-3" />
+                                <span className="hidden sm:inline">{tr('docs.suggestions.mode.viewing')}</span>
                             </button>
                         </TooltipTrigger>
-                        <TooltipContent>{tr('docs.suggestions.mode.editingHint')}</TooltipContent>
+                        <TooltipContent>{tr('docs.suggestions.mode.viewingHint')}</TooltipContent>
                     </Tooltip>
-                )}
-
-                {effectiveCanSuggest && (
-                    <Tooltip>
-                        <TooltipTrigger asChild>
-                            <button
-                                type="button"
-                                onClick={() => onModeChange('suggesting')}
-                                data-testid="doc-mode-suggesting"
-                                data-active={mode === 'suggesting' ? 'true' : 'false'}
-                                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors ${
-                                    mode === 'suggesting'
-                                        ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] shadow-xs'
-                                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                                }`}
-                            >
-                                <MessageSquareDiff className="h-3 w-3" />
-                                <span className="hidden sm:inline">{tr('docs.suggestions.mode.suggesting')}</span>
-                            </button>
-                        </TooltipTrigger>
-                        <TooltipContent>{tr('docs.suggestions.mode.suggestingHint')}</TooltipContent>
-                    </Tooltip>
-                )}
-
-                <Tooltip>
-                    <TooltipTrigger asChild>
-                        <button
-                            type="button"
-                            onClick={() => onModeChange('viewing')}
-                            data-testid="doc-mode-viewing"
-                            data-active={mode === 'viewing' ? 'true' : 'false'}
-                            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors ${
-                                mode === 'viewing'
-                                    ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs'
-                                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                            }`}
-                        >
-                            <Eye className="h-3 w-3" />
-                            <span className="hidden sm:inline">{tr('docs.suggestions.mode.viewing')}</span>
-                        </button>
-                    </TooltipTrigger>
-                    <TooltipContent>{tr('docs.suggestions.mode.viewingHint')}</TooltipContent>
-                </Tooltip>
-            </div>
+                </div>
+            )}
 
             {suggestions.length > 0 && (
                 <Popover open={open} onOpenChange={setOpen}>

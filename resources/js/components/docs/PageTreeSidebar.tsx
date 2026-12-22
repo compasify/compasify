@@ -18,11 +18,14 @@ import {
     ChevronDown,
     ChevronRight,
     CopyPlus,
+    Database,
     ExternalLink,
     EyeOff,
     FileText,
+    Folder,
     FolderInput,
     Home,
+    Link2,
     Lock,
     MoreHorizontal,
     Newspaper,
@@ -39,6 +42,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { isSupportedDocsImportFile, PageImportModal } from '@/components/docs/PageImportModal';
+import { PageTypeIcon } from '@/components/docs/PageTypeIcon';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -62,13 +66,23 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { docsAnalyticsUrl, docsIndexUrl, docsRequest, docsSpaceUrl, isGuestUser } from '@/lib/docsApi';
 import type { SharedPageProps } from '@/types/auth';
-import type { DocsIndexPayload, DocsSpace, PageDto, PageSpaceDto, PageTreeItem } from '@/types/docs';
+import type { DocsIndexPayload, DocsSpace, PageContentType, PageDto, PageSpaceDto, PageTreeItem } from '@/types/docs';
+
+export type SidebarCreateOptions = {
+    contentType?: PageContentType;
+    title?: string;
+    externalUrl?: string;
+};
+
+function canHaveChildren(node: PageTreeItem): boolean {
+    return node.content_type !== 'database' && node.content_type !== 'smart_link' && node.content_type !== 'blog_post';
+}
 
 type TreeNode = PageTreeItem & { children: TreeNode[] };
 type TreeFilter = 'all' | 'public' | 'private' | 'favorites' | 'archived';
@@ -146,6 +160,7 @@ function TreeRow({
     selectedIds,
     onToggleSelect,
     onCreateChild,
+    onOpenSmartLink,
     onImportInto,
     onDuplicate,
     dropTarget,
@@ -161,7 +176,8 @@ function TreeRow({
     bulkMode: boolean;
     selectedIds: Set<number>;
     onToggleSelect: (id: number) => void;
-    onCreateChild: (parentId: number) => void;
+    onCreateChild: (parentId: number, options?: SidebarCreateOptions) => void;
+    onOpenSmartLink: (parentId: number | null) => void;
     onImportInto: (parentId: number) => void;
     onDuplicate: (item: PageTreeItem) => void;
     dropTarget: { id: number; mode: DropMode } | null;
@@ -193,10 +209,10 @@ function TreeRow({
                 {...(dndEnabled ? attributes : {})}
                 {...(dndEnabled ? listeners : {})}
                 data-testid={`page-tree-item-${node.id}`}
-                className={`group relative flex items-center gap-1 rounded-md py-1 pr-1 text-[13px] transition-colors ${
+                className={`group relative flex items-center gap-1.5 rounded-md py-1.5 pr-1 text-[13px] transition-colors ${
                     active
                         ? 'bg-[var(--accent-subtle)] font-medium text-[var(--accent-fg)]'
-                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                 } ${indicator === 'inside' ? 'ring-2 ring-[var(--accent-primary)]' : ''} ${
                     draggingId === node.id ? 'opacity-40' : ''
                 }`}
@@ -212,7 +228,7 @@ function TreeRow({
                     type="button"
                     aria-label={isOpen ? t('docs.editor.collapse') : t('docs.editor.expand')}
                     onClick={() => onToggle(node.id)}
-                    className={`flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-[var(--bg-subtle)] ${
+                    className={`flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-[var(--bg-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                         node.children.length === 0 ? 'invisible' : ''
                     }`}
                 >
@@ -229,11 +245,7 @@ function TreeRow({
                     />
                 )}
                 <Link href={node.url} className="flex min-w-0 flex-1 items-center gap-1.5" preserveScroll>
-                    {node.icon_emoji ? (
-                        <span className="w-4 shrink-0 text-center text-sm leading-none">{node.icon_emoji}</span>
-                    ) : (
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                    )}
+                    <PageTypeIcon iconEmoji={node.icon_emoji} contentType={node.content_type} isOpen={isOpen} />
                     <span className={`truncate ${node.archived_at ? 'italic text-[var(--text-muted)]' : ''}`}>
                         {node.title || t('docs.untitled')}
                     </span>
@@ -264,20 +276,48 @@ function TreeRow({
                 {node.is_locked && <Lock className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />}
                 {canCreate && !node.archived_at && !bulkMode && (
                     <div className="flex shrink-0 items-center opacity-0 focus-within:opacity-100 group-hover:opacity-100">
-                        <Tooltip>
-                            <TooltipTrigger asChild>
-                                <button
-                                    type="button"
-                                    aria-label={t('docs.tree.addSubPage')}
-                                    data-testid={`page-tree-add-child-${node.id}`}
-                                    onClick={() => onCreateChild(node.id)}
-                                    className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-[var(--bg-subtle)]"
-                                >
-                                    <Plus className="h-3.5 w-3.5" />
-                                </button>
-                            </TooltipTrigger>
-                            <TooltipContent>{t('docs.tree.addSubPage')}</TooltipContent>
-                        </Tooltip>
+                        {canHaveChildren(node) && (
+                            <DropdownMenu>
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <DropdownMenuTrigger asChild>
+                                            <button
+                                                type="button"
+                                                aria-label={t('docs.tree.addSubPage')}
+                                                data-testid={`page-tree-add-child-${node.id}`}
+                                                onClick={(e) => e.stopPropagation()}
+                                                className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-[var(--bg-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                                            >
+                                                <Plus className="h-3.5 w-3.5" />
+                                            </button>
+                                        </DropdownMenuTrigger>
+                                    </TooltipTrigger>
+                                    <TooltipContent>{t('docs.tree.addSubPage')}</TooltipContent>
+                                </Tooltip>
+                                <DropdownMenuContent align="start" className="w-48">
+                                    <DropdownMenuItem onSelect={() => onCreateChild(node.id, { contentType: 'page' })}>
+                                        <FileText className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.page')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onSelect={() => onCreateChild(node.id, { contentType: 'database' })}
+                                    >
+                                        <Database className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.database')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => onOpenSmartLink(node.id)}>
+                                        <Link2 className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.smartLink')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onSelect={() => onCreateChild(node.id, { contentType: 'folder' })}
+                                    >
+                                        <Folder className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.folder')}
+                                    </DropdownMenuItem>
+                                </DropdownMenuContent>
+                            </DropdownMenu>
+                        )}
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                                 <button
@@ -285,16 +325,18 @@ function TreeRow({
                                     aria-label={t('docs.header.more')}
                                     data-testid={`page-tree-menu-${node.id}`}
                                     onClick={(e) => e.stopPropagation()}
-                                    className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-[var(--bg-subtle)]"
+                                    className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-[var(--bg-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                                 >
                                     <MoreHorizontal className="h-3.5 w-3.5" />
                                 </button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end" className="w-44">
-                                <DropdownMenuItem onSelect={() => onCreateChild(node.id)}>
-                                    <Plus className="h-3.5 w-3.5" />
-                                    {t('docs.tree.addSubPage')}
-                                </DropdownMenuItem>
+                                {canHaveChildren(node) && (
+                                    <DropdownMenuItem onSelect={() => onCreateChild(node.id, { contentType: 'page' })}>
+                                        <Plus className="h-3.5 w-3.5" />
+                                        {t('docs.tree.addSubPage')}
+                                    </DropdownMenuItem>
+                                )}
                                 <DropdownMenuItem
                                     onSelect={() => onDuplicate(node)}
                                     data-testid={`page-tree-duplicate-${node.id}`}
@@ -302,13 +344,15 @@ function TreeRow({
                                     <CopyPlus className="h-3.5 w-3.5" />
                                     {t('docs.tree.duplicate')}
                                 </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    onSelect={() => onImportInto(node.id)}
-                                    data-testid={`page-tree-import-into-${node.id}`}
-                                >
-                                    <Upload className="h-3.5 w-3.5" />
-                                    {t('docs.tree.importIntoSection')}
-                                </DropdownMenuItem>
+                                {canHaveChildren(node) && (
+                                    <DropdownMenuItem
+                                        onSelect={() => onImportInto(node.id)}
+                                        data-testid={`page-tree-import-into-${node.id}`}
+                                    >
+                                        <Upload className="h-3.5 w-3.5" />
+                                        {t('docs.tree.importIntoSection')}
+                                    </DropdownMenuItem>
+                                )}
                             </DropdownMenuContent>
                         </DropdownMenu>
                     </div>
@@ -329,6 +373,7 @@ function TreeRow({
                             selectedIds={selectedIds}
                             onToggleSelect={onToggleSelect}
                             onCreateChild={onCreateChild}
+                            onOpenSmartLink={onOpenSmartLink}
                             onImportInto={onImportInto}
                             onDuplicate={onDuplicate}
                             dropTarget={dropTarget}
@@ -377,7 +422,7 @@ export function PageTreeSidebar({
     activePageId?: number | null;
     canCreate: boolean;
     canAdminSpace?: boolean;
-    onCreatePage: (parentId: number | null) => void;
+    onCreatePage: (parentId: number | null, options?: SidebarCreateOptions) => void;
     onOpenSpaceSettings?: () => void;
     onCreateSpace?: () => void;
 }) {
@@ -417,6 +462,13 @@ export function PageTreeSidebar({
         parentId: number | null;
         file: File | null;
     }>({ open: false, parentId: null, file: null });
+    const [smartLinkState, setSmartLinkState] = useState<{
+        open: boolean;
+        parentId: number | null;
+        url: string;
+        title: string;
+        error: string | null;
+    }>({ open: false, parentId: null, url: '', title: '', error: null });
     const [expanded, setExpanded] = useState<Set<number>>(() => {
         const initial = new Set<number>();
         if (activePageId) {
@@ -750,7 +802,7 @@ export function PageTreeSidebar({
                 }
                 setImportState({ open: true, parentId: null, file: dropped });
             }}
-            className={`relative flex max-h-[50dvh] w-full shrink-0 flex-col self-start border-b border-[var(--border-default)] bg-[var(--bg-surface)] md:sticky md:top-14 md:h-[calc(100dvh-3.5rem)] md:max-h-none md:w-64 md:border-r md:border-b-0 ${
+            className={`relative flex max-h-[50dvh] w-full shrink-0 flex-col border-b border-[var(--border-default)] bg-[var(--bg-surface)] md:h-full md:max-h-none md:w-64 md:border-r md:border-b-0 ${
                 fileDragOver ? 'ring-2 ring-inset ring-[var(--accent-primary)]' : ''
             }`}
         >
@@ -763,11 +815,11 @@ export function PageTreeSidebar({
                     <span>{t('docs.tree.dropFilesHint')}</span>
                 </div>
             )}
-            <div className="space-y-2 border-b border-[var(--border-subtle)] p-3">
+            <div className="shrink-0 space-y-2 border-b border-[var(--border-subtle)] px-2.5 py-2.5">
                 <div className="flex items-center gap-1">
                     <Link
                         href={indexUrl}
-                        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-[13px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                     >
                         {space.icon_emoji ? (
                             <span className="text-base leading-none">{space.icon_emoji}</span>
@@ -834,50 +886,6 @@ export function PageTreeSidebar({
                         </DropdownMenu>
                     )}
                 </div>
-                {!isGuest && (
-                    <div className="flex flex-wrap items-center gap-1 text-[11px]">
-                        <Link
-                            href={`${indexUrl}${indexUrl.includes('?') ? '&' : '?'}tab=blog`}
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                            data-testid="sidebar-blog-link"
-                        >
-                            <Newspaper className="h-3 w-3" />
-                            <span>{t('docs.spaces.blogTab')}</span>
-                        </Link>
-                        <Link
-                            href="/docs/labels"
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                            data-testid="sidebar-labels-link"
-                        >
-                            <Tag className="h-3 w-3" />
-                            <span>{t('docs.spaces.labelsDirectory')}</span>
-                        </Link>
-                        <Link
-                            href={docsAnalyticsUrl(space)}
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                            data-testid="sidebar-analytics-link"
-                        >
-                            <BarChart2 className="h-3 w-3" />
-                            <span>{t('docs.spaces.analyticsLink')}</span>
-                        </Link>
-                    </div>
-                )}
-                {Array.isArray(space.sidebar_links) && space.sidebar_links.length > 0 && (
-                    <div className="space-y-0.5 pt-0.5">
-                        {space.sidebar_links.map((slink) => (
-                            <a
-                                key={slink.id}
-                                href={slink.url}
-                                target={slink.url.startsWith('http') ? '_blank' : undefined}
-                                rel={slink.url.startsWith('http') ? 'noopener noreferrer' : undefined}
-                                className="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                            >
-                                <ExternalLink className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
-                                <span className="truncate">{slink.label}</span>
-                            </a>
-                        ))}
-                    </div>
-                )}
                 <div className="relative">
                     <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
                     <Input
@@ -886,10 +894,24 @@ export function PageTreeSidebar({
                         placeholder={t('docs.tree.searchPlaceholder')}
                         aria-label={t('docs.tree.searchPlaceholder')}
                         data-testid="page-tree-search"
-                        className="h-8 pl-7 text-xs"
+                        className="h-8 bg-[var(--bg-canvas)] pl-7 pr-7 text-xs"
                     />
+                    {query.length > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => setQuery('')}
+                            aria-label={t('docs.database.clear')}
+                            className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                        >
+                            <X className="h-3 w-3" />
+                        </button>
+                    )}
                 </div>
-                <div className="flex flex-wrap gap-1" role="tablist" aria-label={t('docs.tree.filters')}>
+                <div
+                    className="flex items-center gap-0.5 overflow-x-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5 scrollbar-none"
+                    role="tablist"
+                    aria-label={t('docs.tree.filters')}
+                >
                     {filters.map((f) => (
                         <button
                             key={f.key}
@@ -898,64 +920,39 @@ export function PageTreeSidebar({
                             aria-selected={filter === f.key}
                             data-testid={`page-tree-filter-${f.key}`}
                             onClick={() => setFilter(f.key)}
-                            className={`cursor-pointer rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                            className={`shrink-0 cursor-pointer whitespace-nowrap rounded px-2 py-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                                 filter === f.key
-                                    ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'
+                                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs'
+                                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                             }`}
                         >
                             {f.label}
                         </button>
                     ))}
                 </div>
-                {canCreate && (
-                    <div className="flex items-center gap-1">
-                        <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="flex-1 justify-start gap-1.5"
-                            onClick={() => onCreatePage(null)}
-                            data-testid="page-tree-new-page"
-                        >
-                            <Plus className="h-3.5 w-3.5" />
-                            {t('docs.newPage')}
-                        </Button>
-                        <Tooltip>
-                            <TooltipTrigger asChild>
-                                <Button
-                                    type="button"
-                                    size="icon"
-                                    variant={bulkMode ? 'secondary' : 'ghost'}
-                                    className="h-8 w-8 shrink-0"
-                                    onClick={() => {
-                                        setBulkMode((v) => !v);
-                                        setSelectedIds(new Set());
-                                    }}
-                                    aria-label={bulkMode ? t('docs.tree.cancelSelection') : t('docs.tree.selectPages')}
-                                    aria-pressed={bulkMode}
-                                    data-testid="page-tree-bulk-toggle"
-                                >
-                                    {bulkMode ? <X className="h-3.5 w-3.5" /> : <CheckSquare className="h-3.5 w-3.5" />}
-                                </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                                {bulkMode ? t('docs.tree.cancelSelection') : t('docs.tree.selectPages')}
-                            </TooltipContent>
-                        </Tooltip>
-                    </div>
-                )}
-                <div className="flex items-center gap-1.5">
-                    <ArrowUpDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+            </div>
+
+            <div className="flex shrink-0 items-center justify-between gap-1 px-2.5 pt-2 pb-1">
+                <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        {t('docs.nav')}
+                    </span>
+                    {tree.length > 0 && (
+                        <span className="text-[11px] font-medium text-[var(--text-muted)] tabular-nums">
+                            {tree.length}
+                        </span>
+                    )}
+                </div>
+                <div className="flex shrink-0 items-center gap-0.5">
                     <Select value={sortMode} onValueChange={(v) => setSortMode(v as TreeSort)}>
                         <SelectTrigger
-                            className="h-7 flex-1 text-[11px]"
+                            className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-[11px] text-[var(--text-muted)] shadow-none hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                             aria-label={t('docs.tree.sortOrder')}
                             data-testid="page-tree-sort"
                         >
-                            <SelectValue />
+                            <ArrowUpDown className="h-3 w-3 shrink-0" />
                         </SelectTrigger>
-                        <SelectContent>
+                        <SelectContent align="end">
                             <SelectItem value="manual" className="text-xs">
                                 {t('docs.tree.sortOrder')}
                             </SelectItem>
@@ -967,6 +964,103 @@ export function PageTreeSidebar({
                             </SelectItem>
                         </SelectContent>
                     </Select>
+                    {canCreate && (
+                        <>
+                            <Tooltip>
+                                <TooltipTrigger asChild>
+                                    <Button
+                                        type="button"
+                                        size="icon"
+                                        variant={bulkMode ? 'secondary' : 'ghost'}
+                                        className="h-7 w-7 shrink-0"
+                                        onClick={() => {
+                                            setBulkMode((v) => !v);
+                                            setSelectedIds(new Set());
+                                        }}
+                                        aria-label={
+                                            bulkMode ? t('docs.tree.cancelSelection') : t('docs.tree.selectPages')
+                                        }
+                                        aria-pressed={bulkMode}
+                                        data-testid="page-tree-bulk-toggle"
+                                    >
+                                        {bulkMode ? (
+                                            <X className="h-3.5 w-3.5" />
+                                        ) : (
+                                            <CheckSquare className="h-3.5 w-3.5" />
+                                        )}
+                                    </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                    {bulkMode ? t('docs.tree.cancelSelection') : t('docs.tree.selectPages')}
+                                </TooltipContent>
+                            </Tooltip>
+                            <DropdownMenu>
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <DropdownMenuTrigger asChild>
+                                            <Button
+                                                type="button"
+                                                size="icon"
+                                                variant="ghost"
+                                                className="h-7 w-7 shrink-0"
+                                                aria-label={t('docs.createTypes.createButton')}
+                                                data-testid="page-tree-new-page"
+                                            >
+                                                <Plus className="h-3.5 w-3.5" />
+                                            </Button>
+                                        </DropdownMenuTrigger>
+                                    </TooltipTrigger>
+                                    <TooltipContent>{t('docs.createTypes.createButton')}</TooltipContent>
+                                </Tooltip>
+                                <DropdownMenuContent align="end" className="w-48">
+                                    <DropdownMenuItem
+                                        onSelect={() => onCreatePage(null, { contentType: 'page' })}
+                                        data-testid="page-tree-create-page"
+                                    >
+                                        <FileText className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.page')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onSelect={() => onCreatePage(null, { contentType: 'database' })}
+                                        data-testid="page-tree-create-database"
+                                    >
+                                        <Database className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.database')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onSelect={() =>
+                                            setSmartLinkState({
+                                                open: true,
+                                                parentId: null,
+                                                url: '',
+                                                title: '',
+                                                error: null,
+                                            })
+                                        }
+                                        data-testid="page-tree-create-smart-link"
+                                    >
+                                        <Link2 className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.smartLink')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onSelect={() => onCreatePage(null, { contentType: 'folder' })}
+                                        data-testid="page-tree-create-folder"
+                                    >
+                                        <Folder className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.folder')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                        onSelect={() => onCreatePage(null, { contentType: 'blog_post' })}
+                                        data-testid="page-tree-create-blog-post"
+                                    >
+                                        <Newspaper className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.blogPost')}
+                                    </DropdownMenuItem>
+                                </DropdownMenuContent>
+                            </DropdownMenu>
+                        </>
+                    )}
                 </div>
             </div>
 
@@ -1034,7 +1128,7 @@ export function PageTreeSidebar({
                 </div>
             )}
 
-            <div className="flex-1 overflow-y-auto p-2">
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1 scrollbar-thin">
                 {flatResults ? (
                     flatResults.length === 0 ? (
                         <p className="px-2 py-4 text-center text-xs text-[var(--text-muted)]">
@@ -1045,10 +1139,10 @@ export function PageTreeSidebar({
                             {flatResults.map((p) => (
                                 <li key={p.id}>
                                     <div
-                                        className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-[13px] ${
+                                        className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] transition-colors ${
                                             p.id === activePageId
-                                                ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                                                ? 'bg-[var(--accent-subtle)] font-medium text-[var(--accent-fg)]'
+                                                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                                         }`}
                                     >
                                         {bulkMode && (
@@ -1061,12 +1155,10 @@ export function PageTreeSidebar({
                                             />
                                         )}
                                         <Link href={p.url} className="flex min-w-0 flex-1 items-center gap-1.5">
-                                            <span className="w-4 shrink-0 text-center text-sm">
-                                                {p.icon_emoji ?? '📄'}
-                                            </span>
+                                            <PageTypeIcon iconEmoji={p.icon_emoji} contentType={p.content_type} />
                                             <span className="truncate">{p.title || t('docs.untitled')}</span>
                                             {p.is_favorite && (
-                                                <Star className="ml-auto h-3 w-3 shrink-0 fill-[#E2B203] text-[#E2B203]" />
+                                                <Star className="ml-auto h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />
                                             )}
                                         </Link>
                                     </div>
@@ -1100,7 +1192,16 @@ export function PageTreeSidebar({
                                     bulkMode={bulkMode}
                                     selectedIds={selectedIds}
                                     onToggleSelect={toggleSelect}
-                                    onCreateChild={(parentId) => onCreatePage(parentId)}
+                                    onCreateChild={(parentId, opts) => onCreatePage(parentId, opts)}
+                                    onOpenSmartLink={(parentId) =>
+                                        setSmartLinkState({
+                                            open: true,
+                                            parentId,
+                                            url: '',
+                                            title: '',
+                                            error: null,
+                                        })
+                                    }
                                     onImportInto={(parentId) => setImportState({ open: true, parentId, file: null })}
                                     onDuplicate={openDuplicateDialog}
                                     dropTarget={dropTarget}
@@ -1112,18 +1213,110 @@ export function PageTreeSidebar({
                         <RootDropZone active={draggingId !== null} />
                     </DndContext>
                 )}
+                {canCreate && !bulkMode && !flatResults && (
+                    <div className="mt-1.5 pb-1">
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <button
+                                    type="button"
+                                    data-testid="page-tree-create-menu"
+                                    className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[13px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                                >
+                                    <Plus className="h-3.5 w-3.5 shrink-0" />
+                                    <span>{t('docs.createTypes.createButton')}</span>
+                                </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="start" className="w-52">
+                                <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'page' })}>
+                                    <FileText className="h-3.5 w-3.5" />
+                                    {t('docs.createTypes.page')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'database' })}>
+                                    <Database className="h-3.5 w-3.5" />
+                                    {t('docs.createTypes.database')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    onSelect={() =>
+                                        setSmartLinkState({
+                                            open: true,
+                                            parentId: null,
+                                            url: '',
+                                            title: '',
+                                            error: null,
+                                        })
+                                    }
+                                >
+                                    <Link2 className="h-3.5 w-3.5" />
+                                    {t('docs.createTypes.smartLink')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'folder' })}>
+                                    <Folder className="h-3.5 w-3.5" />
+                                    {t('docs.createTypes.folder')}
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'blog_post' })}>
+                                    <Newspaper className="h-3.5 w-3.5" />
+                                    {t('docs.createTypes.blogPost')}
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    </div>
+                )}
             </div>
 
-            {space.scope === 'workspace' && !isGuest && (
-                <div className="border-t border-[var(--border-subtle)] p-2">
-                    <Link
-                        href={space.key ? `/docs/trash?space=${encodeURIComponent(space.key)}` : '/docs/trash'}
-                        data-testid="page-tree-trash-link"
-                        className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                    >
-                        <Trash2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                        <span>{t('docs.tree.workspaceTrash')}</span>
-                    </Link>
+            {(!isGuest || (Array.isArray(space.sidebar_links) && space.sidebar_links.length > 0)) && (
+                <div className="shrink-0 space-y-0.5 border-t border-[var(--border-subtle)] px-2 py-2">
+                    {!isGuest && (
+                        <>
+                            <Link
+                                href={`${indexUrl}${indexUrl.includes('?') ? '&' : '?'}tab=blog`}
+                                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                                data-testid="sidebar-blog-link"
+                            >
+                                <Newspaper className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                <span className="truncate">{t('docs.spaces.blogTab')}</span>
+                            </Link>
+                            <Link
+                                href="/docs/labels"
+                                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                                data-testid="sidebar-labels-link"
+                            >
+                                <Tag className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                <span className="truncate">{t('docs.spaces.labelsDirectory')}</span>
+                            </Link>
+                            <Link
+                                href={docsAnalyticsUrl(space)}
+                                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                                data-testid="sidebar-analytics-link"
+                            >
+                                <BarChart2 className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                <span className="truncate">{t('docs.spaces.analyticsLink')}</span>
+                            </Link>
+                        </>
+                    )}
+                    {Array.isArray(space.sidebar_links) &&
+                        space.sidebar_links.map((slink) => (
+                            <a
+                                key={slink.id}
+                                href={slink.url}
+                                target={slink.url.startsWith('http') ? '_blank' : undefined}
+                                rel={slink.url.startsWith('http') ? 'noopener noreferrer' : undefined}
+                                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                            >
+                                <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                <span className="truncate">{slink.label}</span>
+                            </a>
+                        ))}
+                    {space.scope === 'workspace' && !isGuest && (
+                        <Link
+                            href={space.key ? `/docs/trash?space=${encodeURIComponent(space.key)}` : '/docs/trash'}
+                            data-testid="page-tree-trash-link"
+                            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        >
+                            <Trash2 className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                            <span className="truncate">{t('docs.tree.workspaceTrash')}</span>
+                        </Link>
+                    )}
                 </div>
             )}
 
@@ -1160,7 +1353,7 @@ export function PageTreeSidebar({
                                 data-testid="duplicate-page-subpages-switch"
                             />
                         </div>
-                        <div className="flex justify-end gap-2">
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                             <Button
                                 type="button"
                                 variant="ghost"
@@ -1234,7 +1427,7 @@ export function PageTreeSidebar({
                                 emptyText={t('common.noResults')}
                             />
                         </div>
-                        <div className="flex justify-end gap-2">
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                             <Button type="button" variant="ghost" onClick={() => setBulkMoveOpen(false)}>
                                 {t('common.cancel')}
                             </Button>
@@ -1261,11 +1454,7 @@ export function PageTreeSidebar({
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-                        <AlertDialogAction
-                            onClick={() => void handleBulkDelete()}
-                            data-testid="bulk-delete-confirm"
-                            className="bg-[var(--danger-fg)] text-white hover:bg-[var(--danger-fg)]/90"
-                        >
+                        <AlertDialogAction onClick={() => void handleBulkDelete()} data-testid="bulk-delete-confirm">
                             {t('docs.tree.bulkDelete')}
                         </AlertDialogAction>
                     </AlertDialogFooter>
@@ -1273,16 +1462,99 @@ export function PageTreeSidebar({
             </AlertDialog>
 
             {canCreate && (
-                <PageImportModal
-                    open={importState.open}
-                    onOpenChange={(open) => setImportState((prev) => ({ ...prev, open }))}
-                    space={space}
-                    spaceId={space.id}
-                    spaceKey={space.key}
-                    tree={tree}
-                    initialParentId={importState.parentId}
-                    initialFile={importState.file}
-                />
+                <>
+                    <Dialog
+                        open={smartLinkState.open}
+                        onOpenChange={(open) => setSmartLinkState((prev) => ({ ...prev, open, error: null }))}
+                    >
+                        <DialogContent className="sm:max-w-md" data-testid="create-smart-link-dialog">
+                            <DialogHeader>
+                                <DialogTitle>{t('docs.createTypes.smartLinkDialogTitle')}</DialogTitle>
+                                <DialogDescription>{t('docs.createTypes.smartLinkDialogDesc')}</DialogDescription>
+                            </DialogHeader>
+                            <form
+                                className="space-y-3"
+                                onSubmit={(e) => {
+                                    e.preventDefault();
+                                    const trimmedUrl = smartLinkState.url.trim();
+                                    if (!/^https?:\/\//i.test(trimmedUrl)) {
+                                        setSmartLinkState((prev) => ({
+                                            ...prev,
+                                            error: t('docs.createTypes.smartLinkInvalidUrl'),
+                                        }));
+                                        return;
+                                    }
+                                    const parentId = smartLinkState.parentId;
+                                    const trimmedTitle = smartLinkState.title.trim();
+                                    setSmartLinkState({ open: false, parentId: null, url: '', title: '', error: null });
+                                    onCreatePage(parentId, {
+                                        contentType: 'smart_link',
+                                        externalUrl: trimmedUrl,
+                                        title: trimmedTitle || undefined,
+                                    });
+                                }}
+                            >
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="smart-link-url">{t('docs.createTypes.smartLinkUrlLabel')}</Label>
+                                    <Input
+                                        id="smart-link-url"
+                                        type="url"
+                                        autoFocus
+                                        placeholder={t('docs.createTypes.smartLinkUrlPlaceholder')}
+                                        value={smartLinkState.url}
+                                        onChange={(e) =>
+                                            setSmartLinkState((prev) => ({
+                                                ...prev,
+                                                url: e.target.value,
+                                                error: null,
+                                            }))
+                                        }
+                                        data-testid="smart-link-url-input"
+                                    />
+                                    {smartLinkState.error && (
+                                        <p className="text-xs text-[var(--danger-fg)]">{smartLinkState.error}</p>
+                                    )}
+                                </div>
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="smart-link-title">
+                                        {t('docs.createTypes.smartLinkTitleLabel')}
+                                    </Label>
+                                    <Input
+                                        id="smart-link-title"
+                                        placeholder={t('docs.createTypes.smartLinkTitlePlaceholder')}
+                                        value={smartLinkState.title}
+                                        onChange={(e) =>
+                                            setSmartLinkState((prev) => ({ ...prev, title: e.target.value }))
+                                        }
+                                        data-testid="smart-link-title-input"
+                                    />
+                                </div>
+                                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        onClick={() => setSmartLinkState((prev) => ({ ...prev, open: false }))}
+                                    >
+                                        {t('common.cancel')}
+                                    </Button>
+                                    <Button type="submit" data-testid="smart-link-submit">
+                                        {t('docs.createTypes.createAction')}
+                                    </Button>
+                                </div>
+                            </form>
+                        </DialogContent>
+                    </Dialog>
+                    <PageImportModal
+                        open={importState.open}
+                        onOpenChange={(open) => setImportState((prev) => ({ ...prev, open }))}
+                        space={space}
+                        spaceId={space.id}
+                        spaceKey={space.key}
+                        tree={tree}
+                        initialParentId={importState.parentId}
+                        initialFile={importState.file}
+                    />
+                </>
             )}
         </aside>
     );

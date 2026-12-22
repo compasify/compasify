@@ -1,8 +1,18 @@
 import { echo, echoIsConfigured } from '@laravel/echo-react';
-import type { Plugin } from 'prosemirror-state';
+import { Plugin } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness';
-import { redo, undo, yCursorPlugin, ySyncPlugin, yUndoPlugin } from 'y-prosemirror';
+import {
+    defaultDeleteFilter,
+    defaultProtectedNodes,
+    getRelativeSelection,
+    redo,
+    undo,
+    yCursorPlugin,
+    ySyncPlugin,
+    ySyncPluginKey,
+    yUndoPluginKey,
+} from 'y-prosemirror';
 import * as Y from 'yjs';
 import { docsRequest } from '@/lib/docsApi';
 import type { EditorCollabMode } from '@/components/editor/extensions/SuggestionMarks';
@@ -223,12 +233,85 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
         });
     };
 
+    // Stock yUndoPlugin calls undoManager.destroy() in view.destroy(), which permanently
+    // kills Undo/Redo when TipTap calls registerPlugin()/reconfigure() (e.g. BubbleMenu, mobileEnter).
+    // Y.UndoManager already auto-destroys on ydoc.destroy(), so we only detach view listeners here.
+    const createSafeYUndoPlugin = () =>
+        new Plugin({
+            key: yUndoPluginKey,
+            state: {
+                init: (_config, state) => {
+                    const ystate = ySyncPluginKey.getState(state) as { type: Y.XmlFragment };
+                    const undoManager = new Y.UndoManager(ystate.type, {
+                        trackedOrigins: new Set([ySyncPluginKey]),
+                        deleteFilter: (item) => defaultDeleteFilter(item, defaultProtectedNodes),
+                        captureTransaction: (tr) => tr.meta.get('addToHistory') !== false,
+                    });
+                    return {
+                        undoManager,
+                        prevSel: null as ReturnType<typeof getRelativeSelection> | null,
+                        hasUndoOps: undoManager.undoStack.length > 0,
+                        hasRedoOps: undoManager.redoStack.length > 0,
+                    };
+                },
+                apply: (_tr, val, oldState, state) => {
+                    const ystate = ySyncPluginKey.getState(state) as {
+                        binding?: Parameters<typeof getRelativeSelection>[0];
+                    };
+                    const binding = ystate?.binding;
+                    const { undoManager } = val;
+                    const hasUndoOps = undoManager.undoStack.length > 0;
+                    const hasRedoOps = undoManager.redoStack.length > 0;
+                    if (binding) {
+                        return {
+                            undoManager,
+                            prevSel: getRelativeSelection(binding, oldState),
+                            hasUndoOps,
+                            hasRedoOps,
+                        };
+                    }
+                    if (hasUndoOps !== val.hasUndoOps || hasRedoOps !== val.hasRedoOps) {
+                        return { ...val, hasUndoOps, hasRedoOps };
+                    }
+                    return val;
+                },
+            },
+            view: (view) => {
+                const ystate = ySyncPluginKey.getState(view.state) as {
+                    binding?: { beforeTransactionSelection?: unknown };
+                };
+                const undoManager = (yUndoPluginKey.getState(view.state) as { undoManager: Y.UndoManager }).undoManager;
+                const onStackAdded = ({ stackItem }: { stackItem: { meta: Map<unknown, unknown> } }) => {
+                    const binding = ystate?.binding;
+                    if (binding) {
+                        const pluginState = yUndoPluginKey.getState(view.state) as { prevSel: unknown };
+                        stackItem.meta.set(binding, pluginState?.prevSel);
+                    }
+                };
+                const onStackPopped = ({ stackItem }: { stackItem: { meta: Map<unknown, unknown> } }) => {
+                    const binding = ystate?.binding;
+                    if (binding) {
+                        binding.beforeTransactionSelection =
+                            stackItem.meta.get(binding) || binding.beforeTransactionSelection;
+                    }
+                };
+                undoManager.on('stack-item-added', onStackAdded);
+                undoManager.on('stack-item-popped', onStackPopped);
+                return {
+                    destroy: () => {
+                        undoManager.off('stack-item-added', onStackAdded);
+                        undoManager.off('stack-item-popped', onStackPopped);
+                    },
+                };
+            },
+        });
+
     const buildPlugins = (targetFragment: Y.XmlFragment, targetAwareness: Awareness): Plugin[] => [
         ySyncPlugin(targetFragment),
         yCursorPlugin(targetAwareness, {
             cursorBuilder: (awUser) => buildCursorElement(awUser),
         }),
-        yUndoPlugin(),
+        createSafeYUndoPlugin(),
     ];
 
     setAwarenessUser(awareness, currentMode);

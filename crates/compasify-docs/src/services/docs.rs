@@ -137,7 +137,7 @@ pub async fn create_page_in_space(actor: &User, params: NewSpacePage<'_>) -> lar
             }
             Some(laravel::now())
         }
-        PageContentType::Page => {
+        PageContentType::Page | PageContentType::Folder | PageContentType::Database | PageContentType::SmartLink => {
             if let Some(parent_id) = params.parent_id {
                 ensure_valid_parent_in_space(params.organization_id, parent_id, params.space.id, None).await?;
             }
@@ -248,8 +248,8 @@ pub async fn ensure_valid_parent_in_space(
     if parent.organization_id != organization_id || parent.is_deleted() {
         invalid!(parent_id => "The selected parent page does not exist.");
     }
-    if parent.content_type != PageContentType::Page {
-        invalid!(parent_id => "Blog posts cannot have child pages.");
+    if !parent.content_type.can_have_children() {
+        invalid!(parent_id => "Only pages and folders can have child items.");
     }
     if let Some(page) = moving_page
         && (parent.id == page.id || descendant_ids(page.id).await?.contains(&parent.id))
@@ -279,8 +279,8 @@ pub async fn ensure_valid_parent(
     if parent.organization_id != organization_id || parent.is_deleted() {
         invalid!(parent_id => "The selected parent page does not exist.");
     }
-    if parent.content_type != PageContentType::Page {
-        invalid!(parent_id => "Blog posts cannot have child pages.");
+    if !parent.content_type.can_have_children() {
+        invalid!(parent_id => "Only pages and folders can have child items.");
     }
     if let Some(page) = moving_page
         && (parent.id == page.id || descendant_ids(page.id).await?.contains(&parent.id))
@@ -327,7 +327,7 @@ pub async fn sibling_ranks_in_space(
          FROM pages p
          WHERE p.organization_id = {oid}
            AND p.space_id = {sid}
-           AND p.content_type = 'page'
+           AND p.content_type <> 'blog_post'
            AND p.deleted_at IS NULL
            AND p.moved_to_page_id IS NULL
            AND p.id <> {exclude}
@@ -378,7 +378,7 @@ pub async fn sibling_ranks(
          LEFT JOIN project_pages pp ON pp.page_id = p.id
          WHERE p.organization_id = {oid}
            AND p.scope = {scope_str}
-           AND p.content_type = 'page'
+           AND p.content_type <> 'blog_post'
            AND p.deleted_at IS NULL
            AND p.moved_to_page_id IS NULL
            AND p.id <> {exclude}
@@ -1363,6 +1363,7 @@ pub async fn tree_items_in_space(
             "owned_by_id": page.owned_by_id,
             "can_move": can_move,
             "is_favorite": favorites.contains(&page.id),
+            "external_url": page.properties.get("external_url").cloned(),
             "updated_at": page.updated_at,
             "url": url,
         }));
@@ -1417,7 +1418,7 @@ pub async fn restore_from_trash(page: &Page) -> laravel::Result<()> {
                 parent.organization_id != org_id
                     || parent.is_deleted()
                     || parent.space_id != page.space_id
-                    || parent.content_type != PageContentType::Page
+                    || !parent.content_type.can_have_children()
             }
             None => true,
         },
@@ -1499,7 +1500,7 @@ pub async fn duplicate_page(actor: &User, source: &Page, opts: DuplicatePageOpti
                 Some(parent)
                     if parent.organization_id == source.organization_id
                         && !parent.is_deleted()
-                        && parent.content_type == PageContentType::Page
+                        && parent.content_type.can_have_children()
                         && parent.space_id == source.space_id
                         && parent.scope == source.scope
                         && parent.project_id().await? == project_id
@@ -2048,7 +2049,7 @@ pub async fn bulk_move_to_space(
                         };
                         if parent.organization_id != org_id
                             || parent.is_deleted()
-                            || parent.content_type != PageContentType::Page
+                            || !parent.content_type.can_have_children()
                             || PagePolicy::view(actor, &parent).await? != Access::allow()
                         {
                             invalid!(parent_id => "The selected parent page does not exist.");
@@ -2079,7 +2080,7 @@ pub async fn bulk_move_to_space(
         };
         if parent.organization_id != org_id
             || parent.is_deleted()
-            || parent.content_type != PageContentType::Page
+            || !parent.content_type.can_have_children()
             || PagePolicy::view(actor, &parent).await? != Access::allow()
         {
             invalid!(parent_id => "The selected parent page does not exist.");

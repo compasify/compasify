@@ -11,7 +11,7 @@ use laravel::validation::{Sometimes, ValidRequest, invalid};
 use serde_json::{Value, json};
 
 use crate::events::PageMetadataUpdated;
-use crate::http::handlers::{page_approvals, page_public_links};
+use crate::http::handlers::{page_approvals, page_databases, page_public_links};
 use crate::models::{
     DocsPermission, Group, OrganizationMember, Page, PageAccess, PageAsset, PageChangeRequest, PageChangeRequestStatus,
     PageComment, PageCommentReaction, PageContentType, PageFavorite, PageLabel, PageLabelAssignment, PageMute,
@@ -79,6 +79,9 @@ pub struct StorePageInput {
     pub content_json: Option<Value>,
     pub content_markdown: Option<String>,
     pub content_html: Option<String>,
+    #[validate(max_length(2000))]
+    pub external_url: Option<String>,
+    pub set_as_space_home: Option<bool>,
 }
 
 #[laravel::input]
@@ -501,10 +504,36 @@ async fn create_from_input(
     let content_type = match form.content_type.as_deref().unwrap_or("page").trim() {
         "page" => PageContentType::Page,
         "blog_post" => PageContentType::BlogPost,
-        _ => invalid!(content_type => "Content type must be page or blog_post."),
+        "folder" => PageContentType::Folder,
+        "database" => PageContentType::Database,
+        "smart_link" => PageContentType::SmartLink,
+        _ => invalid!(content_type => "Content type must be page, blog_post, folder, database, or smart_link."),
+    };
+    let clean_external_url = if content_type == PageContentType::SmartLink {
+        let raw = form.external_url.as_deref().unwrap_or("").trim();
+        let lower = raw.to_ascii_lowercase();
+        if raw.is_empty() || !(lower.starts_with("http://") || lower.starts_with("https://")) {
+            invalid!(external_url => "A valid http(s) URL is required for a Smart Link.");
+        }
+        Some(raw.to_owned())
+    } else {
+        None
     };
     let access = parse_access(form.access.as_deref().unwrap_or("public"))?;
     let mut title = form.title.filter(|t| !t.trim().is_empty());
+    if title.is_none() {
+        title = match content_type {
+            PageContentType::Folder => Some("Untitled folder".to_owned()),
+            PageContentType::Database => Some("Untitled database".to_owned()),
+            PageContentType::SmartLink => Some(
+                clean_external_url
+                    .as_deref()
+                    .map(default_title_from_url)
+                    .unwrap_or_else(|| "Untitled link".to_owned()),
+            ),
+            _ => None,
+        };
+    }
     let mut icon_emoji = form.icon_emoji.filter(|i| !i.trim().is_empty());
     let mut cover_color = form.cover_color.filter(|c| !c.trim().is_empty());
     let mut content_json = form.content_json;
@@ -548,7 +577,7 @@ async fn create_from_input(
         }
     }
 
-    docs::create_page_in_space(
+    let mut page = docs::create_page_in_space(
         user,
         NewSpacePage {
             organization_id,
@@ -564,7 +593,59 @@ async fn create_from_input(
             external: None,
         },
     )
-    .await
+    .await?;
+
+    if let Some(ref ext_url) = clean_external_url {
+        let mut props = page.properties.clone();
+        if !props.is_object() {
+            props = json!({});
+        }
+        if let Some(obj) = props.as_object_mut() {
+            obj.insert("external_url".to_owned(), json!(ext_url));
+        }
+        update!(page { properties: props }).await?;
+    } else if content_type == PageContentType::Database {
+        let db_row =
+            page_databases::create_default_database_for_page(organization_id, space.id, page.id, &page.title, user.id)
+                .await?;
+        let mut props = page.properties.clone();
+        if !props.is_object() {
+            props = json!({});
+        }
+        if let Some(obj) = props.as_object_mut() {
+            obj.insert("database_id".to_owned(), json!(db_row.id));
+        }
+        update!(page { properties: props }).await?;
+    }
+
+    if form.set_as_space_home == Some(true) && content_type == PageContentType::Page {
+        let can_admin = PageSpacePolicy::has_permission(user, space, DocsPermission::AdminSpace).await?;
+        if (can_admin || space.home_page_id.is_none())
+            && let Some(mut mutable_space) = PageSpace::find(space.id).await?
+        {
+            update!(mutable_space {
+                home_page_id: Some(page.id),
+            })
+            .await?;
+        }
+    }
+
+    Ok(page)
+}
+
+fn default_title_from_url(url: &str) -> String {
+    let without_scheme = url
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(url)
+        .trim_end_matches('/');
+    let host_and_path = without_scheme.split(['?', '#']).next().unwrap_or(without_scheme);
+    let label = host_and_path.chars().take(80).collect::<String>();
+    if label.is_empty() {
+        "Untitled link".to_owned()
+    } else {
+        label
+    }
 }
 
 fn created_response(page: &Page, project_id: Option<u64>, request: &Request) -> laravel::Result<Response> {
@@ -1035,8 +1116,69 @@ pub async fn update_meta(
             merged = json!({});
         }
         for (key, value) in incoming {
-            if matches!(key.as_str(), "full_width" | "show_cover" | "show_outline") && value.is_boolean() {
-                merged[key] = value.clone();
+            match key.as_str() {
+                "full_width" | "show_cover" | "show_outline" | "compact_density" if value.is_boolean() => {
+                    merged[key] = value.clone();
+                }
+                "page_width" => {
+                    if let Some(mode) = value.as_str()
+                        && matches!(mode, "narrow" | "wide" | "max")
+                    {
+                        merged[key] = json!(mode);
+                    }
+                }
+                "title_align" => {
+                    if let Some(align) = value.as_str()
+                        && matches!(align, "left" | "center")
+                    {
+                        merged[key] = json!(align);
+                    }
+                }
+                "cover_width" => {
+                    if let Some(mode) = value.as_str()
+                        && matches!(mode, "full" | "fixed")
+                    {
+                        merged[key] = json!(mode);
+                    }
+                }
+                "cover_position" => {
+                    if let Some(pos) = value.as_f64() {
+                        merged[key] = json!(pos.round().clamp(0.0, 100.0) as i64);
+                    }
+                }
+                "cover_image_url" => {
+                    if value.is_null() {
+                        merged[key] = Value::Null;
+                    } else if let Some(raw) = value.as_str() {
+                        let url = raw.trim();
+                        if url.chars().count() <= 512
+                            && (url.starts_with('/') || url.starts_with("https://"))
+                        {
+                            merged[key] = json!(url);
+                        }
+                    }
+                }
+                "banner_status" => {
+                    if value.is_null() {
+                        merged[key] = Value::Null;
+                    } else if let Some(obj) = value.as_object() {
+                        let label = obj
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.chars().take(64).collect::<String>());
+                        let color = obj
+                            .get("color")
+                            .and_then(Value::as_str)
+                            .filter(|c| matches!(*c, "neutral" | "yellow" | "blue" | "green" | "purple" | "red"))
+                            .unwrap_or("neutral");
+                        if let Some(clean_label) = label {
+                            merged[key] = json!({ "label": clean_label, "color": color });
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         update!(page { view_props: merged }).await?;

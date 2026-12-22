@@ -1,9 +1,10 @@
-import { EditorState, TextSelection } from '@tiptap/pm/state';
+import { EditorState, Plugin, TextSelection } from '@tiptap/pm/state';
 import { getSchema } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
+import { ySyncPluginKey, yUndoPluginKey } from 'y-prosemirror';
 import * as Y from 'yjs';
 import { PresenceSyncBar } from '@/components/docs/PresenceSyncBar';
 import { PublicDocRenderer } from '@/components/docs/PublicDocRenderer';
@@ -432,6 +433,60 @@ describe('Suggesting Mode & CRDT Collab', () => {
             expect(afterResync).toContain('Initial paragraph');
             expect(afterResync).toContain('Server addition');
             bridge.destroy();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('keeps Yjs UndoManager alive across ProseMirror plugin view teardown and supports undo/redo', async () => {
+        const fetchSpy = vi.fn().mockImplementation(async (url: string) => {
+            if (String(url).includes('/collab/state')) {
+                return new Response(
+                    JSON.stringify({ state_b64: '', content_version: 1, mode: 'page', read_only: false }),
+                    { status: 200, headers: { 'Content-Type': 'application/json' } },
+                );
+            }
+            return new Response(JSON.stringify({ ok: true }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+            });
+        });
+        vi.stubGlobal('fetch', fetchSpy);
+
+        try {
+            const bridge = await createYjsCollabBridge({
+                roomMode: 'page',
+                pageId: 99,
+                user: { id: 1, name: 'Editor', avatarUrl: null },
+                readOnly: false,
+            });
+            const schema = getSchema([StarterKit.configure({ undoRedo: false })]);
+            const state = EditorState.create({ schema, plugins: bridge.plugins });
+            const undoPlugin = state.plugins.find((p) => p.spec.key === yUndoPluginKey) ?? new Plugin({});
+            const fakeView = { state } as never;
+            const pluginView = undoPlugin.spec.view?.(fakeView);
+            pluginView?.destroy?.();
+
+            const undoState = yUndoPluginKey.getState(state) as { undoManager: Y.UndoManager };
+            const mgr = undoState.undoManager;
+            expect(mgr.trackedOrigins.has(mgr)).toBe(true);
+
+            bridge.ydoc.transact((tr) => {
+                tr.meta.set('addToHistory', true);
+                const p = new Y.XmlElement('paragraph');
+                p.insert(0, [new Y.XmlText('hello undo')]);
+                bridge.fragment.push([p]);
+            }, ySyncPluginKey);
+
+            expect(mgr.undoStack.length).toBe(1);
+            expect(bridge.undo(fakeView)).toBe(true);
+            expect(bridge.fragment.toJSON()).toBe('');
+            expect(mgr.redoStack.length).toBe(1);
+            expect(bridge.redo(fakeView)).toBe(true);
+            expect(bridge.fragment.toJSON()).toContain('hello undo');
+
+            bridge.destroy();
+            expect(mgr.trackedOrigins.has(mgr)).toBe(false);
         } finally {
             vi.unstubAllGlobals();
         }

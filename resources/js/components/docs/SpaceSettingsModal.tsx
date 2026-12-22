@@ -102,6 +102,7 @@ export function SpaceSettingsModal({
     const [homePageId, setHomePageId] = useState<string>(NO_HOME_PAGE);
     const [sidebarLinks, setSidebarLinks] = useState<SpaceSidebarLink[]>([]);
     const [approvalEditBehavior, setApprovalEditBehavior] = useState<'mark_edited' | 'reset_status'>('mark_edited');
+    const [defaultOpenMode, setDefaultOpenMode] = useState<'view' | 'edit'>('view');
     const [defaultVerifyDays, setDefaultVerifyDays] = useState<string>('90');
     const [allowPublicLinks, setAllowPublicLinks] = useState(true);
     const [allowGuestAccess, setAllowGuestAccess] = useState(true);
@@ -158,6 +159,7 @@ export function SpaceSettingsModal({
             setHomePageId(space.home_page_id ? String(space.home_page_id) : NO_HOME_PAGE);
             setSidebarLinks(Array.isArray(space.sidebar_links) ? space.sidebar_links : []);
             setApprovalEditBehavior(space.settings?.approval_edit_behavior ?? 'mark_edited');
+            setDefaultOpenMode(space.settings?.default_open_mode === 'edit' ? 'edit' : 'view');
             setDefaultVerifyDays(String(space.settings?.default_verify_days ?? 90));
             setAllowPublicLinks(space.settings?.allow_public_links !== false);
             setAllowGuestAccess(space.settings?.allow_guest_access !== false);
@@ -321,6 +323,7 @@ export function SpaceSettingsModal({
             sidebar_links: cleanLinks,
             settings: {
                 approval_edit_behavior: approvalEditBehavior,
+                default_open_mode: defaultOpenMode,
                 default_verify_days: Number(defaultVerifyDays) || 90,
                 allow_public_links: allowPublicLinks,
                 allow_guest_access: allowGuestAccess,
@@ -727,6 +730,26 @@ export function SpaceSettingsModal({
                                                 </SelectContent>
                                             </Select>
                                         </div>
+                                    </div>
+
+                                    <div className="space-y-1">
+                                        <Label>{t('docs.spaces.defaultOpenMode')}</Label>
+                                        <Select
+                                            value={defaultOpenMode}
+                                            onValueChange={(v) => setDefaultOpenMode(v as 'view' | 'edit')}
+                                        >
+                                            <SelectTrigger data-testid="space-default-open-mode">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="view">
+                                                    {t('docs.spaces.defaultOpenModeView')}
+                                                </SelectItem>
+                                                <SelectItem value="edit">
+                                                    {t('docs.spaces.defaultOpenModeEdit')}
+                                                </SelectItem>
+                                            </SelectContent>
+                                        </Select>
                                     </div>
 
                                     <div className="space-y-1">

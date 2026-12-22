@@ -21,6 +21,8 @@ mod approvals_verified_analytics;
 mod automation_and_webhooks;
 #[path = "docs/change_requests_and_git_sync.rs"]
 mod change_requests_and_git_sync;
+#[path = "docs/content_types_and_publish.rs"]
+mod content_types_and_publish;
 #[path = "docs/crdt_and_suggestions.rs"]
 mod crdt_and_suggestions;
 #[path = "docs/databases_synced_openapi.rs"]

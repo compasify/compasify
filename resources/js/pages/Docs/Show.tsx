@@ -25,16 +25,20 @@ import {
     type SuggestionSummary,
 } from '@/components/editor/extensions/SuggestionMarks';
 import { ChangeRequestPanel } from '@/components/docs/ChangeRequestPanel';
+import { InlineDatabaseView } from '@/components/docs/InlineDatabaseView';
+import { FolderView, SmartLinkView } from '@/components/docs/PageTypeViews';
 import { SuggestionReviewBar } from '@/components/docs/SuggestionReviewBar';
 import { DocumentInfoTab } from '@/components/docs/DocumentInfoTab';
 import { ExportPageModal } from '@/components/docs/ExportPageModal';
 import { MovePageModal } from '@/components/docs/MovePageModal';
 import { OutlineTab } from '@/components/docs/OutlineTab';
 import { PageApprovalPanel } from '@/components/docs/PageApprovalPanel';
-import { PageBannerTitle } from '@/components/docs/PageBannerTitle';
 import { PageCommentsDrawer, type PendingAnchor } from '@/components/docs/PageCommentsDrawer';
+import { PageFloatingControls } from '@/components/docs/PageFloatingControls';
+import { PageFooterBar } from '@/components/docs/PageFooterBar';
 import { PageHeader } from '@/components/docs/PageHeader';
 import { PageImportModal } from '@/components/docs/PageImportModal';
+import { PageBannerTitle } from '@/components/docs/PageHeroBanner';
 import type { SyncStatus } from '@/components/docs/PresenceSyncBar';
 import { PANE_TABS, type PaneTab, RightNavigationPane } from '@/components/docs/RightNavigationPane';
 import { SharePageModal } from '@/components/docs/SharePageModal';
@@ -61,7 +65,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
-import { docsSpaceUrl, docsRequest, extractHeadings, isGuestUser } from '@/lib/docsApi';
+import { docsAnalyticsUrl, docsSpaceUrl, docsRequest, extractHeadings, isGuestUser } from '@/lib/docsApi';
 import { markdownToTipTap, normalizeDocContent, tipTapToMarkdown } from '@/lib/markdownAst';
 import type { SharedPageProps } from '@/types/auth';
 import {
@@ -71,6 +75,7 @@ import {
     type DocIssuePreview,
     type DocsCommandAction,
     type DocsShowPayload,
+    type PageBannerStatus,
     type PageCommentChangedPayload,
     type PageCommentDto,
     type PageContentSyncedPayload,
@@ -78,7 +83,10 @@ import {
     type PageMetadataUpdatedPayload,
     type PageProperties,
     type PageTemplateDto,
+    type PageTitleAlign,
+    type PageVersionSummary,
     type PageWatcherItem,
+    type PageWidthMode,
     type SaveContentChangeRequestRequired,
     type SaveContentConflict,
     type SaveContentOk,
@@ -195,7 +203,30 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [deleteOpen, setDeleteOpen] = useState(false);
     const [templateOpen, setTemplateOpen] = useState(false);
     const [templateForm, setTemplateForm] = useState({ name: '', description: '', category: '' });
+    const [publishBusy, setPublishBusy] = useState(false);
+    const [namedVersionOpen, setNamedVersionOpen] = useState(false);
+    const [namedVersionForm, setNamedVersionForm] = useState({ name: '', note: '', notifyWatchers: true });
     const [convertSelection, setConvertSelection] = useState<DocumentEditorSelection | null>(null);
+    const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
+    const [toolbarPinned, setToolbarPinned] = useState<boolean>(() => {
+        if (typeof window === 'undefined') return true;
+        try {
+            return window.localStorage.getItem('compasify.docs.toolbarPinned') !== 'false';
+        } catch {
+            return true;
+        }
+    });
+    const toggleToolbarPin = useCallback(() => {
+        setToolbarPinned((prev) => {
+            const next = !prev;
+            try {
+                window.localStorage.setItem('compasify.docs.toolbarPinned', String(next));
+            } catch {
+                // Storage may be disabled in private browsing.
+            }
+            return next;
+        });
+    }, []);
 
     const editorRef = useRef<Editor | null>(null);
     const versionRef = useRef(docs.page.content_version);
@@ -216,18 +247,64 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const effectiveCanEdit = canEdit && !requireChangeRequests;
     const canSuggest =
         Boolean(permissions.canSuggest) && !page.is_locked && !page.archived_at && !requireChangeRequests;
-    const [editorMode, setEditorMode] = useState<EditorCollabMode>(() =>
-        effectiveCanEdit ? 'editing' : canSuggest ? 'suggesting' : 'viewing',
-    );
+    const contentType = page.content_type ?? 'page';
+    const isRichDoc = contentType === 'page' || contentType === 'blog_post';
+    const defaultOpenMode = space.settings?.default_open_mode === 'edit' ? 'edit' : 'view';
+
+    const hasEditQueryParam = () => {
+        if (typeof window === 'undefined') return false;
+        return new URL(window.location.href).searchParams.get('edit') === '1';
+    };
+
+    const syncEditQueryParam = (editing: boolean) => {
+        if (typeof window === 'undefined') return;
+        const url = new URL(window.location.href);
+        if (editing) url.searchParams.set('edit', '1');
+        else url.searchParams.delete('edit');
+        window.history.replaceState(window.history.state, '', url.toString());
+    };
+
+    const computeInitialEditorMode = (): EditorCollabMode => {
+        if (!effectiveCanEdit) return canSuggest ? 'suggesting' : 'viewing';
+        if (!isRichDoc) return 'editing';
+        if (hasEditQueryParam() || defaultOpenMode === 'edit') return 'editing';
+        return 'viewing';
+    };
+
+    const [editorMode, setEditorMode] = useState<EditorCollabMode>(computeInitialEditorMode);
     const editorModeRef = useRef<EditorCollabMode>(editorMode);
     editorModeRef.current = editorMode;
     const canEditRef = useRef(effectiveCanEdit);
     canEditRef.current = effectiveCanEdit;
-    const fullWidth = Boolean(page.view_props?.full_width);
-    const effectiveEditable =
-        viewMode === 'rich'
-            ? (effectiveCanEdit && editorMode !== 'viewing') || (canSuggest && editorMode === 'suggesting')
-            : effectiveCanEdit;
+    const pageWidth: PageWidthMode =
+        page.view_props?.page_width === 'narrow' ||
+        page.view_props?.page_width === 'wide' ||
+        page.view_props?.page_width === 'max'
+            ? page.view_props.page_width
+            : page.view_props?.full_width === false
+              ? 'narrow'
+              : 'max';
+    const fullWidth = pageWidth === 'max';
+    const titleAlign: PageTitleAlign = page.view_props?.title_align === 'center' ? 'center' : 'left';
+    const bannerStatus: PageBannerStatus | null = page.view_props?.banner_status ?? null;
+    const compactDensity = Boolean(page.view_props?.compact_density);
+    const effectiveEditable = isRichDoc
+        ? (effectiveCanEdit && editorMode !== 'viewing') || (canSuggest && editorMode === 'suggesting')
+        : effectiveCanEdit;
+    const isEditing = isRichDoc ? editorMode !== 'viewing' : effectiveCanEdit;
+
+    useEffect(() => {
+        if (!effectiveCanEdit) {
+            setEditorMode(canSuggest ? 'suggesting' : 'viewing');
+            return;
+        }
+        if (!isRichDoc) {
+            setEditorMode('editing');
+            return;
+        }
+        setEditorMode(hasEditQueryParam() || defaultOpenMode === 'edit' ? 'editing' : 'viewing');
+        // Reset open mode when switching between pages or changing space open mode
+    }, [docs.page.id, defaultOpenMode, isRichDoc, effectiveCanEdit, canSuggest]);
 
     useEffect(() => {
         setPage((prev) => ({
@@ -465,9 +542,13 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             } else {
                 flushPendingSourceSync();
             }
+            if (nextMode !== 'rich' && isRichDoc && canEditRef.current && editorModeRef.current === 'viewing') {
+                setEditorMode('editing');
+                syncEditQueryParam(true);
+            }
             setViewMode(nextMode);
         },
-        [flushPendingSourceSync, page.content_json],
+        [flushPendingSourceSync, isRichDoc, page.content_json],
     );
 
     const handleSourceChange = useCallback(
@@ -1105,8 +1186,12 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const watchIncludeSubpages = Boolean(currentWatcher?.include_subpages);
 
     const openComments = comments.filter((c) => !c.parent_comment_id && !c.resolved_at).length;
-    const isWide = fullWidth || viewMode === 'split' || focusMode;
-    const contentWidth = isWide ? 'max-w-none px-4 sm:px-8' : 'mx-auto max-w-3xl px-4 sm:px-8';
+    const isWide = pageWidth === 'max' || viewMode === 'split' || focusMode;
+    const contentWidth = isWide
+        ? 'max-w-none px-4 sm:px-8'
+        : pageWidth === 'wide'
+          ? 'mx-auto max-w-5xl px-4 sm:px-8'
+          : 'mx-auto max-w-3xl px-4 sm:px-8';
 
     useEffect(() => {
         if (typeof document === 'undefined') return;
@@ -1181,10 +1266,16 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                           id: 'docs-toggle-full-width',
                           label: t('commandPalette.docsToggleFullWidth'),
                           icon: 'maximize' as const,
-                          onSelect: () =>
+                          onSelect: () => {
+                              const nextWidth: PageWidthMode = fullWidth ? 'narrow' : 'max';
                               void patchMetaRef.current({
-                                  view_props: { ...page.view_props, full_width: !fullWidth },
-                              }),
+                                  view_props: {
+                                      ...page.view_props,
+                                      page_width: nextWidth,
+                                      full_width: nextWidth === 'max',
+                                  },
+                              });
+                          },
                       },
                   ]
                 : []),
@@ -1242,7 +1333,98 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         };
     }, [canEdit, fullWidth, page.id, page.view_props, permissions.canCreate, t]);
 
+    const enterEditMode = useCallback(() => {
+        if (!canEditRef.current) return;
+        setEditorMode('editing');
+        syncEditQueryParam(true);
+    }, []);
+
+    const exitEditMode = useCallback(async () => {
+        if (dirtyRef.current && canEditRef.current) {
+            await flushRef.current();
+        }
+        if (viewModeRef.current !== 'rich') {
+            flushPendingSourceSync();
+            setViewMode('rich');
+        }
+        setEditorMode('viewing');
+        syncEditQueryParam(false);
+    }, [flushPendingSourceSync]);
+
+    const handleEditorModeChange = useCallback(
+        async (nextMode: EditorCollabMode) => {
+            if (nextMode === 'viewing') {
+                await exitEditMode();
+                return;
+            }
+            if (nextMode === 'editing' && !canEditRef.current) return;
+            setEditorMode(nextMode);
+            syncEditQueryParam(true);
+        },
+        [exitEditMode],
+    );
+
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (!isRichDoc || !canEditRef.current || editorModeRef.current !== 'viewing') return;
+            if (e.ctrlKey || e.metaKey || e.altKey || e.key.toLowerCase() !== 'e') return;
+            const target = e.target as HTMLElement | null;
+            if (
+                target &&
+                (target.tagName === 'INPUT' ||
+                    target.tagName === 'TEXTAREA' ||
+                    target.tagName === 'SELECT' ||
+                    target.isContentEditable)
+            ) {
+                return;
+            }
+            if (document.querySelector('[role="dialog"]')) return;
+            e.preventDefault();
+            enterEditMode();
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [enterEditMode, isRichDoc]);
+
+    const handlePublishUpdate = async (
+        notifyWatchers: boolean,
+        opts?: { versionName?: string; versionNote?: string },
+    ): Promise<boolean> => {
+        setPublishBusy(true);
+        if (dirtyRef.current) {
+            await flushRef.current();
+        }
+        const body: Record<string, unknown> = { notify_watchers: notifyWatchers };
+        if (opts?.versionName?.trim()) body.version_name = opts.versionName.trim();
+        if (opts?.versionNote?.trim()) body.version_note = opts.versionNote.trim();
+        const res = await docsRequest<{
+            version: PageVersionSummary;
+            notify_watchers?: boolean;
+            notified_watchers?: number;
+        }>('POST', `/docs/${page.id}/versions`, body);
+        setPublishBusy(false);
+        if (!res.ok || !res.data) {
+            toast.error(res.message ?? t('docs.errors.generic'));
+            return false;
+        }
+        setVersions((prev) => [res.data!.version, ...prev.filter((v) => v.id !== res.data!.version.id)]);
+        if (notifyWatchers) {
+            const count = res.data.notified_watchers ?? 0;
+            toast.success(
+                count > 0 ? t('docs.publish.updatedAndNotifiedCount', { count }) : t('docs.publish.updatedAndNotified'),
+            );
+        } else {
+            toast.success(t('docs.publish.updatedSilently'));
+        }
+        if (isRichDoc && defaultOpenMode !== 'edit') {
+            await exitEditMode();
+        }
+        return true;
+    };
+
     const restrictedAncestor = docs.restrictedAncestor ?? page.restricted_ancestor ?? null;
+    const databaseId = typeof page.properties?.database_id === 'number' ? page.properties.database_id : null;
+    const smartLinkUrl = typeof page.properties?.external_url === 'string' ? page.properties.external_url : '';
 
     return (
         <DocsLayout
@@ -1253,14 +1435,17 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             activePageId={page.id}
             canCreate={permissions.canCreate}
             canAdminSpace={permissions.canAdminSpace}
-            onCreatePage={(parentId) => void createPage({ parentId })}
+            onCreatePage={(parentId, opts) => void createPage({ parentId, ...opts })}
             onOpenSpaceSettings={() => setSpaceModalState({ open: true, mode: 'manage' })}
             onCreateSpace={() => setSpaceModalState({ open: true, mode: 'create' })}
         >
             <Head title={title || t('docs.untitled')} />
             <DocEditorContext.Provider value={editorContext}>
-                <div className="flex min-w-0 flex-1">
-                    <div className="doc-print-root min-w-0 flex-1" data-testid="doc-show">
+                <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+                    <div
+                        className="doc-print-root relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                        data-testid="doc-show"
+                    >
                         <PageHeader
                             space={space}
                             page={page}
@@ -1290,6 +1475,20 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             onOpenAiAssistant={
                                 !isGuest && docs.aiEnabled !== false ? () => setAiDrawerOpen(true) : undefined
                             }
+                            publishBusy={publishBusy}
+                            isEditing={isEditing}
+                            canSuggest={canSuggest}
+                            onEnterEdit={isRichDoc && effectiveCanEdit ? enterEditMode : undefined}
+                            onEditorModeChange={
+                                isRichDoc && (effectiveCanEdit || canSuggest)
+                                    ? (mode) => void handleEditorModeChange(mode)
+                                    : undefined
+                            }
+                            onPublishUpdate={(notify) => void handlePublishUpdate(notify)}
+                            onOpenNamedVersion={() => {
+                                setNamedVersionForm({ name: '', note: '', notifyWatchers: true });
+                                setNamedVersionOpen(true);
+                            }}
                             collabStatus={collabStatus}
                             editorMode={editorMode}
                             pendingSuggestionsCount={suggestions.length}
@@ -1313,364 +1512,545 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                 setTemplateOpen(true);
                             }}
                             onExport={() => setExportOpen(true)}
-                            onToggleFullWidth={() =>
-                                void patchMeta({ view_props: { ...page.view_props, full_width: !fullWidth } })
-                            }
+                            onToggleFullWidth={() => {
+                                const nextWidth: PageWidthMode = fullWidth ? 'narrow' : 'max';
+                                void patchMeta({
+                                    view_props: {
+                                        ...page.view_props,
+                                        page_width: nextWidth,
+                                        full_width: nextWidth === 'max',
+                                    },
+                                });
+                            }}
                             onCopyLink={() => void copyLink()}
                             onCopyMarkdown={() => void handleCopyMarkdown()}
                         />
 
-                        <div className={`${contentWidth} space-y-2 pt-2`} data-print-hidden>
-                            {conflict && (
-                                <div
-                                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--danger-fg)]/40 bg-[var(--danger-bg)] px-3 py-2 text-sm text-[var(--danger-fg)]"
-                                    data-testid="doc-conflict-banner"
-                                    role="alert"
-                                >
-                                    <AlertTriangle className="h-4 w-4 shrink-0" />
-                                    <span className="min-w-0 flex-1">
-                                        {t('docs.conflict.message', {
-                                            name: conflict.updated_by ?? t('docs.conflict.someone'),
-                                        })}
-                                    </span>
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        onClick={() => void fetchLatest(true)}
-                                        data-testid="conflict-reload"
+                        {isRichDoc && effectiveEditable && viewMode !== 'source' && toolbarPinned && (
+                            <div
+                                ref={setToolbarHost}
+                                className="shrink-0"
+                                data-testid="doc-editor-toolbar-slot"
+                                data-print-hidden
+                            />
+                        )}
+
+                        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
+                            <div className={`${contentWidth} space-y-2 pt-2`} data-print-hidden>
+                                {conflict && (
+                                    <div
+                                        className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--danger-fg)]/40 bg-[var(--danger-bg)] px-3 py-2 text-sm text-[var(--danger-fg)]"
+                                        data-testid="doc-conflict-banner"
+                                        role="alert"
                                     >
-                                        {t('docs.conflict.reload')}
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        onClick={() => {
-                                            const version = conflict.current_version;
-                                            setConflict(null);
-                                            void flushRef.current(version);
-                                        }}
-                                        data-testid="conflict-overwrite"
-                                    >
-                                        {t('docs.conflict.keepMine')}
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        onClick={() => {
-                                            dirtyRef.current = false;
-                                            void createPage({
-                                                title: t('docs.conflict.copyTitle', {
-                                                    title: title || t('docs.untitled'),
-                                                }),
-                                                parentId: page.parent_id,
-                                                contentJson: (editorRef.current?.getJSON() as TipTapDoc) ?? null,
-                                            });
-                                        }}
-                                        data-testid="conflict-save-copy"
-                                    >
-                                        {t('docs.conflict.saveCopy')}
-                                    </Button>
-                                </div>
-                            )}
-                            {remoteNewer && !conflict && (
-                                <div
-                                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--info-fg)]/40 bg-[var(--info-bg)] px-3 py-2 text-sm text-[var(--info-fg)]"
-                                    data-testid="doc-remote-newer-banner"
-                                    role="status"
-                                >
-                                    <RefreshCw className="h-4 w-4 shrink-0" />
-                                    <span className="min-w-0 flex-1">
-                                        {t('docs.realtime.remoteNewer', { name: remoteNewer.actor_name })}
-                                    </span>
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        onClick={() => void fetchLatest(true)}
-                                    >
-                                        {t('docs.conflict.reload')}
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="ghost"
-                                        onClick={() => setRemoteNewer(null)}
-                                    >
-                                        {t('docs.realtime.keepEditing')}
-                                    </Button>
-                                </div>
-                            )}
-                            {blocked && (
-                                <div
-                                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--warning-fg)]/40 bg-[var(--warning-bg)] px-3 py-2 text-sm text-[var(--warning-fg)]"
-                                    data-testid="doc-blocked-banner"
-                                    data-kind={blocked.kind}
-                                    role="alert"
-                                >
-                                    <Lock className="h-4 w-4 shrink-0" />
-                                    <span className="min-w-0 flex-1">
-                                        {blocked.kind === 'locked'
-                                            ? t('docs.blocked.locked')
-                                            : blocked.kind === 'denied'
-                                              ? t('docs.blocked.denied')
-                                              : blocked.kind === 'validation'
-                                                ? t('docs.blocked.validation', { message: blocked.message ?? '' })
-                                                : t('docs.blocked.error')}
-                                    </span>
-                                    {(blocked.kind === 'validation' || blocked.kind === 'error') && (
+                                        <AlertTriangle className="h-4 w-4 shrink-0" />
+                                        <span className="min-w-0 flex-1">
+                                            {t('docs.conflict.message', {
+                                                name: conflict.updated_by ?? t('docs.conflict.someone'),
+                                            })}
+                                        </span>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => void fetchLatest(true)}
+                                            data-testid="conflict-reload"
+                                        >
+                                            {t('docs.conflict.reload')}
+                                        </Button>
                                         <Button
                                             type="button"
                                             size="sm"
                                             variant="outline"
                                             onClick={() => {
-                                                setBlocked(null);
-                                                void flushRef.current();
+                                                const version = conflict.current_version;
+                                                setConflict(null);
+                                                void flushRef.current(version);
                                             }}
+                                            data-testid="conflict-overwrite"
                                         >
-                                            {t('docs.blocked.retry')}
+                                            {t('docs.conflict.keepMine')}
                                         </Button>
-                                    )}
-                                </div>
-                            )}
-                            {page.archived_at && (
-                                <div className="flex items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-secondary)]">
-                                    <Archive className="h-4 w-4 shrink-0" />
-                                    <span className="flex-1">{t('docs.header.archivedNotice')}</span>
-                                    {permissions.canManage && (
                                         <Button
                                             type="button"
                                             size="sm"
                                             variant="outline"
-                                            onClick={() => void toggleArchive()}
-                                        >
-                                            {t('docs.header.restore')}
-                                        </Button>
-                                    )}
-                                </div>
-                            )}
-                            {requireChangeRequests && !page.archived_at && (
-                                <div
-                                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--accent-primary)]/35 bg-[var(--accent-subtle)]/50 px-3 py-2 text-xs text-[var(--text-primary)]"
-                                    data-testid="page-require-cr-banner"
-                                >
-                                    <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
-                                    <span className="flex-1">{t('docs.changeRequests.requiredBanner')}</span>
-                                    {canEdit && (
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            className="h-7 text-xs"
-                                            onClick={() => setChangeRequestsOpen(true)}
-                                            data-testid="page-require-cr-open"
-                                        >
-                                            {t('docs.changeRequests.openDrawerButton')}
-                                        </Button>
-                                    )}
-                                </div>
-                            )}
-                            {page.is_locked && !page.archived_at && (
-                                <div className="flex items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-                                    <Lock className="h-3.5 w-3.5 shrink-0" />
-                                    {t('docs.header.lockedNotice')}
-                                </div>
-                            )}
-                            {(restrictedAncestor || page.has_restricted_ancestor) && (
-                                <div
-                                    className="flex items-center gap-2 rounded-lg border border-[var(--warning-fg)]/30 bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-fg)]"
-                                    data-testid="page-inherited-restriction-banner"
-                                >
-                                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-                                    <span>
-                                        {t('docs.restrictions.inheritedNotice', {
-                                            title:
-                                                restrictedAncestor?.title ??
-                                                t('docs.restrictions.inheritedParentLabel'),
-                                        })}
-                                    </span>
-                                </div>
-                            )}
-                            {page.verification_status === 'needs_review' && (
-                                <div
-                                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--warning-fg)]/40 bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-fg)]"
-                                    data-testid="page-verification-expired-banner"
-                                >
-                                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                                    <span className="flex-1">{t('docs.verification.needsReviewBanner')}</span>
-                                    {!isGuest && (
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            className="h-7 text-xs"
-                                            onClick={() => setApprovalsOpen(true)}
-                                        >
-                                            {t('docs.verification.reverifyButton')}
-                                        </Button>
-                                    )}
-                                </div>
-                            )}
-                            {page.verification_status === 'verified' && page.verified_until && (
-                                <div
-                                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--status-done-fg)]/30 bg-[var(--status-done-bg)] px-3 py-1.5 text-xs text-[var(--status-done-fg)]"
-                                    data-testid="page-verified-banner"
-                                >
-                                    <BadgeCheck className="h-3.5 w-3.5 shrink-0" />
-                                    <span>
-                                        {t('docs.verification.verifiedBanner', {
-                                            date: new Date(page.verified_until).toLocaleDateString(
-                                                locale === 'vi' ? 'vi-VN' : 'en-US',
-                                                { dateStyle: 'medium' },
-                                            ),
-                                        })}
-                                    </span>
-                                </div>
-                            )}
-                            {page.edited_after_approval && (
-                                <div
-                                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--warning-fg)]/30 bg-[var(--warning-bg)] px-3 py-1.5 text-xs text-[var(--warning-fg)]"
-                                    data-testid="page-edited-after-approval-banner"
-                                >
-                                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                                    <span className="flex-1">{t('docs.approvals.editedAfterApprovalBanner')}</span>
-                                    {!isGuest && (
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            className="h-7 text-xs"
-                                            onClick={() => setApprovalsOpen(true)}
-                                        >
-                                            {t('docs.approvals.buttonLabel')}
-                                        </Button>
-                                    )}
-                                </div>
-                            )}
-                            {page.content_type === 'blog_post' && (
-                                <div className="flex items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
-                                    <Newspaper className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
-                                    <span>
-                                        {t('docs.blog.publishedAt', {
-                                            date: new Date(page.published_at ?? page.created_at).toLocaleDateString(
-                                                locale === 'vi' ? 'vi-VN' : 'en-US',
-                                                { dateStyle: 'medium' },
-                                            ),
-                                        })}
-                                    </span>
-                                </div>
-                            )}
-                        </div>
-
-                        <div className={`${contentWidth} pb-24`}>
-                            {viewMode === 'rich' &&
-                                !requireChangeRequests &&
-                                (effectiveCanEdit || canSuggest || suggestions.length > 0) && (
-                                    <div className="mb-3 flex justify-end" data-print-hidden>
-                                        <SuggestionReviewBar
-                                            pageId={page.id}
-                                            mode={editorMode}
-                                            onModeChange={setEditorMode}
-                                            canEdit={effectiveCanEdit}
-                                            canSuggest={canSuggest}
-                                            isLocked={Boolean(page.is_locked || page.archived_at)}
-                                            suggestions={suggestions}
-                                            onDecisionApplied={async (result) => {
-                                                if (
-                                                    result.contentVersion &&
-                                                    result.contentVersion > versionRef.current
-                                                ) {
-                                                    versionRef.current = result.contentVersion;
-                                                }
-                                                if (collabBridgeRef.current) {
-                                                    await collabBridgeRef.current.resync();
-                                                } else if (editorRef.current) {
-                                                    let nextDoc = editorRef.current.getJSON() as TipTapDoc;
-                                                    for (const sid of result.suggestionIds) {
-                                                        nextDoc = applySuggestionDecisionToDoc(
-                                                            nextDoc,
-                                                            sid,
-                                                            result.decision,
-                                                        );
-                                                    }
-                                                    editorRef.current.commands.setContent(
-                                                        normalizeDocContent(nextDoc),
-                                                        {
-                                                            emitUpdate: false,
-                                                        },
-                                                    );
-                                                    setSuggestions(extractSuggestionsFromDoc(nextDoc));
-                                                }
+                                            onClick={() => {
+                                                dirtyRef.current = false;
+                                                void createPage({
+                                                    title: t('docs.conflict.copyTitle', {
+                                                        title: title || t('docs.untitled'),
+                                                    }),
+                                                    parentId: page.parent_id,
+                                                    contentJson: (editorRef.current?.getJSON() as TipTapDoc) ?? null,
+                                                });
                                             }}
-                                            onError={(msg) => toast.error(msg)}
-                                        />
+                                            data-testid="conflict-save-copy"
+                                        >
+                                            {t('docs.conflict.saveCopy')}
+                                        </Button>
                                     </div>
                                 )}
+                                {remoteNewer && !conflict && (
+                                    <div
+                                        className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--info-fg)]/40 bg-[var(--info-bg)] px-3 py-2 text-sm text-[var(--info-fg)]"
+                                        data-testid="doc-remote-newer-banner"
+                                        role="status"
+                                    >
+                                        <RefreshCw className="h-4 w-4 shrink-0" />
+                                        <span className="min-w-0 flex-1">
+                                            {t('docs.realtime.remoteNewer', { name: remoteNewer.actor_name })}
+                                        </span>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => void fetchLatest(true)}
+                                        >
+                                            {t('docs.conflict.reload')}
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="ghost"
+                                            onClick={() => setRemoteNewer(null)}
+                                        >
+                                            {t('docs.realtime.keepEditing')}
+                                        </Button>
+                                    </div>
+                                )}
+                                {blocked && (
+                                    <div
+                                        className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--warning-fg)]/40 bg-[var(--warning-bg)] px-3 py-2 text-sm text-[var(--warning-fg)]"
+                                        data-testid="doc-blocked-banner"
+                                        data-kind={blocked.kind}
+                                        role="alert"
+                                    >
+                                        <Lock className="h-4 w-4 shrink-0" />
+                                        <span className="min-w-0 flex-1">
+                                            {blocked.kind === 'locked'
+                                                ? t('docs.blocked.locked')
+                                                : blocked.kind === 'denied'
+                                                  ? t('docs.blocked.denied')
+                                                  : blocked.kind === 'validation'
+                                                    ? t('docs.blocked.validation', { message: blocked.message ?? '' })
+                                                    : t('docs.blocked.error')}
+                                        </span>
+                                        {(blocked.kind === 'validation' || blocked.kind === 'error') && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => {
+                                                    setBlocked(null);
+                                                    void flushRef.current();
+                                                }}
+                                            >
+                                                {t('docs.blocked.retry')}
+                                            </Button>
+                                        )}
+                                    </div>
+                                )}
+                                {page.archived_at && (
+                                    <div className="flex items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-secondary)]">
+                                        <Archive className="h-4 w-4 shrink-0" />
+                                        <span className="flex-1">{t('docs.header.archivedNotice')}</span>
+                                        {permissions.canManage && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => void toggleArchive()}
+                                            >
+                                                {t('docs.header.restore')}
+                                            </Button>
+                                        )}
+                                    </div>
+                                )}
+                                {requireChangeRequests && !page.archived_at && (
+                                    <div
+                                        className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--accent-primary)]/35 bg-[var(--accent-subtle)]/50 px-3 py-2 text-xs text-[var(--text-primary)]"
+                                        data-testid="page-require-cr-banner"
+                                    >
+                                        <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                                        <span className="flex-1">{t('docs.changeRequests.requiredBanner')}</span>
+                                        {canEdit && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                className="h-7 text-xs"
+                                                onClick={() => setChangeRequestsOpen(true)}
+                                                data-testid="page-require-cr-open"
+                                            >
+                                                {t('docs.changeRequests.openDrawerButton')}
+                                            </Button>
+                                        )}
+                                    </div>
+                                )}
+                                {page.is_locked && !page.archived_at && (
+                                    <div className="flex items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                                        <Lock className="h-3.5 w-3.5 shrink-0" />
+                                        {t('docs.header.lockedNotice')}
+                                    </div>
+                                )}
+                                {(restrictedAncestor || page.has_restricted_ancestor) && (
+                                    <div
+                                        className="flex items-center gap-2 rounded-lg border border-[var(--warning-fg)]/30 bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-fg)]"
+                                        data-testid="page-inherited-restriction-banner"
+                                    >
+                                        <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                                        <span>
+                                            {t('docs.restrictions.inheritedNotice', {
+                                                title:
+                                                    restrictedAncestor?.title ??
+                                                    t('docs.restrictions.inheritedParentLabel'),
+                                            })}
+                                        </span>
+                                    </div>
+                                )}
+                                {page.verification_status === 'needs_review' && (
+                                    <div
+                                        className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--warning-fg)]/40 bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-fg)]"
+                                        data-testid="page-verification-expired-banner"
+                                    >
+                                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                        <span className="flex-1">{t('docs.verification.needsReviewBanner')}</span>
+                                        {!isGuest && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                className="h-7 text-xs"
+                                                onClick={() => setApprovalsOpen(true)}
+                                            >
+                                                {t('docs.verification.reverifyButton')}
+                                            </Button>
+                                        )}
+                                    </div>
+                                )}
+                                {page.verification_status === 'verified' && page.verified_until && (
+                                    <div
+                                        className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--status-done-fg)]/30 bg-[var(--status-done-bg)] px-3 py-1.5 text-xs text-[var(--status-done-fg)]"
+                                        data-testid="page-verified-banner"
+                                    >
+                                        <BadgeCheck className="h-3.5 w-3.5 shrink-0" />
+                                        <span>
+                                            {t('docs.verification.verifiedBanner', {
+                                                date: new Date(page.verified_until).toLocaleDateString(
+                                                    locale === 'vi' ? 'vi-VN' : 'en-US',
+                                                    { dateStyle: 'medium' },
+                                                ),
+                                            })}
+                                        </span>
+                                    </div>
+                                )}
+                                {page.edited_after_approval && (
+                                    <div
+                                        className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--warning-fg)]/30 bg-[var(--warning-bg)] px-3 py-1.5 text-xs text-[var(--warning-fg)]"
+                                        data-testid="page-edited-after-approval-banner"
+                                    >
+                                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                        <span className="flex-1">{t('docs.approvals.editedAfterApprovalBanner')}</span>
+                                        {!isGuest && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                className="h-7 text-xs"
+                                                onClick={() => setApprovalsOpen(true)}
+                                            >
+                                                {t('docs.approvals.buttonLabel')}
+                                            </Button>
+                                        )}
+                                    </div>
+                                )}
+                                {page.content_type === 'blog_post' && (
+                                    <div className="flex items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
+                                        <Newspaper className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                                        <span>
+                                            {t('docs.blog.publishedAt', {
+                                                date: new Date(page.published_at ?? page.created_at).toLocaleDateString(
+                                                    locale === 'vi' ? 'vi-VN' : 'en-US',
+                                                    { dateStyle: 'medium' },
+                                                ),
+                                            })}
+                                        </span>
+                                    </div>
+                                )}
+                            </div>
+
                             <PageBannerTitle
+                                pageId={page.id}
                                 title={title}
                                 iconEmoji={page.icon_emoji}
                                 coverColor={page.cover_color}
-                                editable={effectiveCanEdit}
+                                coverImageUrl={page.view_props?.cover_image_url ?? null}
+                                coverWidth={page.view_props?.cover_width ?? 'full'}
+                                coverPosition={page.view_props?.cover_position ?? 50}
+                                editable={effectiveEditable}
+                                contentWidthClass={contentWidth}
+                                titleAlign={titleAlign}
+                                pageWidth={pageWidth}
+                                bannerStatus={bannerStatus}
+                                compactDensity={compactDensity}
+                                owner={page.owner}
+                                updatedAt={page.updated_at}
+                                readingTimeSeconds={stats.reading_time_seconds}
+                                analyticsUrl={!isGuest ? docsAnalyticsUrl(space) : null}
                                 onTitleChange={handleTitleChange}
                                 onIconChange={(emoji) => void patchMeta({ icon_emoji: emoji })}
-                                onCoverChange={(color) => void patchMeta({ cover_color: color })}
+                                onCoverChange={(color) =>
+                                    void patchMeta({
+                                        cover_color: color,
+                                        view_props: { ...page.view_props, cover_image_url: null },
+                                    })
+                                }
+                                onCoverImageChange={(url) =>
+                                    void patchMeta({
+                                        cover_color: null,
+                                        view_props: {
+                                            ...page.view_props,
+                                            cover_image_url: url,
+                                            cover_position: 50,
+                                        },
+                                    })
+                                }
+                                onCoverWidthChange={(width) =>
+                                    void patchMeta({
+                                        view_props: { ...page.view_props, cover_width: width },
+                                    })
+                                }
+                                onCoverPositionChange={(position) =>
+                                    void patchMeta({
+                                        view_props: { ...page.view_props, cover_position: position },
+                                    })
+                                }
+                                onAssetUploaded={(asset) =>
+                                    setAssets((prev) => [asset, ...prev.filter((a) => a.id !== asset.id)])
+                                }
+                                onTitleAlignChange={(align) =>
+                                    void patchMeta({ view_props: { ...page.view_props, title_align: align } })
+                                }
+                                onPageWidthChange={(nextWidth) =>
+                                    void patchMeta({
+                                        view_props: {
+                                            ...page.view_props,
+                                            page_width: nextWidth,
+                                            full_width: nextWidth === 'max',
+                                        },
+                                    })
+                                }
+                                onBannerStatusChange={(nextStatus) =>
+                                    void patchMeta({
+                                        view_props: { ...page.view_props, banner_status: nextStatus },
+                                    })
+                                }
+                                onCompactDensityChange={(nextCompact) =>
+                                    void patchMeta({
+                                        view_props: { ...page.view_props, compact_density: nextCompact },
+                                    })
+                                }
+                                onStartApproval={() => setApprovalsOpen(true)}
+                                onOpenInfo={() => setPaneTab('info')}
+                                onOpenHistory={() => setPaneTab('versions')}
                             />
+
                             <div
-                                className={`mt-4 ${
-                                    viewMode === 'split' ? 'grid grid-cols-1 items-start gap-4 lg:grid-cols-2' : ''
+                                className={`${contentWidth} pb-24 ${
+                                    compactDensity
+                                        ? 'text-[13.5px] leading-snug [&_.doc-prose]:text-[13.5px] [&_.doc-prose]:leading-relaxed'
+                                        : ''
                                 }`}
                             >
-                                {viewMode !== 'rich' && (
-                                    <Suspense
-                                        fallback={
-                                            <div className="space-y-2 rounded-lg border border-[var(--border-default)] p-4">
-                                                <Skeleton className="h-6 w-48" />
-                                                <Skeleton className="h-64 w-full" />
-                                            </div>
-                                        }
-                                    >
-                                        <MarkdownSourceEditor
-                                            value={sourceMarkdown}
-                                            onChange={handleSourceChange}
-                                            editable={canEdit}
-                                            pages={tree}
-                                            currentPageId={page.id}
-                                        />
-                                    </Suspense>
-                                )}
-                                <div className={viewMode === 'source' ? 'hidden' : 'min-w-0'}>
-                                    <DocumentEditor
-                                        pageId={page.id}
-                                        initialContent={docs.page.content_json}
+                                {isRichDoc &&
+                                    viewMode === 'rich' &&
+                                    !requireChangeRequests &&
+                                    suggestions.length > 0 && (
+                                        <div className="mb-3 flex justify-end" data-print-hidden>
+                                            <SuggestionReviewBar
+                                                pageId={page.id}
+                                                mode={editorMode}
+                                                onModeChange={(m) => void handleEditorModeChange(m)}
+                                                showModeToggle={false}
+                                                canEdit={effectiveCanEdit}
+                                                canSuggest={canSuggest}
+                                                isLocked={Boolean(page.is_locked || page.archived_at)}
+                                                suggestions={suggestions}
+                                                onDecisionApplied={async (result) => {
+                                                    if (
+                                                        result.contentVersion &&
+                                                        result.contentVersion > versionRef.current
+                                                    ) {
+                                                        versionRef.current = result.contentVersion;
+                                                    }
+                                                    if (collabBridgeRef.current) {
+                                                        await collabBridgeRef.current.resync();
+                                                    } else if (editorRef.current) {
+                                                        let nextDoc = editorRef.current.getJSON() as TipTapDoc;
+                                                        for (const sid of result.suggestionIds) {
+                                                            nextDoc = applySuggestionDecisionToDoc(
+                                                                nextDoc,
+                                                                sid,
+                                                                result.decision,
+                                                            );
+                                                        }
+                                                        editorRef.current.commands.setContent(
+                                                            normalizeDocContent(nextDoc),
+                                                            {
+                                                                emitUpdate: false,
+                                                            },
+                                                        );
+                                                        setSuggestions(extractSuggestionsFromDoc(nextDoc));
+                                                    }
+                                                }}
+                                                onError={(msg) => toast.error(msg)}
+                                            />
+                                        </div>
+                                    )}
+                                {contentType === 'folder' ? (
+                                    <FolderView
+                                        folderId={page.id}
+                                        tree={tree}
+                                        canCreate={permissions.canCreate}
+                                        onCreateChild={(parentId, opts) => void createPage({ parentId, ...opts })}
+                                    />
+                                ) : contentType === 'database' ? (
+                                    <div className="mt-6" data-testid="doc-database-view">
+                                        {databaseId ? (
+                                            <InlineDatabaseView
+                                                databaseId={databaseId}
+                                                isEditable={effectiveEditable}
+                                            />
+                                        ) : (
+                                            <p className="rounded-lg border border-dashed border-[var(--border-default)] p-6 text-center text-sm text-[var(--text-muted)]">
+                                                {t('docs.errors.generic')}
+                                            </p>
+                                        )}
+                                    </div>
+                                ) : contentType === 'smart_link' ? (
+                                    <SmartLinkView
+                                        externalUrl={smartLinkUrl}
                                         editable={effectiveEditable}
-                                        pages={tree}
+                                        onSaveUrl={async (nextUrl) => {
+                                            await patchMeta({
+                                                properties: { ...page.properties, external_url: nextUrl },
+                                            });
+                                        }}
+                                    />
+                                ) : (
+                                    <div
+                                        className={`mt-4 ${
+                                            viewMode === 'split'
+                                                ? 'grid grid-cols-1 items-start gap-4 lg:grid-cols-2'
+                                                : ''
+                                        }`}
+                                    >
+                                        {viewMode !== 'rich' && (
+                                            <Suspense
+                                                fallback={
+                                                    <div className="space-y-2 rounded-lg border border-[var(--border-default)] p-4">
+                                                        <Skeleton className="h-6 w-48" />
+                                                        <Skeleton className="h-64 w-full" />
+                                                    </div>
+                                                }
+                                            >
+                                                <MarkdownSourceEditor
+                                                    value={sourceMarkdown}
+                                                    onChange={handleSourceChange}
+                                                    editable={effectiveEditable}
+                                                    pages={tree}
+                                                    currentPageId={page.id}
+                                                />
+                                            </Suspense>
+                                        )}
+                                        <div className={viewMode === 'source' ? 'hidden' : 'min-w-0'}>
+                                            <DocumentEditor
+                                                pageId={page.id}
+                                                initialContent={docs.page.content_json}
+                                                editable={effectiveEditable}
+                                                pages={tree}
+                                                canComment={permissions.canComment}
+                                                canCreateIssue={effectiveCanEdit}
+                                                focusMode={focusMode}
+                                                editorMode={editorMode}
+                                                aiEnabled={!isGuest && Boolean(docs.aiEnabled)}
+                                                spaceId={page.space_id ?? undefined}
+                                                pageTitle={docs.page.title}
+                                                toolbarContainer={
+                                                    toolbarPinned
+                                                        ? viewMode === 'source'
+                                                            ? null
+                                                            : toolbarHost
+                                                        : undefined
+                                                }
+                                                toolbarPinned={toolbarPinned}
+                                                onToggleToolbarPin={toggleToolbarPin}
+                                                onOpenHistory={() => {
+                                                    setFocusMode(false);
+                                                    setPaneTab('versions');
+                                                }}
+                                                currentUser={
+                                                    props.auth?.user
+                                                        ? { id: props.auth.user.id, name: props.auth.user.name }
+                                                        : null
+                                                }
+                                                collabPlugins={collabPlugins}
+                                                onChange={handleEditorChange}
+                                                onEditorReady={(ed) => {
+                                                    editorRef.current = ed;
+                                                }}
+                                                onAddComment={handleAddComment}
+                                                onCreateIssue={(sel) => setConvertSelection(sel)}
+                                                onCommentAnchorClick={focusThread}
+                                                onAssetUploaded={(asset) => setAssets((prev) => [asset, ...prev])}
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                                {isRichDoc && !focusMode && (
+                                    <PageFooterBar
+                                        pageId={page.id}
+                                        labels={page.labels}
+                                        orgLabels={orgLabels}
+                                        canEdit={canEdit}
                                         canComment={permissions.canComment}
-                                        canCreateIssue={effectiveCanEdit}
-                                        focusMode={focusMode}
-                                        editorMode={editorMode}
-                                        aiEnabled={!isGuest && Boolean(docs.aiEnabled)}
-                                        spaceId={page.space_id ?? undefined}
-                                        pageTitle={docs.page.title}
+                                        commentCount={openComments}
                                         currentUser={
                                             props.auth?.user
-                                                ? { id: props.auth.user.id, name: props.auth.user.name }
+                                                ? {
+                                                      name: props.auth.user.name,
+                                                      avatar_url: props.auth.user.avatar_url,
+                                                  }
                                                 : null
                                         }
-                                        collabPlugins={collabPlugins}
-                                        onChange={handleEditorChange}
-                                        onEditorReady={(ed) => {
-                                            editorRef.current = ed;
-                                        }}
-                                        onAddComment={handleAddComment}
-                                        onCreateIssue={(sel) => setConvertSelection(sel)}
-                                        onCommentAnchorClick={focusThread}
-                                        onAssetUploaded={(asset) => setAssets((prev) => [asset, ...prev])}
+                                        onAttachLabel={(input) => void attachLabel(input)}
+                                        onDetachLabel={(id) => void detachLabel(id)}
+                                        onCommentCreated={(created) => setComments((prev) => [...prev, created])}
+                                        onOpenComments={() => setCommentsOpen(true)}
                                     />
-                                </div>
+                                )}
                             </div>
                         </div>
+                        {!focusMode && (
+                            <PageFloatingControls
+                                paneOpen={paneOpen}
+                                paneTab={paneTab}
+                                commentCount={openComments}
+                                aiEnabled={!isGuest && docs.aiEnabled !== false}
+                                onSelectPaneTab={(target) => {
+                                    if (paneOpen && paneTab === target) {
+                                        togglePane();
+                                    } else {
+                                        setPaneTab(target);
+                                    }
+                                }}
+                                onOpenComments={() => setCommentsOpen(true)}
+                                onOpenAiAssistant={
+                                    !isGuest && docs.aiEnabled !== false ? () => setAiDrawerOpen(true) : undefined
+                                }
+                            />
+                        )}
                     </div>
 
                     {paneOpen && !focusMode && (
@@ -1931,6 +2311,76 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
+
+            <Dialog open={namedVersionOpen} onOpenChange={setNamedVersionOpen}>
+                <DialogContent className="max-w-md" data-testid="named-version-modal">
+                    <DialogHeader>
+                        <DialogTitle>{t('docs.publish.dialogTitle')}</DialogTitle>
+                        <DialogDescription>{t('docs.publish.dialogDesc')}</DialogDescription>
+                    </DialogHeader>
+                    <form
+                        className="space-y-3"
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            void handlePublishUpdate(namedVersionForm.notifyWatchers, {
+                                versionName: namedVersionForm.name,
+                                versionNote: namedVersionForm.note,
+                            }).then((ok) => {
+                                if (ok) setNamedVersionOpen(false);
+                            });
+                        }}
+                    >
+                        <div className="space-y-1">
+                            <Label htmlFor="named-version-name">{t('docs.publish.versionNameLabel')}</Label>
+                            <Input
+                                id="named-version-name"
+                                maxLength={160}
+                                placeholder={t('docs.publish.versionNamePlaceholder')}
+                                value={namedVersionForm.name}
+                                onChange={(e) => setNamedVersionForm((f) => ({ ...f, name: e.target.value }))}
+                                data-testid="named-version-name-input"
+                            />
+                        </div>
+                        <div className="space-y-1">
+                            <Label htmlFor="named-version-note">{t('docs.publish.versionNoteLabel')}</Label>
+                            <Textarea
+                                id="named-version-note"
+                                maxLength={2000}
+                                rows={3}
+                                placeholder={t('docs.publish.versionNotePlaceholder')}
+                                value={namedVersionForm.note}
+                                onChange={(e) => setNamedVersionForm((f) => ({ ...f, note: e.target.value }))}
+                                data-testid="named-version-note-input"
+                            />
+                        </div>
+                        <div className="flex items-start justify-between gap-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+                            <div className="min-w-0">
+                                <p className="text-xs font-medium text-[var(--text-primary)]">
+                                    {t('docs.publish.notifyWatchersLabel')}
+                                </p>
+                                <p className="text-[11px] text-[var(--text-muted)]">
+                                    {t('docs.publish.notifyWatchersHint')}
+                                </p>
+                            </div>
+                            <Switch
+                                checked={namedVersionForm.notifyWatchers}
+                                onCheckedChange={(checked) =>
+                                    setNamedVersionForm((f) => ({ ...f, notifyWatchers: checked }))
+                                }
+                                data-testid="named-version-notify-switch"
+                            />
+                        </div>
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button type="button" variant="ghost" onClick={() => setNamedVersionOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit" disabled={publishBusy} data-testid="named-version-submit">
+                                {publishBusy ? t('docs.publish.updating') : t('docs.publish.publishAction')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
 
             <Dialog open={templateOpen} onOpenChange={setTemplateOpen}>
                 <DialogContent className="max-w-md" data-testid="save-template-modal">

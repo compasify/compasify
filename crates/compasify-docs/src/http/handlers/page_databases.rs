@@ -160,6 +160,60 @@ pub async fn index(
     Ok(Json(json!({ "databases": visible })))
 }
 
+pub async fn create_default_database_for_page(
+    organization_id: u64,
+    space_id: u64,
+    page_id: u64,
+    title: &str,
+    actor_id: u64,
+) -> laravel::Result<PageDatabase> {
+    let clean_title: String = {
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            "Untitled database".to_owned()
+        } else {
+            trimmed.chars().take(200).collect()
+        }
+    };
+    let cols = default_columns();
+    let columns_json = serde_json::to_value(&cols).unwrap_or_else(|_| json!([]));
+    let visible_ids: Vec<String> = cols.iter().map(|c| c.id.clone()).collect();
+
+    let database = db::transaction(async |_| {
+        let database = create!(PageDatabase {
+            organization_id,
+            space_id,
+            source_page_id: Some(page_id),
+            title: &clean_title,
+            description: None::<&str>,
+            columns_schema: columns_json.clone(),
+            created_by_id: actor_id,
+            updated_by_id: Some(actor_id),
+        })
+        .await?;
+
+        create!(PageDatabaseView {
+            organization_id,
+            database_id: database.id,
+            page_id: Some(page_id),
+            name: "Default view",
+            layout: PageDatabaseViewLayout::Table,
+            group_by_column_id: None::<&str>,
+            filters: json!([]),
+            sorts: json!([]),
+            visible_column_ids: json!(visible_ids),
+            created_by_id: actor_id,
+        })
+        .await?;
+
+        Ok(database)
+    })
+    .await?;
+
+    broadcast_database_updated(space_id, database.id, actor_id, "created").await;
+    Ok(database)
+}
+
 pub async fn store(
     Authenticated(mut user): Authenticated<User>,
     Params(space_param): Params<String>,
