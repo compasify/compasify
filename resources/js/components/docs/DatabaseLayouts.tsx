@@ -1,0 +1,219 @@
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { useTranslation } from '@/i18n';
+import { coverImage, dayNumber, dayString, monthWeeks, timelineSpans } from '@/lib/databaseViews';
+import type { DatabaseColumnDef, PageDatabaseRowDto } from './InlineDatabaseView';
+
+interface LayoutProps {
+    rows: PageDatabaseRowDto[];
+    /** The row's name, linked to its page when it has one. */
+    title: (row: PageDatabaseRowDto) => ReactNode;
+}
+
+function NoDateColumn() {
+    const { t } = useTranslation();
+    return <p className="p-4 text-xs text-[var(--text-muted)]">{t('docs.database.needsDateColumn')}</p>;
+}
+
+export function DatabaseCalendar({
+    rows,
+    title,
+    dateColumn,
+    onAdd,
+}: LayoutProps & { dateColumn: DatabaseColumnDef | null; onAdd?: (date: string) => void }) {
+    const { t, locale } = useTranslation();
+    const [month, setMonth] = useState(() => {
+        const now = new Date();
+        return { year: now.getFullYear(), month: now.getMonth() };
+    });
+    if (!dateColumn) return <NoDateColumn />;
+
+    const weeks = monthWeeks(month.year, month.month);
+    const byDay = new Map<number, PageDatabaseRowDto[]>();
+    let undated = 0;
+    for (const row of rows) {
+        const day = dayNumber(row.cells?.[dateColumn.id]);
+        if (day === null) undated += 1;
+        else byDay.set(day, [...(byDay.get(day) ?? []), row]);
+    }
+    const move = (by: number) => {
+        const next = new Date(month.year, month.month + by, 1);
+        setMonth({ year: next.getFullYear(), month: next.getMonth() });
+    };
+    const format = (day: number, options: Intl.DateTimeFormatOptions) =>
+        new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' }).format(day * 86_400_000);
+
+    return (
+        <div className="p-2" data-testid="inline-database-calendar">
+            <div className="mb-1 flex items-center gap-1">
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-6"
+                    onClick={() => move(-1)}
+                    aria-label={t('docs.database.previousMonth')}
+                >
+                    <ChevronLeft className="size-3.5" />
+                </Button>
+                <span className="min-w-32 text-center text-xs font-semibold capitalize">
+                    {format(Date.UTC(month.year, month.month, 1) / 86_400_000, { month: 'long', year: 'numeric' })}
+                </span>
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-6"
+                    onClick={() => move(1)}
+                    aria-label={t('docs.database.nextMonth')}
+                >
+                    <ChevronRight className="size-3.5" />
+                </Button>
+                {undated > 0 && (
+                    <span className="ml-auto text-[11px] text-[var(--text-muted)]">
+                        {t('docs.database.undated', { count: undated })}
+                    </span>
+                )}
+            </div>
+            <div className="overflow-x-auto">
+                <div className="grid min-w-[560px] grid-cols-7 border-t border-l border-[var(--border-subtle)]">
+                    {weeks[0].map((day) => (
+                        <div
+                            key={day}
+                            className="border-r border-b border-[var(--border-subtle)] px-1.5 py-1 text-[11px] font-semibold text-[var(--text-muted)]"
+                        >
+                            {format(day, { weekday: 'short' })}
+                        </div>
+                    ))}
+                    {weeks.flat().map((day) => {
+                        const inMonth = new Date(day * 86_400_000).getUTCMonth() === month.month;
+                        return (
+                            <div
+                                key={day}
+                                className={`group/day min-h-20 min-w-0 space-y-1 border-r border-b border-[var(--border-subtle)] p-1 ${inMonth ? '' : 'bg-[var(--bg-subtle)]/50'}`}
+                            >
+                                <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                                    <span>{new Date(day * 86_400_000).getUTCDate()}</span>
+                                    {onAdd && (
+                                        <button
+                                            type="button"
+                                            className="cursor-pointer opacity-0 group-hover/day:opacity-100 focus-visible:opacity-100"
+                                            onClick={() => onAdd(dayString(day))}
+                                            aria-label={t('docs.database.addOnDate', { date: dayString(day) })}
+                                        >
+                                            <Plus className="size-3" />
+                                        </button>
+                                    )}
+                                </div>
+                                {byDay.get(day)?.map((row) => (
+                                    <div
+                                        key={row.id}
+                                        className="truncate rounded bg-[var(--accent-subtle)] px-1 py-0.5 text-[11px]"
+                                    >
+                                        {title(row)}
+                                    </div>
+                                ))}
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+        </div>
+    );
+}
+
+export function DatabaseTimeline({
+    rows,
+    title,
+    startColumn,
+    endColumn,
+}: LayoutProps & { startColumn: DatabaseColumnDef | null; endColumn: DatabaseColumnDef | null }) {
+    const { t } = useTranslation();
+    if (!startColumn) return <NoDateColumn />;
+
+    const { spans, from, to } = timelineSpans(
+        rows,
+        (row) => row.cells?.[startColumn.id],
+        (row) => (endColumn ? row.cells?.[endColumn.id] : null),
+    );
+    const undated = rows.length - spans.length;
+
+    return (
+        <div className="overflow-x-auto p-3" data-testid="inline-database-timeline">
+            <div className="min-w-[560px] space-y-1">
+                {spans.length > 0 && (
+                    <div className="flex justify-between pl-40 text-[11px] text-[var(--text-muted)]">
+                        <span>{dayString(from)}</span>
+                        <span>{dayString(to)}</span>
+                    </div>
+                )}
+                {spans.map((span) => (
+                    <div key={span.item.id} className="flex items-center text-xs">
+                        <div className="w-40 shrink-0 truncate pr-2">{title(span.item)}</div>
+                        <div className="relative h-5 flex-1 rounded bg-[var(--bg-subtle)]">
+                            <div
+                                className="absolute top-0.5 bottom-0.5 min-w-1.5 rounded bg-[var(--accent-fg)]"
+                                style={{ left: `${span.left}%`, width: `${span.width}%` }}
+                                title={`${dayString(span.start)} – ${dayString(span.end)}`}
+                            />
+                        </div>
+                    </div>
+                ))}
+            </div>
+            {undated > 0 && (
+                <p className="mt-2 text-[11px] text-[var(--text-muted)]">
+                    {t('docs.database.undated', { count: undated })}
+                </p>
+            )}
+        </div>
+    );
+}
+
+export function DatabaseGallery({
+    rows,
+    title,
+    columns,
+    cellLabel,
+}: LayoutProps & {
+    columns: DatabaseColumnDef[];
+    cellLabel: (column: DatabaseColumnDef, value: unknown) => string;
+}) {
+    const { t } = useTranslation();
+    const titleColumn = columns.find((c) => c.type === 'text') ?? columns[0];
+
+    return (
+        <div className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="inline-database-gallery">
+            {rows.length === 0 && <p className="text-xs text-[var(--text-muted)]">{t('docs.database.emptyRows')}</p>}
+            {rows.map((row) => {
+                const cover = coverImage(columns.map((c) => row.cells?.[c.id]));
+                return (
+                    <div
+                        key={row.id}
+                        className="overflow-hidden rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] text-xs"
+                    >
+                        {cover ? (
+                            <img src={cover} alt="" loading="lazy" className="h-28 w-full object-cover" />
+                        ) : (
+                            <div className="h-2 bg-[var(--bg-subtle)]" />
+                        )}
+                        <div className="space-y-1 p-2.5">
+                            <div className="font-medium">{title(row)}</div>
+                            {columns
+                                .filter((c) => c.id !== titleColumn?.id)
+                                .map((column) => {
+                                    const label = cellLabel(column, row.cells?.[column.id]);
+                                    if (!label || label === cover) return null;
+                                    return (
+                                        <div key={column.id} className="truncate text-[11px] text-[var(--text-muted)]">
+                                            {column.name}: <span className="text-[var(--text-primary)]">{label}</span>
+                                        </div>
+                                    );
+                                })}
+                        </div>
+                    </div>
+                );
+            })}
+        </div>
+    );
+}

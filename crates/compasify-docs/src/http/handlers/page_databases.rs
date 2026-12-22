@@ -459,7 +459,7 @@ pub async fn store_view(
     let layout = match form.layout.as_deref() {
         Some(raw) => {
             let Some(parsed) = PageDatabaseViewLayout::parse(raw) else {
-                invalid!(layout => "Layout must be table or board.");
+                invalid!(layout => "Layout must be table, board, calendar, gallery or timeline.");
             };
             parsed
         }
@@ -537,7 +537,7 @@ pub async fn update_view(
 
     if let Sometimes::Present(raw_layout) = form.layout {
         let Some(layout) = PageDatabaseViewLayout::parse(&raw_layout) else {
-            invalid!(layout => "Layout must be table or board.");
+            invalid!(layout => "Layout must be table, board, calendar, gallery or timeline.");
         };
         update!(page_database_view { layout }).await?;
     }

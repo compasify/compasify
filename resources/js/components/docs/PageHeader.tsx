@@ -34,6 +34,7 @@ import {
     Sparkles,
     Star,
     Trash2,
+    NotebookPen,
 } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -131,6 +132,7 @@ export function PageHeader({
     onSaveTemplate,
     onExport,
     onOpenSideBySide,
+    onMeetingNotes,
     onToggleFullWidth,
     onCopyLink,
     onCopyMarkdown,
@@ -183,6 +185,7 @@ export function PageHeader({
     onSaveTemplate: () => void;
     onExport: () => void;
     onOpenSideBySide?: () => void;
+    onMeetingNotes?: () => void;
     onToggleFullWidth: () => void;
     onCopyLink: () => void;
     onCopyMarkdown?: () => void;
@@ -831,6 +834,12 @@ export function PageHeader({
                             <DropdownMenuItem onSelect={onOpenSideBySide} data-testid="page-side-by-side">
                                 <Columns2 className="h-3.5 w-3.5" />
                                 {t('docs.sidePane.action')}
+                            </DropdownMenuItem>
+                        )}
+                        {onMeetingNotes && (
+                            <DropdownMenuItem onSelect={onMeetingNotes} data-testid="page-meeting-notes">
+                                <NotebookPen className="h-3.5 w-3.5" />
+                                {t('docs.meeting.action')}
                             </DropdownMenuItem>
                         )}
                         <DropdownMenuItem onSelect={onCopyLink}>

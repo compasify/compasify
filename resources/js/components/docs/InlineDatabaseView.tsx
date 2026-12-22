@@ -1,6 +1,9 @@
 import { Link, router } from '@inertiajs/react';
 import { echoIsConfigured, useEcho } from '@laravel/echo-react';
 import {
+    CalendarDays,
+    GanttChart,
+    LayoutGrid,
     ArrowUpDown,
     Columns3,
     Database,
@@ -26,6 +29,7 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { DatabaseCalendar, DatabaseGallery, DatabaseTimeline } from '@/components/docs/DatabaseLayouts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -81,7 +85,7 @@ export interface PageDatabaseViewDto {
     database_id: number;
     page_id: number | null;
     name: string;
-    layout: 'table' | 'board';
+    layout: 'table' | 'board' | 'calendar' | 'gallery' | 'timeline';
     group_by_column_id: string | null;
     filters: DatabaseViewFilter[];
     sorts: DatabaseViewSort[];
@@ -140,6 +144,14 @@ const COLUMN_TYPES: DatabaseColumnType[] = [
 ];
 
 const NONE_VALUE = '__none__';
+
+const LAYOUTS = [
+    { layout: 'table', icon: TableIcon, label: 'docs.database.layoutTable' },
+    { layout: 'board', icon: Kanban, label: 'docs.database.layoutBoard' },
+    { layout: 'calendar', icon: CalendarDays, label: 'docs.database.layoutCalendar' },
+    { layout: 'gallery', icon: LayoutGrid, label: 'docs.database.layoutGallery' },
+    { layout: 'timeline', icon: GanttChart, label: 'docs.database.layoutTimeline' },
+] as const;
 
 export function InlineDatabaseView({
     databaseId,
@@ -301,10 +313,10 @@ export function InlineDatabaseView({
         }
     };
 
-    const handleAddRow = async () => {
+    const handleAddRow = async (cells: Record<string, unknown> = {}) => {
         if (!data || !canEdit) return;
         const res = await docsRequest('POST', `/docs/databases/${data.database.id}/rows`, {
-            cells: {},
+            cells,
         });
         if (res.ok) {
             refresh();
@@ -419,6 +431,29 @@ export function InlineDatabaseView({
         return Array.from(groups.entries());
     }, [boardGroupColumn, rows]);
 
+    // Calendar and timeline run along a date column; the timeline ends on the next one, if any.
+    const dateColumns = columns.filter((c) => c.type === 'date');
+    const dateColumn = dateColumns.find((c) => c.id === activeView?.group_by_column_id) ?? dateColumns[0] ?? null;
+    const endColumn = dateColumn ? (dateColumns[dateColumns.indexOf(dateColumn) + 1] ?? null) : null;
+
+    const cellLabel = (column: DatabaseColumnDef, value: unknown): string => {
+        if (column.type === 'person') return data?.person_users[String(value)]?.name ?? '';
+        if (column.type === 'checkbox') return value ? '✓' : '';
+        return cellText(value);
+    };
+
+    const rowTitle = (row: PageDatabaseRowDto) => {
+        const titleColumn = columns.find((c) => c.type === 'text') ?? columns[0];
+        const text = (titleColumn && cellText(row.cells?.[titleColumn.id])) || `${t('docs.database.row')} #${row.id}`;
+        return row.linked_page_id ? (
+            <Link href={`/docs/${row.linked_page_id}`} className="hover:underline">
+                {text}
+            </Link>
+        ) : (
+            text
+        );
+    };
+
     if (loading && !data) {
         return (
             <div
@@ -505,30 +540,45 @@ export function InlineDatabaseView({
                 <div className="flex flex-wrap items-center gap-1">
                     {canEdit && (
                         <div className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5">
-                            <button
-                                type="button"
-                                onClick={() => void handlePatchView({ layout: 'table' })}
-                                className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium ${
-                                    activeView.layout === 'table'
-                                        ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                                }`}
-                            >
-                                <TableIcon className="h-3 w-3" />
-                                <span>{t('docs.database.layoutTable')}</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => void handlePatchView({ layout: 'board' })}
-                                className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium ${
-                                    activeView.layout === 'board'
-                                        ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                                }`}
-                            >
-                                <Kanban className="h-3 w-3" />
-                                <span>{t('docs.database.layoutBoard')}</span>
-                            </button>
+                            {LAYOUTS.map(({ layout, icon: Icon, label }) => (
+                                <button
+                                    key={layout}
+                                    type="button"
+                                    onClick={() => void handlePatchView({ layout })}
+                                    title={t(label)}
+                                    aria-label={t(label)}
+                                    aria-pressed={activeView.layout === layout}
+                                    className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium ${
+                                        activeView.layout === layout
+                                            ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                                    }`}
+                                >
+                                    <Icon className="h-3 w-3" />
+                                    {activeView.layout === layout && <span>{t(label)}</span>}
+                                </button>
+                            ))}
+                            {(activeView.layout === 'calendar' || activeView.layout === 'timeline') &&
+                                dateColumns.length > 1 && (
+                                    <Select
+                                        value={dateColumn?.id ?? ''}
+                                        onValueChange={(id) => void handlePatchView({ group_by_column_id: id })}
+                                    >
+                                        <SelectTrigger
+                                            className="h-6 w-auto text-[11px]"
+                                            aria-label={t('docs.database.dateColumn')}
+                                        >
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {dateColumns.map((c) => (
+                                                <SelectItem key={c.id} value={c.id} className="text-xs">
+                                                    {c.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                )}
                         </div>
                     )}
 
@@ -751,7 +801,18 @@ export function InlineDatabaseView({
             </div>
 
             {/* Body */}
-            {activeView.layout === 'board' && boardGroupColumn ? (
+            {activeView.layout === 'calendar' ? (
+                <DatabaseCalendar
+                    rows={rows}
+                    title={rowTitle}
+                    dateColumn={dateColumn}
+                    onAdd={canEdit && dateColumn ? (date) => void handleAddRow({ [dateColumn.id]: date }) : undefined}
+                />
+            ) : activeView.layout === 'timeline' ? (
+                <DatabaseTimeline rows={rows} title={rowTitle} startColumn={dateColumn} endColumn={endColumn} />
+            ) : activeView.layout === 'gallery' ? (
+                <DatabaseGallery rows={rows} title={rowTitle} columns={visibleColumns} cellLabel={cellLabel} />
+            ) : activeView.layout === 'board' && boardGroupColumn ? (
                 <div className="flex gap-3 overflow-x-auto p-3" data-testid="inline-database-board">
                     {boardColumns.map(([groupVal, groupRows]) => (
                         <div
@@ -932,7 +993,7 @@ export function InlineDatabaseView({
                         variant="ghost"
                         size="sm"
                         className="h-7 gap-1 px-2 text-xs text-[var(--text-secondary)]"
-                        onClick={handleAddRow}
+                        onClick={() => void handleAddRow()}
                     >
                         <Plus className="h-3.5 w-3.5" />
                         <span>{t('docs.database.addRow')}</span>

@@ -2295,6 +2295,13 @@ Update only the statements it makes outdated, such as something described as pla
 Keep everything else word for word and do not invent details the list does not give.\n<changes>\n{changes}\n</changes>"
             )
         }
+        "meeting_notes" => {
+            "The text is a transcript or rough notes of a meeting. Write the meeting notes in the language spoken, \
+with these Markdown sections as level-2 headings: summary, decisions, and action items. \
+Under action items, write one unchecked checklist entry (`- [ ] `) per task, naming the person and due date only when the text says them. \
+Leave out a section that would be empty, and do not add anything that was not said."
+                .to_owned()
+        }
         "translate" => {
             let lang_name = match language.unwrap_or("") {
                 "en" => "English",

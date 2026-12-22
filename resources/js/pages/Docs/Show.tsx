@@ -49,6 +49,7 @@ import { useCreatePage } from '@/components/docs/useCreatePage';
 import { VersionHistoryTab, type RestoredVersion } from '@/components/docs/VersionHistoryTab';
 import { applyAiRewrite } from '@/components/editor/EditorAssistControls';
 import { FreshnessBanner } from '@/components/docs/FreshnessBanner';
+import { MeetingNotesDialog } from '@/components/docs/MeetingNotesDialog';
 import { SidePagePane } from '@/components/docs/SidePagePane';
 import { DocumentEditor, type DocumentEditorSelection } from '@/components/editor/DocumentEditor';
 import { DocEditorContext } from '@/components/editor/extensions/DocEditorContext';
@@ -302,6 +303,8 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         ? (effectiveCanEdit && editorMode !== 'viewing') || (canSuggest && editorMode === 'suggesting')
         : effectiveCanEdit;
     const isEditing = isRichDoc ? editorMode !== 'viewing' : effectiveCanEdit;
+
+    const [meetingOpen, setMeetingOpen] = useState(false);
 
     // A second page read beside this one; the address keeps it across reloads.
     const [sidePane, setSidePane] = useState<{ pageId: number | null } | null>(() => {
@@ -1680,6 +1683,11 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             }}
                             onExport={() => setExportOpen(true)}
                             onOpenSideBySide={() => setSidePane({ pageId: null })}
+                            onMeetingNotes={
+                                effectiveCanEdit && docs.aiEnabled && viewMode === 'rich'
+                                    ? () => setMeetingOpen(true)
+                                    : undefined
+                            }
                             onToggleFullWidth={() => {
                                 const nextWidth: PageWidthMode = fullWidth ? 'narrow' : 'max';
                                 void patchMeta({
@@ -2490,6 +2498,23 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                     setChangeRequestCount((c) => Math.max(0, c - 1));
                 }}
             />
+
+            {meetingOpen && (
+                <MeetingNotesDialog
+                    open
+                    onOpenChange={setMeetingOpen}
+                    pageId={page.id}
+                    spaceId={page.space_id ?? undefined}
+                    defaultProjectId={page.project_id ?? docs.project?.id ?? null}
+                    onInsert={(markdown) => {
+                        const editor = editorRef.current;
+                        if (!editor) return;
+                        setEditorMode('editing');
+                        const blocks = markdownToTipTap(markdown).content ?? [];
+                        editor.chain().focus('end').insertContent(blocks).run();
+                    }}
+                />
+            )}
 
             {!isGuest && aiDrawerOpen && (
                 <Suspense fallback={null}>

@@ -94,7 +94,7 @@ interface SpeechRecognitionLike {
 }
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
-function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+export function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
     if (typeof window === 'undefined') return null;
     const win = window as unknown as {
         SpeechRecognition?: SpeechRecognitionCtor;

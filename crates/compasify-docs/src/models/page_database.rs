@@ -56,6 +56,9 @@ pub enum PageDatabaseViewLayout {
     #[default]
     Table,
     Board,
+    Calendar,
+    Gallery,
+    Timeline,
 }
 
 impl PageDatabaseViewLayout {
@@ -63,6 +66,9 @@ impl PageDatabaseViewLayout {
         match self {
             Self::Table => "table",
             Self::Board => "board",
+            Self::Calendar => "calendar",
+            Self::Gallery => "gallery",
+            Self::Timeline => "timeline",
         }
     }
 
@@ -70,6 +76,9 @@ impl PageDatabaseViewLayout {
         match raw.trim() {
             "table" => Some(Self::Table),
             "board" => Some(Self::Board),
+            "calendar" => Some(Self::Calendar),
+            "gallery" => Some(Self::Gallery),
+            "timeline" => Some(Self::Timeline),
             _ => None,
         }
     }

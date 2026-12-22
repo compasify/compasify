@@ -324,6 +324,24 @@ async fn inline_databases_linked_views_row_expansion_issue_policy_and_permission
         .assert_ok()
         .json();
     assert_eq!(v2_show["view"]["layout"], "board");
+    let v2_id = v2_show["view"]["id"].as_u64().unwrap();
+    for layout in ["calendar", "gallery", "timeline"] {
+        let updated: Value = app
+            .patch(format!("/docs/database-views/{v2_id}"))
+            .acting_as(&f.owner)
+            .header("accept", "application/json")
+            .json(json!({ "layout": layout }))
+            .await
+            .assert_ok()
+            .json();
+        assert_eq!(updated["view"]["layout"], layout);
+    }
+    app.patch(format!("/docs/database-views/{v2_id}"))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({ "layout": "map" }))
+        .await
+        .assert_status(422);
     assert_eq!(v2_show["rows"].as_array().unwrap().len(), 2);
     assert_eq!(v2_show["rows"][0]["id"], row_2_id); // score 80 < 95
     assert_eq!(v2_show["rows"][1]["id"], row_1_id);
