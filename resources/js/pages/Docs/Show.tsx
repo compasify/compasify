@@ -73,6 +73,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { docsAnalyticsUrl, docsSpaceUrl, docsRequest, extractHeadings, isGuestUser, isUntitled } from '@/lib/docsApi';
+import { keepIfEqual } from '@/lib/keepIfEqual';
 import { markdownToTipTap, normalizeDocContent, tipTapToMarkdown } from '@/lib/markdownAst';
 import type { SharedPageProps } from '@/types/auth';
 import {
@@ -108,6 +109,9 @@ const DocsAiAssistantDrawer = lazy(() =>
 const AUTOSAVE_DELAY = 800;
 const SUGGEST_DELAY = 900;
 const OFFLINE_RETRY_DELAY = 5000;
+const OUTLINE_REFRESH_DELAY = 300;
+/** Realtime edits are sent several times a second; the page reports them once this long passes without one. */
+const COLLAB_SETTLE_DELAY = 1000;
 
 type BlockedState = { kind: 'locked' | 'denied' | 'validation' | 'error'; message?: string | null };
 
@@ -719,11 +723,24 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         }
     };
 
+    const outlineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const refreshOutline = useCallback((doc: TipTapDoc) => {
+        const nextHeadings = extractHeadings(doc);
+        const nextSuggestions = extractSuggestionsFromDoc(doc);
+        setHeadings((prev) => keepIfEqual(prev, nextHeadings));
+        setSuggestions((prev) => keepIfEqual(prev, nextSuggestions));
+    }, []);
+
     const handleEditorChange = useCallback(
-        (doc: TipTapDoc) => {
-            setHeadings(extractHeadings(doc));
-            setSuggestions(extractSuggestionsFromDoc(doc));
+        (editor: Editor) => {
+            // Reading the whole document on every keystroke would hold up the letters being typed.
+            outlineTimerRef.current ??= setTimeout(() => {
+                outlineTimerRef.current = null;
+                if (editorRef.current) refreshOutline(editorRef.current.getJSON() as TipTapDoc);
+            }, OUTLINE_REFRESH_DELAY);
             if (viewModeRef.current === 'split') {
+                const doc = editor.getJSON() as TipTapDoc;
                 const md = tipTapToMarkdown(doc);
                 latestSourceRef.current = md;
                 setSourceMarkdown(md);
@@ -744,7 +761,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             dirtyRef.current = true;
             schedule();
         },
-        [schedule, scheduleSuggestion],
+        [refreshOutline, schedule, scheduleSuggestion],
     );
 
     const setTitleDirty = (dirty: boolean) => {
@@ -933,6 +950,24 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
 
         let cancelled = false;
         const authUser = props.auth.user;
+        let syncedMeta: { contentVersion: number; updatedAt?: string } | null = null;
+        let settleTimer: ReturnType<typeof setTimeout> | null = null;
+        const settle = () => {
+            if (settleTimer) clearTimeout(settleTimer);
+            settleTimer = setTimeout(() => {
+                settleTimer = null;
+                setCollabUnsent(collabBridgeRef.current?.hasUnsent() ?? false);
+                setPage((prev) =>
+                    syncedMeta && syncedMeta.contentVersion > prev.content_version
+                        ? {
+                              ...prev,
+                              content_version: syncedMeta.contentVersion,
+                              updated_at: syncedMeta.updatedAt ?? prev.updated_at,
+                          }
+                        : prev,
+                );
+            }, COLLAB_SETTLE_DELAY);
+        };
 
         void import('@/components/editor/collab/yjsBridge').then(async ({ createYjsCollabBridge }) => {
             if (cancelled) return;
@@ -953,11 +988,8 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                     if (cancelled) return;
                     if (meta.contentVersion && meta.contentVersion > versionRef.current) {
                         versionRef.current = meta.contentVersion;
-                        setPage((prev) => ({
-                            ...prev,
-                            content_version: meta.contentVersion ?? prev.content_version,
-                            updated_at: meta.updatedAt ?? prev.updated_at,
-                        }));
+                        syncedMeta = { contentVersion: meta.contentVersion, updatedAt: meta.updatedAt };
+                        settle();
                     }
                     setSyncStatus('saved');
                 },
@@ -998,7 +1030,9 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                     if (!cancelled) toast.error(msg);
                 },
                 onUnsentChange: (next) => {
-                    if (!cancelled) setCollabUnsent(next);
+                    if (cancelled) return;
+                    if (next) setCollabUnsent(true);
+                    else settle();
                 },
                 onUnsentDropped: (text) => showUnsentDropped(t, text),
             });
@@ -1013,6 +1047,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
 
         return () => {
             cancelled = true;
+            if (settleTimer) clearTimeout(settleTimer);
             if (suggestTimerRef.current) {
                 clearTimeout(suggestTimerRef.current);
                 suggestTimerRef.current = null;

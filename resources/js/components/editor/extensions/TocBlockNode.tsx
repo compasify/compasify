@@ -12,6 +12,7 @@ import { ListTree } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { type DocHeadingItem, extractHeadings, headingSlug } from '@/lib/docsApi';
+import { keepIfEqual } from '@/lib/keepIfEqual';
 
 export function scrollToHeading(id: string) {
     const el = document.getElementById(id);
@@ -23,7 +24,7 @@ function TocBlockView({ editor }: NodeViewProps) {
     const [headings, setHeadings] = useState<DocHeadingItem[]>(() => extractHeadings(editor.getJSON()));
 
     useEffect(() => {
-        const update = () => setHeadings(extractHeadings(editor.getJSON()));
+        const update = () => setHeadings((prev) => keepIfEqual(prev, extractHeadings(editor.getJSON())));
         editor.on('update', update);
         return () => {
             editor.off('update', update);

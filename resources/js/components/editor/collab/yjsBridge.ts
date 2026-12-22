@@ -202,7 +202,7 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
         user,
         readOnly: initialReadOnly = false,
         initialMode = initialReadOnly ? 'viewing' : 'editing',
-        flushDelayMs = 120,
+        flushDelayMs = 300,
         awarenessThrottleMs = 150,
         onStatusChange,
         onRemoteSynced,
@@ -346,6 +346,7 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
     let retryAttempts = 0;
     let inFlightUpdate: Uint8Array | null = null;
     let flushPromise: Promise<void> | null = null;
+    let sendAll = false;
     let reportedUnsent = false;
     /** Changes when the document is rebuilt, which makes answers to older requests meaningless. */
     let epoch = 0;
@@ -427,7 +428,7 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
         if (destroyed || flushTimer || effectiveReadOnly) return;
         flushTimer = setTimeout(() => {
             flushTimer = null;
-            void flushNow();
+            void sendQueued();
         }, delay);
     };
 
@@ -512,20 +513,36 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
         await fetchAndApplyState();
     };
 
-    /** Sends until nothing is left, or until a failure hands over to the retry timer. */
-    const flushNow = (): Promise<void> => {
+    /** Sends one batch. Edits made meanwhile wait for the next one, so typing does not become a request per letter. */
+    const sendQueued = (): Promise<void> => {
         const drain = async () => {
             let rebases = 0;
+            let rebased = false;
             do {
-                if (await sendPending()) rebases += 1;
+                rebased = await sendPending();
+                if (rebased) rebases += 1;
                 if (rebases >= MAX_IMMEDIATE_REBASES) scheduleRetry();
-            } while (!destroyed && !effectiveReadOnly && pendingUpdates.length > 0 && !retryTimer);
+            } while (
+                (sendAll || rebased) &&
+                !destroyed &&
+                !effectiveReadOnly &&
+                pendingUpdates.length > 0 &&
+                !retryTimer
+            );
         };
         flushPromise ??= drain().finally(() => {
             flushPromise = null;
+            sendAll = false;
+            if (pendingUpdates.length > 0 && !retryTimer) scheduleFlush();
             reportUnsent();
         });
         return flushPromise;
+    };
+
+    /** Sends until nothing is left, or until a failure hands over to the retry timer. */
+    const flushNow = (): Promise<void> => {
+        sendAll = true;
+        return sendQueued();
     };
 
     /** Returns whether the server asked for the edits to be merged onto a replaced document. */

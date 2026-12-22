@@ -14,8 +14,8 @@ import TaskList from '@tiptap/extension-task-list';
 import type { Plugin } from '@tiptap/pm/state';
 import { closeHistory } from '@tiptap/pm/history';
 import { NodeSelection, PluginKey } from '@tiptap/pm/state';
-import { type Editor, EditorContent, Extension, useEditor, useEditorState } from '@tiptap/react';
-import { BubbleMenu } from '@tiptap/react/menus';
+import { type Editor, EditorContent, Extension, useEditor, useEditorState, type UseEditorOptions } from '@tiptap/react';
+import { BubbleMenu, type BubbleMenuProps } from '@tiptap/react/menus';
 import StarterKit from '@tiptap/starter-kit';
 import Suggestion, { type SuggestionProps } from '@tiptap/suggestion';
 import { redo as yRedo, undo as yUndo, yUndoPluginKey } from 'y-prosemirror';
@@ -54,7 +54,7 @@ import {
     Unlink,
     MoreHorizontal,
 } from 'lucide-react';
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { caretAfterReplace } from '@/components/editor/collab/caretAfterReplace';
@@ -130,6 +130,7 @@ import {
 
 const MAX_ASSET_BYTES = 16 * 1024 * 1024;
 const PLAIN_LANGUAGE = 'plaintext';
+const BUBBLE_MENU_OPTIONS = { placement: 'top' } as const;
 
 const TEXT_COLOR_SWATCHES = ['#172B4D', '#44546F', '#0C66E4', '#1F845A', '#A54800', '#AE2E24', '#6E5DC6'];
 const HIGHLIGHT_COLOR_SWATCHES = ['#FFF0B3', '#DEEBFF', '#E3FCEF', '#FFEBE6', '#EAE6FF', '#F1F2F4'];
@@ -622,7 +623,7 @@ export function DocumentEditor({
     onOpenHistory?: () => void;
     /** Shown under the document while it is editable and still empty. */
     emptyState?: (editor: Editor) => React.ReactNode;
-    onChange: (doc: TipTapDoc) => void;
+    onChange: (editor: Editor) => void;
     onEditorReady?: (editor: Editor | null) => void;
     onAddComment?: (selection: DocumentEditorSelection) => void;
     onCreateIssue?: (selection: DocumentEditorSelection) => void;
@@ -749,278 +750,291 @@ export function DocumentEditor({
         caretExtensionRef.current = collabExtension;
     }
 
-    const editor = useEditor(
-        {
-            editable,
-            extensions: [
-                StarterKit.configure({
-                    codeBlock: false,
-                    undoRedo: collabEnabled ? false : undefined,
-                    link: { openOnClick: !editable, autolink: true },
-                }),
-                Placeholder.configure({
-                    placeholder: ({ node }) =>
-                        node.type.name === 'heading'
-                            ? tRef.current('docs.editor.headingPlaceholder')
-                            : tRef.current('docs.editor.placeholder'),
-                }),
-                TaskList,
-                TaskItem.configure({ nested: true }),
-                Table.configure({ resizable: true }),
-                TableRow,
-                TableHeader,
-                TableCell,
-                Image.configure({ inline: false, allowBase64: false }),
-                CodeBlockEnhancedNode.configure({ lowlight }),
-                MermaidBlockNode,
-                LayoutColumnsNode,
-                LayoutColumnNode,
-                TabsBlockNode,
-                TabPanelNode,
-                SmartLinkNode,
-                CalloutNode,
-                ToggleBlockNode,
-                TocBlockNode,
-                IssueEmbedNode,
-                PageEmbedNode,
-                MediaEmbedNode,
-                StatusBadgeNode,
-                DateInlineNode,
-                AnchorNode,
-                ExcerptNode,
-                ExcerptIncludeNode,
-                ContentByLabelNode,
-                PagePropertiesReportNode,
-                InlineTasksReportNode,
-                MathInlineNode,
-                MathBlockNode,
-                FootnoteReferenceNode,
-                FootnoteDefinitionNode,
-                TextStyle,
-                Color,
-                Highlight.configure({ multicolor: true }),
-                Subscript,
-                Superscript,
-                CommentHighlightMark,
-                SuggestionInsertMark,
-                SuggestionDeleteMark,
-                SuggestingModeExtension.configure({
-                    isSuggesting: () => editorModeRef.current === 'suggesting',
-                    getActor: () => actorRef.current,
-                }),
-                JqlIssuesBlockNode,
-                InlineDatabaseNode,
-                SyncedBlockNode,
-                OpenApiBlockNode,
-                HeadingIdsExtension,
-                MarkdownInputRules,
-                MarkdownClipboardPlugin,
-                BlockDragHandleExtension.configure({
-                    getTranslate: () => tRef.current,
-                    canComment: () => callbacks.current.canComment,
-                    onAddComment: (sel) => callbacks.current.onAddComment?.(sel),
-                }),
-                CustomMention.configure({
-                    HTMLAttributes: { class: 'tiptap-mention' },
-                    suggestion: mentionSuggestion,
-                }),
-                SlashCommandExtension.configure({
-                    getTranslate: () => tRef.current,
-                    getItems: () => slashItemsRef.current,
-                }),
-                IssueSuggestionExtension,
-                WikiLinkSuggestion.configure({
-                    getCurrentPageId: () => callbacks.current.pageId,
-                    getLocalPages: () => pagesRef.current,
-                }),
-                ...(collabExtension ? [collabExtension] : []),
-            ],
-            content: collabEnabled ? undefined : normalizeDocContent(initialContent),
-            onUpdate: ({ editor: ed }) => {
-                callbacks.current.onChange(ed.getJSON() as TipTapDoc);
+    // TipTap reloads the whole view when an option changes identity, so these must survive a re-render.
+    const extensions = useMemo(
+        () => [
+            StarterKit.configure({
+                codeBlock: false,
+                undoRedo: collabEnabled ? false : undefined,
+                link: { openOnClick: !editable, autolink: true },
+            }),
+            Placeholder.configure({
+                placeholder: ({ node }) =>
+                    node.type.name === 'heading'
+                        ? tRef.current('docs.editor.headingPlaceholder')
+                        : tRef.current('docs.editor.placeholder'),
+            }),
+            TaskList,
+            TaskItem.configure({ nested: true }),
+            Table.configure({ resizable: true }),
+            TableRow,
+            TableHeader,
+            TableCell,
+            Image.configure({ inline: false, allowBase64: false }),
+            CodeBlockEnhancedNode.configure({ lowlight }),
+            MermaidBlockNode,
+            LayoutColumnsNode,
+            LayoutColumnNode,
+            TabsBlockNode,
+            TabPanelNode,
+            SmartLinkNode,
+            CalloutNode,
+            ToggleBlockNode,
+            TocBlockNode,
+            IssueEmbedNode,
+            PageEmbedNode,
+            MediaEmbedNode,
+            StatusBadgeNode,
+            DateInlineNode,
+            AnchorNode,
+            ExcerptNode,
+            ExcerptIncludeNode,
+            ContentByLabelNode,
+            PagePropertiesReportNode,
+            InlineTasksReportNode,
+            MathInlineNode,
+            MathBlockNode,
+            FootnoteReferenceNode,
+            FootnoteDefinitionNode,
+            TextStyle,
+            Color,
+            Highlight.configure({ multicolor: true }),
+            Subscript,
+            Superscript,
+            CommentHighlightMark,
+            SuggestionInsertMark,
+            SuggestionDeleteMark,
+            SuggestingModeExtension.configure({
+                isSuggesting: () => editorModeRef.current === 'suggesting',
+                getActor: () => actorRef.current,
+            }),
+            JqlIssuesBlockNode,
+            InlineDatabaseNode,
+            SyncedBlockNode,
+            OpenApiBlockNode,
+            HeadingIdsExtension,
+            MarkdownInputRules,
+            MarkdownClipboardPlugin,
+            BlockDragHandleExtension.configure({
+                getTranslate: () => tRef.current,
+                canComment: () => callbacks.current.canComment,
+                onAddComment: (sel) => callbacks.current.onAddComment?.(sel),
+            }),
+            CustomMention.configure({
+                HTMLAttributes: { class: 'tiptap-mention' },
+                suggestion: mentionSuggestion,
+            }),
+            SlashCommandExtension.configure({
+                getTranslate: () => tRef.current,
+                getItems: () => slashItemsRef.current,
+            }),
+            IssueSuggestionExtension,
+            WikiLinkSuggestion.configure({
+                getCurrentPageId: () => callbacks.current.pageId,
+                getLocalPages: () => pagesRef.current,
+            }),
+            ...(collabExtension ? [collabExtension] : []),
+        ],
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [collabExtension],
+    );
+    const content = useMemo(
+        () => (collabEnabled ? undefined : normalizeDocContent(initialContent)),
+        [collabEnabled, initialContent],
+    );
+    const editorProps = useMemo<NonNullable<UseEditorOptions['editorProps']>>(
+        () => ({
+            attributes: {
+                class: 'tiptap-prose doc-prose focus:outline-none min-h-[50vh] pb-32',
+                'data-testid': 'doc-editor-content',
             },
-            editorProps: {
-                attributes: {
-                    class: 'tiptap-prose doc-prose focus:outline-none min-h-[50vh] pb-32',
-                    'data-testid': 'doc-editor-content',
-                },
-                handleKeyDown: (_view, event) => {
-                    if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key?.toLowerCase() === 'v') {
-                        plainPasteRef.current = true;
-                        if (plainPasteTimerRef.current !== null) window.clearTimeout(plainPasteTimerRef.current);
-                        plainPasteTimerRef.current = window.setTimeout(() => {
-                            plainPasteRef.current = false;
-                        }, 1500);
-                    }
-                    return false;
-                },
-                handleClick: (_view, _pos, event) => {
-                    const target = event.target as HTMLElement | null;
-                    const anchor = target?.closest?.('[data-anchor-id]');
-                    const anchorId = anchor?.getAttribute('data-anchor-id');
-                    if (anchorId) {
-                        callbacks.current.onCommentAnchorClick?.(anchorId);
-                    }
-                    return false;
-                },
-                handlePaste: (view, event) => {
-                    const ed = editorRef.current;
-                    if (!ed?.isEditable) return false;
-
-                    if (plainPasteRef.current) {
+            handleKeyDown: (_view, event) => {
+                if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key?.toLowerCase() === 'v') {
+                    plainPasteRef.current = true;
+                    if (plainPasteTimerRef.current !== null) window.clearTimeout(plainPasteTimerRef.current);
+                    plainPasteTimerRef.current = window.setTimeout(() => {
                         plainPasteRef.current = false;
-                        if (plainPasteTimerRef.current !== null) {
-                            window.clearTimeout(plainPasteTimerRef.current);
-                            plainPasteTimerRef.current = null;
-                        }
-                        const raw = event.clipboardData?.getData('text/plain') ?? '';
-                        if (raw) {
-                            event.preventDefault();
-                            const { from, to } = view.state.selection;
-                            view.dispatch(view.state.tr.insertText(raw, from, to));
-                            return true;
-                        }
-                        return false;
-                    }
+                    }, 1500);
+                }
+                return false;
+            },
+            handleClick: (_view, _pos, event) => {
+                const target = event.target as HTMLElement | null;
+                const anchor = target?.closest?.('[data-anchor-id]');
+                const anchorId = anchor?.getAttribute('data-anchor-id');
+                if (anchorId) {
+                    callbacks.current.onCommentAnchorClick?.(anchorId);
+                }
+                return false;
+            },
+            handlePaste: (view, event) => {
+                const ed = editorRef.current;
+                if (!ed?.isEditable) return false;
 
-                    const files = Array.from(event.clipboardData?.files ?? []);
-                    if (files.length > 0) {
+                if (plainPasteRef.current) {
+                    plainPasteRef.current = false;
+                    if (plainPasteTimerRef.current !== null) {
+                        window.clearTimeout(plainPasteTimerRef.current);
+                        plainPasteTimerRef.current = null;
+                    }
+                    const raw = event.clipboardData?.getData('text/plain') ?? '';
+                    if (raw) {
                         event.preventDefault();
-                        void uploadRef.current(files);
+                        const { from, to } = view.state.selection;
+                        view.dispatch(view.state.tr.insertText(raw, from, to));
                         return true;
                     }
-
-                    const insideCodeBlock = view.state.selection.$from.parent.type.name === 'codeBlock';
-                    if (insideCodeBlock) return false;
-
-                    const rawPlain = event.clipboardData?.getData('text/plain') ?? '';
-                    const trimmedText = rawPlain.trim();
-                    if (trimmedText && isSmartLinkCandidate(trimmedText)) {
-                        event.preventDefault();
-                        void resolveSmartLink(trimmedText).then((meta) => {
-                            const current = editorRef.current;
-                            if (!current) return;
-                            if (meta) {
-                                current
-                                    .chain()
-                                    .focus()
-                                    .insertContent({
-                                        type: 'smartLink',
-                                        attrs: {
-                                            url: meta.url,
-                                            kind: meta.kind,
-                                            title: meta.title,
-                                            description: meta.description,
-                                            site_name: meta.site_name,
-                                            icon_url: meta.icon_url,
-                                            image_url: meta.image_url,
-                                            provider_label: meta.provider_label,
-                                        },
-                                    })
-                                    .run();
-                            } else {
-                                current.chain().focus().insertContent(trimmedText).run();
-                            }
-                        });
-                        return true;
-                    }
-
-                    const htmlText = event.clipboardData?.getData('text/html') ?? '';
-                    if (rawPlain && isSimpleHtmlWrapper(htmlText) && looksLikeMarkdown(rawPlain)) {
-                        event.preventDefault();
-                        const { state } = view;
-                        const { from, to } = state.selection;
-                        const $from = state.doc.resolve(from);
-                        const emptyPara =
-                            from === to &&
-                            $from.parent.type.name === 'paragraph' &&
-                            $from.parent.textContent.length === 0;
-                        const lines = rawPlain.split(/\r?\n/);
-                        const paraType = state.schema.nodes.paragraph;
-
-                        // Step 1: Insert raw plain text (separate undo step)
-                        let replaceStart = from;
-                        let replaceEnd = to;
-                        const tr1 = state.tr;
-                        if (lines.length > 1 && paraType) {
-                            const plainNodes = lines.map((line) =>
-                                paraType.create(null, line ? state.schema.text(line) : null),
-                            );
-                            if (emptyPara) {
-                                replaceStart = $from.before($from.depth);
-                                replaceEnd = $from.after($from.depth);
-                            }
-                            tr1.replaceWith(replaceStart, replaceEnd, plainNodes);
-                        } else {
-                            tr1.insertText(rawPlain, from, to);
-                        }
-                        const insertedFrom = tr1.mapping.maps[0].map(replaceStart, -1);
-                        const insertedTo = tr1.mapping.maps[0].map(replaceEnd, 1);
-                        view.dispatch(tr1);
-                        if (!collabEnabledRef.current) {
-                            view.dispatch(closeHistory(view.state.tr));
-                        }
-
-                        // Step 2: Convert inserted plain text into rich TipTap Markdown nodes
-                        const parsedDoc = markdownToTipTap(rawPlain);
-                        const rawNodes = Array.isArray(parsedDoc.content) ? parsedDoc.content : [];
-                        const pmNodes = rawNodes
-                            .map((n) => {
-                                try {
-                                    return view.state.schema.nodeFromJSON(n);
-                                } catch {
-                                    return null;
-                                }
-                            })
-                            .filter((n): n is NonNullable<typeof n> => n !== null);
-
-                        if (pmNodes.length > 0) {
-                            let tr2 = view.state.tr;
-                            if (
-                                lines.length === 1 &&
-                                !emptyPara &&
-                                pmNodes.length === 1 &&
-                                pmNodes[0].type.name === 'paragraph'
-                            ) {
-                                tr2 = tr2.replaceWith(insertedFrom, insertedTo, pmNodes[0].content);
-                            } else if (lines.length === 1 && emptyPara) {
-                                const $cur = view.state.doc.resolve(insertedFrom);
-                                tr2 = tr2.replaceWith($cur.before($cur.depth), $cur.after($cur.depth), pmNodes);
-                            } else {
-                                tr2 = tr2.replaceWith(
-                                    insertedFrom,
-                                    Math.min(insertedTo, view.state.doc.content.size),
-                                    pmNodes,
-                                );
-                            }
-                            tr2.scrollIntoView();
-                            view.dispatch(tr2);
-
-                            toast(tRef.current('docs.editor.smartPasteApplied'), {
-                                action: {
-                                    label: tRef.current('docs.editor.smartPasteUndo'),
-                                    onClick: () => {
-                                        editorRef.current?.chain().focus().undo().run();
-                                    },
-                                },
-                            });
-                        }
-                        return true;
-                    }
-
                     return false;
-                },
-                handleDrop: (_view, event, _slice, moved) => {
-                    if (moved) return false;
-                    const ed = editorRef.current;
-                    if (!ed?.isEditable) return false;
-                    const files = Array.from(event.dataTransfer?.files ?? []);
-                    if (files.length === 0) return false;
+                }
+
+                const files = Array.from(event.clipboardData?.files ?? []);
+                if (files.length > 0) {
                     event.preventDefault();
                     void uploadRef.current(files);
                     return true;
-                },
+                }
+
+                const insideCodeBlock = view.state.selection.$from.parent.type.name === 'codeBlock';
+                if (insideCodeBlock) return false;
+
+                const rawPlain = event.clipboardData?.getData('text/plain') ?? '';
+                const trimmedText = rawPlain.trim();
+                if (trimmedText && isSmartLinkCandidate(trimmedText)) {
+                    event.preventDefault();
+                    void resolveSmartLink(trimmedText).then((meta) => {
+                        const current = editorRef.current;
+                        if (!current) return;
+                        if (meta) {
+                            current
+                                .chain()
+                                .focus()
+                                .insertContent({
+                                    type: 'smartLink',
+                                    attrs: {
+                                        url: meta.url,
+                                        kind: meta.kind,
+                                        title: meta.title,
+                                        description: meta.description,
+                                        site_name: meta.site_name,
+                                        icon_url: meta.icon_url,
+                                        image_url: meta.image_url,
+                                        provider_label: meta.provider_label,
+                                    },
+                                })
+                                .run();
+                        } else {
+                            current.chain().focus().insertContent(trimmedText).run();
+                        }
+                    });
+                    return true;
+                }
+
+                const htmlText = event.clipboardData?.getData('text/html') ?? '';
+                if (rawPlain && isSimpleHtmlWrapper(htmlText) && looksLikeMarkdown(rawPlain)) {
+                    event.preventDefault();
+                    const { state } = view;
+                    const { from, to } = state.selection;
+                    const $from = state.doc.resolve(from);
+                    const emptyPara =
+                        from === to && $from.parent.type.name === 'paragraph' && $from.parent.textContent.length === 0;
+                    const lines = rawPlain.split(/\r?\n/);
+                    const paraType = state.schema.nodes.paragraph;
+
+                    // Step 1: Insert raw plain text (separate undo step)
+                    let replaceStart = from;
+                    let replaceEnd = to;
+                    const tr1 = state.tr;
+                    if (lines.length > 1 && paraType) {
+                        const plainNodes = lines.map((line) =>
+                            paraType.create(null, line ? state.schema.text(line) : null),
+                        );
+                        if (emptyPara) {
+                            replaceStart = $from.before($from.depth);
+                            replaceEnd = $from.after($from.depth);
+                        }
+                        tr1.replaceWith(replaceStart, replaceEnd, plainNodes);
+                    } else {
+                        tr1.insertText(rawPlain, from, to);
+                    }
+                    const insertedFrom = tr1.mapping.maps[0].map(replaceStart, -1);
+                    const insertedTo = tr1.mapping.maps[0].map(replaceEnd, 1);
+                    view.dispatch(tr1);
+                    if (!collabEnabledRef.current) {
+                        view.dispatch(closeHistory(view.state.tr));
+                    }
+
+                    // Step 2: Convert inserted plain text into rich TipTap Markdown nodes
+                    const parsedDoc = markdownToTipTap(rawPlain);
+                    const rawNodes = Array.isArray(parsedDoc.content) ? parsedDoc.content : [];
+                    const pmNodes = rawNodes
+                        .map((n) => {
+                            try {
+                                return view.state.schema.nodeFromJSON(n);
+                            } catch {
+                                return null;
+                            }
+                        })
+                        .filter((n): n is NonNullable<typeof n> => n !== null);
+
+                    if (pmNodes.length > 0) {
+                        let tr2 = view.state.tr;
+                        if (
+                            lines.length === 1 &&
+                            !emptyPara &&
+                            pmNodes.length === 1 &&
+                            pmNodes[0].type.name === 'paragraph'
+                        ) {
+                            tr2 = tr2.replaceWith(insertedFrom, insertedTo, pmNodes[0].content);
+                        } else if (lines.length === 1 && emptyPara) {
+                            const $cur = view.state.doc.resolve(insertedFrom);
+                            tr2 = tr2.replaceWith($cur.before($cur.depth), $cur.after($cur.depth), pmNodes);
+                        } else {
+                            tr2 = tr2.replaceWith(
+                                insertedFrom,
+                                Math.min(insertedTo, view.state.doc.content.size),
+                                pmNodes,
+                            );
+                        }
+                        tr2.scrollIntoView();
+                        view.dispatch(tr2);
+
+                        toast(tRef.current('docs.editor.smartPasteApplied'), {
+                            action: {
+                                label: tRef.current('docs.editor.smartPasteUndo'),
+                                onClick: () => {
+                                    editorRef.current?.chain().focus().undo().run();
+                                },
+                            },
+                        });
+                    }
+                    return true;
+                }
+
+                return false;
             },
+            handleDrop: (_view, event, _slice, moved) => {
+                if (moved) return false;
+                const ed = editorRef.current;
+                if (!ed?.isEditable) return false;
+                const files = Array.from(event.dataTransfer?.files ?? []);
+                if (files.length === 0) return false;
+                event.preventDefault();
+                void uploadRef.current(files);
+                return true;
+            },
+        }),
+        [],
+    );
+
+    const editor = useEditor(
+        {
+            editable,
+            extensions,
+            content,
+            onUpdate: ({ editor: ed }) => {
+                callbacks.current.onChange(ed);
+            },
+            editorProps,
         },
         [collabExtension],
     );
@@ -1151,6 +1165,15 @@ export function DocumentEditor({
             };
         },
     });
+
+    const shouldShowBubbleMenu = useCallback<NonNullable<BubbleMenuProps['shouldShow']>>(
+        ({ state: s, from, to }) =>
+            from !== to &&
+            !(s.selection instanceof NodeSelection) &&
+            s.doc.textBetween(from, to, ' ').trim().length > 0 &&
+            (editable || canComment),
+        [editable, canComment],
+    );
 
     const languages = useMemo(() => [PLAIN_LANGUAGE, ...lowlight.listLanguages().sort()], []);
 
@@ -1828,16 +1851,7 @@ export function DocumentEditor({
             <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={handlePick} />
             <input ref={fileInputRef} type="file" className="hidden" onChange={handlePick} />
 
-            <BubbleMenu
-                editor={editor}
-                options={{ placement: 'top' }}
-                shouldShow={({ state: s, from, to }) =>
-                    from !== to &&
-                    !(s.selection instanceof NodeSelection) &&
-                    s.doc.textBetween(from, to, ' ').trim().length > 0 &&
-                    (editable || canComment)
-                }
-            >
+            <BubbleMenu editor={editor} options={BUBBLE_MENU_OPTIONS} shouldShow={shouldShowBubbleMenu}>
                 <div
                     className="flex items-center gap-0.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-lg"
                     data-testid="doc-bubble-menu"

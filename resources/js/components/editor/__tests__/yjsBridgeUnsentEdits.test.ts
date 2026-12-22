@@ -128,6 +128,37 @@ describe('Realtime bridge unsent edits', () => {
         bridge.destroy();
     });
 
+    it('gathers edits made during a request into one later request, unless asked to send everything', async () => {
+        const server = stubServer();
+        const bridge = await openBridge({ flushDelayMs: 60 });
+        const deltaCount = () =>
+            vi.mocked(fetch).mock.calls.filter(([url]) => (url as string).endsWith('/collab/delta')).length;
+        let release = () => {};
+        server.holdDeltas = new Promise((resolve) => (release = resolve));
+
+        addParagraph(bridge.ydoc, 'One');
+        await vi.waitFor(() => expect(deltaCount()).toBe(1));
+        addParagraph(bridge.ydoc, 'Two');
+        addParagraph(bridge.ydoc, 'Three');
+        release();
+        await vi.waitFor(() => expect(contentOf(server.doc)).toContain('One'));
+        expect(deltaCount()).toBe(1);
+        await vi.waitFor(() => expect(bridge.hasUnsent()).toBe(false));
+        expect(deltaCount()).toBe(2);
+        expect(contentOf(server.doc)).toContain('Three');
+
+        server.holdDeltas = new Promise((resolve) => (release = resolve));
+        addParagraph(bridge.ydoc, 'Four');
+        await vi.waitFor(() => expect(deltaCount()).toBe(3));
+        addParagraph(bridge.ydoc, 'Five');
+        const saved = bridge.flushNow();
+        release();
+        await saved;
+        expect(bridge.hasUnsent()).toBe(false);
+        expect(contentOf(server.doc)).toContain('Five');
+        bridge.destroy();
+    });
+
     it('delivers edits after the page closes offline', async () => {
         const server = stubServer();
         const bridge = await openBridge();
