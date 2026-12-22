@@ -3523,6 +3523,13 @@ export const vi: TranslationDict = {
         skipAndLaunch: 'Bỏ qua & khởi chạy',
     },
     templates: {
+        group: {
+            engineering: 'Kỹ thuật',
+            operations: 'Vận hành',
+            team: 'Nhóm',
+            product: 'Sản phẩm',
+            agile: 'Agile',
+        },
         galleryTitle: 'Chọn mẫu dự án',
         gallerySubtitle:
             'Quy trình làm việc, cột bảng, loại công việc, trường tùy chỉnh và tự động hóa được cấu hình sẵn.',

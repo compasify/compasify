@@ -106,6 +106,24 @@ async fn a_page_is_flagged_when_work_it_mentions_finishes_until_someone_confirms
     assert_eq!(changes[0]["kind"], "released", "{changes:?}");
     assert_eq!(changes[0]["detail"], "1.0");
 
+    // A drafted update that nobody has accepted leaves the warning in place.
+    app.post(format!("/docs/{page_id}/suggestions/propose"))
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .json(json!({
+            "expected_version": 1,
+            "proposed_content_json": { "type": "doc", "content": [{ "type": "paragraph", "content": [
+                { "type": "text", "text": format!("Export is planned in {}.", issue.key) },
+                { "type": "text", "text": " Done.", "marks": [{ "type": "suggestionInsert", "attrs": {
+                    "suggestion_id": "sug_fresh", "author_id": owner.id, "author_name": "AI",
+                    "created_at": "2026-12-22T00:00:00Z"
+                } }] }
+            ] }] }
+        }))
+        .await
+        .assert_ok();
+    assert!(!signals(&app, &owner, page_id).await.is_empty());
+
     app.get(format!("/docs/{page_id}/freshness"))
         .acting_as(&outsider)
         .header("accept", "application/json")

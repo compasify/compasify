@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { useTranslation } from '@/i18n';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import { docsRequest, extractTemplateInputVariables } from '@/lib/docsApi';
 import type { PageTemplateDto, TemplateVariableDescriptor } from '@/types/docs';
 
@@ -201,6 +201,12 @@ export function TemplateGalleryModal({
     }, [open]);
 
     const categories = Array.from(new Set(templates.map((tp) => tp.category).filter((c): c is string => !!c)));
+    // Built-in groups are translated; groups that people name themselves are shown as typed.
+    const categoryLabel = (name: string) => {
+        const key = `docs.templates.group.${name}` as TranslationKey;
+        const label = t(key);
+        return label === key ? name : label;
+    };
     const visible = category === 'all' ? templates : templates.filter((tp) => tp.category === category);
 
     const handleSelectTemplate = (tp: PageTemplateDto) => {
@@ -251,7 +257,7 @@ export function TemplateGalleryModal({
                                             : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                                     }`}
                                 >
-                                    {c === 'all' ? t('docs.tree.filterAll') : c}
+                                    {c === 'all' ? t('docs.tree.filterAll') : categoryLabel(c)}
                                 </button>
                             ))}
                         </div>

@@ -40,9 +40,19 @@ pub async fn signals(user: &User, page: &Page) -> laravel::Result<Vec<Value>> {
         .into_iter()
         .next()
         .map(|row| row.reviewed_at);
+    // An undecided suggestion, such as a drafted update, is not yet a change to the page.
+    let content = page.content_json.to_string();
+    let written = if ["suggestionInsert", "suggestionDelete"]
+        .iter()
+        .any(|mark| content.contains(&format!("\"type\":\"{mark}\"")))
+    {
+        page.created_at
+    } else {
+        page.updated_at
+    };
     let since = match reviewed {
-        Some(at) if at > page.updated_at => at,
-        _ => page.updated_at,
+        Some(at) if at > written => at,
+        _ => written,
     };
 
     crate::host::current()

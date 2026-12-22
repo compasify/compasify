@@ -3521,6 +3521,13 @@ export const en = {
         skipAndLaunch: 'Skip & launch workspace',
     },
     templates: {
+        group: {
+            engineering: 'Engineering',
+            operations: 'Operations',
+            team: 'Team',
+            product: 'Product',
+            agile: 'Agile',
+        },
         galleryTitle: 'Choose a project template',
         gallerySubtitle: 'Pre-configured workflows, board columns, issue types, custom fields, and automation presets.',
         searchPlaceholder: 'Search templates...',

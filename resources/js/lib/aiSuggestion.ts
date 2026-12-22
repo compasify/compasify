@@ -41,12 +41,12 @@ function signature(node: Node): string {
     return node.type === 'text' ? `${node.text}|${marks.join(',')}` : JSON.stringify([node.type, node.attrs ?? {}]);
 }
 
-/** Words and spaces become their own runs; inline nodes such as mentions stay whole. */
+/** Words, spaces and punctuation become their own runs; inline nodes such as mentions stay whole. */
 function tokens(content: Node[] | undefined): Node[] {
     return (content ?? []).flatMap((node) =>
         node.type === 'text'
             ? (node.text ?? '')
-                  .split(/(\s+)/)
+                  .split(/(\s+|[.,;:!?()"“”]+(?=\s|$))/)
                   .filter(Boolean)
                   .map((text) => ({ ...node, text }))
             : node,

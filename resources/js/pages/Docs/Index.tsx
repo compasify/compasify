@@ -392,7 +392,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                                     <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                                         {t('docs.index.needsRefresh')}
                                     </h2>
-                                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                                    <div className="grid gap-2 sm:grid-cols-2">
                                         {docs.mine?.needsRefresh?.map((item) => (
                                             <Link
                                                 key={item.id}

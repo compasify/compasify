@@ -48,6 +48,14 @@ describe('suggestRewrite', () => {
         expect(changed).toEqual(['se ship', 'will release']);
     });
 
+    it('keeps a word that only gained or lost the full stop after it', () => {
+        const doc = propose('Tracked in PROJ-1 and not usable.', 'Tracked in PROJ-1.');
+        const [block] = (doc.content ?? []) as { content: { text: string; marks?: unknown[] }[] }[];
+        const changed = block.content.filter((node) => node.marks?.length).map((node) => node.text);
+
+        expect(changed).toEqual([' and not usable']);
+    });
+
     it('proposes nothing when the rewrite says the same', () => {
         expect(extractSuggestionsFromDoc(propose('Same text.\n\n- a', 'Same text.\n\n- a'))).toEqual([]);
     });
