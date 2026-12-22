@@ -10,6 +10,15 @@ import { defineConfig, lazyPlugins } from 'vite-plus';
 const isTest = process.env.VITEST === 'true';
 const isSsrBuild = process.argv.includes('--ssr');
 const enableInertiaSsr = process.env.INERTIA_SSR === 'true' || isSsrBuild;
+const projectRootPattern = fileURLToPath(new URL('.', import.meta.url))
+    .replace(/[\\/]+$/, '')
+    .split(/[\\/]/)
+    .map((segment) => segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[\\\\/]');
+const rootIgnoredDirs = new RegExp(
+    `^(?:${projectRootPattern}[\\\\/])?(?:crates|database|docs|public[\\\\/]build|src|storage|tests)(?:[\\\\/]|$)`,
+    'i',
+);
 
 function splitMermaidParserPlugin(): Plugin {
     const VIRTUAL_BASE_ID = 'virtual:mermaid-parser-base';
@@ -261,7 +270,8 @@ export default defineConfig({
         // The app writes to storage/ and Cargo to target/ (and crates/*/target): none of these are frontend sources.
         watch: {
             ignored: [
-                /(^|[\\/])(\.agents|\.cargo|\.git|\.idea|crates|database|docs|node_modules|public[\\/]build|src|storage|target|target-tests|tests)([\\/]|$)/,
+                /(^|[\\/])(\.agents|\.cargo|\.git|\.idea|node_modules|target|target-tests)([\\/]|$)/,
+                rootIgnoredDirs,
             ],
             ...(process.env.DOCKER_DEV === 'true' && {
                 usePolling: true,
