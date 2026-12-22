@@ -1,6 +1,6 @@
 use app::actions::issues::create::{CreateIssueParams, create_issue};
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
-use app::models::{IssueType, Project, User};
+use app::models::{IssueType, Page, Project, User};
 use laravel::db;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -123,6 +123,9 @@ async fn a_page_is_flagged_when_work_it_mentions_finishes_until_someone_confirms
         .await
         .assert_ok();
     assert!(!signals(&app, &owner, page_id).await.is_empty());
+    // Search and Ask AI read the text as last approved.
+    let stored = Page::find_or_fail(page_id).await?.content_stripped.unwrap_or_default();
+    assert!(stored.contains("Export is planned") && !stored.contains("Done."), "{stored}");
 
     app.get(format!("/docs/{page_id}/freshness"))
         .acting_as(&outsider)

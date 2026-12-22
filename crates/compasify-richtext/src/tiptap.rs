@@ -209,6 +209,31 @@ pub struct MarkdownImportResult {
     pub unresolved_links: Vec<UnresolvedDocLink>,
 }
 
+fn has_mark(node: &Value, mark_type: &str) -> bool {
+    node.get("marks").and_then(Value::as_array).is_some_and(|marks| {
+        marks
+            .iter()
+            .any(|m| m.get("type").and_then(Value::as_str) == Some(mark_type))
+    })
+}
+
+/// The document without its pending suggestions: suggested insertions are left out and text
+/// suggested for deletion stays, unmarked.
+pub fn approved_document(doc: &Value) -> Value {
+    let mut node = doc.clone();
+    if let Some(marks) = node.get_mut("marks").and_then(Value::as_array_mut) {
+        marks.retain(|m| m.get("type").and_then(Value::as_str) != Some("suggestionDelete"));
+    }
+    if let Some(content) = node.get_mut("content").and_then(Value::as_array_mut) {
+        *content = content
+            .iter()
+            .filter(|child| !has_mark(child, "suggestionInsert"))
+            .map(approved_document)
+            .collect();
+    }
+    node
+}
+
 pub fn extract_text(doc: &Value) -> String {
     let mut out = String::new();
     collect_text(doc, &mut out);
@@ -225,11 +250,8 @@ fn collect_text(node: &Value, out: &mut String) {
 
     match node_type {
         "text" => {
-            let is_sug_delete = node.get("marks").and_then(Value::as_array).is_some_and(|ms| {
-                ms.iter()
-                    .any(|m| m.get("type").and_then(Value::as_str) == Some("suggestionDelete"))
-            });
-            if is_sug_delete {
+            // Text is read as last approved: a suggested insertion is not part of it yet.
+            if has_mark(node, "suggestionInsert") {
                 return;
             }
             if let Some(text) = node.get("text").and_then(Value::as_str) {
@@ -8143,5 +8165,20 @@ Paragraph with <span style="color:#ef4444">red</span> and <mark data-color="#fef
         assert!(!html.contains("Private Secret Page"));
         assert!(!html.contains("Secret internal bug"));
         assert!(!html.contains("alice@secret.org"));
+    }
+
+    #[test]
+    fn pending_suggestions_are_not_read_as_content() {
+        let doc = json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [
+            { "type": "text", "text": "Export is " },
+            { "type": "text", "text": "planned", "marks": [{ "type": "suggestionDelete" }] },
+            { "type": "text", "text": "done", "marks": [{ "type": "suggestionInsert" }] }
+        ] }] });
+
+        assert_eq!(extract_text(&doc), "Export is planned");
+        assert_eq!(
+            extract_text(&agent_document(&approved_document(&doc))),
+            "Export is planned"
+        );
     }
 }

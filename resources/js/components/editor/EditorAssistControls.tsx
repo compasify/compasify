@@ -136,6 +136,12 @@ export async function applyAiRewrite({
         ? tipTapToMarkdown(previousDoc, { clean: true }).trim()
         : tipTapSliceToMarkdown(editor.state.selection.content()).trim();
 
+    // Rewriting on top of undecided suggestions would feed AI both versions and stack new ones on them.
+    if (extractSuggestionsFromDoc(previousDoc).length > 0) {
+        toast.info(t('ui.editorAiPending'));
+        return 'failed';
+    }
+
     if (!sourceMarkdown) {
         toast.error(t('ui.editorAiEmpty'));
         return 'failed';

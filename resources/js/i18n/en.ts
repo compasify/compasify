@@ -4038,6 +4038,7 @@ export const en = {
         editorAiOpenSettings: 'Open AI settings',
         editorAiAuthor: 'AI ({name})',
         editorAiSuggested: 'AI suggested changes. Review them, then accept or reject.',
+        editorAiPending: 'Accept or reject the pending suggestions before using AI.',
         editorAiNoChanges: 'AI proposed no changes.',
         editorAiApplied: 'Updated with AI.',
         editorAiUndo: 'Undo',

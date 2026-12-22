@@ -1311,10 +1311,9 @@ async fn author_can_extend_and_withdraw_own_pending_suggestion_but_not_others(ap
     }
 
     let page = Page::find_or_fail(page_id).await?;
-    assert_eq!(
-        page.content_stripped.as_deref().unwrap_or_default().trim(),
-        "Hello theirs"
-    );
+    // The other person's suggestion is still on the page, but it is not searchable text yet.
+    assert!(page.content_json.to_string().contains(" theirs"));
+    assert_eq!(page.content_stripped.as_deref().unwrap_or_default().trim(), "Hello");
     Ok(())
 }
 

@@ -4042,6 +4042,7 @@ export const vi: TranslationDict = {
         editorAiOpenSettings: 'Mở cài đặt AI',
         editorAiAuthor: 'AI ({name})',
         editorAiSuggested: 'AI đã đề xuất thay đổi. Hãy duyệt rồi nhận hoặc bỏ.',
+        editorAiPending: 'Hãy chấp nhận hoặc từ chối các đề xuất đang chờ trước khi dùng AI.',
         editorAiNoChanges: 'AI không đề xuất thay đổi nào.',
         editorAiApplied: 'Đã cập nhật bằng AI.',
         editorAiUndo: 'Hoàn tác',

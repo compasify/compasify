@@ -278,7 +278,7 @@ struct IdRow {
 // ---------------------------------------------------------------------------
 
 pub fn chunk_page(title: &str, doc: &Value) -> Vec<PageChunk> {
-    let safe_doc = tiptap::agent_document(doc);
+    let safe_doc = tiptap::agent_document(&tiptap::approved_document(doc));
     let mut heading_used: HashMap<String, usize> = HashMap::new();
     let mut h1: Option<String> = None;
     let mut h2: Option<String> = None;
@@ -2362,7 +2362,7 @@ pub async fn summarize_page(page: &Page) -> Result<SummarizePageResult, PageAiEr
         .await?
         .ok_or_else(|| PageAiError::Disabled("AI assistant is disabled or not configured.".to_owned()))?;
 
-    let safe_doc = tiptap::agent_document(&page.content_json);
+    let safe_doc = tiptap::agent_document(&tiptap::approved_document(&page.content_json));
     let plain_text = tiptap::extract_text(&safe_doc);
     let bounded_text: String = plain_text.chars().take(12_000).collect();
 
@@ -2543,7 +2543,7 @@ pub async fn create_context_pack(
         .await?
         .ok_or_else(|| PageAiError::Disabled("AI assistant is disabled or not configured.".to_owned()))?;
 
-    let safe_doc = tiptap::agent_document(&page.content_json);
+    let safe_doc = tiptap::agent_document(&tiptap::approved_document(&page.content_json));
     let plain_text = tiptap::extract_text(&safe_doc);
     let bounded_text: String = plain_text.chars().take(12_000).collect();
 
