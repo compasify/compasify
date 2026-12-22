@@ -23,7 +23,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Separator } from '@/components/ui/separator';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
-import { docsRequest } from '@/lib/docsApi';
+import { docsRequest, isUntitled } from '@/lib/docsApi';
 import type {
     PageApprovalDto,
     PageApprovalStatus,
@@ -300,7 +300,7 @@ export function PageApprovalPanel({
                             editedAfterApproval={page.edited_after_approval}
                         />
                     </DialogTitle>
-                    <DialogDescription>{page.title || t('docs.untitled')}</DialogDescription>
+                    <DialogDescription>{isUntitled(page.title) ? t('docs.untitled') : page.title}</DialogDescription>
                 </DialogHeader>
 
                 <div className="space-y-6">

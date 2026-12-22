@@ -12,7 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation } from '@/i18n';
-import { docsRequest } from '@/lib/docsApi';
+import { docsRequest, isUntitled } from '@/lib/docsApi';
 import type { PageVersionSummary } from '@/types/docs';
 
 export interface DocsAiCitation {
@@ -422,7 +422,7 @@ export function DocsAiAssistantDrawer({
                                                 {t('docs.ai.summarizePageTitle')}
                                             </h3>
                                             <p className="text-xs text-[var(--text-muted)]">
-                                                {page.title || t('docs.untitled')}
+                                                {isUntitled(page.title) ? t('docs.untitled') : page.title}
                                             </p>
                                         </div>
                                         <Button

@@ -6,7 +6,7 @@ import { Combobox } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { useTranslation } from '@/i18n';
-import { docsIndexUrl, docsRequest, docsSpaceUrl } from '@/lib/docsApi';
+import { docsIndexUrl, docsRequest, docsSpaceUrl, isUntitled } from '@/lib/docsApi';
 import type { SharedPageProps } from '@/types/auth';
 import type { DocsIndexPayload, PageDto, PageSpaceDto, PageTreeItem } from '@/types/docs';
 
@@ -166,7 +166,7 @@ export function MovePageModal({
                                     )
                                     .map((p) => ({
                                         value: String(p.id),
-                                        label: `${p.icon_emoji ?? '📄'} ${p.title || t('docs.untitled')}`,
+                                        label: `${p.icon_emoji ?? '📄'} ${isUntitled(p.title) ? t('docs.untitled') : p.title}`,
                                     })),
                             ]}
                             value={parentId}

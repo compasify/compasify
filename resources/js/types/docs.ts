@@ -501,6 +501,11 @@ export interface DocsIndexPayload {
     project?: Project;
     tree: PageTreeItem[];
     recent: PageTreeItem[];
+    mine?: {
+        continueWriting: PageTreeItem[];
+        sharedWithMe: PageTreeItem[];
+        toReview: PageTreeItem[];
+    };
     blogPosts?: PageTreeItem[];
     homePage?: PageDto | null;
     templates: PageTemplateDto[];

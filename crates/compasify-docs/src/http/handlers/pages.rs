@@ -24,7 +24,9 @@ use crate::services::docs::{self, MoveSpaceTarget, NewSpacePage};
 use crate::services::page_redirects;
 use crate::services::page_search::PageSearchService;
 use crate::services::tiptap::{self, ImportLinkContext};
-use crate::services::{docs_analytics, docs_cql, docs_permissions, docs_spaces, docs_templates};
+use crate::services::{
+    docs_analytics, docs_cql, docs_home, docs_permissions, docs_spaces, docs_template_locale, docs_templates,
+};
 use compasify_core::services::org_context::ensure_user_has_organization;
 
 pub fn wants_json(request: &Request) -> bool {
@@ -260,6 +262,7 @@ pub async fn build_space_index_payload(
         "spaces": spaces_dto,
         "tree": tree,
         "recent": recent_from_tree(&tree),
+        "mine": docs_home::personal_lists(user, organization_id).await?,
         "blogPosts": blog_posts,
         "homePage": home_page,
         "templates": templates,
@@ -324,6 +327,7 @@ pub async fn templates_for_scope(
             };
             matches_space && matches_project
         })
+        .map(|t| docs_template_locale::localize(t, &user.locale))
         .map(|t| {
             let can_delete = !t.is_system && (can_delete_any || t.created_by_id == Some(user.id));
             json!({
@@ -560,6 +564,7 @@ async fn create_from_input(
         if template.organization_id.is_some_and(|oid| oid != organization_id) {
             return Err(laravel::abort(404));
         }
+        let template = docs_template_locale::localize(template, &user.locale);
         let resolver = docs_templates::TemplateVariableResolver::new(user, Some(space), project, form.template_inputs);
         let resolved_template_title = resolver.resolve_title(&template.name);
         title = title
@@ -1151,9 +1156,7 @@ pub async fn update_meta(
                         merged[key] = Value::Null;
                     } else if let Some(raw) = value.as_str() {
                         let url = raw.trim();
-                        if url.chars().count() <= 512
-                            && (url.starts_with('/') || url.starts_with("https://"))
-                        {
+                        if url.chars().count() <= 512 && (url.starts_with('/') || url.starts_with("https://")) {
                             merged[key] = json!(url);
                         }
                     }

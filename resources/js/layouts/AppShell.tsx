@@ -158,7 +158,7 @@ export function AppShell({
                             id="project-sidebar"
                             data-testid="project-sidebar"
                             data-print-hidden
-                            className={`sticky top-14 h-[calc(100dvh-3.5rem)] w-60 shrink-0 overflow-y-auto border-r border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 hidden ${sidebarCollapsed ? '' : 'md:block'}`}
+                            className={`sticky top-14 h-[calc(100dvh-3.5rem)] w-60 shrink-0 overflow-y-auto border-r border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 hidden ${sidebarCollapsed ? '' : 'md:block'} max-[1439px]:in-data-[docs-pane=open]:hidden!`}
                         >
                             <AppNavigation project={sidebarProject} />
                         </aside>

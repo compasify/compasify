@@ -37,7 +37,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
-import { docsUpload } from '@/lib/docsApi';
+import { docsUpload, isUntitled } from '@/lib/docsApi';
 import type { PageAssetDto, PageBannerStatus, PageCoverWidth, PageTitleAlign, PageWidthMode } from '@/types/docs';
 
 const MAX_COVER_BYTES = 10 * 1024 * 1024;
@@ -217,6 +217,13 @@ export function PageBannerTitle({
             setDraftPosition(coverPosition);
         }
     }, [coverPosition, repositioning]);
+
+    // A page nobody has named starts with the cursor in its title.
+    const untitled = isUntitled(title);
+    const focusTitleOnOpen = useRef(untitled && editable);
+    useEffect(() => {
+        if (focusTitleOnOpen.current && editable) textareaRef.current?.focus();
+    }, [editable]);
 
     useEffect(() => {
         const el = textareaRef.current;
@@ -785,7 +792,7 @@ export function PageBannerTitle({
                         )}
                     <textarea
                         ref={textareaRef}
-                        value={title}
+                        value={untitled ? '' : title}
                         rows={1}
                         readOnly={!editable}
                         onChange={(e) => onTitleChange(e.target.value.replace(/\n/g, ' '))}

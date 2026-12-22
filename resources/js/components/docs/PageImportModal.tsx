@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
-import { formatBytes } from '@/lib/docsApi';
+import { formatBytes, isUntitled } from '@/lib/docsApi';
 import { buildJsonHeaders, buildUploadHeaders } from '@/lib/http';
 import type {
     DocsSpace,
@@ -648,7 +648,7 @@ export function PageImportModal({
                                                     {activePages.map((p) => (
                                                         <SelectItem key={p.id} value={String(p.id)}>
                                                             {p.icon_emoji ? `${p.icon_emoji} ` : ''}
-                                                            {p.title || t('docs.untitled')}
+                                                            {isUntitled(p.title) ? t('docs.untitled') : p.title}
                                                         </SelectItem>
                                                     ))}
                                                 </SelectContent>

@@ -1317,3 +1317,59 @@ async fn author_can_extend_and_withdraw_own_pending_suggestion_but_not_others(ap
     );
     Ok(())
 }
+
+#[laravel::test]
+async fn an_empty_page_can_be_filled_from_a_template_by_editors_only(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let page = create_page(&app, &f.editor, json!({ "space_key": "COLLAB", "title": "Blank" })).await;
+    let page_id = page["id"].as_u64().unwrap();
+    let templates: Value = app
+        .get("/docs/templates")
+        .acting_as(&f.editor)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    let template_id = templates["templates"][0]["id"].as_u64().unwrap();
+    let url = format!("/docs/{page_id}/template-content");
+    let body = json!({ "template_id": template_id });
+
+    let filled: Value = app
+        .post(&url)
+        .acting_as(&f.editor)
+        .header("accept", "application/json")
+        .json(body.clone())
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(filled["content_json"]["type"], "doc");
+
+    app.post(&url)
+        .acting_as(&f.viewer)
+        .header("accept", "application/json")
+        .json(body)
+        .await
+        .assert_forbidden();
+    Ok(())
+}
+
+async fn continue_writing(app: &Application, user: &User) -> Value {
+    let payload: Value = app
+        .get("/docs?space=COLLAB")
+        .acting_as(user)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    payload["mine"]["continueWriting"].clone()
+}
+
+#[laravel::test]
+async fn docs_home_lists_what_the_reader_wrote(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let page = create_page(&app, &f.editor, json!({ "space_key": "COLLAB", "title": "Mine" })).await;
+
+    assert_eq!(continue_writing(&app, &f.editor).await[0]["id"], page["id"]);
+    assert_eq!(continue_writing(&app, &f.viewer).await, json!([]));
+    Ok(())
+}

@@ -1,3 +1,4 @@
+import { isUntitled } from '@/lib/docsApi';
 import { Link } from '@inertiajs/react';
 import { Clock, Database, ExternalLink, FileText, Folder, Link2, Plus } from 'lucide-react';
 import { useState } from 'react';
@@ -89,7 +90,7 @@ export function FolderView({
                                     />
                                 </span>
                                 <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--text-primary)]">
-                                    {item.title || t('docs.untitled')}
+                                    {isUntitled(item.title) ? t('docs.untitled') : item.title}
                                 </span>
                             </div>
                             <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">

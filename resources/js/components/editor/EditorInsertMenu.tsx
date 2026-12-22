@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { type TranslationKey, useTranslation } from '@/i18n';
+import { rememberCommandId, searchCommands, splitRecent } from '@/lib/slashSearch';
 
 export type EditorInsertCategory = 'formatting' | 'content' | 'navigation' | 'media' | 'reporting' | 'development';
 
@@ -29,6 +30,8 @@ const CATEGORY_LABEL_KEYS: Record<EditorInsertCategory | 'all', TranslationKey> 
 
 export interface EditorInsertItem {
     id: string;
+    titleKey: TranslationKey;
+    descriptionKey: TranslationKey;
     title: string;
     description: string;
     icon: ReactNode;
@@ -39,16 +42,6 @@ export interface EditorInsertItem {
     featured?: boolean;
     testId?: string;
     onSelect: () => void;
-}
-
-function matchesQuery(item: EditorInsertItem, query: string): boolean {
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    if (item.title.toLowerCase().includes(q)) return true;
-    if (item.description.toLowerCase().includes(q)) return true;
-    if (item.shortcut?.toLowerCase().includes(q)) return true;
-    if (item.keywords?.some((kw) => kw.toLowerCase().includes(q))) return true;
-    return false;
 }
 
 export function EditorInsertMenu({ items }: { items: EditorInsertItem[] }) {
@@ -64,7 +57,11 @@ export function EditorInsertMenu({ items }: { items: EditorInsertItem[] }) {
     const [selectedModalId, setSelectedModalId] = useState<string | null>(null);
     const modalInputRef = useRef<HTMLInputElement>(null);
 
-    const visibleItems = useMemo(() => items.filter((item) => matchesQuery(item, query)), [items, query]);
+    const visibleItems = useMemo(() => {
+        if (query.trim()) return searchCommands(items, query);
+        const { recent, rest } = splitRecent(items);
+        return [...recent, ...rest];
+    }, [items, query]);
 
     const availableCategories = useMemo(() => {
         const present = new Set<EditorInsertCategory>();
@@ -76,9 +73,8 @@ export function EditorInsertMenu({ items }: { items: EditorInsertItem[] }) {
 
     const modalItems = useMemo(
         () =>
-            items.filter(
-                (item) =>
-                    (activeCategory === 'all' || item.category === activeCategory) && matchesQuery(item, modalQuery),
+            searchCommands(items, modalQuery).filter(
+                (item) => activeCategory === 'all' || item.category === activeCategory,
             ),
         [activeCategory, items, modalQuery],
     );
@@ -119,6 +115,7 @@ export function EditorInsertMenu({ items }: { items: EditorInsertItem[] }) {
 
     const selectItem = (item: EditorInsertItem) => {
         setOpen(false);
+        rememberCommandId(item.id);
         item.onSelect();
     };
 
@@ -133,6 +130,7 @@ export function EditorInsertMenu({ items }: { items: EditorInsertItem[] }) {
 
     const insertFromModal = (item: EditorInsertItem) => {
         setBrowserOpen(false);
+        rememberCommandId(item.id);
         item.onSelect();
     };
 

@@ -25,6 +25,11 @@ function resolveKey(obj: Record<string, unknown>, path: string): string {
     return typeof current === 'string' ? current : path;
 }
 
+/** Text in a chosen language, for matching what people type in either language. */
+export function translateIn(locale: Locale, key: TranslationKey): string {
+    return resolveKey(dictionaries[locale] as unknown as Record<string, unknown>, key);
+}
+
 export function useTranslation() {
     const page = usePage<SharedPageProps>();
     const locale: Locale = page.props?.locale === 'vi' ? 'vi' : 'en';

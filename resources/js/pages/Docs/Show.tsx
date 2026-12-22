@@ -44,6 +44,7 @@ import type { SyncStatus } from '@/components/docs/PresenceSyncBar';
 import { PANE_TABS, type PaneTab, RightNavigationPane } from '@/components/docs/RightNavigationPane';
 import { SharePageModal } from '@/components/docs/SharePageModal';
 import { SpaceSettingsModal } from '@/components/docs/SpaceSettingsModal';
+import { EmptyPageStarters } from '@/components/docs/EmptyPageStarters';
 import { useCreatePage } from '@/components/docs/useCreatePage';
 import { VersionHistoryTab, type RestoredVersion } from '@/components/docs/VersionHistoryTab';
 import { DocumentEditor, type DocumentEditorSelection } from '@/components/editor/DocumentEditor';
@@ -66,7 +67,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
-import { docsAnalyticsUrl, docsSpaceUrl, docsRequest, extractHeadings, isGuestUser } from '@/lib/docsApi';
+import { docsAnalyticsUrl, docsSpaceUrl, docsRequest, extractHeadings, isGuestUser, isUntitled } from '@/lib/docsApi';
 import { markdownToTipTap, normalizeDocContent, tipTapToMarkdown } from '@/lib/markdownAst';
 import type { SharedPageProps } from '@/types/auth';
 import {
@@ -298,6 +299,15 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         ? (effectiveCanEdit && editorMode !== 'viewing') || (canSuggest && editorMode === 'suggesting')
         : effectiveCanEdit;
     const isEditing = isRichDoc ? editorMode !== 'viewing' : effectiveCanEdit;
+
+    // Below 1440px a side pane and the main navigation leave too little room to write.
+    useEffect(() => {
+        if (!paneOpen || focusMode) return;
+        document.body.dataset.docsPane = 'open';
+        return () => {
+            delete document.body.dataset.docsPane;
+        };
+    }, [paneOpen, focusMode]);
 
     useEffect(() => {
         if (!effectiveCanEdit) {
@@ -1660,7 +1670,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             />
                         )}
 
-                        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
+                        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin max-sm:has-[[data-testid=doc-editor-toolbar]]:pb-14">
                             <div className={`${contentWidth} space-y-2 pt-2`} data-print-hidden>
                                 {conflict && (
                                     <div
@@ -2092,6 +2102,34 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                         <div className={viewMode === 'source' ? 'hidden' : 'min-w-0'}>
                                             <DocumentEditor
                                                 pageId={page.id}
+                                                emptyState={
+                                                    editorMode !== 'editing'
+                                                        ? undefined
+                                                        : (editor) => (
+                                                              <EmptyPageStarters
+                                                                  pageId={page.id}
+                                                                  onWrite={() => editor.commands.focus('end')}
+                                                                  onFill={(content, template, customTitle) => {
+                                                                      editor
+                                                                          .chain()
+                                                                          .focus()
+                                                                          .setContent(content, { emitUpdate: true })
+                                                                          .run();
+                                                                      const name = customTitle || template.name;
+                                                                      if (isUntitled(titleRef.current) && name)
+                                                                          handleTitleChange(name);
+                                                                  }}
+                                                                  onImport={
+                                                                      isGuest ? undefined : () => setImportOpen(true)
+                                                                  }
+                                                                  onAskAi={
+                                                                      !isGuest && docs.aiEnabled !== false
+                                                                          ? () => setAiDrawerOpen(true)
+                                                                          : undefined
+                                                                  }
+                                                              />
+                                                          )
+                                                }
                                                 initialContent={docs.page.content_json}
                                                 editable={effectiveEditable}
                                                 pages={tree}

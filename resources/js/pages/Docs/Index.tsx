@@ -1,7 +1,12 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
+    Database,
+    FileText,
+    Folder,
+    type LucideIcon,
+    PenLine,
+    Users,
     BadgeCheck,
-    BarChart2,
     BookOpen,
     Clock,
     ExternalLink,
@@ -12,12 +17,9 @@ import {
     MoreHorizontal,
     Newspaper,
     Plus,
-    Search,
     Settings,
     Sparkles,
     Star,
-    Tag,
-    Trash2,
     Upload,
 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -27,7 +29,7 @@ import { ApprovalStatusBadge, VerificationStatusBadge } from '@/components/docs/
 import { PageImportModal } from '@/components/docs/PageImportModal';
 import { PageTypeIcon } from '@/components/docs/PageTypeIcon';
 import { SpaceSettingsModal } from '@/components/docs/SpaceSettingsModal';
-import { TemplateCard, TemplateGalleryModal, TemplateVariablesDialog } from '@/components/docs/TemplateGalleryModal';
+import { TemplateGalleryModal } from '@/components/docs/TemplateGalleryModal';
 import { useCreatePage } from '@/components/docs/useCreatePage';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -41,7 +43,6 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 const DocsAiAssistantDrawer = lazy(() =>
     import('@/components/docs/DocsAiAssistantDrawer').then((m) => ({ default: m.DocsAiAssistantDrawer })),
@@ -50,13 +51,12 @@ const DocumentEditor = lazy(() =>
     import('@/components/editor/DocumentEditor').then((m) => ({ default: m.DocumentEditor })),
 );
 import { useTranslation } from '@/i18n';
-import { docsAnalyticsUrl, docsSpaceUrl, extractTemplateInputVariables, isGuestUser } from '@/lib/docsApi';
+import { docsSpaceUrl, isGuestUser, isUntitled } from '@/lib/docsApi';
 import type { SharedPageProps } from '@/types/auth';
 import {
     DOCS_COMMAND_ACTIONS_EVENT,
     type DocsCommandAction,
     type DocsIndexPayload,
-    type PageTemplateDto,
     type PageTreeItem,
 } from '@/types/docs';
 
@@ -78,7 +78,7 @@ function PageCard({ page }: { page: PageTreeItem }) {
                     />
                 </span>
                 <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--text-primary)]">
-                    {page.title || t('docs.untitled')}
+                    {isUntitled(page.title) ? t('docs.untitled') : page.title}
                 </span>
                 {page.verification_status === 'verified' && (
                     <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-[var(--status-done-fg)]" />
@@ -102,23 +102,33 @@ function PageCard({ page }: { page: PageTreeItem }) {
     );
 }
 
-function initialTabFromUrl(): 'overview' | 'blog' | 'search' {
-    if (typeof window === 'undefined') return 'overview';
-    const raw = new URL(window.location.href).searchParams.get('tab');
-    if (raw === 'blog' || raw === 'search') return raw;
-    return 'overview';
+function PageSection({ title, icon: Icon, pages }: { title: string; icon: LucideIcon; pages: PageTreeItem[] }) {
+    if (pages.length === 0) return null;
+    return (
+        <section className="space-y-3">
+            <h2 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <Icon className="h-3.5 w-3.5" />
+                {title}
+            </h2>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {pages.map((page) => (
+                    <PageCard key={page.id} page={page} />
+                ))}
+            </div>
+        </section>
+    );
 }
 
 export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
     const { t, locale } = useTranslation();
-    const { props } = usePage<SharedPageProps>();
+    const { props, url } = usePage<SharedPageProps>();
     const isGuest = isGuestUser(props.auth);
     const { space, spaces = [], tree, recent, templates, canCreate, canAdminSpace = false } = docs;
     const { createPage, creating } = useCreatePage(space);
     const createPageRef = useRef(createPage);
     createPageRef.current = createPage;
 
-    const [activeTab, setActiveTab] = useState<'overview' | 'blog' | 'search'>(initialTabFromUrl);
+    const requestedTab = new URL(url, 'http://docs.local').searchParams.get('tab');
     const [galleryOpen, setGalleryOpen] = useState(false);
     const [importOpen, setImportOpen] = useState(false);
     const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
@@ -126,7 +136,6 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
         open: false,
         mode: 'create',
     });
-    const [pendingVarTemplate, setPendingVarTemplate] = useState<PageTemplateDto | null>(null);
 
     const favorites = useMemo(() => tree.filter((p) => p.is_favorite && !p.archived_at), [tree]);
     const blogPosts = useMemo(() => {
@@ -192,17 +201,9 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
         };
     }, [canCreate, t]);
 
-    const handleTemplateSelect = (tp: PageTemplateDto) => {
-        if (extractTemplateInputVariables(tp).length > 0) {
-            setPendingVarTemplate(tp);
-            return;
-        }
-        void createPage({ templateId: tp.id });
-    };
-
     const hasAiAction = !isGuest && docs.aiEnabled !== false;
     const hasSpaceActions = (canAdminSpace && !isGuest) || (!isProject && !isGuest);
-    const hasMoreActions = canCreate || hasAiAction || hasSpaceActions;
+    const hasMoreActions = hasAiAction || hasSpaceActions;
 
     const headerActions = (
         <div className="flex flex-wrap items-center gap-1.5">
@@ -231,28 +232,41 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                 </Select>
             )}
             {canCreate && (
-                <>
-                    <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setGalleryOpen(true)}
-                        data-testid="docs-open-templates"
-                    >
-                        <LayoutTemplate className="h-3.5 w-3.5" />
-                        {t('docs.templates.fromTemplate')}
-                    </Button>
-                    <Button
-                        type="button"
-                        size="sm"
-                        disabled={creating}
-                        onClick={() => void createPage()}
-                        data-testid="docs-create-page"
-                    >
-                        <Plus className="h-3.5 w-3.5" />
-                        {t('docs.newPage')}
-                    </Button>
-                </>
+                <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                        <Button type="button" size="sm" disabled={creating} data-testid="docs-create-page">
+                            <Plus className="h-3.5 w-3.5" />
+                            {t('docs.index.create')}
+                        </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-52">
+                        <DropdownMenuItem onSelect={() => void createPage()} data-testid="docs-create-blank">
+                            <FileText className="h-3.5 w-3.5" />
+                            {t('docs.createTypes.page')}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => void createPage({ contentType: 'blog_post' })}>
+                            <Newspaper className="h-3.5 w-3.5" />
+                            {t('docs.createTypes.blogPost')}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => void createPage({ contentType: 'database' })}>
+                            <Database className="h-3.5 w-3.5" />
+                            {t('docs.createTypes.database')}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => void createPage({ contentType: 'folder' })}>
+                            <Folder className="h-3.5 w-3.5" />
+                            {t('docs.createTypes.folder')}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onSelect={() => setGalleryOpen(true)} data-testid="docs-open-templates">
+                            <LayoutTemplate className="h-3.5 w-3.5" />
+                            {t('docs.templates.fromTemplate')}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setImportOpen(true)} data-testid="docs-import-button">
+                            <Upload className="h-3.5 w-3.5" />
+                            {t('docs.header.importDocs')}
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
             )}
             {hasMoreActions && (
                 <DropdownMenu>
@@ -269,12 +283,6 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                         </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-52">
-                        {canCreate && (
-                            <DropdownMenuItem onSelect={() => setImportOpen(true)} data-testid="docs-import-button">
-                                <Upload className="h-3.5 w-3.5" />
-                                {t('docs.header.importDocs')}
-                            </DropdownMenuItem>
-                        )}
                         {hasAiAction && (
                             <DropdownMenuItem
                                 onSelect={() => setAiDrawerOpen(true)}
@@ -284,7 +292,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                                 {t('docs.ai.openButton')}
                             </DropdownMenuItem>
                         )}
-                        {(canCreate || hasAiAction) && hasSpaceActions && <DropdownMenuSeparator />}
+                        {hasAiAction && hasSpaceActions && <DropdownMenuSeparator />}
                         {canAdminSpace && !isGuest && (
                             <DropdownMenuItem
                                 onSelect={() => setSpaceModalState({ open: true, mode: 'manage' })}
@@ -301,18 +309,6 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                             >
                                 <Plus className="h-3.5 w-3.5" />
                                 {t('docs.spaces.createSpace')}
-                            </DropdownMenuItem>
-                        )}
-                        {!isProject && !isGuest && (
-                            <DropdownMenuItem asChild data-testid="docs-index-trash-link">
-                                <Link
-                                    href={
-                                        space.key ? `/docs/trash?space=${encodeURIComponent(space.key)}` : '/docs/trash'
-                                    }
-                                >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                    {t('docs.tree.workspaceTrash')}
-                                </Link>
                             </DropdownMenuItem>
                         )}
                     </DropdownMenuContent>
@@ -365,11 +361,6 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                                         <h1 className="truncate text-xl font-semibold tracking-tight text-[var(--text-primary)]">
                                             {title}
                                         </h1>
-                                        {space.key && (
-                                            <Badge variant="outline" className="font-mono text-[11px]">
-                                                {space.key}
-                                            </Badge>
-                                        )}
                                     </div>
                                     <p className="truncate text-xs text-[var(--text-secondary)]">
                                         {space.description || t('docs.index.workspaceSubtitle')}
@@ -380,370 +371,278 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                         </div>
                     )}
 
-                    {/* Discovery & Navigation Strip */}
-                    {!isGuest && (
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <Tabs
-                                value={activeTab}
-                                onValueChange={(v) => setActiveTab(v as typeof activeTab)}
-                                className="w-full"
-                            >
-                                <div className="flex flex-wrap items-center justify-between gap-3">
-                                    <TabsList>
-                                        <TabsTrigger value="overview" data-testid="docs-tab-overview">
-                                            <Home className="mr-1.5 h-3.5 w-3.5" />
-                                            {t('docs.spaces.overviewTab')}
-                                        </TabsTrigger>
-                                        <TabsTrigger value="blog" data-testid="docs-tab-blog" className="group">
-                                            <Newspaper className="mr-1.5 h-3.5 w-3.5" />
-                                            {t('docs.spaces.blogTab')}
-                                            {blogPosts.length > 0 && (
-                                                <span className="ml-1.5 rounded-full bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums group-data-[state=active]:bg-[var(--accent-subtle)] group-data-[state=active]:text-[var(--accent-fg)]">
-                                                    {blogPosts.length}
+                    {!isGuest && requestedTab !== 'blog' && (
+                        <DocsSearchFilterBar
+                            key={space.key}
+                            spaces={spaces}
+                            defaultSpaceKey={space.key ?? null}
+                            autoFocus={requestedTab === 'search'}
+                        />
+                    )}
+
+                    {!isGuest && requestedTab !== 'blog' && (
+                        <div className="space-y-8">
+                            <PageSection
+                                title={t('docs.index.continueWriting')}
+                                icon={PenLine}
+                                pages={docs.mine?.continueWriting ?? []}
+                            />
+                            <PageSection
+                                title={t('docs.index.toReview')}
+                                icon={BadgeCheck}
+                                pages={docs.mine?.toReview ?? []}
+                            />
+                            <PageSection
+                                title={t('docs.index.sharedWithMe')}
+                                icon={Users}
+                                pages={docs.mine?.sharedWithMe ?? []}
+                            />
+                            <PageSection title={t('docs.index.favorites')} icon={Star} pages={favorites} />
+                            {/* Space Home wiki content / setup banner / custom links */}
+                            {homePage ? (
+                                <section
+                                    className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-2xs"
+                                    data-testid="docs-space-home"
+                                >
+                                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3.5">
+                                        <div className="min-w-0 space-y-0.5">
+                                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                                {t('docs.spaces.homeOverviewTitle')}
+                                            </span>
+                                            <h2 className="flex items-center gap-2 truncate text-lg font-semibold text-[var(--text-primary)]">
+                                                <span>{homePage.icon_emoji ?? '🏠'}</span>
+                                                <span className="truncate">
+                                                    {isUntitled(homePage.title) ? t('docs.untitled') : homePage.title}
                                                 </span>
-                                            )}
-                                        </TabsTrigger>
-                                        <TabsTrigger value="search" data-testid="docs-tab-search">
-                                            <Search className="mr-1.5 h-3.5 w-3.5" />
-                                            {t('docs.spaces.searchTab')}
-                                        </TabsTrigger>
-                                    </TabsList>
-
-                                    <div className="flex items-center gap-1">
-                                        <Button
-                                            asChild
-                                            variant="ghost"
-                                            size="sm"
-                                            className="text-xs text-[var(--text-secondary)]"
-                                            data-testid="docs-labels-dir-link"
-                                        >
-                                            <Link href="/docs/labels">
-                                                <Tag className="h-3.5 w-3.5" />
-                                                {t('docs.spaces.labelsDirectory')}
-                                            </Link>
-                                        </Button>
-                                        <Button
-                                            asChild
-                                            variant="ghost"
-                                            size="sm"
-                                            className="text-xs text-[var(--text-secondary)]"
-                                            data-testid="docs-analytics-link"
-                                        >
-                                            <Link href={docsAnalyticsUrl(space)}>
-                                                <BarChart2 className="h-3.5 w-3.5" />
-                                                {t('docs.spaces.analyticsLink')}
-                                            </Link>
-                                        </Button>
-                                    </div>
-                                </div>
-
-                                <TabsContent value="overview" className="mt-5 space-y-8">
-                                    {/* Space Home wiki content / setup banner / custom links */}
-                                    {homePage ? (
-                                        <section
-                                            className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-2xs"
-                                            data-testid="docs-space-home"
-                                        >
-                                            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3.5">
-                                                <div className="min-w-0 space-y-0.5">
-                                                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                                        {t('docs.spaces.homeOverviewTitle')}
-                                                    </span>
-                                                    <h2 className="flex items-center gap-2 truncate text-lg font-semibold text-[var(--text-primary)]">
-                                                        <span>{homePage.icon_emoji ?? '🏠'}</span>
-                                                        <span className="truncate">
-                                                            {homePage.title || t('docs.untitled')}
-                                                        </span>
-                                                    </h2>
-                                                </div>
-                                                <Button asChild size="sm" variant="outline">
-                                                    <Link
-                                                        href={`${homePage.url}${homePage.url.includes('?') ? '&' : '?'}edit=1`}
-                                                        data-testid="docs-edit-home-page"
-                                                    >
-                                                        {t('docs.spaces.editHomePage')}
-                                                    </Link>
-                                                </Button>
-                                            </div>
-                                            <div className="px-5 py-4">
-                                                <Suspense
-                                                    fallback={
-                                                        <div className="space-y-2">
-                                                            <Skeleton className="h-5 w-48" />
-                                                            <Skeleton className="h-20 w-full" />
-                                                        </div>
-                                                    }
-                                                >
-                                                    <DocumentEditor
-                                                        pageId={homePage.id}
-                                                        initialContent={homePage.content_json}
-                                                        editable={false}
-                                                        pages={tree}
-                                                        canComment={false}
-                                                        canCreateIssue={false}
-                                                        spaceId={space.id}
-                                                        pageTitle={homePage.title}
-                                                        collabPlugins={null}
-                                                        onChange={() => {}}
-                                                    />
-                                                </Suspense>
-                                            </div>
-                                            {space.sidebar_links && space.sidebar_links.length > 0 && (
-                                                <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] px-5 py-3">
-                                                    <span className="text-xs font-medium text-[var(--text-muted)]">
-                                                        {t('docs.spaces.pinnedLinks')}:
-                                                    </span>
-                                                    {space.sidebar_links.map((slink) => (
-                                                        <a
-                                                            key={slink.id}
-                                                            href={slink.url}
-                                                            target={slink.url.startsWith('http') ? '_blank' : undefined}
-                                                            rel={
-                                                                slink.url.startsWith('http')
-                                                                    ? 'noopener noreferrer'
-                                                                    : undefined
-                                                            }
-                                                            className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                                                        >
-                                                            <ExternalLink className="h-3 w-3 text-[var(--accent-fg)]" />
-                                                            <span>{slink.label}</span>
-                                                        </a>
-                                                    ))}
-                                                </div>
-                                            )}
-                                        </section>
-                                    ) : homePageItem || (space.sidebar_links && space.sidebar_links.length > 0) ? (
-                                        <section className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4 shadow-2xs">
-                                            <div className="flex flex-wrap items-center justify-between gap-3">
-                                                <div className="space-y-1">
-                                                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                                        {t('docs.spaces.homeOverviewTitle')}
-                                                    </span>
-                                                    {homePageItem && (
-                                                        <h2 className="flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
-                                                            <span>{homePageItem.icon_emoji ?? '🏠'}</span>
-                                                            <span>{homePageItem.title || t('docs.untitled')}</span>
-                                                        </h2>
-                                                    )}
-                                                </div>
-                                                {homePageItem && (
-                                                    <Button asChild size="sm" variant="outline">
-                                                        <Link href={homePageItem.url}>
-                                                            {t('docs.spaces.openHomePage')}
-                                                        </Link>
-                                                    </Button>
-                                                )}
-                                            </div>
-                                            {space.sidebar_links && space.sidebar_links.length > 0 && (
-                                                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3">
-                                                    <span className="text-xs font-medium text-[var(--text-muted)]">
-                                                        {t('docs.spaces.pinnedLinks')}:
-                                                    </span>
-                                                    {space.sidebar_links.map((slink) => (
-                                                        <a
-                                                            key={slink.id}
-                                                            href={slink.url}
-                                                            target={slink.url.startsWith('http') ? '_blank' : undefined}
-                                                            rel={
-                                                                slink.url.startsWith('http')
-                                                                    ? 'noopener noreferrer'
-                                                                    : undefined
-                                                            }
-                                                            className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                                                        >
-                                                            <ExternalLink className="h-3 w-3 text-[var(--accent-fg)]" />
-                                                            <span>{slink.label}</span>
-                                                        </a>
-                                                    ))}
-                                                </div>
-                                            )}
-                                        </section>
-                                    ) : (
-                                        canCreate && (
-                                            <section
-                                                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-elevated)]/60 px-4 py-3.5"
-                                                data-testid="docs-setup-home-banner"
-                                            >
-                                                <div className="flex min-w-0 items-center gap-3">
-                                                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-subtle)] text-[var(--accent-fg)]">
-                                                        <Home className="h-4 w-4" />
-                                                    </span>
-                                                    <div className="min-w-0">
-                                                        <p className="text-sm font-medium text-[var(--text-primary)]">
-                                                            {t('docs.spaces.homeOverviewTitle')}
-                                                        </p>
-                                                        <p className="truncate text-xs text-[var(--text-secondary)]">
-                                                            {t('docs.spaces.createHomePageDesc')}
-                                                        </p>
-                                                    </div>
-                                                </div>
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="outline"
-                                                    disabled={creating}
-                                                    onClick={handleCreateSpaceHome}
-                                                    data-testid="docs-create-home-page"
-                                                >
-                                                    <Plus className="h-3.5 w-3.5" />
-                                                    {t('docs.spaces.createHomePage')}
-                                                </Button>
-                                            </section>
-                                        )
-                                    )}
-
-                                    <section className="space-y-3">
-                                        <h2 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                            <Clock className="h-3.5 w-3.5" />
-                                            {t('docs.index.recent')}
-                                        </h2>
-                                        {recent.length === 0 ? (
-                                            <EmptyState
-                                                variant="generic"
-                                                title={t('docs.index.emptyTitle')}
-                                                description={t('docs.index.emptyDesc')}
-                                                actionLabel={canCreate ? t('docs.newPage') : undefined}
-                                                onAction={canCreate ? () => void createPage() : undefined}
-                                            />
-                                        ) : (
-                                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                                                {recent.map((p) => (
-                                                    <PageCard key={p.id} page={p} />
-                                                ))}
-                                            </div>
-                                        )}
-                                    </section>
-
-                                    {favorites.length > 0 && (
-                                        <section className="space-y-3">
-                                            <h2 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                                <Star className="h-3.5 w-3.5" />
-                                                {t('docs.index.favorites')}
                                             </h2>
-                                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                                                {favorites.map((p) => (
-                                                    <PageCard key={p.id} page={p} />
-                                                ))}
-                                            </div>
-                                        </section>
-                                    )}
-
-                                    {canCreate && templates.length > 0 && (
-                                        <section className="space-y-3">
-                                            <div className="flex items-center justify-between">
-                                                <h2 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                                    <LayoutTemplate className="h-3.5 w-3.5" />
-                                                    {t('docs.templates.title')}
-                                                </h2>
-                                                <Button
-                                                    type="button"
-                                                    variant="link"
-                                                    size="sm"
-                                                    onClick={() => setGalleryOpen(true)}
-                                                >
-                                                    {t('docs.templates.browseAll')}
-                                                </Button>
-                                            </div>
-                                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                                                {templates.slice(0, 8).map((tp) => (
-                                                    <TemplateCard
-                                                        key={tp.id}
-                                                        template={tp}
-                                                        disabled={creating}
-                                                        onSelect={() => handleTemplateSelect(tp)}
-                                                    />
-                                                ))}
-                                            </div>
-                                        </section>
-                                    )}
-                                </TabsContent>
-
-                                <TabsContent value="blog" className="mt-5 space-y-4">
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <div>
-                                            <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                                                {t('docs.blog.title')}
-                                            </h2>
-                                            <p className="text-xs text-[var(--text-secondary)]">
-                                                {t('docs.blog.subtitle')}
-                                            </p>
                                         </div>
-                                        {canCreate && (
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                disabled={creating}
-                                                onClick={() => void createPage({ contentType: 'blog_post' })}
-                                                data-testid="docs-new-blog-post-btn"
+                                        <Button asChild size="sm" variant="outline">
+                                            <Link
+                                                href={`${homePage.url}${homePage.url.includes('?') ? '&' : '?'}edit=1`}
+                                                data-testid="docs-edit-home-page"
                                             >
-                                                <Plus className="h-3.5 w-3.5" />
-                                                {t('docs.blog.newPost')}
-                                            </Button>
-                                        )}
+                                                {t('docs.spaces.editHomePage')}
+                                            </Link>
+                                        </Button>
                                     </div>
-
-                                    {blogPosts.length === 0 ? (
-                                        <EmptyState
-                                            variant="generic"
-                                            title={t('docs.blog.emptyTitle')}
-                                            description={t('docs.blog.emptyDesc')}
-                                            actionLabel={canCreate ? t('docs.blog.newPost') : undefined}
-                                            onAction={
-                                                canCreate
-                                                    ? () => void createPage({ contentType: 'blog_post' })
-                                                    : undefined
+                                    <div className="px-5 py-4">
+                                        <Suspense
+                                            fallback={
+                                                <div className="space-y-2">
+                                                    <Skeleton className="h-5 w-48" />
+                                                    <Skeleton className="h-20 w-full" />
+                                                </div>
                                             }
-                                        />
-                                    ) : (
-                                        <div className="space-y-3" data-testid="docs-blog-feed">
-                                            {blogPosts.map((post) => (
-                                                <Link
-                                                    key={post.id}
-                                                    href={post.url}
-                                                    className="flex items-start justify-between gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4 transition-shadow hover:shadow-[var(--shadow-md)]"
+                                        >
+                                            <DocumentEditor
+                                                pageId={homePage.id}
+                                                initialContent={homePage.content_json}
+                                                editable={false}
+                                                pages={tree}
+                                                canComment={false}
+                                                canCreateIssue={false}
+                                                spaceId={space.id}
+                                                pageTitle={homePage.title}
+                                                collabPlugins={null}
+                                                onChange={() => {}}
+                                            />
+                                        </Suspense>
+                                    </div>
+                                    {space.sidebar_links && space.sidebar_links.length > 0 && (
+                                        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] px-5 py-3">
+                                            <span className="text-xs font-medium text-[var(--text-muted)]">
+                                                {t('docs.spaces.pinnedLinks')}:
+                                            </span>
+                                            {space.sidebar_links.map((slink) => (
+                                                <a
+                                                    key={slink.id}
+                                                    href={slink.url}
+                                                    target={slink.url.startsWith('http') ? '_blank' : undefined}
+                                                    rel={
+                                                        slink.url.startsWith('http') ? 'noopener noreferrer' : undefined
+                                                    }
+                                                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                                                 >
-                                                    <div className="flex min-w-0 items-start gap-3">
-                                                        <span className="text-2xl leading-none">
-                                                            {post.icon_emoji ?? '📣'}
-                                                        </span>
-                                                        <div className="min-w-0 space-y-1">
-                                                            <div className="flex flex-wrap items-center gap-2">
-                                                                <span className="font-semibold text-[var(--text-primary)]">
-                                                                    {post.title || t('docs.untitled')}
-                                                                </span>
-                                                                <Badge variant="primary" className="text-[10px]">
-                                                                    {t('docs.blog.badge')}
-                                                                </Badge>
-                                                                <VerificationStatusBadge
-                                                                    status={post.verification_status}
-                                                                />
-                                                                <ApprovalStatusBadge status={post.approval_status} />
-                                                            </div>
-                                                            <p className="text-xs text-[var(--text-muted)]">
-                                                                {t('docs.blog.publishedAt', {
-                                                                    date: new Date(
-                                                                        post.published_at ?? post.updated_at,
-                                                                    ).toLocaleDateString(
-                                                                        locale === 'vi' ? 'vi-VN' : 'en-US',
-                                                                        { dateStyle: 'medium' },
-                                                                    ),
-                                                                })}
-                                                            </p>
-                                                        </div>
-                                                    </div>
-                                                </Link>
+                                                    <ExternalLink className="h-3 w-3 text-[var(--accent-fg)]" />
+                                                    <span>{slink.label}</span>
+                                                </a>
                                             ))}
                                         </div>
                                     )}
-                                </TabsContent>
+                                </section>
+                            ) : homePageItem || (space.sidebar_links && space.sidebar_links.length > 0) ? (
+                                <section className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4 shadow-2xs">
+                                    <div className="flex flex-wrap items-center justify-between gap-3">
+                                        <div className="space-y-1">
+                                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                                {t('docs.spaces.homeOverviewTitle')}
+                                            </span>
+                                            {homePageItem && (
+                                                <h2 className="flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
+                                                    <span>{homePageItem.icon_emoji ?? '🏠'}</span>
+                                                    <span>
+                                                        {isUntitled(homePageItem.title)
+                                                            ? t('docs.untitled')
+                                                            : homePageItem.title}
+                                                    </span>
+                                                </h2>
+                                            )}
+                                        </div>
+                                        {homePageItem && (
+                                            <Button asChild size="sm" variant="outline">
+                                                <Link href={homePageItem.url}>{t('docs.spaces.openHomePage')}</Link>
+                                            </Button>
+                                        )}
+                                    </div>
+                                    {space.sidebar_links && space.sidebar_links.length > 0 && (
+                                        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3">
+                                            <span className="text-xs font-medium text-[var(--text-muted)]">
+                                                {t('docs.spaces.pinnedLinks')}:
+                                            </span>
+                                            {space.sidebar_links.map((slink) => (
+                                                <a
+                                                    key={slink.id}
+                                                    href={slink.url}
+                                                    target={slink.url.startsWith('http') ? '_blank' : undefined}
+                                                    rel={
+                                                        slink.url.startsWith('http') ? 'noopener noreferrer' : undefined
+                                                    }
+                                                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                                                >
+                                                    <ExternalLink className="h-3 w-3 text-[var(--accent-fg)]" />
+                                                    <span>{slink.label}</span>
+                                                </a>
+                                            ))}
+                                        </div>
+                                    )}
+                                </section>
+                            ) : (
+                                canCreate && (
+                                    <section
+                                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-elevated)]/60 px-4 py-3.5"
+                                        data-testid="docs-setup-home-banner"
+                                    >
+                                        <div className="flex min-w-0 items-center gap-3">
+                                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-subtle)] text-[var(--accent-fg)]">
+                                                <Home className="h-4 w-4" />
+                                            </span>
+                                            <div className="min-w-0">
+                                                <p className="text-sm font-medium text-[var(--text-primary)]">
+                                                    {t('docs.spaces.homeOverviewTitle')}
+                                                </p>
+                                                <p className="truncate text-xs text-[var(--text-secondary)]">
+                                                    {t('docs.spaces.createHomePageDesc')}
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={creating}
+                                            onClick={handleCreateSpaceHome}
+                                            data-testid="docs-create-home-page"
+                                        >
+                                            <Plus className="h-3.5 w-3.5" />
+                                            {t('docs.spaces.createHomePage')}
+                                        </Button>
+                                    </section>
+                                )
+                            )}
 
-                                <TabsContent value="search" className="mt-5">
-                                    <DocsSearchFilterBar spaces={spaces} defaultSpaceKey={space.key ?? null} />
-                                </TabsContent>
-                            </Tabs>
+                            <section className="space-y-3">
+                                <h2 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                    <Clock className="h-3.5 w-3.5" />
+                                    {t('docs.index.recent')}
+                                </h2>
+                                {recent.length === 0 ? (
+                                    <EmptyState
+                                        variant="generic"
+                                        title={t('docs.index.emptyTitle')}
+                                        description={t('docs.index.emptyDesc')}
+                                    />
+                                ) : (
+                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                        {recent.map((p) => (
+                                            <PageCard key={p.id} page={p} />
+                                        ))}
+                                    </div>
+                                )}
+                            </section>
                         </div>
                     )}
 
+                    {!isGuest && requestedTab === 'blog' && (
+                        <div className="space-y-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                                        {t('docs.blog.title')}
+                                    </h2>
+                                    <p className="text-xs text-[var(--text-secondary)]">{t('docs.blog.subtitle')}</p>
+                                </div>
+                                {canCreate && (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        disabled={creating}
+                                        onClick={() => void createPage({ contentType: 'blog_post' })}
+                                        data-testid="docs-new-blog-post-btn"
+                                    >
+                                        <Plus className="h-3.5 w-3.5" />
+                                        {t('docs.blog.newPost')}
+                                    </Button>
+                                )}
+                            </div>
+
+                            {blogPosts.length === 0 ? (
+                                <EmptyState
+                                    variant="generic"
+                                    title={t('docs.blog.emptyTitle')}
+                                    description={t('docs.blog.emptyDesc')}
+                                    actionLabel={canCreate ? t('docs.blog.newPost') : undefined}
+                                    onAction={
+                                        canCreate ? () => void createPage({ contentType: 'blog_post' }) : undefined
+                                    }
+                                />
+                            ) : (
+                                <div className="space-y-3" data-testid="docs-blog-feed">
+                                    {blogPosts.map((post) => (
+                                        <Link
+                                            key={post.id}
+                                            href={post.url}
+                                            className="flex items-start justify-between gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4 transition-shadow hover:shadow-[var(--shadow-md)]"
+                                        >
+                                            <div className="flex min-w-0 items-start gap-3">
+                                                <span className="text-2xl leading-none">{post.icon_emoji ?? '📣'}</span>
+                                                <div className="min-w-0 space-y-1">
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <span className="font-semibold text-[var(--text-primary)]">
+                                                            {isUntitled(post.title) ? t('docs.untitled') : post.title}
+                                                        </span>
+                                                        <Badge variant="primary" className="text-[10px]">
+                                                            {t('docs.blog.badge')}
+                                                        </Badge>
+                                                        <VerificationStatusBadge status={post.verification_status} />
+                                                        <ApprovalStatusBadge status={post.approval_status} />
+                                                    </div>
+                                                    <p className="text-xs text-[var(--text-muted)]">
+                                                        {t('docs.blog.publishedAt', {
+                                                            date: new Date(
+                                                                post.published_at ?? post.updated_at,
+                                                            ).toLocaleDateString(locale === 'vi' ? 'vi-VN' : 'en-US', {
+                                                                dateStyle: 'medium',
+                                                            }),
+                                                        })}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        </Link>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
                     {/* Guest simplified overview */}
                     {isGuest && (
                         <section className="space-y-3">
@@ -778,16 +677,6 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                 onUseTemplate={(tp, templateInputs, customTitle) =>
                     void createPage({ templateId: tp.id, templateInputs, title: customTitle })
                 }
-            />
-
-            <TemplateVariablesDialog
-                template={pendingVarTemplate}
-                creating={creating}
-                onClose={() => setPendingVarTemplate(null)}
-                onConfirm={(tp, inputs, customTitle) => {
-                    setPendingVarTemplate(null);
-                    void createPage({ templateId: tp.id, templateInputs: inputs, title: customTitle });
-                }}
             />
 
             <PageImportModal

@@ -20,59 +20,37 @@ import StarterKit from '@tiptap/starter-kit';
 import Suggestion, { type SuggestionProps } from '@tiptap/suggestion';
 import { redo as yRedo, undo as yUndo, yUndoPluginKey } from 'y-prosemirror';
 import {
-    Anchor as AnchorIcon,
-    AtSign,
     Bold,
-    BookOpenCheck,
-    CalendarDays,
     CheckSquare,
     ChevronDown,
-    ChevronsDownUp,
     Code,
-    Code2,
-    Columns2,
     Columns3,
     Copy,
-    Database,
-    FileCode2,
     FilePlus2,
-    GitBranch,
     Highlighter,
     History,
-    ImagePlus,
     IndentDecrease,
     IndentIncrease,
     Italic,
-    Lightbulb,
     Link2,
     List,
-    ListFilter,
     ListOrdered,
-    ListTree,
     MessageSquarePlus,
-    Minus,
     Palette,
-    PanelTop,
-    Paperclip,
     Pin,
     PinOff,
     Quote,
     Redo2,
-    RefreshCw,
     RemoveFormatting,
     Rows3,
-    Sigma,
     Strikethrough,
     Subscript as SubscriptIcon,
     Superscript as SuperscriptIcon,
-    Table as TableIcon,
-    TableProperties,
-    Tag,
-    Tags,
     Trash2,
     Underline,
     Undo2,
     Unlink,
+    MoreHorizontal,
 } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -94,21 +72,23 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { type TranslationKey, useTranslation } from '@/i18n';
+import { useTranslation } from '@/i18n';
 import { docsUpload } from '@/lib/docsApi';
 import { looksLikeMarkdown, markdownToTipTap, normalizeDocContent, tipTapSliceToMarkdown } from '@/lib/markdownAst';
 import type { IssueSearchItem, PageAssetDto, PageTreeItem, TipTapDoc } from '@/types/docs';
 import { AnchorNode } from './extensions/AnchorNode';
 import { EditorAiMenu, EditorVoiceButton } from './EditorAssistControls';
 import { BlockDragHandleExtension } from './extensions/BlockDragHandleExtension';
-import { CALLOUT_DEFAULT_ICONS, CalloutNode } from './extensions/CalloutNode';
+import { CalloutNode } from './extensions/CalloutNode';
 import { CodeBlockEnhancedNode } from './extensions/CodeBlockEnhancedNode';
 import { CommentHighlightMark } from './extensions/CommentHighlightMark';
-import { DateInlineNode, todayIsoDate } from './extensions/DateInlineNode';
+import { DateInlineNode } from './extensions/DateInlineNode';
 import { ContentByLabelNode, InlineTasksReportNode, PagePropertiesReportNode } from './extensions/DynamicReportNodes';
 import { ExcerptIncludeNode, ExcerptNode } from './extensions/ExcerptNodes';
 import { FootnoteDefinitionNode, FootnoteReferenceNode } from './extensions/FootnoteNodes';
 import { ContainerPageLinkPreview } from '@/components/docs/PageLinkPreviewPopover';
+import { blockCommands } from './blockCatalog';
+import { useKeyboardInset } from './useKeyboardInset';
 import { EditorInsertMenu } from './EditorInsertMenu';
 import { InlineDatabaseNode } from './extensions/InlineDatabaseNode';
 import { IssueEmbedNode } from './extensions/IssueEmbedNode';
@@ -141,7 +121,6 @@ import {
     mentionSuggestion,
     type PopupRef,
     resolveSmartLink,
-    SLASH_ITEMS,
     SlashCommandExtension,
     type SlashItem,
     SmartLinkNode,
@@ -554,6 +533,10 @@ function LinkPopover({
     );
 }
 
+// On a phone the formatting bar sits above the keyboard, where thumbs are, as one scrolling row.
+const PHONE_TOOLBAR =
+    'max-sm:fixed max-sm:inset-x-0 max-sm:top-auto max-sm:bottom-0 max-sm:z-30 max-sm:m-0 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:rounded-none max-sm:border-0 max-sm:border-t max-sm:px-1 max-sm:[&>*]:shrink-0 max-sm:[&_button]:h-11 max-sm:[&_button]:min-w-11';
+
 function ToolbarButton({
     active = false,
     disabled = false,
@@ -610,6 +593,7 @@ export function DocumentEditor({
     toolbarPinned = true,
     onToggleToolbarPin,
     onOpenHistory,
+    emptyState,
     onChange,
     onEditorReady,
     onAddComment,
@@ -634,6 +618,8 @@ export function DocumentEditor({
     toolbarPinned?: boolean;
     onToggleToolbarPin?: () => void;
     onOpenHistory?: () => void;
+    /** Shown under the document while it is editable and still empty. */
+    emptyState?: (editor: Editor) => React.ReactNode;
     onChange: (doc: TipTapDoc) => void;
     onEditorReady?: (editor: Editor | null) => void;
     onAddComment?: (selection: DocumentEditorSelection) => void;
@@ -708,379 +694,27 @@ export function DocumentEditor({
     const uploadRef = useRef(uploadFiles);
     uploadRef.current = uploadFiles;
 
-    const slashItems = useMemo<SlashItem[]>(() => {
-        const byKey = (key: TranslationKey) => SLASH_ITEMS.find((item) => item.titleKey === key);
-        const pick = (key: TranslationKey) => {
-            const item = byKey(key);
-            return item ? [item] : [];
-        };
-        return [
-            ...pick('ui.cmdHeading1'),
-            ...pick('ui.cmdHeading2'),
-            {
-                id: 'heading3',
-                titleKey: 'docs.editor.cmdHeading3',
-                descriptionKey: 'docs.editor.cmdHeading3Desc',
-                command: (editor, range) => editor.chain().focus().deleteRange(range).setHeading({ level: 3 }).run(),
-            },
-            ...pick('ui.cmdBulletList'),
-            {
-                id: 'orderedList',
-                titleKey: 'ui.cmdOrderedList',
-                descriptionKey: 'docs.editor.cmdOrderedListDesc',
-                command: (editor, range) => editor.chain().focus().deleteRange(range).toggleOrderedList().run(),
-            },
-            ...pick('ui.cmdChecklist'),
-            {
-                id: 'callout',
-                titleKey: 'docs.editor.cmdCallout',
-                descriptionKey: 'docs.editor.cmdCalloutDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({
-                            type: 'callout',
-                            attrs: { tone: 'info', icon: CALLOUT_DEFAULT_ICONS.info },
-                            content: [{ type: 'paragraph' }],
-                        })
-                        .run(),
-            },
-            {
-                id: 'toggle',
-                titleKey: 'docs.editor.cmdToggle',
-                descriptionKey: 'docs.editor.cmdToggleDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({
-                            type: 'toggleBlock',
-                            attrs: { title: '', open: true },
-                            content: [{ type: 'paragraph' }],
-                        })
-                        .run(),
-            },
-            ...pick('ui.cmdCodeBlock'),
-            ...pick('ui.cmdTable'),
-            ...pick('ui.cmdBlockquote'),
-            ...pick('ui.cmdDivider'),
-            {
-                id: 'toc',
-                titleKey: 'docs.editor.cmdToc',
-                descriptionKey: 'docs.editor.cmdTocDesc',
-                command: (editor, range) =>
-                    editor.chain().focus().deleteRange(range).insertContent({ type: 'tocBlock' }).run(),
-            },
-            {
-                id: 'image',
-                titleKey: 'ui.cmdUploadImage',
-                descriptionKey: 'docs.editor.cmdImageDesc',
-                command: (editor, range) => {
-                    editor.chain().focus().deleteRange(range).run();
-                    imageInputRef.current?.click();
+    const blocks = useMemo(
+        () =>
+            blockCommands({
+                pickImage: () => imageInputRef.current?.click(),
+                pickFile: () => fileInputRef.current?.click(),
+                pickPage: () => setPagePickerOpen(true),
+                insertFootnote: (target) => insertFootnotePair(target),
+            }),
+        [],
+    );
+    const slashItems = useMemo<SlashItem[]>(
+        () =>
+            blocks.map((block) => ({
+                ...block,
+                command: (target, range) => {
+                    target.chain().focus().deleteRange(range).run();
+                    block.run(target);
                 },
-            },
-            {
-                id: 'file',
-                titleKey: 'docs.editor.cmdFile',
-                descriptionKey: 'docs.editor.cmdFileDesc',
-                command: (editor, range) => {
-                    editor.chain().focus().deleteRange(range).run();
-                    fileInputRef.current?.click();
-                },
-            },
-            {
-                id: 'issue',
-                titleKey: 'docs.editor.cmdIssue',
-                descriptionKey: 'docs.editor.cmdIssueDesc',
-                command: (editor, range) => editor.chain().focus().deleteRange(range).insertContent('#').run(),
-            },
-            {
-                id: 'page',
-                titleKey: 'docs.editor.cmdPage',
-                descriptionKey: 'docs.editor.cmdPageDesc',
-                command: (editor, range) => {
-                    editor.chain().focus().deleteRange(range).run();
-                    setPagePickerOpen(true);
-                },
-            },
-            {
-                id: 'statusBadge',
-                titleKey: 'docs.editor.cmdStatusBadge',
-                descriptionKey: 'docs.editor.cmdStatusBadgeDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({ type: 'statusBadge', attrs: { label: 'In Progress', color: 'blue' } })
-                        .run(),
-            },
-            {
-                id: 'mathBlock',
-                titleKey: 'docs.editor.cmdMathBlock',
-                descriptionKey: 'docs.editor.cmdMathBlockDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({ type: 'mathBlock', attrs: { latex: '' } })
-                        .run(),
-            },
-            {
-                id: 'mermaid',
-                titleKey: 'docs.editor.cmdMermaid',
-                descriptionKey: 'docs.editor.cmdMermaidDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({ type: 'mermaidBlock', attrs: { code: '', view_mode: 'split' } })
-                        .run(),
-            },
-            {
-                id: 'columns2',
-                titleKey: 'docs.editor.cmdColumns2',
-                descriptionKey: 'docs.editor.cmdColumns2Desc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({
-                            type: 'layoutColumns',
-                            attrs: { columns: 2 },
-                            content: [
-                                { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
-                                { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
-                            ],
-                        })
-                        .run(),
-            },
-            {
-                id: 'columns3',
-                titleKey: 'docs.editor.cmdColumns3',
-                descriptionKey: 'docs.editor.cmdColumns3Desc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({
-                            type: 'layoutColumns',
-                            attrs: { columns: 3 },
-                            content: [
-                                { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
-                                { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
-                                { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
-                            ],
-                        })
-                        .run(),
-            },
-            {
-                id: 'tabs',
-                titleKey: 'docs.editor.cmdTabs',
-                descriptionKey: 'docs.editor.cmdTabsDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({
-                            type: 'tabsBlock',
-                            attrs: { active_tab: 0 },
-                            content: [
-                                { type: 'tabPanel', attrs: { title: 'Tab 1' }, content: [{ type: 'paragraph' }] },
-                                { type: 'tabPanel', attrs: { title: 'Tab 2' }, content: [{ type: 'paragraph' }] },
-                            ],
-                        })
-                        .run(),
-            },
-            {
-                id: 'date',
-                titleKey: 'docs.editor.cmdDate',
-                descriptionKey: 'docs.editor.cmdDateDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent([
-                            { type: 'dateInline', attrs: { date: todayIsoDate() } },
-                            { type: 'text', text: ' ' },
-                        ])
-                        .run(),
-            },
-            {
-                id: 'anchor',
-                titleKey: 'docs.editor.cmdAnchor',
-                descriptionKey: 'docs.editor.cmdAnchorDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent([
-                            { type: 'anchor', attrs: { id: 'section' } },
-                            { type: 'text', text: ' ' },
-                        ])
-                        .run(),
-            },
-            {
-                id: 'excerpt',
-                titleKey: 'docs.editor.cmdExcerpt',
-                descriptionKey: 'docs.editor.cmdExcerptDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({
-                            type: 'excerpt',
-                            attrs: { name: null, hidden: false },
-                            content: [{ type: 'paragraph' }],
-                        })
-                        .run(),
-            },
-            {
-                id: 'excerptInclude',
-                titleKey: 'docs.editor.cmdExcerptInclude',
-                descriptionKey: 'docs.editor.cmdExcerptIncludeDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({
-                            type: 'excerptInclude',
-                            attrs: { page_id: null, excerpt_name: null, show_panel: true },
-                        })
-                        .run(),
-            },
-            {
-                id: 'contentByLabel',
-                titleKey: 'docs.editor.cmdContentByLabel',
-                descriptionKey: 'docs.editor.cmdContentByLabelDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({
-                            type: 'contentByLabel',
-                            attrs: { labels: [], scope: 'space', limit: 20, show_excerpt: false },
-                        })
-                        .run(),
-            },
-            {
-                id: 'pagePropertiesReport',
-                titleKey: 'docs.editor.cmdPagePropertiesReport',
-                descriptionKey: 'docs.editor.cmdPagePropertiesReportDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({
-                            type: 'pagePropertiesReport',
-                            attrs: { labels: [], columns: [], limit: 20 },
-                        })
-                        .run(),
-            },
-            {
-                id: 'inlineTasksReport',
-                titleKey: 'docs.editor.cmdInlineTasksReport',
-                descriptionKey: 'docs.editor.cmdInlineTasksReportDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({
-                            type: 'inlineTasksReport',
-                            attrs: { scope: 'space', status: 'pending', limit: 50 },
-                        })
-                        .run(),
-            },
-            {
-                id: 'footnote',
-                titleKey: 'docs.editor.footnoteLabel',
-                descriptionKey: 'docs.editor.footnotePlaceholder',
-                command: (editor, range) => insertFootnotePair(editor, range),
-            },
-            {
-                id: 'jqlIssues',
-                titleKey: 'docs.editor.cmdJqlIssues',
-                descriptionKey: 'docs.editor.cmdJqlIssuesDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({
-                            type: 'jqlIssuesBlock',
-                            attrs: { jql: '', view_mode: 'table', limit: 20 },
-                        })
-                        .run(),
-            },
-            {
-                id: 'inlineDatabase',
-                titleKey: 'docs.editor.cmdInlineDatabase',
-                descriptionKey: 'docs.editor.cmdInlineDatabaseDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({
-                            type: 'inlineDatabase',
-                            attrs: { database_id: null, view_id: null },
-                        })
-                        .run(),
-            },
-            {
-                id: 'syncedBlock',
-                titleKey: 'docs.editor.cmdSyncedBlock',
-                descriptionKey: 'docs.editor.cmdSyncedBlockDesc',
-                command: (editor, range) => {
-                    const syncGroupId =
-                        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-                            ? `sb-${crypto.randomUUID().slice(0, 12)}`
-                            : `sb-${Date.now().toString(36)}`;
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({
-                            type: 'syncedBlock',
-                            attrs: { sync_group_id: syncGroupId },
-                            content: [{ type: 'paragraph' }],
-                        })
-                        .run();
-                },
-            },
-            {
-                id: 'openApi',
-                titleKey: 'docs.editor.cmdOpenApi',
-                descriptionKey: 'docs.editor.cmdOpenApiDesc',
-                command: (editor, range) =>
-                    editor
-                        .chain()
-                        .focus()
-                        .deleteRange(range)
-                        .insertContent({
-                            type: 'openApiBlock',
-                            attrs: { source_type: 'inline', spec_text: '' },
-                        })
-                        .run(),
-            },
-        ];
-    }, []);
+            })),
+        [blocks],
+    );
     const slashItemsRef = useRef(slashItems);
     slashItemsRef.current = slashItems;
 
@@ -1467,6 +1101,7 @@ export function DocumentEditor({
                       | { undoManager?: { undoStack: unknown[]; redoStack: unknown[] } }
                       | undefined)
                 : undefined;
+            const empty = ed.isEmpty;
             const canUndo = yUndoState
                 ? Boolean(yUndoState.undoManager?.undoStack.length)
                 : typeof canCommands.undo === 'function'
@@ -1478,6 +1113,7 @@ export function DocumentEditor({
                   ? canCommands.redo()
                   : false;
             return {
+                empty,
                 h1: ed.isActive('heading', { level: 1 }),
                 h2: ed.isActive('heading', { level: 2 }),
                 h3: ed.isActive('heading', { level: 3 }),
@@ -1533,6 +1169,7 @@ export function DocumentEditor({
 
     const chain = () => editor.chain().focus();
     const isDockedToolbar = toolbarContainer !== undefined;
+    const keyboardInset = useKeyboardInset();
     const toolbarNode =
         editable && state
             ? (() => {
@@ -1551,7 +1188,8 @@ export function DocumentEditor({
                                 : state.blockquote
                                   ? t('ui.cmdBlockquote')
                                   : t('docs.editor.blockMenu.paragraph');
-                  const hasMoreFormattingActive = state.strike || state.code || state.subscript || state.superscript;
+                  const hasMoreFormattingActive =
+                      state.underline || state.strike || state.code || state.subscript || state.superscript;
                   const indentList = () => {
                       if (state.taskList) chain().sinkListItem('taskItem').run();
                       else chain().sinkListItem('listItem').run();
@@ -1699,14 +1337,6 @@ export function DocumentEditor({
                               onClick={() => chain().toggleBold().run()}
                           >
                               <Bold className="h-3.5 w-3.5" />
-                          </ToolbarButton>
-                          <ToolbarButton
-                              active={state.underline}
-                              label={`${t('docs.editor.underline')} (Ctrl+U)`}
-                              testId="toolbar-underline"
-                              onClick={() => chain().toggleUnderline().run()}
-                          >
-                              <Underline className="h-3.5 w-3.5" />
                           </ToolbarButton>
                           <ToolbarButton
                               active={state.italic}
@@ -1860,13 +1490,6 @@ export function DocumentEditor({
                           >
                               <List className="h-3.5 w-3.5" />
                           </ToolbarButton>
-                          <ToolbarButton
-                              active={state.orderedList}
-                              label={`${t('ui.cmdOrderedList')} (Ctrl+Shift+7)`}
-                              onClick={() => chain().toggleOrderedList().run()}
-                          >
-                              <ListOrdered className="h-3.5 w-3.5" />
-                          </ToolbarButton>
                           <DropdownMenu>
                               <Tooltip>
                                   <TooltipTrigger asChild>
@@ -1916,457 +1539,148 @@ export function DocumentEditor({
                               </DropdownMenuContent>
                           </DropdownMenu>
 
-                          <ColorPickerPopover
-                              activeColor={state.textColor}
-                              swatches={TEXT_COLOR_SWATCHES}
-                              label={t('docs.editor.textColor')}
-                              resetLabel={t('docs.editor.clearColor')}
-                              icon={<Palette className="h-3.5 w-3.5" />}
-                              onSelect={(color) => chain().setColor(color).run()}
-                              onReset={() => chain().unsetColor().run()}
-                              testId="toolbar-text-color"
-                          />
-                          <ColorPickerPopover
-                              activeColor={state.highlightColor}
-                              swatches={HIGHLIGHT_COLOR_SWATCHES}
-                              label={t('docs.editor.highlightColor')}
-                              resetLabel={t('docs.editor.clearColor')}
-                              icon={<Highlighter className="h-3.5 w-3.5" />}
-                              onSelect={(color) => chain().setHighlight({ color }).run()}
-                              onReset={() => chain().unsetHighlight().run()}
-                              testId="toolbar-highlight-color"
-                          />
-
                           <Separator orientation="vertical" className="mx-1 h-4" />
 
-                          {/* Group 3: Insert block elements */}
-                          <ToolbarButton
-                              active={state.taskList}
-                              label={t('ui.cmdChecklist')}
-                              onClick={() => chain().toggleTaskList().run()}
-                          >
-                              <CheckSquare className="h-3.5 w-3.5" />
-                          </ToolbarButton>
-                          <ToolbarButton label={t('ui.cmdUploadImage')} onClick={() => imageInputRef.current?.click()}>
-                              <ImagePlus className="h-3.5 w-3.5" />
-                          </ToolbarButton>
-                          <ToolbarButton
-                              label={`${t('docs.editor.mention')} (@)`}
-                              testId="toolbar-mention"
-                              onClick={() => chain().insertContent('@').run()}
-                          >
-                              <AtSign className="h-3.5 w-3.5" />
-                          </ToolbarButton>
-                          <ToolbarButton
-                              label={t('docs.editor.cmdColumns2')}
-                              testId="toolbar-layout"
-                              onClick={() =>
-                                  chain()
-                                      .insertContent({
-                                          type: 'layoutColumns',
-                                          attrs: { columns: 2 },
-                                          content: [
-                                              { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
-                                              { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
-                                          ],
-                                      })
-                                      .run()
-                              }
-                          >
-                              <Columns2 className="h-3.5 w-3.5" />
-                          </ToolbarButton>
-                          <ToolbarButton
-                              label={t('docs.editor.cmdTabs')}
-                              testId="toolbar-tabs"
-                              onClick={() =>
-                                  chain()
-                                      .insertContent({
-                                          type: 'tabsBlock',
-                                          attrs: { active_tab: 0 },
-                                          content: [
-                                              {
-                                                  type: 'tabPanel',
-                                                  attrs: { title: 'Tab 1' },
-                                                  content: [{ type: 'paragraph' }],
-                                              },
-                                              {
-                                                  type: 'tabPanel',
-                                                  attrs: { title: 'Tab 2' },
-                                                  content: [{ type: 'paragraph' }],
-                                              },
-                                          ],
-                                      })
-                                      .run()
-                              }
-                          >
-                              <PanelTop className="h-3.5 w-3.5" />
-                          </ToolbarButton>
-                          <ToolbarButton
-                              active={state.table}
-                              label={t('ui.cmdTable')}
-                              onClick={() => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
-                          >
-                              <TableIcon className="h-3.5 w-3.5" />
-                          </ToolbarButton>
-                          <TableSizePopover
-                              label={t('docs.editor.tableSize')}
-                              onSelect={(rows, cols) => chain().insertTable({ rows, cols, withHeaderRow: true }).run()}
+                          <LinkPopover
+                              active={state.link}
+                              href={state.linkHref}
+                              label={`${t('docs.editor.link')} (Ctrl+K)`}
+                              placeholder={t('docs.editor.linkUrlPlaceholder')}
+                              applyLabel={t('docs.editor.applyLink')}
+                              removeLabel={t('docs.editor.removeLink')}
+                              onApply={(url) => chain().extendMarkRange('link').setLink({ href: url }).run()}
+                              onRemove={() => chain().extendMarkRange('link').unsetLink().run()}
                           />
                           <EditorInsertMenu
-                              items={[
-                                  {
-                                      id: 'mermaid',
-                                      title: t('docs.editor.cmdMermaid'),
-                                      description: t('docs.editor.cmdMermaidDesc'),
-                                      icon: <GitBranch className="h-4 w-4" />,
-                                      iconTileClass:
-                                          'border-[var(--accent-primary)]/30 bg-[var(--accent-subtle)] text-[var(--accent-fg)]',
-                                      keywords: ['diagram', 'chart', 'flowchart', 'mermaid', 'so do'],
-                                      category: 'development',
-                                      testId: 'toolbar-mermaid',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent({
-                                                  type: 'mermaidBlock',
-                                                  attrs: { code: '', view_mode: 'split' },
-                                              })
-                                              .run(),
-                                  },
-                                  {
-                                      id: 'inlineDatabase',
-                                      title: t('docs.editor.cmdInlineDatabase'),
-                                      description: t('docs.editor.cmdInlineDatabaseDesc'),
-                                      icon: <Database className="h-4 w-4" />,
-                                      keywords: ['database', 'table', 'board', 'co so du lieu'],
-                                      category: 'content',
-                                      testId: 'toolbar-inline-database',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent({
-                                                  type: 'inlineDatabase',
-                                                  attrs: { database_id: null, view_id: null },
-                                              })
-                                              .run(),
-                                  },
-                                  {
-                                      id: 'jqlIssues',
-                                      title: t('docs.editor.cmdJqlIssues'),
-                                      description: t('docs.editor.cmdJqlIssuesDesc'),
-                                      icon: <ListFilter className="h-4 w-4" />,
-                                      iconTileClass: 'text-[var(--accent-fg)]',
-                                      keywords: ['jira', 'jql', 'issues', 'work items', 'kanban'],
-                                      category: 'reporting',
-                                      testId: 'toolbar-jql-issues',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent({
-                                                  type: 'jqlIssuesBlock',
-                                                  attrs: { jql: '', view_mode: 'table', limit: 20 },
-                                              })
-                                              .run(),
-                                  },
-                                  {
-                                      id: 'codeBlock',
-                                      title: t('ui.cmdCodeBlock'),
-                                      description: t('ui.cmdCodeBlockDesc'),
-                                      icon: <Code2 className="h-4 w-4" />,
-                                      shortcut: '```',
-                                      keywords: ['code', 'snippet', 'pre'],
-                                      category: 'development',
-                                      onSelect: () => chain().toggleCodeBlock().run(),
-                                  },
-                                  {
-                                      id: 'callout',
-                                      title: t('docs.editor.cmdCallout'),
-                                      description: t('docs.editor.cmdCalloutDesc'),
-                                      icon: <Lightbulb className="h-4 w-4" />,
-                                      iconTileClass: 'text-[var(--info-fg)]',
-                                      keywords: ['info', 'panel', 'note', 'warning', 'callout'],
-                                      category: 'formatting',
-                                      testId: 'toolbar-callout',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent({
-                                                  type: 'callout',
-                                                  attrs: { tone: 'info', icon: CALLOUT_DEFAULT_ICONS.info },
-                                                  content: [{ type: 'paragraph' }],
-                                              })
-                                              .run(),
-                                  },
-                                  {
-                                      id: 'blockquote',
-                                      title: t('ui.cmdBlockquote'),
-                                      description: t('ui.cmdBlockquoteDesc'),
-                                      icon: <Quote className="h-4 w-4" />,
-                                      shortcut: '>',
-                                      keywords: ['quote', 'citation', 'trich dan'],
-                                      category: 'formatting',
-                                      onSelect: () => chain().toggleBlockquote().run(),
-                                  },
-                                  {
-                                      id: 'toggle',
-                                      title: t('docs.editor.cmdToggle'),
-                                      description: t('docs.editor.cmdToggleDesc'),
-                                      icon: <ChevronsDownUp className="h-4 w-4" />,
-                                      keywords: ['expand', 'collapse', 'toggle', 'accordion'],
-                                      category: 'formatting',
-                                      testId: 'toolbar-toggle',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent({
-                                                  type: 'toggleBlock',
-                                                  attrs: { title: '', open: true },
-                                                  content: [{ type: 'paragraph' }],
-                                              })
-                                              .run(),
-                                  },
-                                  {
-                                      id: 'statusBadge',
-                                      title: t('docs.editor.cmdStatusBadge'),
-                                      description: t('docs.editor.cmdStatusBadgeDesc'),
-                                      icon: <Tag className="h-4 w-4" />,
-                                      iconTileClass: 'text-[var(--status-done-fg)]',
-                                      keywords: ['status', 'badge', 'pill', 'trang thai'],
-                                      category: 'formatting',
-                                      testId: 'toolbar-status-badge',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent({
-                                                  type: 'statusBadge',
-                                                  attrs: { label: 'In Progress', color: 'blue' },
-                                              })
-                                              .run(),
-                                  },
-                                  {
-                                      id: 'divider',
-                                      title: t('ui.cmdDivider'),
-                                      description: t('ui.cmdDividerDesc'),
-                                      icon: <Minus className="h-4 w-4" />,
-                                      shortcut: '---',
-                                      keywords: ['divider', 'hr', 'line', 'rule'],
-                                      category: 'formatting',
-                                      onSelect: () => chain().setHorizontalRule().run(),
-                                  },
-                                  {
-                                      id: 'date',
-                                      title: t('docs.editor.cmdDate'),
-                                      description: t('docs.editor.cmdDateDesc'),
-                                      icon: <CalendarDays className="h-4 w-4" />,
-                                      shortcut: '//',
-                                      keywords: ['date', 'calendar', 'today', 'ngay'],
-                                      category: 'formatting',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent([
-                                                  { type: 'dateInline', attrs: { date: todayIsoDate() } },
-                                                  { type: 'text', text: ' ' },
-                                              ])
-                                              .run(),
-                                  },
-                                  {
-                                      id: 'toc',
-                                      title: t('docs.editor.cmdToc'),
-                                      description: t('docs.editor.cmdTocDesc'),
-                                      icon: <ListTree className="h-4 w-4" />,
-                                      keywords: ['toc', 'table of contents', 'outline', 'muc luc'],
-                                      category: 'navigation',
-                                      testId: 'toolbar-toc',
-                                      onSelect: () => chain().insertContent({ type: 'tocBlock' }).run(),
-                                  },
-                                  {
-                                      id: 'file',
-                                      title: t('docs.editor.cmdFile'),
-                                      description: t('docs.editor.cmdFileDesc'),
-                                      icon: <Paperclip className="h-4 w-4" />,
-                                      keywords: ['file', 'upload', 'attachment', 'video', 'pdf'],
-                                      category: 'media',
-                                      onSelect: () => fileInputRef.current?.click(),
-                                  },
-                                  {
-                                      id: 'pageEmbed',
-                                      title: t('docs.editor.cmdPage'),
-                                      description: t('docs.editor.cmdPageDesc'),
-                                      icon: <FilePlus2 className="h-4 w-4" />,
-                                      keywords: ['page', 'link', 'embed', 'doc'],
-                                      category: 'navigation',
-                                      onSelect: () => setPagePickerOpen(true),
-                                  },
-                                  {
-                                      id: 'mathBlock',
-                                      title: t('docs.editor.cmdMathBlock'),
-                                      description: t('docs.editor.cmdMathBlockDesc'),
-                                      icon: <Sigma className="h-4 w-4" />,
-                                      keywords: ['math', 'latex', 'equation', 'formula'],
-                                      category: 'development',
-                                      testId: 'toolbar-math-block',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent({ type: 'mathBlock', attrs: { latex: '' } })
-                                              .run(),
-                                  },
-                                  {
-                                      id: 'columns3',
-                                      title: t('docs.editor.cmdColumns3'),
-                                      description: t('docs.editor.cmdColumns3Desc'),
-                                      icon: <Columns3 className="h-4 w-4" />,
-                                      keywords: ['columns', 'layout', 'grid', '3'],
-                                      category: 'formatting',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent({
-                                                  type: 'layoutColumns',
-                                                  attrs: { columns: 3 },
-                                                  content: [
-                                                      { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
-                                                      { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
-                                                      { type: 'layoutColumn', content: [{ type: 'paragraph' }] },
-                                                  ],
-                                              })
-                                              .run(),
-                                  },
-                                  {
-                                      id: 'anchor',
-                                      title: t('docs.editor.cmdAnchor'),
-                                      description: t('docs.editor.cmdAnchorDesc'),
-                                      icon: <AnchorIcon className="h-4 w-4" />,
-                                      keywords: ['anchor', 'link', 'jump', 'section'],
-                                      category: 'navigation',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent([
-                                                  { type: 'anchor', attrs: { id: 'section' } },
-                                                  { type: 'text', text: ' ' },
-                                              ])
-                                              .run(),
-                                  },
-                                  {
-                                      id: 'footnote',
-                                      title: t('docs.editor.footnoteLabel'),
-                                      description: t('docs.editor.insertFootnoteDesc'),
-                                      icon: <BookOpenCheck className="h-4 w-4" />,
-                                      keywords: ['footnote', 'note', 'reference'],
-                                      category: 'content',
-                                      onSelect: () => insertFootnotePair(editor),
-                                  },
-                                  {
-                                      id: 'syncedBlock',
-                                      title: t('docs.editor.cmdSyncedBlock'),
-                                      description: t('docs.editor.cmdSyncedBlockDesc'),
-                                      icon: <RefreshCw className="h-4 w-4" />,
-                                      keywords: ['synced', 'sync', 'reuse'],
-                                      category: 'content',
-                                      onSelect: () => {
-                                          const syncGroupId =
-                                              typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-                                                  ? crypto.randomUUID()
-                                                  : `sync-${Date.now()}`;
-                                          chain()
-                                              .insertContent({
-                                                  type: 'syncedBlock',
-                                                  attrs: { sync_group_id: syncGroupId },
-                                                  content: [{ type: 'paragraph' }],
-                                              })
-                                              .run();
-                                      },
-                                  },
-                                  {
-                                      id: 'openApi',
-                                      title: t('docs.editor.cmdOpenApi'),
-                                      description: t('docs.editor.cmdOpenApiDesc'),
-                                      icon: <FileCode2 className="h-4 w-4" />,
-                                      keywords: ['openapi', 'swagger', 'api', 'yaml', 'json'],
-                                      category: 'development',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent({
-                                                  type: 'openApiBlock',
-                                                  attrs: { source_type: 'inline', spec_text: '' },
-                                              })
-                                              .run(),
-                                  },
-                                  {
-                                      id: 'excerpt',
-                                      title: t('docs.editor.cmdExcerpt'),
-                                      description: t('docs.editor.cmdExcerptDesc'),
-                                      icon: <BookOpenCheck className="h-4 w-4" />,
-                                      keywords: ['excerpt', 'snippet', 'reuse'],
-                                      category: 'content',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent({
-                                                  type: 'excerpt',
-                                                  attrs: { name: null, hidden: false },
-                                                  content: [{ type: 'paragraph' }],
-                                              })
-                                              .run(),
-                                  },
-                                  {
-                                      id: 'excerptInclude',
-                                      title: t('docs.editor.cmdExcerptInclude'),
-                                      description: t('docs.editor.cmdExcerptIncludeDesc'),
-                                      icon: <FilePlus2 className="h-4 w-4" />,
-                                      keywords: ['excerpt', 'include', 'embed'],
-                                      category: 'content',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent({
-                                                  type: 'excerptInclude',
-                                                  attrs: { page_id: null, excerpt_name: null, show_panel: true },
-                                              })
-                                              .run(),
-                                  },
-                                  {
-                                      id: 'contentByLabel',
-                                      title: t('docs.editor.cmdContentByLabel'),
-                                      description: t('docs.editor.cmdContentByLabelDesc'),
-                                      icon: <Tags className="h-4 w-4" />,
-                                      keywords: ['label', 'list', 'macro'],
-                                      category: 'reporting',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent({
-                                                  type: 'contentByLabel',
-                                                  attrs: {
-                                                      labels: [],
-                                                      scope: 'space',
-                                                      limit: 20,
-                                                      show_excerpt: false,
-                                                  },
-                                              })
-                                              .run(),
-                                  },
-                                  {
-                                      id: 'pagePropertiesReport',
-                                      title: t('docs.editor.cmdPagePropertiesReport'),
-                                      description: t('docs.editor.cmdPagePropertiesReportDesc'),
-                                      icon: <TableProperties className="h-4 w-4" />,
-                                      keywords: ['properties', 'report', 'table', 'macro'],
-                                      category: 'reporting',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent({
-                                                  type: 'pagePropertiesReport',
-                                                  attrs: { labels: [], columns: [], limit: 20 },
-                                              })
-                                              .run(),
-                                  },
-                                  {
-                                      id: 'inlineTasksReport',
-                                      title: t('docs.editor.cmdInlineTasksReport'),
-                                      description: t('docs.editor.cmdInlineTasksReportDesc'),
-                                      icon: <CheckSquare className="h-4 w-4" />,
-                                      keywords: ['tasks', 'action items', 'report', 'macro'],
-                                      category: 'reporting',
-                                      onSelect: () =>
-                                          chain()
-                                              .insertContent({
-                                                  type: 'inlineTasksReport',
-                                                  attrs: { scope: 'space', status: 'pending', limit: 50 },
-                                              })
-                                              .run(),
-                                  },
-                              ]}
+                              items={blocks.map((block) => ({
+                                  id: block.id,
+                                  titleKey: block.titleKey,
+                                  descriptionKey: block.descriptionKey,
+                                  title: t(block.titleKey),
+                                  description: t(block.descriptionKey),
+                                  icon: <block.icon className="h-4 w-4" />,
+                                  iconTileClass: block.iconTileClass,
+                                  shortcut: block.shortcut,
+                                  keywords: block.keywords,
+                                  category: block.category,
+                                  testId: block.testId,
+                                  onSelect: () => block.run(editor),
+                              }))}
                           />
+
+                          <Popover>
+                              <Tooltip>
+                                  <TooltipTrigger asChild>
+                                      <PopoverTrigger asChild>
+                                          <Button
+                                              type="button"
+                                              variant="ghost"
+                                              size="icon"
+                                              aria-label={t('docs.editor.moreTools')}
+                                              data-testid="toolbar-more"
+                                              onMouseDown={(e) => e.preventDefault()}
+                                              className="h-7 w-7 text-[var(--text-secondary)]"
+                                          >
+                                              <MoreHorizontal className="h-3.5 w-3.5" />
+                                          </Button>
+                                      </PopoverTrigger>
+                                  </TooltipTrigger>
+                                  <TooltipContent>{t('docs.editor.moreTools')}</TooltipContent>
+                              </Tooltip>
+                              <PopoverContent align="end" className="flex w-auto items-center gap-0.5 p-1">
+                                  <ColorPickerPopover
+                                      activeColor={state.textColor}
+                                      swatches={TEXT_COLOR_SWATCHES}
+                                      label={t('docs.editor.textColor')}
+                                      resetLabel={t('docs.editor.clearColor')}
+                                      icon={<Palette className="h-3.5 w-3.5" />}
+                                      onSelect={(color) => chain().setColor(color).run()}
+                                      onReset={() => chain().unsetColor().run()}
+                                      testId="toolbar-text-color"
+                                  />
+                                  <ColorPickerPopover
+                                      activeColor={state.highlightColor}
+                                      swatches={HIGHLIGHT_COLOR_SWATCHES}
+                                      label={t('docs.editor.highlightColor')}
+                                      resetLabel={t('docs.editor.clearColor')}
+                                      icon={<Highlighter className="h-3.5 w-3.5" />}
+                                      onSelect={(color) => chain().setHighlight({ color }).run()}
+                                      onReset={() => chain().unsetHighlight().run()}
+                                      testId="toolbar-highlight-color"
+                                  />
+                                  <TableSizePopover
+                                      label={t('docs.editor.tableSize')}
+                                      onSelect={(rows, cols) =>
+                                          chain().insertTable({ rows, cols, withHeaderRow: true }).run()
+                                      }
+                                  />
+                                  <Separator orientation="vertical" className="mx-1 h-4" />
+                                  <ToolbarButton
+                                      disabled={!(collabEnabled ? yHistoryState.canUndo : state.canUndo)}
+                                      label={`${t('ui.toolbarUndo')} (Ctrl+Z)`}
+                                      testId="toolbar-undo"
+                                      onClick={() => {
+                                          if (collabEnabledRef.current) {
+                                              yUndo(editor.state);
+                                              editor.view.focus();
+                                          } else {
+                                              (chain() as unknown as { undo?: () => { run: () => boolean } })
+                                                  .undo?.()
+                                                  .run();
+                                          }
+                                      }}
+                                  >
+                                      <Undo2 className="h-3.5 w-3.5" />
+                                  </ToolbarButton>
+                                  <ToolbarButton
+                                      disabled={!(collabEnabled ? yHistoryState.canRedo : state.canRedo)}
+                                      label={`${t('ui.toolbarRedo')} (Ctrl+Y)`}
+                                      testId="toolbar-redo"
+                                      onClick={() => {
+                                          if (collabEnabledRef.current) {
+                                              yRedo(editor.state);
+                                              editor.view.focus();
+                                          } else {
+                                              (chain() as unknown as { redo?: () => { run: () => boolean } })
+                                                  .redo?.()
+                                                  .run();
+                                          }
+                                      }}
+                                  >
+                                      <Redo2 className="h-3.5 w-3.5" />
+                                  </ToolbarButton>
+                                  {onOpenHistory && (
+                                      <ToolbarButton
+                                          label={t('docs.editor.viewHistory')}
+                                          testId="toolbar-history"
+                                          onClick={onOpenHistory}
+                                      >
+                                          <History className="h-3.5 w-3.5" />
+                                      </ToolbarButton>
+                                  )}
+
+                                  {onToggleToolbarPin && (
+                                      <>
+                                          <ToolbarButton
+                                              active={toolbarPinned}
+                                              label={
+                                                  toolbarPinned
+                                                      ? t('docs.editor.unpinToolbar')
+                                                      : t('docs.editor.pinToolbar')
+                                              }
+                                              testId="toolbar-pin-toggle"
+                                              onClick={onToggleToolbarPin}
+                                          >
+                                              {toolbarPinned ? (
+                                                  <PinOff className="h-3.5 w-3.5" />
+                                              ) : (
+                                                  <Pin className="h-3.5 w-3.5" />
+                                              )}
+                                          </ToolbarButton>
+                                      </>
+                                  )}
+                              </PopoverContent>
+                          </Popover>
 
                           {state.codeBlock && (
                               <>
@@ -2440,99 +1754,25 @@ export function DocumentEditor({
                                   </ToolbarButton>
                               </>
                           )}
-
-                          {/* Group 4: Link */}
-                          <Separator orientation="vertical" className="mx-1 h-4" />
-                          <LinkPopover
-                              active={state.link}
-                              href={state.linkHref}
-                              label={`${t('docs.editor.link')} (Ctrl+K)`}
-                              placeholder={t('docs.editor.linkUrlPlaceholder')}
-                              applyLabel={t('docs.editor.applyLink')}
-                              removeLabel={t('docs.editor.removeLink')}
-                              onApply={(url) => chain().extendMarkRange('link').setLink({ href: url }).run()}
-                              onRemove={() => chain().extendMarkRange('link').unsetLink().run()}
-                          />
-
-                          {/* Group 5: History & Changes */}
-                          <Separator orientation="vertical" className="mx-1 h-4" />
-                          <ToolbarButton
-                              disabled={!(collabEnabled ? yHistoryState.canUndo : state.canUndo)}
-                              label={`${t('ui.toolbarUndo')} (Ctrl+Z)`}
-                              testId="toolbar-undo"
-                              onClick={() => {
-                                  if (collabEnabledRef.current) {
-                                      yUndo(editor.state);
-                                      editor.view.focus();
-                                  } else {
-                                      (chain() as unknown as { undo?: () => { run: () => boolean } }).undo?.().run();
-                                  }
-                              }}
-                          >
-                              <Undo2 className="h-3.5 w-3.5" />
-                          </ToolbarButton>
-                          <ToolbarButton
-                              disabled={!(collabEnabled ? yHistoryState.canRedo : state.canRedo)}
-                              label={`${t('ui.toolbarRedo')} (Ctrl+Y)`}
-                              testId="toolbar-redo"
-                              onClick={() => {
-                                  if (collabEnabledRef.current) {
-                                      yRedo(editor.state);
-                                      editor.view.focus();
-                                  } else {
-                                      (chain() as unknown as { redo?: () => { run: () => boolean } }).redo?.().run();
-                                  }
-                              }}
-                          >
-                              <Redo2 className="h-3.5 w-3.5" />
-                          </ToolbarButton>
-                          {onOpenHistory && (
-                              <ToolbarButton
-                                  label={t('docs.editor.viewHistory')}
-                                  testId="toolbar-history"
-                                  onClick={onOpenHistory}
-                              >
-                                  <History className="h-3.5 w-3.5" />
-                              </ToolbarButton>
-                          )}
-
-                          {/* Group 6: Toolbar Pinning */}
-                          {onToggleToolbarPin && (
-                              <>
-                                  <Separator orientation="vertical" className="mx-1 h-4" />
-                                  <ToolbarButton
-                                      active={toolbarPinned}
-                                      label={
-                                          toolbarPinned ? t('docs.editor.unpinToolbar') : t('docs.editor.pinToolbar')
-                                      }
-                                      testId="toolbar-pin-toggle"
-                                      onClick={onToggleToolbarPin}
-                                  >
-                                      {toolbarPinned ? (
-                                          <PinOff className="h-3.5 w-3.5" />
-                                      ) : (
-                                          <Pin className="h-3.5 w-3.5" />
-                                      )}
-                                  </ToolbarButton>
-                              </>
-                          )}
                       </>
                   );
 
                   return isDockedToolbar ? (
                       <div
-                          className="flex items-center overflow-x-auto border-b border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 py-1.5 scrollbar-none print:hidden"
+                          className={`flex items-center overflow-x-auto border-b border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 py-1.5 scrollbar-none print:hidden ${PHONE_TOOLBAR}`}
+                          style={{ bottom: keyboardInset }}
                           data-testid="doc-editor-toolbar"
                       >
                           <div className="flex shrink-0 items-center gap-0.5">{toolbarItems}</div>
                       </div>
                   ) : (
                       <div
-                          className={
+                          className={`${
                               onToggleToolbarPin
                                   ? 'mb-4 flex flex-wrap items-center gap-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-1 shadow-2xs print:hidden'
                                   : 'sticky top-2 z-20 -mx-1 mb-4 flex flex-wrap items-center gap-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/95 px-1.5 py-1 shadow-xs backdrop-blur-xs print:hidden'
-                          }
+                          } ${PHONE_TOOLBAR}`}
+                          style={{ bottom: keyboardInset || undefined }}
                           data-testid="doc-editor-toolbar"
                       >
                           {toolbarItems}
@@ -2587,6 +1827,23 @@ export function DocumentEditor({
                             >
                                 <Italic className="h-3.5 w-3.5" />
                             </ToolbarButton>
+                            <ToolbarButton
+                                active={editor.isActive('underline')}
+                                label={t('docs.editor.underline')}
+                                onClick={() => chain().toggleUnderline().run()}
+                            >
+                                <Underline className="h-3.5 w-3.5" />
+                            </ToolbarButton>
+                            <LinkPopover
+                                active={editor.isActive('link')}
+                                href={(editor.getAttributes('link').href as string | undefined) ?? ''}
+                                label={t('docs.editor.link')}
+                                placeholder={t('docs.editor.linkUrlPlaceholder')}
+                                applyLabel={t('docs.editor.applyLink')}
+                                removeLabel={t('docs.editor.removeLink')}
+                                onApply={(url) => chain().extendMarkRange('link').setLink({ href: url }).run()}
+                                onRemove={() => chain().extendMarkRange('link').unsetLink().run()}
+                            />
                             <ToolbarButton
                                 active={editor.isActive('strike')}
                                 label={t('ui.toolbarStrike')}
@@ -2681,7 +1938,16 @@ export function DocumentEditor({
                 </div>
             </BubbleMenu>
 
-            <EditorContent editor={editor} />
+            {/* An empty page keeps its starting actions right under the first line. */}
+            <EditorContent
+                editor={editor}
+                className={
+                    editable && state?.empty && emptyState
+                        ? '[&_.tiptap-prose]:min-h-0 [&_.tiptap-prose]:pb-4'
+                        : undefined
+                }
+            />
+            {editable && state?.empty && emptyState?.(editor)}
             <ContainerPageLinkPreview containerRef={editorContainerRef} />
 
             <Dialog open={pagePickerOpen} onOpenChange={setPagePickerOpen}>

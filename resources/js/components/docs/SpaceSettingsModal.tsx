@@ -25,7 +25,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
-import { docsRequest, docsSpaceUrl, normalizeSpaceKeyInput } from '@/lib/docsApi';
+import { docsRequest, docsSpaceUrl, normalizeSpaceKeyInput, isUntitled } from '@/lib/docsApi';
 import { GitSyncSettingsTab } from './GitSyncSettingsTab';
 import type {
     DocsGroupSummary,
@@ -708,7 +708,7 @@ export function SpaceSettingsModal({
                                                         <SelectItem key={p.id} value={String(p.id)}>
                                                             {(p.icon_emoji ?? '📄') +
                                                                 ' ' +
-                                                                (p.title || t('docs.untitled'))}
+                                                                (isUntitled(p.title) ? t('docs.untitled') : p.title)}
                                                         </SelectItem>
                                                     ))}
                                                 </SelectContent>
@@ -1094,7 +1094,9 @@ export function SpaceSettingsModal({
                                                 </SelectItem>
                                                 {eligiblePages.map((p) => (
                                                     <SelectItem key={p.id} value={String(p.id)}>
-                                                        {(p.icon_emoji ?? '📄') + ' ' + (p.title || t('docs.untitled'))}
+                                                        {(p.icon_emoji ?? '📄') +
+                                                            ' ' +
+                                                            (isUntitled(p.title) ? t('docs.untitled') : p.title)}
                                                     </SelectItem>
                                                 ))}
                                             </SelectContent>

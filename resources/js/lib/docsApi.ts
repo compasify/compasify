@@ -213,3 +213,8 @@ export function extractHeadings(doc: unknown): DocHeadingItem[] {
     if (doc && typeof doc === 'object') walk(doc as JsonNode);
     return out;
 }
+
+/** The name the server gives a page nobody has titled yet. */
+export function isUntitled(title: string | null | undefined): boolean {
+    return !title || title === 'Untitled';
+}

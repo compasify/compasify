@@ -1,7 +1,8 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { FolderPlus, Layers } from 'lucide-react';
+import { FileText, FolderPlus, Layers } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { TipTapEditor } from '@/components/editor/TipTapEditor';
+import { CreateDocForm } from '@/components/shell/CreateDocForm';
 import { CustomFieldInput } from '@/components/issues/CustomFieldRenderer';
 import { type AppliedIssueTemplate, IssueTemplateSelector } from '@/components/issues/IssueTemplateSelector';
 import { Button } from '@/components/ui/button';
@@ -32,6 +33,8 @@ interface CreateMetaResponse {
     issueTemplates?: IssueTemplateDto[];
 }
 
+type CreateTab = 'issue' | 'doc' | 'project';
+
 export function GlobalCreateModal({
     open,
     onOpenChange,
@@ -46,7 +49,12 @@ export function GlobalCreateModal({
     const lockProject = draft.lockProject === true;
     const lockedProjectId = lockProject ? String(draft.projectId ?? '') : null;
     const canSwitchToProjectForm = canCreateProject && !lockProject;
-    const [tab, setTab] = useState<'issue' | 'project'>('issue');
+    // Opened from the header while reading documents, the dialog starts on a new document.
+    const [tab, setTab] = useState<CreateTab>(() =>
+        !lockProject && window.location.pathname.includes('/docs') && Object.keys(draft).every((k) => k === 'projectId')
+            ? 'doc'
+            : 'issue',
+    );
     const [meta, setMeta] = useState<CreateMetaResponse | null>(null);
     const [loadingMeta, setLoadingMeta] = useState(false);
     const [metaFailed, setMetaFailed] = useState(false);
@@ -307,14 +315,20 @@ export function GlobalCreateModal({
                 }
             >
                 <Tabs
-                    value={canSwitchToProjectForm ? tab : 'issue'}
-                    onValueChange={(v) => setTab(v as 'issue' | 'project')}
+                    value={tab === 'project' && !canSwitchToProjectForm ? 'issue' : tab}
+                    onValueChange={(v) => setTab(v as CreateTab)}
                 >
                     <TabsList className="w-full">
                         <TabsTrigger value="issue" className="flex-1 gap-1.5" data-testid="global-create-issue-tab">
                             <Layers className="h-3.5 w-3.5" />
                             <span>{t('globalCreate.issueTab')}</span>
                         </TabsTrigger>
+                        {!lockProject && (
+                            <TabsTrigger value="doc" className="flex-1 gap-1.5" data-testid="global-create-doc-tab">
+                                <FileText className="h-3.5 w-3.5" />
+                                <span>{t('globalCreate.docTab')}</span>
+                            </TabsTrigger>
+                        )}
                         {canSwitchToProjectForm && (
                             <TabsTrigger
                                 value="project"
@@ -326,6 +340,10 @@ export function GlobalCreateModal({
                             </TabsTrigger>
                         )}
                     </TabsList>
+
+                    <TabsContent value="doc" className="pt-2">
+                        <CreateDocForm projectId={draft.projectId} onCreated={() => onOpenChange(false)} />
+                    </TabsContent>
 
                     <TabsContent value="issue" className="pt-2">
                         {loadingMeta && !meta ? (

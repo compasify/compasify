@@ -1,12 +1,12 @@
 import { Link } from '@inertiajs/react';
-import { Code2, FileText, Filter, Search, Sparkles, X } from 'lucide-react';
-import { useState } from 'react';
+import { BadgeCheck, Code2, FileText, Search, SlidersHorizontal, User, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
-import { docsRequest } from '@/lib/docsApi';
+import { docsRequest, isUntitled } from '@/lib/docsApi';
 import type { CqlSearchHit, PageLabelDto, PageSearchResponse, PageSpaceDto } from '@/types/docs';
 
 const ANY = '__any__';
@@ -24,11 +24,13 @@ export function DocsSearchFilterBar({
     spaces = [],
     labels = [],
     defaultSpaceKey,
+    autoFocus = false,
     onSearchExecuted,
 }: {
     spaces?: PageSpaceDto[];
     labels?: PageLabelDto[];
     defaultSpaceKey?: string | null;
+    autoFocus?: boolean;
     onSearchExecuted?: (hits: CqlSearchHit[] | null) => void;
 }) {
     const { t, locale } = useTranslation();
@@ -47,8 +49,18 @@ export function DocsSearchFilterBar({
     const [results, setResults] = useState<CqlSearchHit[] | null>(null);
     const [cqlError, setCqlError] = useState<{ message: string; position?: number | null } | null>(null);
 
+    const [advanced, setAdvanced] = useState(false);
+    const [knownLabels, setKnownLabels] = useState(labels);
+    const searchNumber = useRef(0);
+
+    const filtering =
+        q.trim() !== '' ||
+        [labelName, authorFilter, updatedFilter, statusFilter, verifiedFilter, accessFilter].some((v) => v !== ANY) ||
+        spaceKey !== (defaultSpaceKey ?? ANY);
+
     const runSearch = async (e?: React.FormEvent) => {
         if (e) e.preventDefault();
+        const number = ++searchNumber.current;
         setSearching(true);
         setCqlError(null);
 
@@ -70,6 +82,8 @@ export function DocsSearchFilterBar({
             'GET',
             `/docs/page-search?${params.toString()}`,
         );
+        // A slower, older answer must not replace the one for what is typed now.
+        if (number !== searchNumber.current) return;
         setSearching(false);
 
         if (res.status === 422 && res.data && !Array.isArray(res.data)) {
@@ -87,6 +101,48 @@ export function DocsSearchFilterBar({
             onSearchExecuted?.(hits);
         }
     };
+
+    // Plain search answers as you type; CQL waits for Enter because half a query is an error.
+    const runSearchRef = useRef(runSearch);
+    runSearchRef.current = runSearch;
+    useEffect(() => {
+        if (mode !== 'structured') return;
+        if (!filtering) {
+            searchNumber.current += 1;
+            setSearching(false);
+            setResults(null);
+            return;
+        }
+        const timer = setTimeout(() => void runSearchRef.current(), 250);
+        return () => clearTimeout(timer);
+    }, [
+        mode,
+        filtering,
+        q,
+        spaceKey,
+        labelName,
+        authorFilter,
+        updatedFilter,
+        statusFilter,
+        verifiedFilter,
+        accessFilter,
+    ]);
+
+    useEffect(() => {
+        if (labels.length > 0) return;
+        void docsRequest<{ labels: PageLabelDto[] }>('GET', '/docs/labels').then((res) => {
+            if (res.ok && res.data?.labels) setKnownLabels(res.data.labels);
+        });
+    }, [labels.length]);
+
+    const chip = (active: boolean) =>
+        `h-8 w-auto gap-1.5 rounded-full px-3 text-xs max-sm:h-11 ${
+            active ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]' : ''
+        }`;
+    const toggleChip = (active: boolean) =>
+        `inline-flex cursor-pointer items-center gap-1.5 rounded-full border ${chip(active)} ${
+            active ? '' : 'border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+        }`;
 
     const handleClear = () => {
         setQ('');
@@ -123,189 +179,197 @@ export function DocsSearchFilterBar({
     };
 
     return (
-        <div
-            className="space-y-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4 shadow-2xs"
-            data-testid="docs-search-filter-bar"
-        >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    <Sparkles className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
-                    {t('docs.searchFilter.title')}
-                </span>
-                <div
-                    role="group"
-                    aria-label={t('docs.searchFilter.title')}
-                    className="inline-flex rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] p-0.5"
-                >
+        <div className="space-y-2.5" data-testid="docs-search-filter-bar">
+            <form onSubmit={(e) => void runSearch(e)} className="space-y-2.5">
+                <div className="relative">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
+                    {mode === 'cql' ? (
+                        <Input
+                            value={cql}
+                            onChange={(e) => setCql(e.target.value)}
+                            placeholder={t('docs.searchFilter.cqlPlaceholder')}
+                            className="h-11 pl-9 font-mono text-xs"
+                            data-testid="docs-cql-input"
+                        />
+                    ) : (
+                        <Input
+                            value={q}
+                            autoFocus={autoFocus}
+                            onChange={(e) => setQ(e.target.value)}
+                            placeholder={t('docs.searchFilter.placeholder')}
+                            aria-label={t('docs.searchFilter.placeholder')}
+                            className="h-11 pl-9 text-sm"
+                            data-testid="docs-structured-search-input"
+                        />
+                    )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                    {mode === 'structured' && (
+                        <>
+                            <button
+                                type="button"
+                                aria-pressed={authorFilter === 'me'}
+                                onClick={() => setAuthorFilter(authorFilter === 'me' ? ANY : 'me')}
+                                className={toggleChip(authorFilter === 'me')}
+                                data-testid="filter-author-me"
+                            >
+                                <User className="h-3.5 w-3.5" />
+                                {t('docs.searchFilter.authorMe')}
+                            </button>
+                            <Select value={updatedFilter} onValueChange={setUpdatedFilter}>
+                                <SelectTrigger className={chip(updatedFilter !== ANY)}>
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value={ANY}>{t('docs.searchFilter.updatedAny')}</SelectItem>
+                                    <SelectItem value="-24h">{t('docs.searchFilter.updated24h')}</SelectItem>
+                                    <SelectItem value="-7d">{t('docs.searchFilter.updated7d')}</SelectItem>
+                                    <SelectItem value="-30d">{t('docs.searchFilter.updated30d')}</SelectItem>
+                                    <SelectItem value="-90d">{t('docs.searchFilter.updated90d')}</SelectItem>
+                                </SelectContent>
+                            </Select>
+                            {knownLabels.length > 0 && (
+                                <Select value={labelName} onValueChange={setLabelName}>
+                                    <SelectTrigger className={chip(labelName !== ANY)}>
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value={ANY}>{t('docs.searchFilter.labelAll')}</SelectItem>
+                                        {knownLabels.map((l) => (
+                                            <SelectItem key={l.id} value={l.name}>
+                                                {l.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            )}
+                            <button
+                                type="button"
+                                aria-pressed={verifiedFilter === 'verified'}
+                                onClick={() => setVerifiedFilter(verifiedFilter === 'verified' ? ANY : 'verified')}
+                                className={toggleChip(verifiedFilter === 'verified')}
+                                data-testid="filter-verified"
+                            >
+                                <BadgeCheck className="h-3.5 w-3.5" />
+                                {t('docs.verification.verifiedBadge')}
+                            </button>
+                        </>
+                    )}
                     <button
                         type="button"
+                        aria-expanded={advanced}
                         onClick={() => {
+                            setAdvanced(!advanced);
                             setMode('structured');
                             setCqlError(null);
                         }}
-                        data-testid="search-mode-structured"
-                        className={`inline-flex cursor-pointer items-center gap-1 rounded px-2.5 py-1 text-xs font-medium ${
-                            mode === 'structured'
-                                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs'
-                                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                        }`}
+                        className={toggleChip(advanced)}
+                        data-testid="search-advanced-toggle"
                     >
-                        <Filter className="h-3 w-3" />
-                        {t('docs.searchFilter.modeStructured')}
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                        {t('docs.searchFilter.advanced')}
                     </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setMode('cql');
-                            setCqlError(null);
-                        }}
-                        data-testid="search-mode-cql"
-                        className={`inline-flex cursor-pointer items-center gap-1 rounded px-2.5 py-1 text-xs font-medium ${
-                            mode === 'cql'
-                                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs'
-                                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                        }`}
-                    >
-                        <Code2 className="h-3 w-3" />
-                        {t('docs.searchFilter.modeCql')}
-                    </button>
-                </div>
-            </div>
-
-            <form onSubmit={(e) => void runSearch(e)} className="space-y-3">
-                <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative min-w-[220px] flex-1">
-                        <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
-                        {mode === 'cql' ? (
-                            <Input
-                                value={cql}
-                                onChange={(e) => setCql(e.target.value)}
-                                placeholder={t('docs.searchFilter.cqlPlaceholder')}
-                                className="pl-9 font-mono text-xs"
-                                data-testid="docs-cql-input"
-                            />
-                        ) : (
-                            <Input
-                                value={q}
-                                onChange={(e) => setQ(e.target.value)}
-                                placeholder={t('docs.searchFilter.placeholder')}
-                                className="pl-9 text-sm"
-                                data-testid="docs-structured-search-input"
-                            />
-                        )}
-                    </div>
-                    <Button type="submit" disabled={searching} data-testid="docs-search-submit">
-                        {t('docs.searchFilter.runSearch')}
-                    </Button>
-                    {(results !== null || q || cqlError) && (
-                        <Button type="button" variant="ghost" onClick={handleClear} data-testid="docs-search-clear">
+                    {(filtering || results !== null || cqlError) && (
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={handleClear}
+                            data-testid="docs-search-clear"
+                        >
                             <X className="h-4 w-4" />
                             {t('docs.searchFilter.clearFilters')}
                         </Button>
                     )}
+                    {searching && <span className="text-xs text-[var(--text-muted)]">{t('common.loading')}</span>}
                 </div>
 
-                {mode === 'structured' ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                        {spaces.length > 0 && (
-                            <Select value={spaceKey} onValueChange={setSpaceKey}>
-                                <SelectTrigger className="h-8 w-36 text-xs" data-testid="filter-space-select">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value={ANY}>{t('docs.searchFilter.spaceAll')}</SelectItem>
-                                    {spaces.map((s) => (
-                                        <SelectItem key={s.id} value={s.key}>
-                                            {s.key} · {s.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        )}
-                        {labels.length > 0 && (
-                            <Select value={labelName} onValueChange={setLabelName}>
-                                <SelectTrigger className="h-8 w-36 text-xs">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value={ANY}>{t('docs.searchFilter.labelAll')}</SelectItem>
-                                    {labels.map((l) => (
-                                        <SelectItem key={l.id} value={l.name}>
-                                            {l.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        )}
-                        <Select value={authorFilter} onValueChange={setAuthorFilter}>
-                            <SelectTrigger className="h-8 w-32 text-xs">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value={ANY}>{t('docs.searchFilter.authorAll')}</SelectItem>
-                                <SelectItem value="me">{t('docs.searchFilter.authorMe')}</SelectItem>
-                            </SelectContent>
-                        </Select>
-                        <Select value={updatedFilter} onValueChange={setUpdatedFilter}>
-                            <SelectTrigger className="h-8 w-36 text-xs">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value={ANY}>{t('docs.searchFilter.updatedAny')}</SelectItem>
-                                <SelectItem value="-24h">{t('docs.searchFilter.updated24h')}</SelectItem>
-                                <SelectItem value="-7d">{t('docs.searchFilter.updated7d')}</SelectItem>
-                                <SelectItem value="-30d">{t('docs.searchFilter.updated30d')}</SelectItem>
-                                <SelectItem value="-90d">{t('docs.searchFilter.updated90d')}</SelectItem>
-                            </SelectContent>
-                        </Select>
-                        <Select value={statusFilter} onValueChange={setStatusFilter}>
-                            <SelectTrigger className="h-8 w-36 text-xs">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value={ANY}>{t('docs.searchFilter.statusAny')}</SelectItem>
-                                <SelectItem value="draft">{t('docs.approvals.statusDraft')}</SelectItem>
-                                <SelectItem value="in_review">{t('docs.approvals.statusInReview')}</SelectItem>
-                                <SelectItem value="approved">{t('docs.approvals.statusApproved')}</SelectItem>
-                                <SelectItem value="changes_requested">
-                                    {t('docs.approvals.statusChangesRequested')}
-                                </SelectItem>
-                            </SelectContent>
-                        </Select>
-                        <Select value={verifiedFilter} onValueChange={setVerifiedFilter}>
-                            <SelectTrigger className="h-8 w-36 text-xs">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value={ANY}>{t('docs.searchFilter.verifiedAny')}</SelectItem>
-                                <SelectItem value="verified">{t('docs.verification.verifiedBadge')}</SelectItem>
-                                <SelectItem value="needs_review">{t('docs.verification.needsReviewBadge')}</SelectItem>
-                            </SelectContent>
-                        </Select>
-                        <Select value={accessFilter} onValueChange={setAccessFilter}>
-                            <SelectTrigger className="h-8 w-32 text-xs">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value={ANY}>{t('docs.searchFilter.accessAny')}</SelectItem>
-                                <SelectItem value="public">{t('docs.access.public')}</SelectItem>
-                                <SelectItem value="private">{t('docs.access.private')}</SelectItem>
-                            </SelectContent>
-                        </Select>
-                    </div>
-                ) : (
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <span className="text-[var(--text-muted)]">{t('docs.searchFilter.cqlHelpers')}</span>
-                        {CQL_SNIPPETS.map((snippet) => (
+                {advanced && (
+                    <div className="space-y-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                            {mode === 'structured' && (
+                                <>
+                                    {spaces.length > 0 && (
+                                        <Select value={spaceKey} onValueChange={setSpaceKey}>
+                                            <SelectTrigger
+                                                className="h-8 w-36 text-xs"
+                                                data-testid="filter-space-select"
+                                            >
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value={ANY}>{t('docs.searchFilter.spaceAll')}</SelectItem>
+                                                {spaces.map((s) => (
+                                                    <SelectItem key={s.id} value={s.key}>
+                                                        {s.key} · {s.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    )}
+                                    <Select value={statusFilter} onValueChange={setStatusFilter}>
+                                        <SelectTrigger className="h-8 w-36 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value={ANY}>{t('docs.searchFilter.statusAny')}</SelectItem>
+                                            <SelectItem value="draft">{t('docs.approvals.statusDraft')}</SelectItem>
+                                            <SelectItem value="in_review">
+                                                {t('docs.approvals.statusInReview')}
+                                            </SelectItem>
+                                            <SelectItem value="approved">
+                                                {t('docs.approvals.statusApproved')}
+                                            </SelectItem>
+                                            <SelectItem value="changes_requested">
+                                                {t('docs.approvals.statusChangesRequested')}
+                                            </SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                    <Select value={accessFilter} onValueChange={setAccessFilter}>
+                                        <SelectTrigger className="h-8 w-32 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value={ANY}>{t('docs.searchFilter.accessAny')}</SelectItem>
+                                            <SelectItem value="public">{t('docs.access.public')}</SelectItem>
+                                            <SelectItem value="private">{t('docs.access.private')}</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </>
+                            )}
                             <button
-                                key={snippet}
                                 type="button"
-                                onClick={() => appendSnippet(snippet)}
-                                className="cursor-pointer rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                                aria-pressed={mode === 'cql'}
+                                onClick={() => {
+                                    setMode(mode === 'cql' ? 'structured' : 'cql');
+                                    setCqlError(null);
+                                }}
+                                className={toggleChip(mode === 'cql')}
+                                data-testid="search-mode-cql"
                             >
-                                {snippet}
+                                <Code2 className="h-3.5 w-3.5" />
+                                {t('docs.searchFilter.modeCql')}
                             </button>
-                        ))}
+                        </div>
+                        {mode === 'cql' && (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <span className="text-[var(--text-muted)]">{t('docs.searchFilter.cqlHelpers')}</span>
+                                {CQL_SNIPPETS.map((snippet) => (
+                                    <button
+                                        key={snippet}
+                                        type="button"
+                                        onClick={() => appendSnippet(snippet)}
+                                        className="cursor-pointer rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                                    >
+                                        {snippet}
+                                    </button>
+                                ))}
+                                <Button type="submit" size="sm" disabled={searching} data-testid="docs-search-submit">
+                                    {t('docs.searchFilter.runSearch')}
+                                </Button>
+                            </div>
+                        )}
                     </div>
                 )}
             </form>
@@ -355,7 +419,7 @@ export function DocsSearchFilterBar({
                                                     )}
                                                 </span>
                                                 <span className="font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-fg)]">
-                                                    {hit.title || t('docs.untitled')}
+                                                    {isUntitled(hit.title) ? t('docs.untitled') : hit.title}
                                                 </span>
                                                 {hit.space_key && (
                                                     <Badge variant="outline" className="font-mono text-[10px]">

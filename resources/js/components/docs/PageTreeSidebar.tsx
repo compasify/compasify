@@ -70,7 +70,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/u
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
-import { docsAnalyticsUrl, docsIndexUrl, docsRequest, docsSpaceUrl, isGuestUser } from '@/lib/docsApi';
+import { docsAnalyticsUrl, docsIndexUrl, docsRequest, docsSpaceUrl, isGuestUser, isUntitled } from '@/lib/docsApi';
 import type { SharedPageProps } from '@/types/auth';
 import type { DocsIndexPayload, DocsSpace, PageContentType, PageDto, PageSpaceDto, PageTreeItem } from '@/types/docs';
 
@@ -239,7 +239,7 @@ function TreeRow({
                         checked={checked}
                         onCheckedChange={() => onToggleSelect(node.id)}
                         onClick={(e) => e.stopPropagation()}
-                        aria-label={node.title || t('docs.untitled')}
+                        aria-label={isUntitled(node.title) ? t('docs.untitled') : node.title}
                         data-testid={`page-tree-checkbox-${node.id}`}
                         className="mr-0.5 shrink-0"
                     />
@@ -247,7 +247,7 @@ function TreeRow({
                 <Link href={node.url} className="flex min-w-0 flex-1 items-center gap-1.5" preserveScroll>
                     <PageTypeIcon iconEmoji={node.icon_emoji} contentType={node.content_type} isOpen={isOpen} />
                     <span className={`truncate ${node.archived_at ? 'italic text-[var(--text-muted)]' : ''}`}>
-                        {node.title || t('docs.untitled')}
+                        {isUntitled(node.title) ? t('docs.untitled') : node.title}
                     </span>
                 </Link>
                 {node.access === 'private' && (
@@ -572,7 +572,7 @@ export function PageTreeSidebar({
         setDuplicateState({
             open: true,
             page: item,
-            title: `${item.title || t('docs.untitled')} (${
+            title: `${isUntitled(item.title) ? t('docs.untitled') : item.title} (${
                 t('docs.conflict.copyTitle', { title: '' })
                     .replace(/^\s*\(/, '')
                     .replace(/\)$/, '')
@@ -1149,14 +1149,16 @@ export function PageTreeSidebar({
                                             <Checkbox
                                                 checked={selectedIds.has(p.id)}
                                                 onCheckedChange={() => toggleSelect(p.id)}
-                                                aria-label={p.title || t('docs.untitled')}
+                                                aria-label={isUntitled(p.title) ? t('docs.untitled') : p.title}
                                                 data-testid={`page-tree-checkbox-${p.id}`}
                                                 className="shrink-0"
                                             />
                                         )}
                                         <Link href={p.url} className="flex min-w-0 flex-1 items-center gap-1.5">
                                             <PageTypeIcon iconEmoji={p.icon_emoji} contentType={p.content_type} />
-                                            <span className="truncate">{p.title || t('docs.untitled')}</span>
+                                            <span className="truncate">
+                                                {isUntitled(p.title) ? t('docs.untitled') : p.title}
+                                            </span>
                                             {p.is_favorite && (
                                                 <Star className="ml-auto h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />
                                             )}
@@ -1418,7 +1420,7 @@ export function PageTreeSidebar({
                                         )
                                         .map((p) => ({
                                             value: String(p.id),
-                                            label: `${p.icon_emoji ?? '📄'} ${p.title || t('docs.untitled')}`,
+                                            label: `${p.icon_emoji ?? '📄'} ${isUntitled(p.title) ? t('docs.untitled') : p.title}`,
                                         })),
                                 ]}
                                 value={bulkMoveParent}

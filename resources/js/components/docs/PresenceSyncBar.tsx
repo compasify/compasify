@@ -141,13 +141,13 @@ export function PresenceSyncBar({
             )}
             {badge && (
                 <span
-                    className={`hidden items-center gap-1 text-[11px] font-medium sm:inline-flex ${badge.cls}`}
+                    className={`inline-flex shrink-0 items-center gap-1 text-[11px] font-medium ${badge.cls}`}
                     data-testid="doc-sync-status"
                     data-status={status}
                     aria-live="polite"
                 >
                     {badge.icon}
-                    {badge.label}
+                    <span className="max-sm:sr-only">{badge.label}</span>
                 </span>
             )}
             {others.length > 0 && (

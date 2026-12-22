@@ -21,7 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
-import { docsRequest } from '@/lib/docsApi';
+import { docsRequest, isUntitled } from '@/lib/docsApi';
 import type {
     DiffBlock,
     DiffInlineSegment,
@@ -746,7 +746,7 @@ export function VersionHistoryTab({
 
                             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-5">
                                 <h1 className="mb-3 text-2xl font-bold text-[var(--text-primary)]">
-                                    {preview.title || t('docs.untitled')}
+                                    {isUntitled(preview.title) ? t('docs.untitled') : preview.title}
                                 </h1>
                                 <div className="doc-prose">
                                     <TipTapRenderer doc={preview.content_json} />

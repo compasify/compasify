@@ -1,3 +1,4 @@
+import { isUntitled } from '@/lib/docsApi';
 import { Link } from '@inertiajs/react';
 import { AlertTriangle, BadgeCheck, FileText, Lock } from 'lucide-react';
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
@@ -92,7 +93,7 @@ export function PagePreviewCardContent({
                     onClick={onNavigate}
                     className="line-clamp-2 text-sm font-semibold leading-snug text-[var(--text-primary)] hover:text-[var(--accent-fg)] hover:underline"
                 >
-                    {page.title || t('docs.untitled')}
+                    {isUntitled(page.title) ? t('docs.untitled') : page.title}
                 </Link>
             </div>
 

@@ -1,3 +1,4 @@
+import { isUntitled } from '@/lib/docsApi';
 import { Link } from '@inertiajs/react';
 import { ExternalLink, FileText, Flag, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -841,7 +842,7 @@ export function IssueSlideOver({
                                         >
                                             <span className="w-4 text-center">{doc.icon_emoji ?? '📄'}</span>
                                             <span className="min-w-0 flex-1 truncate font-medium">
-                                                {doc.title || t('docs.untitled')}
+                                                {isUntitled(doc.title) ? t('docs.untitled') : doc.title}
                                             </span>
                                             <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
                                                 {doc.project_key ?? t('docs.scopeWorkspace')}

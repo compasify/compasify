@@ -19,7 +19,8 @@ pub use compasify_automation::http::handlers::{automation_rules, automation_webh
 pub use compasify_docs::http::handlers::{
     page_ai, page_analytics, page_approvals, page_assets, page_change_requests, page_collab, page_comments,
     page_databases, page_exports, page_imports, page_labels, page_macros, page_openapi, page_public_links, page_spaces,
-    page_synced_blocks, page_tree, page_versions, page_watchers, space_git_sync, space_guests, workspace_trash,
+    page_synced_blocks, page_template_content, page_tree, page_versions, page_watchers, space_git_sync, space_guests,
+    workspace_trash,
 };
 pub use compasify_enterprise::http::handlers::{
     admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_org_domains, collaboration_sync,

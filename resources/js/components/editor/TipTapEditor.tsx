@@ -47,18 +47,30 @@ import {
     Layers,
     List,
     ListOrdered,
+    type LucideIcon,
     Minus,
     Quote,
     Strikethrough,
     Table as TableIcon,
     Users,
 } from 'lucide-react';
-import { createContext, forwardRef, useContext, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import {
+    createContext,
+    Fragment,
+    forwardRef,
+    useContext,
+    useEffect,
+    useImperativeHandle,
+    useMemo,
+    useRef,
+    useState,
+} from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { type TranslationKey, useTranslation } from '@/i18n';
 import { extractHeadings } from '@/lib/docsApi';
 import { buildUploadHeaders } from '@/lib/http';
+import { rememberCommandId, searchCommands, splitRecent } from '@/lib/slashSearch';
 import { isSafeCssColor, isSafeUrl, isValidIsoDate, normalizeDocContent } from '@/lib/markdownAst';
 import { EditorAiMenu, EditorVoiceButton } from './EditorAssistControls';
 import { AnchorBadge } from './extensions/AnchorNode';
@@ -106,6 +118,9 @@ export type SlashItem = {
     id?: string;
     titleKey: TranslationKey;
     descriptionKey: TranslationKey;
+    keywords?: string[];
+    shortcut?: string;
+    icon?: LucideIcon;
     command: (editor: Editor, range: { from: number; to: number }) => void;
 };
 
@@ -113,42 +128,58 @@ export const SLASH_ITEMS: SlashItem[] = [
     {
         titleKey: 'ui.cmdHeading1',
         descriptionKey: 'ui.cmdHeading1Desc',
+        icon: Heading1,
+        keywords: ['h1', 'tieu de'],
         command: (editor, range) => editor.chain().focus().deleteRange(range).setHeading({ level: 1 }).run(),
     },
     {
         titleKey: 'ui.cmdHeading2',
         descriptionKey: 'ui.cmdHeading2Desc',
+        icon: Heading2,
+        keywords: ['h2', 'tieu de'],
         command: (editor, range) => editor.chain().focus().deleteRange(range).setHeading({ level: 2 }).run(),
     },
     {
         titleKey: 'ui.cmdBulletList',
         descriptionKey: 'ui.cmdBulletListDesc',
+        icon: List,
+        keywords: ['bullet', 'danh sach'],
         command: (editor, range) => editor.chain().focus().deleteRange(range).toggleBulletList().run(),
     },
     {
         titleKey: 'ui.cmdChecklist',
         descriptionKey: 'ui.cmdChecklistDesc',
+        icon: CheckSquare,
+        keywords: ['todo', 'viec can lam'],
         command: (editor, range) => editor.chain().focus().deleteRange(range).toggleTaskList().run(),
     },
     {
         titleKey: 'ui.cmdCodeBlock',
         descriptionKey: 'ui.cmdCodeBlockDesc',
+        icon: Code2,
+        keywords: ['code', 'ma nguon'],
         command: (editor, range) => editor.chain().focus().deleteRange(range).toggleCodeBlock().run(),
     },
     {
         titleKey: 'ui.cmdTable',
         descriptionKey: 'ui.cmdTableDesc',
+        icon: TableIcon,
+        keywords: ['table', 'bang'],
         command: (editor, range) =>
             editor.chain().focus().deleteRange(range).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
     },
     {
         titleKey: 'ui.cmdBlockquote',
         descriptionKey: 'ui.cmdBlockquoteDesc',
+        icon: Quote,
+        keywords: ['quote', 'trich dan'],
         command: (editor, range) => editor.chain().focus().deleteRange(range).toggleBlockquote().run(),
     },
     {
         titleKey: 'ui.cmdDivider',
         descriptionKey: 'ui.cmdDividerDesc',
+        icon: Minus,
+        keywords: ['divider', 'duong ke'],
         command: (editor, range) => editor.chain().focus().deleteRange(range).setHorizontalRule().run(),
     },
 ];
@@ -243,20 +274,30 @@ const SlashSuggestionList = forwardRef<PopupRef, SuggestionProps<SlashItem>>((pr
         setSelectedIndex(0);
     }, [props.items]);
 
+    const listRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+    }, [selectedIndex]);
+
+    // Recently used blocks lead the list until something is typed.
+    const groups = useMemo(() => (props.query ? null : splitRecent(props.items)), [props.items, props.query]);
+    const items = groups ? [...groups.recent, ...groups.rest] : props.items;
+
     const selectItem = (index: number) => {
-        const item = props.items[index];
+        const item = items[index];
         if (!item) return;
+        if (item.id) rememberCommandId(item.id);
         props.command(item);
     };
 
     useImperativeHandle(ref, () => ({
         onKeyDown: ({ event }) => {
             if (event.key === 'ArrowUp') {
-                setSelectedIndex((prev) => (prev + props.items.length - 1) % Math.max(props.items.length, 1));
+                setSelectedIndex((prev) => (prev + items.length - 1) % Math.max(items.length, 1));
                 return true;
             }
             if (event.key === 'ArrowDown') {
-                setSelectedIndex((prev) => (prev + 1) % Math.max(props.items.length, 1));
+                setSelectedIndex((prev) => (prev + 1) % Math.max(items.length, 1));
                 return true;
             }
             if (event.key === 'Enter') {
@@ -267,28 +308,53 @@ const SlashSuggestionList = forwardRef<PopupRef, SuggestionProps<SlashItem>>((pr
         },
     }));
 
+    const heading = (label: string) => (
+        <div className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+            {label}
+        </div>
+    );
+
     return (
         <div
+            ref={listRef}
+            role="listbox"
             data-testid="slash-command-menu"
-            className="z-50 max-h-80 w-64 overflow-y-auto rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-lg"
+            className="z-50 max-h-80 w-72 overflow-y-auto rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-lg scrollbar-thin"
         >
-            {props.items.length === 0 ? (
+            {items.length === 0 ? (
                 <div className="px-2.5 py-2 text-xs text-[var(--text-muted)]">{t('ui.noMatchingCommand')}</div>
             ) : (
-                props.items.map((item, idx) => (
-                    <button
-                        key={item.id ?? item.titleKey}
-                        type="button"
-                        onClick={() => selectItem(idx)}
-                        className={`flex w-full flex-col rounded-md px-2.5 py-1.5 text-left text-xs cursor-pointer ${
-                            idx === selectedIndex
-                                ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                        }`}
-                    >
-                        <span className="font-semibold">{t(item.titleKey)}</span>
-                        <span className="text-[10px] text-[var(--text-muted)]">{t(item.descriptionKey)}</span>
-                    </button>
+                items.map((item, idx) => (
+                    <Fragment key={item.id ?? item.titleKey}>
+                        {groups && groups.recent.length > 0 && idx === 0 && heading(t('docs.editor.recentBlocks'))}
+                        {groups &&
+                            groups.recent.length > 0 &&
+                            idx === groups.recent.length &&
+                            heading(t('docs.editor.allBlocks'))}
+                        <button
+                            type="button"
+                            role="option"
+                            aria-selected={idx === selectedIndex}
+                            onClick={() => selectItem(idx)}
+                            className={`flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs cursor-pointer ${
+                                idx === selectedIndex
+                                    ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                    : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                            }`}
+                        >
+                            {item.icon && (
+                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
+                                    <item.icon className="h-3.5 w-3.5" />
+                                </span>
+                            )}
+                            <span className="min-w-0 flex-1">
+                                <span className="block truncate font-semibold">{t(item.titleKey)}</span>
+                                <span className="block truncate text-[10px] text-[var(--text-muted)]">
+                                    {t(item.descriptionKey)}
+                                </span>
+                            </span>
+                        </button>
+                    </Fragment>
                 ))
             )}
         </div>
@@ -360,22 +426,13 @@ export const SlashCommandExtension = Extension.create<{
         };
     },
     addProseMirrorPlugins() {
-        const getTranslate = this.options.getTranslate;
         const getItems = this.options.getItems;
         return [
             Suggestion<SlashItem>({
                 editor: this.editor,
                 char: '/',
                 startOfLine: false,
-                items: ({ query }) => {
-                    const q = query.trim().toLowerCase();
-                    const translate = getTranslate();
-                    return getItems().filter(
-                        (item) =>
-                            translate(item.titleKey).toLowerCase().includes(q) ||
-                            translate(item.descriptionKey).toLowerCase().includes(q),
-                    );
-                },
+                items: ({ query }) => searchCommands(getItems(), query),
                 command: ({ editor, range, props }) => {
                     props.command(editor, range);
                 },

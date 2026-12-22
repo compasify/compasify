@@ -1,3 +1,4 @@
+import { isUntitled } from '@/lib/docsApi';
 import { Link } from '@inertiajs/react';
 import { ArrowUpRight, Link2, Plus, Save, Tag, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -75,7 +76,9 @@ function LinkedPageList({ pages, emptyText }: { pages: LinkedPage[]; emptyText: 
                         className="flex items-center gap-2 rounded-md px-1.5 py-1 text-[13px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                     >
                         <span className="w-4 text-center">{p.icon_emoji ?? '📄'}</span>
-                        <span className="min-w-0 flex-1 truncate">{p.title || t('docs.untitled')}</span>
+                        <span className="min-w-0 flex-1 truncate">
+                            {isUntitled(p.title) ? t('docs.untitled') : p.title}
+                        </span>
                         {p.project_key && (
                             <span className="font-mono text-[10px] text-[var(--text-muted)]">{p.project_key}</span>
                         )}
