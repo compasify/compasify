@@ -30,6 +30,7 @@ export function ProjectLayout({
     project,
     wide = false,
     fitViewport = false,
+    flush = false,
     tabs = false,
     activeTab,
     calendarViewMode,
@@ -38,6 +39,7 @@ export function ProjectLayout({
     project: Project;
     wide?: boolean;
     fitViewport?: boolean;
+    flush?: boolean;
     tabs?: boolean;
     activeTab?: string;
     calendarViewMode?: CalendarViewMode;
@@ -143,22 +145,31 @@ export function ProjectLayout({
                             )}
                             <div
                                 scroll-region=""
-                                className={`relative min-h-0 flex-1 px-4 sm:px-6 ${
-                                    fitViewport
-                                        ? 'flex flex-col overflow-hidden pb-3 sm:pb-4'
-                                        : 'overflow-auto pb-5 sm:pb-6'
-                                } ${tabs ? 'pt-3 sm:pt-4' : 'pt-5 sm:pt-6'}`}
+                                className={
+                                    flush
+                                        ? `relative min-h-0 flex-1 ${
+                                              fitViewport ? 'flex flex-col overflow-hidden' : 'overflow-auto'
+                                          }`
+                                        : `relative min-h-0 flex-1 px-4 sm:px-6 ${
+                                              fitViewport
+                                                  ? 'flex flex-col overflow-hidden pb-3 sm:pb-4'
+                                                  : 'overflow-auto pb-5 sm:pb-6'
+                                          } ${tabs ? 'pt-3 sm:pt-4' : 'pt-5 sm:pt-6'}`
+                                }
                             >
-                                {activeTab &&
-                                [
-                                    'issues',
-                                    'calendar',
-                                    'summary',
-                                    'timeline',
-                                    'development',
-                                    'deployments',
-                                    'attachments',
-                                ].includes(activeTab) ? (
+                                {flush ? (
+                                    children
+                                ) : activeTab &&
+                                  [
+                                      'issues',
+                                      'calendar',
+                                      'summary',
+                                      'timeline',
+                                      'development',
+                                      'deployments',
+                                      'attachments',
+                                      'confluence',
+                                  ].includes(activeTab) ? (
                                     <ProjectIssuePreview
                                         key={project.id}
                                         projectId={project.id}

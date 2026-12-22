@@ -127,6 +127,8 @@ export interface ImportedDocDraftDto {
     created_by: number;
     created_at: string;
     updated_at: string;
+    promoted_page_id?: number | null;
+    promoted_page_url?: string | null;
 }
 
 export type GitLabAuthMode = 'pat' | 'oauth';

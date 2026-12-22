@@ -1287,6 +1287,10 @@ pub fn routes(route: &mut Router) {
                 enterprise_integrations::destroy_confluence_space_mapping,
             );
             route.get(
+                "/projects/{project}/confluence/spaces",
+                enterprise_integrations::project_confluence_spaces,
+            );
+            route.get(
                 "/projects/{project}/confluence/search",
                 enterprise_integrations::search_confluence_pages,
             );

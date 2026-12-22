@@ -620,10 +620,36 @@ impl ConfluenceService {
     ) -> laravel::Result<(ConfluenceImportBatch, Vec<ImportedDocDraft>)> {
         let ctx = Self::build_context(inst)?;
         let client = ConfluenceClient::new();
-        let pages = client
-            .list_space_pages(&ctx, space_key, limit.clamp(1, 100), 0)
-            .await
-            .map_err(|err| laravel::Error::msg(err.to_string()))?;
+        let max_pages = limit.clamp(1, 500);
+        let page_size: usize = 50;
+        let mut pages = Vec::new();
+        let mut seen_page_ids = std::collections::HashSet::new();
+        let mut start: usize = 0;
+
+        while pages.len() < max_pages {
+            let remaining = max_pages - pages.len();
+            let fetch_limit = remaining.min(page_size);
+            let fetched = client
+                .list_space_pages(&ctx, space_key, fetch_limit, start)
+                .await
+                .map_err(|err| laravel::Error::msg(err.to_string()))?;
+            let fetched_count = fetched.len();
+            if fetched_count == 0 {
+                break;
+            }
+            for page in fetched {
+                if seen_page_ids.insert(page.id.clone()) {
+                    pages.push(page);
+                    if pages.len() >= max_pages {
+                        break;
+                    }
+                }
+            }
+            if fetched_count < fetch_limit {
+                break;
+            }
+            start += fetched_count;
+        }
 
         let settings = file_storage::resolve_settings().await?;
         let (disk_name, active_disk) = file_storage::active_disk(&settings)?;

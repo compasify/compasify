@@ -31,6 +31,20 @@ use crate::services::enterprise_integrations::{
 };
 use crate::services::issue_security::IssueSecurityService;
 
+fn friendly_confluence_space_error(space_key: &str, instance_name: &str, err: &laravel::Error) -> String {
+    let raw = err.to_string();
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("not found") || lower.contains("http 404") {
+        return format!("Confluence space '{space_key}' was not found or is not accessible on '{instance_name}'.");
+    }
+    if lower.contains("authentication failed") || lower.contains("http 401") || lower.contains("http 403") {
+        return format!(
+            "Confluence authentication failed or access was denied for space '{space_key}' on '{instance_name}'."
+        );
+    }
+    raw
+}
+
 fn wants_pure_json(request: &Request) -> bool {
     request.wants_json() && request.header("x-inertia").is_none()
 }
@@ -1640,6 +1654,7 @@ pub struct ImportConfluencePagesInput {
     #[validate(required, max_length(64))]
     pub space_key: String,
     pub limit: Option<usize>,
+    pub auto_promote: Option<bool>,
 }
 
 #[laravel::input]
@@ -1673,12 +1688,54 @@ pub async fn project_confluence(Authenticated(user): Authenticated<User>, projec
         .limit(20)
         .get()
         .await?;
-    let drafts = ImportedDocDraft::query()
+    let drafts_raw = ImportedDocDraft::query()
         .filter(ImportedDocDraft::project_id.eq(project.id))
-        .order_by(ImportedDocDraft::created_at.desc())
-        .limit(50)
+        .order_by(ImportedDocDraft::id.asc())
+        .limit(1000)
         .get()
         .await?;
+
+    let draft_external_ids: Vec<String> = drafts_raw
+        .iter()
+        .map(|d| d.external_page_id.clone())
+        .collect::<std::collections::HashSet<_>>()
+        .into_iter()
+        .collect();
+    let promoted_by_external: HashMap<String, (u64, String)> = if draft_external_ids.is_empty() {
+        HashMap::new()
+    } else {
+        crate::models::Page::query()
+            .filter(
+                crate::models::Page::organization_id.eq(project.organization_id)
+                    & crate::models::Page::external_source.eq("confluence")
+                    & crate::models::Page::external_id.is_in(draft_external_ids)
+                    & crate::models::Page::deleted_at.is_null(),
+            )
+            .get()
+            .await?
+            .into_iter()
+            .filter_map(|pg| {
+                let ext = pg.external_id.clone()?;
+                let url = pg.url_for(Some(project.id));
+                Some((ext, (pg.id, url)))
+            })
+            .collect()
+    };
+    let drafts: Vec<Value> = drafts_raw
+        .into_iter()
+        .map(|d| {
+            let promoted = promoted_by_external.get(&d.external_page_id);
+            let mut v = serde_json::to_value(&d).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("promoted_page_id".to_owned(), json!(promoted.map(|(id, _)| *id)));
+                obj.insert(
+                    "promoted_page_url".to_owned(),
+                    json!(promoted.map(|(_, url)| url.as_str())),
+                );
+            }
+            v
+        })
+        .collect();
 
     let raw_project_issues = Issue::query().filter(Issue::project_id.eq(project.id)).get().await?;
     let project_issues =
@@ -1787,6 +1844,44 @@ pub async fn destroy_confluence_space_mapping(
     Ok(Redirect::back().into_response())
 }
 
+pub async fn project_confluence_spaces(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    Query(query): Query<ConfluenceSearchQuery>,
+) -> laravel::Result<Response> {
+    user.authorize(ProjectPolicy::browse, &project).await?;
+    let instance = if let Some(cid) = query.instance_id {
+        ConfluenceInstance::first_where(
+            ConfluenceInstance::id.eq(cid)
+                & ConfluenceInstance::organization_id.eq(project.organization_id)
+                & ConfluenceInstance::is_active.eq(true),
+        )
+        .await?
+        .or_abort(404)?
+    } else {
+        ConfluenceInstance::query()
+            .filter(
+                ConfluenceInstance::organization_id.eq(project.organization_id)
+                    & ConfluenceInstance::is_active.eq(true),
+            )
+            .order_by(ConfluenceInstance::id.asc())
+            .first()
+            .await?
+            .or_abort(404)?
+    };
+    let spaces = match ConfluenceService::list_spaces(&instance).await {
+        Ok(spaces) => spaces,
+        Err(err) => {
+            return Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({ "message": err.to_string() })),
+            )
+                .into_response());
+        }
+    };
+    Ok(Json(json!({ "spaces": spaces })).into_response())
+}
+
 pub async fn search_confluence_pages(
     Authenticated(user): Authenticated<User>,
     project: Project,
@@ -1813,7 +1908,16 @@ pub async fn search_confluence_pages(
             .await?
             .or_abort(404)?
     };
-    let pages = ConfluenceService::search_pages(&instance, q, 25).await?;
+    let pages = match ConfluenceService::search_pages(&instance, q, 25).await {
+        Ok(pages) => pages,
+        Err(err) => {
+            return Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({ "message": err.to_string() })),
+            )
+                .into_response());
+        }
+    };
     Ok(Json(json!({ "pages": pages })).into_response())
 }
 
@@ -1832,17 +1936,41 @@ pub async fn import_confluence_pages(
     .await?
     .or_abort(404)?;
 
-    let limit = form.limit.unwrap_or(25).clamp(1, 100);
-    let (batch, drafts) =
-        ConfluenceService::import_space_pages(&user, &project, &inst, form.space_key.trim(), limit).await?;
+    let space_key = form.space_key.trim();
+    let limit = form.limit.unwrap_or(500).clamp(1, 500);
+    let (batch, drafts) = match ConfluenceService::import_space_pages(&user, &project, &inst, space_key, limit).await {
+        Ok(res) => res,
+        Err(err) => {
+            let msg = friendly_confluence_space_error(space_key, &inst.name, &err);
+            invalid!(space_key => msg);
+        }
+    };
+
+    let promoted_pages = if form.auto_promote == Some(true) && !drafts.is_empty() {
+        crate::bridges::docs_confluence::promote_confluence_batch(&user, &project, &drafts).await?
+    } else {
+        Vec::new()
+    };
 
     if wants_pure_json(&request) {
-        return Ok(Created(json!({ "batch": batch, "drafts": drafts })).into_response());
+        return Ok(Created(json!({
+            "batch": batch,
+            "drafts": drafts,
+            "promoted_count": promoted_pages.len(),
+        }))
+        .into_response());
     }
-    inertia::flash(
-        "toast",
-        format!("Imported {} Confluence page(s) (batch #{}).", drafts.len(), batch.id),
-    )?;
+    let toast_msg = if !promoted_pages.is_empty() {
+        format!(
+            "Imported {} Confluence page(s) and added {} to project Docs (batch #{}).",
+            drafts.len(),
+            promoted_pages.len(),
+            batch.id
+        )
+    } else {
+        format!("Imported {} Confluence page(s) (batch #{}).", drafts.len(), batch.id)
+    };
+    inertia::flash("toast", toast_msg)?;
     Ok(Redirect::back().into_response())
 }
 
@@ -2219,7 +2347,10 @@ pub async fn register_gitlab_repo_webhook(
     .await?
     .or_abort(404)?;
     let mut inst = GitLabInstance::find(mapping.gitlab_instance_id).await?.or_abort(404)?;
-    let hook_id = GitLabService::register_mapping_webhook(&mut inst, &mut mapping).await?;
+    let hook_id = match GitLabService::register_mapping_webhook(&mut inst, &mut mapping).await {
+        Ok(id) => id,
+        Err(err) => invalid!(webhook => err.to_string()),
+    };
     if wants_pure_json(&request) {
         return Ok(Json(json!({
             "registered": true,
@@ -2245,7 +2376,9 @@ pub async fn remove_gitlab_repo_webhook(
     .await?
     .or_abort(404)?;
     let mut inst = GitLabInstance::find(mapping.gitlab_instance_id).await?.or_abort(404)?;
-    GitLabService::remove_mapping_webhook(&mut inst, &mut mapping).await?;
+    if let Err(err) = GitLabService::remove_mapping_webhook(&mut inst, &mut mapping).await {
+        invalid!(webhook => err.to_string());
+    }
     if wants_pure_json(&request) {
         return Ok(Json(json!({
             "removed": true,
@@ -2491,16 +2624,24 @@ pub async fn create_issue_confluence_page(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("Created from Compasify issue.");
-    let (page, link) = ConfluenceService::create_page_and_link(
+    let space_key = form.space_key.trim();
+    let (page, link) = match ConfluenceService::create_page_and_link(
         &user,
         &issue,
         &inst,
-        form.space_key.trim(),
+        space_key,
         form.title.trim(),
         form.parent_id.as_deref(),
         md,
     )
-    .await?;
+    .await
+    {
+        Ok(res) => res,
+        Err(err) => {
+            let msg = friendly_confluence_space_error(space_key, &inst.name, &err);
+            invalid!(space_key => msg);
+        }
+    };
 
     if wants_pure_json(&request) {
         return Ok(Created(json!({ "page": page, "link": link })).into_response());
@@ -2525,14 +2666,18 @@ pub async fn create_issue_gitlab_branch(
     .or_abort(404)?;
     let mut inst = GitLabInstance::find(mapping.gitlab_instance_id).await?.or_abort(404)?;
 
-    let branch = GitLabService::create_branch_for_issue(
+    let branch = match GitLabService::create_branch_for_issue(
         &mut inst,
         &mut mapping,
         &issue,
         form.branch_name.trim(),
         form.source_ref.as_deref(),
     )
-    .await?;
+    .await
+    {
+        Ok(branch) => branch,
+        Err(err) => invalid!(branch_name => err.to_string()),
+    };
 
     if wants_pure_json(&request) {
         return Ok(Created(branch).into_response());
@@ -2557,7 +2702,7 @@ pub async fn create_issue_gitlab_mr(
     .or_abort(404)?;
     let mut inst = GitLabInstance::find(mapping.gitlab_instance_id).await?.or_abort(404)?;
 
-    let mr = GitLabService::create_mr_for_issue(
+    let mr = match GitLabService::create_mr_for_issue(
         &mut inst,
         &mut mapping,
         &issue,
@@ -2566,7 +2711,11 @@ pub async fn create_issue_gitlab_mr(
         form.target_branch.as_deref(),
         form.description.as_deref(),
     )
-    .await?;
+    .await
+    {
+        Ok(mr) => mr,
+        Err(err) => invalid!(title => err.to_string()),
+    };
 
     if wants_pure_json(&request) {
         return Ok(Created(mr).into_response());
@@ -2806,4 +2955,54 @@ pub async fn profile_chat_link_store(
     }
     inertia::flash("toast", format!("Linked {} chat identity.", conn.name))?;
     Ok(Redirect::back().into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{friendly_confluence_space_error, normalize_gitlab_repo_path};
+
+    #[test]
+    fn normalizes_gitlab_urls_and_paths() {
+        assert_eq!(
+            normalize_gitlab_repo_path("https://gitlab.example.com/acme-platform/mobile-app"),
+            "acme-platform/mobile-app"
+        );
+        assert_eq!(
+            normalize_gitlab_repo_path("https://gitlab.example.com/acme-platform/mobile-app.git"),
+            "acme-platform/mobile-app"
+        );
+        assert_eq!(
+            normalize_gitlab_repo_path("https://gitlab.example.com/acme-platform/mobile-app/-/tree/main?tab=1"),
+            "acme-platform/mobile-app"
+        );
+        assert_eq!(
+            normalize_gitlab_repo_path("git@gitlab.example.com:acme-platform/mobile-app.git"),
+            "acme-platform/mobile-app"
+        );
+        assert_eq!(
+            normalize_gitlab_repo_path("/acme-platform/mobile-app/"),
+            "acme-platform/mobile-app"
+        );
+    }
+
+    #[test]
+    fn formats_friendly_confluence_space_errors() {
+        let not_found = laravel::Error::msg("not found: Confluence list_space_pages returned HTTP 404");
+        assert_eq!(
+            friendly_confluence_space_error("A", "ACME Wiki", &not_found),
+            "Confluence space 'A' was not found or is not accessible on 'ACME Wiki'."
+        );
+
+        let auth = laravel::Error::msg("authentication failed: HTTP 401");
+        assert_eq!(
+            friendly_confluence_space_error("ENG", "ACME Wiki", &auth),
+            "Confluence authentication failed or access was denied for space 'ENG' on 'ACME Wiki'."
+        );
+
+        let other = laravel::Error::msg("SSRF policy blocked target");
+        assert_eq!(
+            friendly_confluence_space_error("ENG", "ACME Wiki", &other),
+            "SSRF policy blocked target"
+        );
+    }
 }
