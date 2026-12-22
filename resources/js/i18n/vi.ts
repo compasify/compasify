@@ -6308,6 +6308,8 @@ export const vi: TranslationDict = {
             limitToCurrentSpace: 'Chỉ tìm trong không gian hiện tại',
             requestFailed: 'Yêu cầu AI thất bại. Vui lòng thử lại.',
             noGroundedResults: 'Không tìm thấy tài liệu phù hợp mà bạn có quyền truy cập.',
+            readAloud: 'Nghe tóm tắt',
+            stopReading: 'Dừng đọc',
             noSourceCited: 'Câu trả lời này không dẫn nguồn nào, hãy kiểm tra lại.',
             relatedTitle: 'Trang liên quan',
             citationsTitle: 'Nguồn trích dẫn',

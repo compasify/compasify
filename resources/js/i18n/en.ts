@@ -6302,6 +6302,8 @@ export const en = {
             limitToCurrentSpace: 'Limit answers to this space',
             requestFailed: 'AI request failed. Please try again.',
             noGroundedResults: 'No accessible documentation matched your question.',
+            readAloud: 'Listen',
+            stopReading: 'Stop',
             noSourceCited: 'This answer cites no source, so check it before relying on it.',
             relatedTitle: 'Related pages',
             citationsTitle: 'Sources',

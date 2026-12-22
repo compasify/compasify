@@ -2,6 +2,7 @@ import { router } from '@inertiajs/react';
 import { AlertCircle, BadgeCheck, BookMarked, FileText, GitCompareArrows, Loader2, Send, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { ReadAloudButton } from '@/components/docs/ReadAloudButton';
 import { AskAnswer, type DocsAiAskResponse, type DocsAiCitation } from '@/components/docs/AskAnswer';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -366,6 +367,15 @@ export function DocsAiAssistantDrawer({
 
                                     {summaryResult && (
                                         <div className="space-y-3 pt-1 text-xs" data-testid="docs-ai-summarize-result">
+                                            <ReadAloudButton
+                                                text={[
+                                                    summaryResult.summary,
+                                                    ...summaryResult.bullets,
+                                                    ...summaryResult.action_items,
+                                                ]
+                                                    .filter((line) => typeof line === 'string')
+                                                    .join('. ')}
+                                            />
                                             <p className="leading-relaxed text-[var(--text-primary)]">
                                                 {summaryResult.summary}
                                             </p>
