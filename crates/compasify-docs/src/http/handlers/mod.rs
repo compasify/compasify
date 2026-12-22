@@ -8,6 +8,7 @@ pub mod page_collab;
 pub mod page_comments;
 pub mod page_databases;
 pub mod page_exports;
+pub mod page_freshness;
 pub mod page_imports;
 pub mod page_labels;
 pub mod page_macros;

@@ -494,6 +494,8 @@ export function applySuggestionDecisionToDoc(
             if (merged.length === 0 && rec.type === 'doc') {
                 out.content = [{ type: 'paragraph' }];
             } else if (merged.length === 0) {
+                // A block the decision emptied goes with it; table cells stay so rows keep their shape.
+                if (rec.content.length > 0 && rec.type !== 'tableCell' && rec.type !== 'tableHeader') return null;
                 delete out.content;
             } else {
                 out.content = merged;

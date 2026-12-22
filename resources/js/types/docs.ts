@@ -505,6 +505,8 @@ export interface DocsIndexPayload {
         continueWriting: PageTreeItem[];
         sharedWithMe: PageTreeItem[];
         toReview: PageTreeItem[];
+        /** The reader's pages that describe work which has since moved on. */
+        needsRefresh?: { id: number; title: string; icon_emoji: string | null; url: string; changes: number }[];
     };
     blogPosts?: PageTreeItem[];
     homePage?: PageDto | null;

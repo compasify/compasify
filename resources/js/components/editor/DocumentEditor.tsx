@@ -1208,6 +1208,7 @@ export function DocumentEditor({
                               aiEnabled={aiEnabled}
                               spaceId={spaceId}
                               contextTitle={pageTitle}
+                              suggestAs={currentUser}
                           />
                           <EditorVoiceButton editor={editor} />
 

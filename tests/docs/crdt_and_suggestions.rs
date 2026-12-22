@@ -1373,3 +1373,50 @@ async fn docs_home_lists_what_the_reader_wrote(app: Application) -> laravel::Res
     assert_eq!(continue_writing(&app, &f.viewer).await, json!([]));
     Ok(())
 }
+
+#[laravel::test]
+async fn deciding_a_suggestion_removes_the_blocks_it_empties(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let attrs = json!({
+        "suggestion_id": "sug_drop_block",
+        "author_id": f.editor.id,
+        "author_name": f.editor.name,
+        "created_at": "2026-12-16T00:00:00Z"
+    });
+    let page = create_page(
+        &app,
+        &f.owner,
+        json!({
+            "space_key": "COLLAB",
+            "title": "Trim",
+            "content_json": {
+                "type": "doc",
+                "content": [
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "Keep this." }] },
+                    { "type": "bulletList", "content": [{ "type": "listItem", "content": [
+                        { "type": "paragraph", "content": [{
+                            "type": "text", "text": "Drop this.",
+                            "marks": [{ "type": "suggestionDelete", "attrs": attrs }]
+                        }] }
+                    ] }] }
+                ]
+            }
+        }),
+    )
+    .await;
+    let page_id = page["id"].as_u64().unwrap();
+
+    let accepted: Value = app
+        .post(format!("/docs/{page_id}/suggestions/decide"))
+        .acting_as(&f.editor)
+        .header("accept", "application/json")
+        .json(json!({ "suggestion_id": "sug_drop_block", "decision": "accept" }))
+        .await
+        .assert_ok()
+        .json();
+
+    let blocks = accepted["content_json"]["content"].as_array().unwrap();
+    assert_eq!(blocks.len(), 1, "the emptied list should be gone: {blocks:?}");
+    assert_eq!(blocks[0]["content"][0]["text"], "Keep this.");
+    Ok(())
+}

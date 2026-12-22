@@ -47,6 +47,8 @@ import { SpaceSettingsModal } from '@/components/docs/SpaceSettingsModal';
 import { EmptyPageStarters } from '@/components/docs/EmptyPageStarters';
 import { useCreatePage } from '@/components/docs/useCreatePage';
 import { VersionHistoryTab, type RestoredVersion } from '@/components/docs/VersionHistoryTab';
+import { applyAiRewrite } from '@/components/editor/EditorAssistControls';
+import { FreshnessBanner } from '@/components/docs/FreshnessBanner';
 import { DocumentEditor, type DocumentEditorSelection } from '@/components/editor/DocumentEditor';
 import { DocEditorContext } from '@/components/editor/extensions/DocEditorContext';
 import {
@@ -610,6 +612,23 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         },
         [schedule, syncSourceToEditor],
     );
+
+    // Drafts the edits as suggestions, so the owner accepts or rejects each one.
+    const updateWithAi = async (changes: string) => {
+        const editor = editorRef.current;
+        const user = props.auth?.user;
+        if (!editor || !user) return;
+        setEditorMode('editing');
+        await applyAiRewrite({
+            editor,
+            t,
+            action: 'reflect_changes',
+            changes,
+            contextTitle: docs.page.title,
+            spaceId: page.space_id ?? undefined,
+            suggestAs: { id: user.id, name: user.name },
+        });
+    };
 
     const handleCopyMarkdown = useCallback(async () => {
         flushPendingSourceSync();
@@ -2100,6 +2119,18 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                             </Suspense>
                                         )}
                                         <div className={viewMode === 'source' ? 'hidden' : 'min-w-0'}>
+                                            {!isGuest && (
+                                                <FreshnessBanner
+                                                    key={page.id}
+                                                    pageId={page.id}
+                                                    updatedAt={docs.page.updated_at}
+                                                    onAiUpdate={
+                                                        effectiveCanEdit && docs.aiEnabled && viewMode === 'rich'
+                                                            ? updateWithAi
+                                                            : undefined
+                                                    }
+                                                />
+                                            )}
                                             <DocumentEditor
                                                 pageId={page.id}
                                                 emptyState={

@@ -15,6 +15,11 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import {
+    createSuggestionId,
+    extractSuggestionsFromDoc,
+    SUGGESTING_INTERNAL_META,
+} from '@/components/editor/extensions/SuggestionMarks';
 import { Button } from '@/components/ui/button';
 import {
     DropdownMenu,
@@ -27,6 +32,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { type TranslationKey, useTranslation } from '@/i18n';
+import { suggestRewrite } from '@/lib/aiSuggestion';
 import { buildJsonHeaders } from '@/lib/http';
 import { markdownToTipTap, tipTapSliceToMarkdown, tipTapToMarkdown } from '@/lib/markdownAst';
 
@@ -97,6 +103,133 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
     return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
+/** Asks AI to rewrite the selection, or the whole document, and puts the result in the editor. */
+export async function applyAiRewrite({
+    editor,
+    t,
+    action,
+    tone,
+    language,
+    changes,
+    contextTitle,
+    projectId,
+    spaceId,
+    suggestAs,
+}: {
+    editor: Editor;
+    t: ReturnType<typeof useTranslation>['t'];
+    action: AiRewriteAction | 'reflect_changes';
+    tone?: AiRewriteTone;
+    language?: AiRewriteLanguage;
+    /** What happened since the text was written, for `reflect_changes`. */
+    changes?: string;
+    contextTitle?: string;
+    projectId?: number;
+    spaceId?: number;
+    suggestAs?: { id: number; name: string } | null;
+}): Promise<'applied' | 'failed' | 'unavailable'> {
+    const { from, to } = editor.state.selection;
+    // Catching up with finished work always reads the whole page.
+    const empty = editor.state.selection.empty || action === 'reflect_changes';
+    const previousDoc = editor.getJSON() as TipTapDoc;
+    const sourceMarkdown = empty
+        ? tipTapToMarkdown(previousDoc, { clean: true }).trim()
+        : tipTapSliceToMarkdown(editor.state.selection.content()).trim();
+
+    if (!sourceMarkdown) {
+        toast.error(t('ui.editorAiEmpty'));
+        return 'failed';
+    }
+
+    try {
+        const res = await fetch('/docs/ai/rewrite', {
+            method: 'POST',
+            headers: buildJsonHeaders(),
+            body: JSON.stringify({
+                text: sourceMarkdown,
+                action,
+                tone,
+                language,
+                changes,
+                context_title: contextTitle,
+                project_id: projectId,
+                space_id: spaceId,
+            }),
+        });
+        const body = (await res.json().catch(() => ({}))) as { markdown?: string; message?: string };
+        if (res.status === 503) {
+            toast.error(body.message || t('ui.editorAiNotConfigured'));
+            return 'unavailable';
+        }
+        if (!res.ok || !body.markdown?.trim()) {
+            toast.error(body.message || t('ui.editorAiFailed'));
+            return 'failed';
+        }
+
+        const parsed = markdownToTipTap(body.markdown);
+        const blocks = Array.isArray(parsed.content) && parsed.content.length > 0 ? parsed.content : [];
+        if (blocks.length === 0) {
+            toast.error(t('ui.editorAiFailed'));
+            return 'failed';
+        }
+
+        const singlePara = blocks.length === 1 && blocks[0]?.type === 'paragraph' ? blocks[0].content : null;
+        const replacement: object[] = singlePara && singlePara.length > 0 ? singlePara : blocks;
+
+        if (suggestAs && editor.schema.marks.suggestionInsert) {
+            // Build what a direct replacement would give, then keep both versions as tracked changes.
+            const current = editor.getJSON() as TipTapDoc;
+            const target = empty
+                ? parsed
+                : (editor.state.tr
+                      .replaceWith(
+                          from,
+                          to,
+                          replacement.map((node) => editor.schema.nodeFromJSON(node)),
+                      )
+                      .doc.toJSON() as TipTapDoc);
+            const proposed = suggestRewrite(
+                current,
+                target,
+                {
+                    author_id: suggestAs.id,
+                    author_name: t('ui.editorAiAuthor', { name: suggestAs.name }),
+                    created_at: new Date().toISOString(),
+                },
+                createSuggestionId,
+            );
+            if (extractSuggestionsFromDoc(proposed).length === 0) {
+                toast.info(t('ui.editorAiNoChanges'));
+                return 'applied';
+            }
+            editor.chain().setMeta(SUGGESTING_INTERNAL_META, true).setContent(proposed, { emitUpdate: true }).run();
+            toast.success(t('ui.editorAiSuggested'));
+            return 'applied';
+        }
+
+        if (empty) {
+            editor.chain().focus().setContent(parsed, { emitUpdate: true }).run();
+        } else {
+            editor.chain().focus().insertContentAt({ from, to }, replacement).run();
+        }
+
+        toast.success(t('ui.editorAiApplied'), {
+            action: {
+                label: t('ui.editorAiUndo'),
+                onClick: () => {
+                    if (!editor.isDestroyed) {
+                        editor.chain().focus().setContent(previousDoc, { emitUpdate: true }).run();
+                    }
+                },
+            },
+        });
+        return 'applied';
+    } catch {
+        toast.error(t('ui.editorAiFailed'));
+        return 'failed';
+    }
+}
+
 export function EditorAiMenu({
     editor,
     aiEnabled = true,
@@ -105,6 +238,7 @@ export function EditorAiMenu({
     contextTitle,
     label,
     compact = false,
+    suggestAs,
 }: {
     editor: Editor;
     aiEnabled?: boolean;
@@ -113,6 +247,8 @@ export function EditorAiMenu({
     contextTitle?: string;
     label?: string;
     compact?: boolean;
+    /** When given, AI changes arrive as suggestions this person can accept or reject. */
+    suggestAs?: { id: number; name: string } | null;
 }) {
     const { t } = useTranslation();
     const [busy, setBusy] = useState(false);
@@ -130,76 +266,20 @@ export function EditorAiMenu({
         opts?: { tone?: AiRewriteTone; language?: AiRewriteLanguage },
     ) => {
         if (effectiveDisabled) return;
-        const { from, to, empty } = editor.state.selection;
-        const previousDoc = editor.getJSON() as TipTapDoc;
-        const sourceMarkdown = empty
-            ? tipTapToMarkdown(previousDoc, { clean: true }).trim()
-            : tipTapSliceToMarkdown(editor.state.selection.content()).trim();
-
-        if (!sourceMarkdown) {
-            toast.error(t('ui.editorAiEmpty'));
-            return;
-        }
-
         setBusy(true);
-        try {
-            const res = await fetch('/docs/ai/rewrite', {
-                method: 'POST',
-                headers: buildJsonHeaders(),
-                body: JSON.stringify({
-                    text: sourceMarkdown,
-                    action,
-                    tone: opts?.tone,
-                    language: opts?.language,
-                    context_title: contextTitle,
-                    project_id: projectId,
-                    space_id: spaceId,
-                }),
-            });
-            const body = (await res.json().catch(() => ({}))) as { markdown?: string; message?: string };
-            if (res.status === 503) {
-                setDisabledByServer(true);
-                toast.error(body.message || t('ui.editorAiNotConfigured'));
-                return;
-            }
-            if (!res.ok || !body.markdown?.trim()) {
-                toast.error(body.message || t('ui.editorAiFailed'));
-                return;
-            }
-
-            const parsed = markdownToTipTap(body.markdown);
-            const blocks = Array.isArray(parsed.content) && parsed.content.length > 0 ? parsed.content : [];
-            if (blocks.length === 0) {
-                toast.error(t('ui.editorAiFailed'));
-                return;
-            }
-
-            if (empty) {
-                editor.chain().focus().setContent(parsed, { emitUpdate: true }).run();
-            } else {
-                const singlePara = blocks.length === 1 && blocks[0]?.type === 'paragraph' ? blocks[0].content : null;
-                editor
-                    .chain()
-                    .focus()
-                    .insertContentAt({ from, to }, singlePara && singlePara.length > 0 ? singlePara : blocks)
-                    .run();
-            }
-
-            toast.success(t('ui.editorAiApplied'), {
-                action: {
-                    label: t('ui.editorAiUndo'),
-                    onClick: () => {
-                        if (!editor.isDestroyed) {
-                            editor.chain().focus().setContent(previousDoc, { emitUpdate: true }).run();
-                        }
-                    },
-                },
-            });
-        } catch {
-            toast.error(t('ui.editorAiFailed'));
-        } finally {
-            setBusy(false);
-        }
+        const outcome = await applyAiRewrite({
+            editor,
+            t,
+            action,
+            tone: opts?.tone,
+            language: opts?.language,
+            contextTitle,
+            projectId,
+            spaceId,
+            suggestAs,
+        });
+        if (outcome === 'unavailable') setDisabledByServer(true);
+        setBusy(false);
     };
 
     return (

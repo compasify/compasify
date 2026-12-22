@@ -120,7 +120,7 @@ export function PresenceSyncBar({
         <div className="flex items-center gap-2" data-testid="presence-sync-bar">
             {collabBadge && (
                 <span
-                    className={`hidden items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium sm:inline-flex ${collabBadge.cls}`}
+                    className={`hidden items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap xl:inline-flex ${collabBadge.cls}`}
                     data-testid="doc-collab-status"
                     data-collab-status={collabStatus}
                     aria-live="polite"

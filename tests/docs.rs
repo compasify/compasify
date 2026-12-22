@@ -29,6 +29,8 @@ mod crdt_and_suggestions;
 mod databases_synced_openapi;
 #[path = "docs/export_bundles.rs"]
 mod export_bundles;
+#[path = "docs/freshness.rs"]
+mod freshness;
 #[path = "docs/import_and_security.rs"]
 mod import_and_security;
 #[path = "docs/jql_and_previews.rs"]

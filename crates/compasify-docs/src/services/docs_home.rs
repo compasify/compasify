@@ -5,6 +5,7 @@ use crate::models::{
     Page, PageApproval, PageApprovalReviewer, PageApprovalStatus, PagePolicy, PageShare, PageShareSubjectType,
     ReviewerDecision, User,
 };
+use crate::services::docs_freshness;
 
 const LIST_LIMIT: usize = 6;
 /// Rows read before permission checks, so that a few hidden pages do not leave a list short.
@@ -70,6 +71,7 @@ pub async fn personal_lists(user: &User, organization_id: u64) -> laravel::Resul
         "continueWriting": readable(user, edited).await?,
         "sharedWithMe": readable(user, shared).await?,
         "toReview": readable(user, pages_in_order(&review_ids).await?).await?,
+        "needsRefresh": docs_freshness::pages_needing_review(user, organization_id).await?,
     }))
 }
 

@@ -25,12 +25,14 @@ import {
     Plus,
     Rows4,
     Share2,
+    Sparkles,
     Sun,
     Upload,
     User as UserIcon,
     Users,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { AskAnswer, type DocsAiAskResponse, type DocsAiCitation } from '@/components/docs/AskAnswer';
 import { IssueTypeIcon, ProjectAvatar } from '@/components/icons/JiraIcons';
 import {
     Command,
@@ -46,6 +48,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useDensity } from '@/hooks/useDensity';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
+import { docsRequest } from '@/lib/docsApi';
 import type { SharedPageProps } from '@/types/auth';
 import type { Locale } from '@/types/auth';
 import { DOCS_COMMAND_ACTIONS_EVENT, type DocsCommandAction, type DocsCommandIconKey } from '@/types/docs';
@@ -137,6 +140,13 @@ export function QuickSearchModal({
 
     const [query, setQuery] = useState('');
     const [loading, setLoading] = useState(false);
+    // The answer belongs to one question; editing the query drops it.
+    const [ask, setAsk] = useState<{
+        question: string;
+        result?: DocsAiAskResponse;
+        error?: string;
+        disabled?: boolean;
+    } | null>(null);
     const [docsActions, setDocsActions] = useState<DocsCommandAction[]>(() => {
         if (typeof window === 'undefined') return [];
         const existing = (window as unknown as Record<string, unknown>).__compasifyDocsCommandActions;
@@ -214,6 +224,25 @@ export function QuickSearchModal({
     };
 
     const qLower = query.trim().toLowerCase();
+    const question = query.trim();
+    const answer = ask && ask.question === question ? ask : null;
+
+    const askAi = async () => {
+        if (answer && !answer.error) return;
+        setAsk({ question });
+        const res = await docsRequest<DocsAiAskResponse>('POST', '/docs/ai/ask', { query: question });
+        setAsk((current) => {
+            if (current?.question !== question) return current;
+            if (res.status === 503) return { question, disabled: true };
+            if (!res.ok || !res.data) return { question, error: res.message ?? t('docs.ai.requestFailed') };
+            return { question, result: res.data };
+        });
+    };
+
+    const openSource = (citation: DocsAiCitation) => {
+        const anchor = citation.heading_anchor?.trim();
+        go(anchor ? `${citation.url}#${encodeURIComponent(anchor)}` : citation.url);
+    };
 
     const commandActions = useMemo(() => {
         const items = [
@@ -396,7 +425,8 @@ export function QuickSearchModal({
         results.teams.length > 0 ||
         results.people.length > 0;
 
-    const hasAny = hasServerResults || commandActions.length > 0 || visibleDocsActions.length > 0;
+    const hasAny =
+        question.length >= 3 || hasServerResults || commandActions.length > 0 || visibleDocsActions.length > 0;
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -479,6 +509,43 @@ export function QuickSearchModal({
                                         </CommandShortcut>
                                     </CommandItem>
                                 ))}
+                            </CommandGroup>
+                        )}
+
+                        {question.length >= 3 && (
+                            <CommandGroup heading={t('commandPalette.ai')}>
+                                <CommandItem
+                                    value="ask-ai"
+                                    onSelect={() => void askAi()}
+                                    data-testid="quick-search-ask-ai"
+                                >
+                                    <Sparkles className="h-4 w-4 text-[var(--accent-fg)]" />
+                                    <span className="truncate">{t('commandPalette.askAi', { query: question })}</span>
+                                </CommandItem>
+                                {answer && (
+                                    <div className="px-2 py-2" aria-live="polite">
+                                        {answer.result ? (
+                                            <AskAnswer result={answer.result} onOpen={openSource} />
+                                        ) : answer.disabled ? (
+                                            <p className="text-xs text-[var(--text-muted)]">
+                                                {t('docs.ai.disabledDesc')}{' '}
+                                                <button
+                                                    type="button"
+                                                    className="cursor-pointer font-medium text-[var(--accent-fg)] hover:underline"
+                                                    onClick={() => go('/organizations/settings?tab=ai')}
+                                                >
+                                                    {t('ui.editorAiOpenSettings')}
+                                                </button>
+                                            </p>
+                                        ) : answer.error ? (
+                                            <p className="text-xs text-[var(--danger-fg)]" role="alert">
+                                                {answer.error}
+                                            </p>
+                                        ) : (
+                                            <p className="text-xs text-[var(--text-muted)]">{t('common.loading')}</p>
+                                        )}
+                                    </div>
+                                )}
                             </CommandGroup>
                         )}
 

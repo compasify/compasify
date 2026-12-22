@@ -387,6 +387,30 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                                 icon={PenLine}
                                 pages={docs.mine?.continueWriting ?? []}
                             />
+                            {(docs.mine?.needsRefresh?.length ?? 0) > 0 && (
+                                <section className="space-y-2" data-testid="docs-needs-refresh">
+                                    <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                        {t('docs.index.needsRefresh')}
+                                    </h2>
+                                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                                        {docs.mine?.needsRefresh?.map((item) => (
+                                            <Link
+                                                key={item.id}
+                                                href={item.url}
+                                                className="flex items-center gap-2 rounded-lg border border-[var(--warning-fg)]/35 bg-[var(--warning-bg)] px-3 py-2 text-sm"
+                                            >
+                                                <span aria-hidden="true">{item.icon_emoji ?? '📄'}</span>
+                                                <span className="min-w-0 flex-1 truncate font-medium">
+                                                    {isUntitled(item.title) ? t('docs.untitled') : item.title}
+                                                </span>
+                                                <span className="shrink-0 text-xs text-[var(--warning-fg)]">
+                                                    {t('docs.index.changeCount', { count: item.changes })}
+                                                </span>
+                                            </Link>
+                                        ))}
+                                    </div>
+                                </section>
+                            )}
                             <PageSection
                                 title={t('docs.index.toReview')}
                                 icon={BadgeCheck}

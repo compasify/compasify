@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use compasify_core::models::{Project, User};
 use compasify_richtext::tiptap::ExtractedMentions;
 use laravel::http::Request;
+use laravel::time::Timestamp;
 use serde_json::Value;
 
 use crate::models::Page;
@@ -71,6 +72,15 @@ pub trait DocsHost: Send + Sync + 'static {
 
     async fn guard_page_snapshot_fence(&self, page: &Page) -> laravel::Result<()>;
 
+    /// Finished, released or merged work after `since` on the issues among `issue_ids` that `user`
+    /// may see, newest first. Each entry has `kind`, `issue_key`, `summary`, `detail`, `url` and `at`.
+    async fn issue_changes_since(
+        &self,
+        user: &User,
+        issue_ids: &[u64],
+        since: Timestamp,
+    ) -> laravel::Result<Vec<Value>>;
+
     async fn create_issue_from_doc(&self, req: CreateIssueFromDocRequest) -> laravel::Result<CreatedIssueSummary>;
 
     async fn enqueue_comment_mention_signal(&self, signal: CommentMentionSignal) -> laravel::Result<()>;
@@ -123,6 +133,15 @@ impl DocsHost for FailClosedDocsHost {
 
     async fn guard_page_snapshot_fence(&self, _page: &Page) -> laravel::Result<()> {
         Ok(())
+    }
+
+    async fn issue_changes_since(
+        &self,
+        _user: &User,
+        _issue_ids: &[u64],
+        _since: Timestamp,
+    ) -> laravel::Result<Vec<Value>> {
+        Ok(Vec::new())
     }
 
     async fn create_issue_from_doc(&self, _req: CreateIssueFromDocRequest) -> laravel::Result<CreatedIssueSummary> {

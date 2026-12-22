@@ -17,13 +17,13 @@ use crate::http::handlers::{
     issue_worklogs, issues, itsm_portal, jira_sync, jql_autocomplete, managed_apps, mentions, my_tasks,
     notification_preferences, notification_schemes, notifications, oauth_server, onboarding_checklists, option_bundles,
     organization_logos, organization_switches, organizations, page_ai, page_analytics, page_approvals, page_assets,
-    page_change_requests, page_collab, page_comments, page_databases, page_exports, page_imports, page_issue_links,
-    page_labels, page_macros, page_openapi, page_public_links, page_spaces, page_synced_blocks, page_template_content,
-    page_tree, page_versions, page_watchers, pages, permission_schemes, planning, pmo_governance, profile,
-    profile_locales, project_access_requests, project_apps, project_archived_issues, project_archives,
-    project_blueprints, project_boards, project_calendar, project_custom_filters, project_favorites, project_feedback,
-    project_fields, project_forms, project_inbox, project_memories, project_roles, project_settings, project_shares,
-    project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects,
+    page_change_requests, page_collab, page_comments, page_databases, page_exports, page_freshness, page_imports,
+    page_issue_links, page_labels, page_macros, page_openapi, page_public_links, page_spaces, page_synced_blocks,
+    page_template_content, page_tree, page_versions, page_watchers, pages, permission_schemes, planning,
+    pmo_governance, profile, profile_locales, project_access_requests, project_apps, project_archived_issues,
+    project_archives, project_blueprints, project_boards, project_calendar, project_custom_filters, project_favorites,
+    project_feedback, project_fields, project_forms, project_inbox, project_memories, project_roles, project_settings,
+    project_shares, project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects,
     proofing_approvals, public_boards, public_forms, quick_search, recurring_tasks, redmine_sync, releases, reports,
     resource_planner, saved_filters, setup, space_git_sync, space_guests, sprint_completions, sprint_starts, sprints,
     sync_wizard, system_branding_assets, system_settings, system_test_mail, table_views, teams, timesheets, trash,
@@ -1492,6 +1492,8 @@ pub fn routes(route: &mut Router) {
         route.delete("/docs/{page}/labels/{page_label}", pages::detach_label);
         route.post("/docs/{page}/save-as-template", pages::save_as_template);
         route.post("/docs/{page}/template-content", page_template_content::store);
+        route.get("/docs/{page}/freshness", page_freshness::show);
+        route.post("/docs/{page}/freshness", page_freshness::store);
         route.post("/docs/{page}/convert-to-issue", page_issue_links::convert_to_issue);
         route.post("/docs/{page}/duplicate", page_tree::duplicate);
         route.get("/docs/{page}/watchers", page_watchers::index);

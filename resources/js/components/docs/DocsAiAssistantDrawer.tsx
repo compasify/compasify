@@ -2,7 +2,7 @@ import { router } from '@inertiajs/react';
 import { AlertCircle, BadgeCheck, BookMarked, FileText, GitCompareArrows, Loader2, Send, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { Badge } from '@/components/ui/badge';
+import { AskAnswer, type DocsAiAskResponse, type DocsAiCitation } from '@/components/docs/AskAnswer';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -14,25 +14,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation } from '@/i18n';
 import { docsRequest, isUntitled } from '@/lib/docsApi';
 import type { PageVersionSummary } from '@/types/docs';
-
-export interface DocsAiCitation {
-    page_id: number;
-    title: string;
-    heading_anchor: string | null;
-    heading_path: string;
-    url: string;
-    verification_status: string;
-    verified_at?: string | null;
-    snippet: string;
-}
-
-export interface DocsAiAskResponse {
-    answer: string;
-    citations: DocsAiCitation[];
-    grounded: boolean;
-    model?: string | null;
-    hits_count: number;
-}
 
 export interface DocsAiSummarizeResponse {
     page_id: number;
@@ -348,69 +329,7 @@ export function DocsAiAssistantDrawer({
                                 </div>
                             )}
 
-                            {askResult && !askLoading && (
-                                <div className="space-y-4" data-testid="docs-ai-ask-result">
-                                    <div
-                                        className={`rounded-lg border p-4 text-sm leading-relaxed ${
-                                            askResult.grounded
-                                                ? 'border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                                                : 'border-[var(--warning-fg)]/30 bg-[var(--warning-bg)] text-[var(--warning-fg)]'
-                                        }`}
-                                    >
-                                        <p className="whitespace-pre-wrap">
-                                            {askResult.grounded ? askResult.answer : t('docs.ai.noGroundedResults')}
-                                        </p>
-                                    </div>
-
-                                    {askResult.citations.length > 0 && (
-                                        <div className="space-y-2">
-                                            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                                {t('docs.ai.citationsTitle')}
-                                            </p>
-                                            <div className="flex flex-col gap-2">
-                                                {askResult.citations.map((c, idx) => {
-                                                    const chipLabel = c.heading_anchor
-                                                        ? `[${c.title}#${c.heading_anchor}]`
-                                                        : `[${c.title}]`;
-                                                    return (
-                                                        <button
-                                                            key={`${c.page_id}-${c.heading_anchor ?? idx}`}
-                                                            type="button"
-                                                            onClick={() => handleCitationClick(c)}
-                                                            data-testid={`docs-ai-citation-${c.page_id}`}
-                                                            className="group flex flex-col gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 text-left transition-colors hover:border-[var(--accent-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                                                        >
-                                                            <div className="flex flex-wrap items-center gap-1.5">
-                                                                <span className="rounded bg-[var(--accent-subtle)] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[var(--accent-fg)]">
-                                                                    {chipLabel}
-                                                                </span>
-                                                                {c.verification_status === 'verified' && (
-                                                                    <Badge
-                                                                        variant="outline"
-                                                                        className="gap-1 border-[var(--status-done-fg)]/40 bg-[var(--status-done-bg)] text-[10px] text-[var(--status-done-fg)]"
-                                                                        data-testid={`docs-ai-verified-badge-${c.page_id}`}
-                                                                    >
-                                                                        <BadgeCheck className="h-3 w-3" />
-                                                                        {t('docs.ai.verifiedOfficial')}
-                                                                    </Badge>
-                                                                )}
-                                                            </div>
-                                                            {c.heading_path && (
-                                                                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                                                                    {c.heading_path}
-                                                                </span>
-                                                            )}
-                                                            <p className="line-clamp-2 text-xs text-[var(--text-muted)]">
-                                                                {c.snippet}
-                                                            </p>
-                                                        </button>
-                                                    );
-                                                })}
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            )}
+                            {askResult && !askLoading && <AskAnswer result={askResult} onOpen={handleCitationClick} />}
                         </TabsContent>
 
                         {page && (

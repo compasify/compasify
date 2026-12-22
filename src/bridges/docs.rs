@@ -7,14 +7,22 @@ use compasify_docs::{
 };
 use compasify_richtext::tiptap::ExtractedMentions;
 use laravel::auth::Access;
+use laravel::db;
 use laravel::http::Request;
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
 use crate::actions::issues::create::{CreateIssueParams, create_user_issue, resolve_mentioned_targets};
 use crate::models::{AgentDelivery, Issue, IssueKeyRedirect, IssuePolicy, IssueType, Page, SignalEvent, User};
 
 pub struct AppDocsHost;
+
+#[derive(db::FromRow)]
+struct NamedChange {
+    name: String,
+    at: Timestamp,
+}
 
 pub fn register_docs_host() {
     compasify_docs::register_host(Arc::new(AppDocsHost));
@@ -129,6 +137,63 @@ impl DocsHost for AppDocsHost {
             return Ok(false);
         };
         Ok(IssuePolicy::view(user, &issue).await? == Access::allow())
+    }
+
+    async fn issue_changes_since(
+        &self,
+        user: &User,
+        issue_ids: &[u64],
+        since: Timestamp,
+    ) -> laravel::Result<Vec<Value>> {
+        let mut changes: Vec<(Timestamp, Value)> = Vec::new();
+        for &id in issue_ids {
+            let Some(issue) = Issue::find(id).await? else {
+                continue;
+            };
+            if IssuePolicy::view(user, &issue).await? != Access::allow() {
+                continue;
+            }
+            let mut add = |kind: &str, detail: Option<String>, at: Timestamp| {
+                changes.push((
+                    at,
+                    json!({
+                        "kind": kind,
+                        "issue_key": issue.key,
+                        "summary": issue.summary,
+                        "detail": detail,
+                        "url": format!("/browse/{}", issue.key),
+                        "at": at,
+                    }),
+                ));
+            };
+
+            if let Some(at) = issue.resolved_at.filter(|at| *at > since) {
+                add("done", None, at);
+            }
+
+            let issue_id = issue.id as i64;
+            for release in db::query!(
+                "SELECT v.name AS name, v.released_at AS at FROM issue_fix_versions f
+                 JOIN versions v ON v.id = f.version_id
+                 WHERE f.issue_id = {issue_id} AND v.released_at > {since}"
+            )
+            .select_as::<NamedChange>()
+            .await?
+            {
+                add("released", Some(release.name), release.at);
+            }
+            for merge in db::query!(
+                "SELECT title AS name, occurred_at AS at FROM issue_dev_links
+                 WHERE issue_id = {issue_id} AND status = 'merged' AND occurred_at > {since}"
+            )
+            .select_as::<NamedChange>()
+            .await?
+            {
+                add("merged", Some(merge.name), merge.at);
+            }
+        }
+        changes.sort_by(|a, b| b.0.cmp(&a.0));
+        Ok(changes.into_iter().map(|(_, change)| change).collect())
     }
 
     async fn issue_preview(&self, user: &User, issue_id: u64) -> laravel::Result<Option<Value>> {

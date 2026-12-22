@@ -24,6 +24,9 @@ pub struct RewriteAiInput {
     pub language: Option<String>,
     #[validate(max_length(500))]
     pub context_title: Option<String>,
+    /// What has changed since the text was written, for the `reflect_changes` action.
+    #[validate(max_length(4000))]
+    pub changes: Option<String>,
     pub space_id: Option<u64>,
     pub project_id: Option<u64>,
 }
@@ -167,6 +170,7 @@ pub async fn rewrite(Authenticated(mut user): Authenticated<User>, request: Requ
         form.tone.as_deref().map(str::trim),
         form.language.as_deref().map(str::trim),
         form.context_title.as_deref(),
+        form.changes.as_deref(),
     )
     .await
     {

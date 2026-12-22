@@ -89,6 +89,20 @@ export default function DocsAnalytics(props: { docs?: DocsAnalyticsPayload } & P
     );
     const [savingRetention, setSavingRetention] = useState(false);
 
+    // A search nobody could answer is a page waiting to be written.
+    const writePage = async (title: string) => {
+        const res = await docsRequest<{ url: string }>('POST', '/docs', {
+            space_id: space?.id,
+            space_key: space?.key,
+            title,
+        });
+        if (!res.ok || !res.data) {
+            toast.error(res.message ?? t('docs.errors.createFailed'));
+            return;
+        }
+        router.visit(`${res.data.url}${res.data.url.includes('?') ? '&' : '?'}edit=1`);
+    };
+
     useEffect(() => {
         setStaleList(stalePages);
     }, [stalePages]);
@@ -359,6 +373,7 @@ export default function DocsAnalytics(props: { docs?: DocsAnalyticsPayload } & P
                                                         <th className="py-2 pl-3 text-right">
                                                             {t('docs.analytics.colLastSearched')}
                                                         </th>
+                                                        <th className="py-2 pl-3" />
                                                     </tr>
                                                 </thead>
                                                 <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -377,6 +392,18 @@ export default function DocsAnalytics(props: { docs?: DocsAnalyticsPayload } & P
                                                                 {new Date(item.last_searched_at).toLocaleDateString(
                                                                     locale === 'vi' ? 'vi-VN' : 'en-US',
                                                                 )}
+                                                            </td>
+                                                            <td className="py-2.5 pl-3 text-right">
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="outline"
+                                                                    size="sm"
+                                                                    className="h-7 px-2 text-xs"
+                                                                    data-testid="write-missing-page"
+                                                                    onClick={() => void writePage(item.query_text)}
+                                                                >
+                                                                    {t('docs.analytics.writePage')}
+                                                                </Button>
                                                             </td>
                                                         </tr>
                                                     ))}

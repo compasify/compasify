@@ -1996,27 +1996,44 @@ pub async fn propose_suggestion(
     }))
 }
 
+/// Applies a decision to every run it covers and drops blocks the decision leaves empty.
+/// Returns whether any text was removed below `frag`.
 fn apply_suggestion_decision_in_xml_fragment(
     txn: &mut yrs::TransactionMut<'_>,
     frag: &XmlFragmentRef,
     suggestion_id: &str,
     decision: SuggestionDecision,
-) {
+) -> bool {
     let children: Vec<XmlOut> = frag.children(txn).collect();
-    for child in children {
+    let mut removed_any = false;
+    for (index, child) in children.into_iter().enumerate().rev() {
         match child {
             XmlOut::Element(el) => {
                 let as_frag: &XmlFragmentRef = el.as_ref();
-                apply_suggestion_decision_in_xml_fragment(txn, as_frag, suggestion_id, decision);
+                if apply_suggestion_decision_in_xml_fragment(txn, as_frag, suggestion_id, decision) {
+                    removed_any = true;
+                    // Table cells stay so rows keep their shape.
+                    let keep = matches!(el.tag().as_ref(), "tableCell" | "tableHeader");
+                    if !keep && is_blank_fragment(txn, as_frag) {
+                        frag.remove_range(txn, index as u32, 1);
+                    }
+                }
             }
             XmlOut::Fragment(nested) => {
-                apply_suggestion_decision_in_xml_fragment(txn, &nested, suggestion_id, decision);
+                removed_any |= apply_suggestion_decision_in_xml_fragment(txn, &nested, suggestion_id, decision);
             }
             XmlOut::Text(txt) => {
-                apply_suggestion_decision_in_xml_text(txn, &txt, suggestion_id, decision);
+                removed_any |= apply_suggestion_decision_in_xml_text(txn, &txt, suggestion_id, decision);
             }
         }
     }
+    removed_any
+}
+
+/// Only empty text is left: no words and no inline or nested nodes.
+fn is_blank_fragment<T: ReadTxn>(txn: &T, frag: &XmlFragmentRef) -> bool {
+    frag.children(txn)
+        .all(|child| matches!(child, XmlOut::Text(txt) if txt.len(txn) == 0))
 }
 
 enum TextPatchOp {
@@ -2029,7 +2046,7 @@ fn apply_suggestion_decision_in_xml_text(
     txt: &XmlTextRef,
     suggestion_id: &str,
     decision: SuggestionDecision,
-) {
+) -> bool {
     let mut ops = Vec::new();
     let mut offset: u32 = 0;
 
@@ -2090,6 +2107,9 @@ fn apply_suggestion_decision_in_xml_text(
         offset += utf16_len;
     }
 
+    let removes = ops
+        .iter()
+        .any(|op| matches!(op, TextPatchOp::Remove { len, .. } if *len > 0));
     for op in ops.into_iter().rev() {
         match op {
             TextPatchOp::Remove { offset, len } if len > 0 => {
@@ -2105,6 +2125,7 @@ fn apply_suggestion_decision_in_xml_text(
             _ => {}
         }
     }
+    removes
 }
 
 /// Accepts or rejects a suggestion (`suggestionInsert` + `suggestionDelete` sharing `suggestion_id`)
