@@ -2641,46 +2641,32 @@ export function DocumentEditor({
                         </>
                     )}
                     {canComment && onAddComment && (
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 gap-1 px-2 text-xs"
-                            data-testid="bubble-add-comment"
-                            onMouseDown={(e) => e.preventDefault()}
+                        <ToolbarButton
+                            label={t('docs.editor.addComment')}
+                            testId="bubble-add-comment"
                             onClick={() => {
                                 const sel = selectionPayload();
                                 if (sel) onAddComment(sel);
                             }}
                         >
                             <MessageSquarePlus className="h-3.5 w-3.5" />
-                            {t('docs.editor.addComment')}
-                        </Button>
+                        </ToolbarButton>
                     )}
                     {editable && canCreateIssue && onCreateIssue && (
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 gap-1 px-2 text-xs"
-                            data-testid="bubble-create-issue"
-                            onMouseDown={(e) => e.preventDefault()}
+                        <ToolbarButton
+                            label={t('docs.editor.createIssue')}
+                            testId="bubble-create-issue"
                             onClick={() => {
                                 const sel = selectionPayload();
                                 if (sel) onCreateIssue(sel);
                             }}
                         >
                             <FilePlus2 className="h-3.5 w-3.5" />
-                            {t('docs.editor.createIssue')}
-                        </Button>
+                        </ToolbarButton>
                     )}
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 gap-1 px-2 text-xs"
-                        data-testid="bubble-copy-markdown"
-                        onMouseDown={(e) => e.preventDefault()}
+                    <ToolbarButton
+                        label={t('docs.editor.copySelectionAsMarkdown')}
+                        testId="bubble-copy-markdown"
                         onClick={() => {
                             const md = tipTapSliceToMarkdown(editor.state.selection.content());
                             if (!md) return;
@@ -2691,8 +2677,7 @@ export function DocumentEditor({
                         }}
                     >
                         <Copy className="h-3.5 w-3.5" />
-                        {t('docs.editor.copySelectionAsMarkdown')}
-                    </Button>
+                    </ToolbarButton>
                 </div>
             </BubbleMenu>
 
