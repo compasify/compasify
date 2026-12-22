@@ -4932,7 +4932,7 @@ export const en = {
             restoredToast: 'Page restored',
             deletedToast: 'Page deleted',
             deleteTitle: 'Delete this page?',
-            deleteDesc: '"{title}" and its content will be deleted. This cannot be undone.',
+            deleteDesc: '"{title}" will move to the trash. You can restore it from there.',
             archivedNotice: 'This page is archived and read-only.',
             lockedNotice: 'This page is locked. Unlock it to make changes.',
             viewMode: 'Editor mode',
@@ -5081,6 +5081,14 @@ export const en = {
             offline: 'Offline',
             conflict: 'Conflict',
             notSaved: 'Not saved',
+            unsentKept: 'Your last edits are kept on this device and will be sent when the connection is back.',
+            unsentDropped: 'Some of your last edits could not be saved because the page no longer accepts them.',
+            copyUnsent: 'Copy unsaved text',
+            unsentCopied: 'Copied the unsaved text',
+            suggestionRefused: 'Your suggestion could not be saved.',
+            logoutUnsent:
+                'Some Docs edits have not been sent. Logging out deletes them from this device. Log out anyway?',
+            needsSave: 'Your last edits are not saved yet. Try again once they are saved.',
         },
         presence: {
             viewing: '{name} is viewing',

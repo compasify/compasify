@@ -252,6 +252,76 @@ async fn concurrent_crdt_deltas_converge_losslessly_and_section_patch_preserves_
 }
 
 #[laravel::test]
+async fn delta_built_on_replaced_history_is_refused_instead_of_dropped(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let page_res = create_page(
+        &app,
+        &f.owner,
+        json!({
+            "space_key": "COLLAB",
+            "title": "Replaced history",
+            "content_json": {
+                "type": "doc",
+                "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Base" }] }]
+            }
+        }),
+    )
+    .await;
+    let page_id = page_res["id"].as_u64().unwrap();
+    let append_delta = |state: &Value, text: &str| {
+        let doc = new_client_doc_from_state_b64(3003, state["state_b64"].as_str().unwrap());
+        let sv = doc.transact().state_vector();
+        {
+            let mut txn = doc.transact_mut();
+            let frag = txn.get_or_insert_xml_fragment(PROSEMIRROR_FRAGMENT);
+            let p = frag.get(&txn, 0).unwrap().into_xml_element().unwrap();
+            let txt = p.get(&txn, 0).unwrap().into_xml_text().unwrap();
+            txt.push(&mut txn, text);
+        }
+        BASE64.encode(doc.transact().encode_diff_v1(&sv))
+    };
+    let fetch_state = async || -> Value {
+        app.get(format!("/docs/{page_id}/collab/state"))
+            .acting_as(&f.editor)
+            .header("accept", "application/json")
+            .await
+            .assert_ok()
+            .json()
+    };
+
+    let stale_delta = append_delta(&fetch_state().await, " stale");
+    let page = Page::find_or_fail(page_id).await?;
+    docs_collab::sync_crdt_from_doc(page_id, &page.content_json).await?;
+
+    let refused: Value = app
+        .post(format!("/docs/{page_id}/collab/delta"))
+        .acting_as(&f.editor)
+        .header("accept", "application/json")
+        .json(json!({ "update_b64": stale_delta }))
+        .await
+        .assert_status(409)
+        .json();
+    assert_eq!(refused["resync_required"], true);
+    assert_eq!(
+        Page::find_or_fail(page_id).await?.content_version,
+        page.content_version,
+        "a refused delta must not change the page"
+    );
+
+    let fresh_delta = append_delta(&fetch_state().await, " fresh");
+    app.post(format!("/docs/{page_id}/collab/delta"))
+        .acting_as(&f.editor)
+        .header("accept", "application/json")
+        .json(json!({ "update_b64": fresh_delta }))
+        .await
+        .assert_ok();
+    let saved = Page::find_or_fail(page_id).await?.content_json.to_string();
+    assert!(saved.contains("Base fresh"), "{saved}");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn crdt_server_write_authz_lock_archive_demotion_and_untrusted_delta_sanitization(
     app: Application,
 ) -> laravel::Result<()> {
@@ -1177,5 +1247,73 @@ async fn propose_suggestion_preserves_mid_sentence_whitespace_and_blocks_forged_
         .await
         .assert_status(403);
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn author_can_extend_and_withdraw_own_pending_suggestion_but_not_others(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let created = create_page(
+        &app,
+        &f.owner,
+        json!({ "title": "Growing Suggestion", "space_key": "COLLAB", "access": "public" }),
+    )
+    .await;
+    let page_id = created["id"].as_u64().unwrap();
+
+    let doc_with = |runs: Vec<Value>| json!({ "type": "doc", "content": [{ "type": "paragraph", "content": runs }] });
+    let base = |text: &str| json!({ "type": "text", "text": text });
+    let insert = |sid: &str, author: u64, text: &str, at: &str| {
+        json!({ "type": "text", "text": text, "marks": [{ "type": "suggestionInsert", "attrs": {
+            "suggestion_id": sid, "author_id": author, "author_name": "Someone", "created_at": at
+        }}]})
+    };
+    let me = f.commenter.id;
+
+    app.patch(format!("/docs/{page_id}/content"))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({ "expected_version": 1, "content_json": doc_with(vec![
+            base("Hello"),
+            insert("sug_owner", f.owner.id, " theirs", "2026-01-01T00:00:00Z"),
+        ]) }))
+        .await
+        .assert_ok();
+    let theirs = || insert("sug_owner", f.owner.id, " theirs", "2026-01-01T00:00:00Z");
+
+    let mine = insert("sug_mine", me, " one", "2026-01-01T00:00:01Z");
+    let more = insert("sug_mine", me, " two", "2026-01-01T00:00:02Z");
+    let steps = [
+        (vec![base("Hello"), theirs(), mine.clone()], 200),
+        (vec![base("Hello"), theirs(), mine.clone(), more.clone()], 200),
+        // Neither the page text nor another person's suggestion may change along the way.
+        (vec![base("Hi"), theirs(), mine.clone(), more.clone()], 403),
+        (vec![base("Hello"), mine.clone(), more], 403),
+        (
+            vec![base("Hello"), theirs(), insert("sug_owner", me, " forged", "")],
+            403,
+        ),
+        (
+            vec![base("Hello"), insert("sug_owner", me, " forged", ""), theirs()],
+            403,
+        ),
+        (vec![base("Hello"), theirs()], 200),
+    ];
+    for (index, (runs, status)) in steps.into_iter().enumerate() {
+        let version = Page::find_or_fail(page_id).await?.content_version;
+        let response = app
+            .post(format!("/docs/{page_id}/suggestions/propose"))
+            .acting_as(&f.commenter)
+            .header("accept", "application/json")
+            .json(json!({ "expected_version": version, "proposed_content_json": doc_with(runs) }))
+            .await;
+        assert_eq!(response.status().as_u16(), status, "step {index}");
+    }
+
+    let page = Page::find_or_fail(page_id).await?;
+    assert_eq!(
+        page.content_stripped.as_deref().unwrap_or_default().trim(),
+        "Hello theirs"
+    );
     Ok(())
 }

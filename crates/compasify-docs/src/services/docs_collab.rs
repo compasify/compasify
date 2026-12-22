@@ -54,6 +54,8 @@ pub enum CollabError {
     Conflict(ContentConflictPayload),
     InvalidDelta(String),
     PayloadTooLarge(String),
+    /// The update builds on Yjs history the stored document no longer has.
+    StaleHistory,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +174,12 @@ fn doc_from_state_bytes(state: &[u8]) -> Result<Doc, String> {
             .map_err(|err| format!("Failed to apply Yjs state update: {err}"))?;
     }
     Ok(doc)
+}
+
+/// Whether the document holds changes that wait for history it does not have.
+fn has_unmerged_changes(doc: &Doc) -> bool {
+    let txn = doc.transact();
+    txn.store().pending_update().is_some() || txn.store().pending_ds().is_some()
 }
 
 fn encode_full_state(doc: &Doc) -> Vec<u8> {
@@ -1145,6 +1153,7 @@ pub async fn apply_page_delta(
         let ydoc = doc_from_state_bytes(&base_bytes)
             .map_err(|msg| laravel::abort_with(500, format!("Corrupt stored CRDT state: {msg}")))?;
         let before_sv = ydoc.transact().state_vector();
+        let already_unmerged = has_unmerged_changes(&ydoc);
 
         {
             let client_update = match Update::decode_v1(&raw_bytes) {
@@ -1161,6 +1170,9 @@ pub async fn apply_page_delta(
                     "Failed to merge Yjs update: {err}"
                 ))));
             }
+        }
+        if !already_unmerged && has_unmerged_changes(&ydoc) {
+            return Ok(Err(CollabError::StaleHistory));
         }
 
         let raw_doc = doc_to_tiptap_json(&ydoc);
@@ -1880,7 +1892,12 @@ pub async fn propose_suggestion(
         collect_suggestion_authors_by_id(&current.content_json, &mut base_authors);
         collect_suggestion_authors_by_id(proposed_content_json, &mut next_authors);
 
-        let mut newly_proposed_ids = HashSet::new();
+        // The actor's own suggestions, pending or new: only their author may extend, trim or withdraw them.
+        let mut own_ids: HashSet<String> = base_authors
+            .iter()
+            .filter(|(_, author)| **author == Some(actor.id))
+            .map(|(sid, _)| sid.clone())
+            .collect();
         for (sid, author_opt) in &next_authors {
             match base_authors.get(sid) {
                 None => {
@@ -1889,7 +1906,7 @@ pub async fn propose_suggestion(
                             "New suggestions must carry your user author_id.".to_owned(),
                         )));
                     }
-                    newly_proposed_ids.insert(sid.clone());
+                    own_ids.insert(sid.clone());
                 }
                 Some(existing_author) => {
                     if *existing_author != *author_opt {
@@ -1905,13 +1922,15 @@ pub async fn propose_suggestion(
         guard_synced_blocks_on_write(&current.content_json, &mut guarded, current.organization_id, actor).await?;
         let sanitized_proposed = tiptap::sanitize_doc_for_page(&guarded);
 
-        // Verify that reversing all newly proposed suggestion IDs yields a doc structurally
-        // identical to the current baseline (no silent non-suggestion edits by commenters).
-        let reverted =
-            transform_suggestions_in_node(&sanitized_proposed, &newly_proposed_ids, SuggestionDecision::Reject)
+        // Without the actor's own suggestions, the proposal and the current page must be the same
+        // document (no silent edits to the text or to other people's suggestions by commenters).
+        let without_own = |doc: &Value| {
+            let rest = transform_suggestions_in_node(doc, &own_ids, SuggestionDecision::Reject)
                 .unwrap_or_else(tiptap::empty_doc);
+            normalize_doc_for_structural_eq(&rest)
+        };
         let base_sanitized = tiptap::sanitize_doc_for_page(&current.content_json);
-        if normalize_doc_for_structural_eq(&reverted) != normalize_doc_for_structural_eq(&base_sanitized) {
+        if without_own(&sanitized_proposed) != without_own(&base_sanitized) {
             return Ok(Err(CollabError::Forbidden(
                 "Suggestions may only add suggestionInsert or suggestionDelete marks without modifying underlying text."
                     .to_owned(),
@@ -2364,6 +2383,7 @@ pub async fn apply_change_request_delta(
             let ydoc = doc_from_state_bytes(&base_bytes)
                 .map_err(|msg| laravel::abort_with(500, format!("Corrupt CR CRDT state: {msg}")))?;
             let before_sv = ydoc.transact().state_vector();
+            let already_unmerged = has_unmerged_changes(&ydoc);
 
             {
                 let client_update = match Update::decode_v1(&raw_bytes) {
@@ -2380,6 +2400,9 @@ pub async fn apply_change_request_delta(
                         "Failed to merge CR Yjs update: {err}"
                     ))));
                 }
+            }
+            if !already_unmerged && has_unmerged_changes(&ydoc) {
+                return Ok(Err(CollabError::StaleHistory));
             }
 
             let raw_doc = doc_to_tiptap_json(&ydoc);

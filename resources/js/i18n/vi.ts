@@ -4937,7 +4937,7 @@ export const vi: TranslationDict = {
             restoredToast: 'Đã khôi phục trang',
             deletedToast: 'Đã xóa trang',
             deleteTitle: 'Xóa trang này?',
-            deleteDesc: '"{title}" và nội dung của nó sẽ bị xóa. Không thể hoàn tác.',
+            deleteDesc: '"{title}" sẽ được chuyển vào thùng rác. Bạn có thể khôi phục từ đó.',
             archivedNotice: 'Trang này đã được lưu trữ và chỉ có thể xem.',
             lockedNotice: 'Trang này đang bị khóa. Hãy mở khóa để chỉnh sửa.',
             viewMode: 'Chế độ soạn thảo',
@@ -5086,6 +5086,14 @@ export const vi: TranslationDict = {
             offline: 'Ngoại tuyến',
             conflict: 'Xung đột',
             notSaved: 'Chưa lưu',
+            unsentKept: 'Nội dung bạn vừa sửa được giữ trên máy này và sẽ tự gửi khi có mạng trở lại.',
+            unsentDropped: 'Một phần nội dung bạn vừa sửa không lưu được vì trang không còn nhận chỉnh sửa.',
+            copyUnsent: 'Sao chép phần chưa lưu',
+            unsentCopied: 'Đã sao chép phần chưa lưu',
+            suggestionRefused: 'Không lưu được đề xuất của bạn.',
+            logoutUnsent:
+                'Một số chỉnh sửa trong Tài liệu chưa được gửi. Đăng xuất sẽ xóa chúng khỏi máy này. Bạn vẫn muốn đăng xuất?',
+            needsSave: 'Nội dung vừa sửa chưa được lưu. Hãy thử lại sau khi lưu xong.',
         },
         presence: {
             viewing: '{name} đang xem',

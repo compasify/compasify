@@ -56,6 +56,14 @@ pub fn collab_error_response(err: CollabError) -> Response {
         )
             .into_response(),
         CollabError::Conflict(payload) => (StatusCode::CONFLICT, Json(payload)).into_response(),
+        CollabError::StaleHistory => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "resync_required": true,
+                "message": "The page was replaced. Reload its latest state and merge again.",
+            })),
+        )
+            .into_response(),
         CollabError::InvalidDelta(message) => {
             (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": message }))).into_response()
         }

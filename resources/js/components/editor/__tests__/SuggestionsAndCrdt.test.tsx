@@ -345,7 +345,8 @@ describe('Suggesting Mode & CRDT Collab', () => {
                 const afterResync = bridge.ydoc.getXmlFragment('prosemirror').toJSON();
                 expect(afterResync.match(/Initial paragraph/g)?.length ?? 0, label).toBe(1);
                 expect(afterResync.match(new RegExp(expectedSecond, 'g'))?.length ?? 0, label).toBe(1);
-                expect(pluginSnapshots.length).toBeGreaterThanOrEqual(1);
+                // Only a replaced document rebuilds the editor; otherwise cursor and undo history stay.
+                expect(pluginSnapshots.length, label).toBe(label === 'fresh-reset' ? 1 : 0);
 
                 bridge.ydoc.transact(() => {
                     const p = new Y.XmlElement('paragraph');

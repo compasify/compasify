@@ -1,11 +1,14 @@
-import { type ReactNode, useState } from 'react';
+import { usePage } from '@inertiajs/react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { DocsSpace, PageContentType, PageSpaceDto, PageTreeItem } from '@/types/docs';
+import type { SharedPageProps } from '@/types/auth';
 import type { Project } from '@/types/org';
 import { PageTreeSidebar } from './PageTreeSidebar';
+import { showUnsentDropped } from './unsentDroppedToast';
 
 export function DocsLayout({
     space,
@@ -37,6 +40,17 @@ export function DocsLayout({
 }) {
     const { t } = useTranslation();
     const [showTree, setShowTree] = useState(false);
+    const userId = usePage<SharedPageProps>().props.auth?.user?.id ?? null;
+
+    useEffect(() => {
+        if (!userId) return;
+        void import('@/components/editor/collab/unsentEditsDelivery').then(({ resumeUnsentEdits }) =>
+            resumeUnsentEdits(userId, activePageId ? `/docs/${activePageId}/collab/delta` : null, (text) =>
+                showUnsentDropped(t, text),
+            ),
+        );
+    }, [userId, activePageId, t]);
+
     const resolvedProject = project ?? null;
     const sidebarProject =
         resolvedProject ?? (space.scope === 'project' && space.project ? (space.project as unknown as Project) : null);

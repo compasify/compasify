@@ -14,8 +14,23 @@ import {
     yUndoPluginKey,
 } from 'y-prosemirror';
 import * as Y from 'yjs';
+import { base64ToBytes, bytesToBase64 } from '@/lib/base64';
 import { docsRequest } from '@/lib/docsApi';
 import type { EditorCollabMode } from '@/components/editor/extensions/SuggestionMarks';
+import { rebaseUnsent, sharesHistory, unsentText } from './mergeUnsentEdits';
+import {
+    isTransientFailure,
+    keepUnsentEdits,
+    needsRebase,
+    ownUnsentEdits,
+    releaseUnsentEdits,
+    retryDelay,
+    takeUnsentEdits,
+    type UnsentDroppedHandler,
+} from './unsentEditsDelivery';
+import { markUnsent, saveUnsentEdits } from './unsentEditsStore';
+
+export { base64ToBytes, bytesToBase64 };
 
 export type CollabRoomMode = 'page' | 'change_request';
 
@@ -93,6 +108,16 @@ export interface YjsBridgeOptions {
     onChangeRequestRequired?: () => void;
     onReadOnly?: (message?: string | null) => void;
     onError?: (message: string) => void;
+    /** Fires when the bridge starts or stops holding edits the server has not acknowledged. */
+    onUnsentChange?: (hasUnsent: boolean) => void;
+    /** Fires with the text of edits the server refused, so it can still be copied. */
+    onUnsentDropped?: UnsentDroppedHandler;
+}
+
+/** The document at the moment a read-only collaborator sent it as a suggestion. */
+export interface SentDocument {
+    state: Uint8Array;
+    localEdits: number;
 }
 
 export interface YjsBridgeInstance {
@@ -101,43 +126,33 @@ export interface YjsBridgeInstance {
     awareness: Awareness;
     plugins: Plugin[];
     getStatus: () => CollabConnectionStatus;
+    hasUnsent: () => boolean;
     setMode: (mode: EditorCollabMode) => void;
     undo: (view: EditorView) => boolean;
     redo: (view: EditorView) => boolean;
     flushNow: () => Promise<void>;
     resync: () => Promise<void>;
+    /** Whether a read-only collaborator has edits that only exist in this editor. */
+    hasLocalOnlyEdits: () => boolean;
+    captureSent: () => SentDocument;
+    /** Treats a captured document as accepted, then loads the state the server built from it. */
+    acknowledgeSent: (sent: SentDocument) => Promise<void>;
     destroy: () => void;
 }
 
 const REMOTE_ORIGIN = 'compasify-crdt-remote';
 const RESYNC_ORIGIN = 'compasify-crdt-resync';
 
+/** How long edits may stay unsent before they are also written to the device. */
+const PERSIST_AFTER_MS = 1000;
+const PERSIST_DEBOUNCE_MS = 300;
+const MAX_IMMEDIATE_REBASES = 3;
+
 const CURSOR_PALETTE = ['#2563eb', '#059669', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#4f46e5'];
 
 export function pickCollabUserColor(userId: number): string {
     const idx = Math.abs(Math.trunc(userId)) % CURSOR_PALETTE.length;
     return CURSOR_PALETTE[idx] ?? '#2563eb';
-}
-
-export function bytesToBase64(bytes: Uint8Array): string {
-    if (bytes.length === 0) return '';
-    const chunkSize = 0x8000;
-    const chunks: string[] = [];
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-        const slice = bytes.subarray(i, i + chunkSize);
-        chunks.push(String.fromCharCode(...slice));
-    }
-    return btoa(chunks.join(''));
-}
-
-export function base64ToBytes(b64: string): Uint8Array {
-    if (!b64) return new Uint8Array(0);
-    const bin = atob(b64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i += 1) {
-        bytes[i] = bin.charCodeAt(i);
-    }
-    return bytes;
 }
 
 function buildCursorElement(user: { name?: string; color?: string; mode?: string }): HTMLElement {
@@ -196,6 +211,8 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
         onChangeRequestRequired,
         onReadOnly,
         onError,
+        onUnsentChange,
+        onUnsentDropped,
     } = options;
 
     if (roomMode === 'change_request' && !changeRequestId) {
@@ -215,6 +232,9 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
     const channelName = roomMode === 'change_request' ? `change-requests.${changeRequestId}` : `pages.${pageId}`;
 
     let ydoc = new Y.Doc();
+    const unsentKey = `${user.id}:${deltaEndpoint}#${ydoc.clientID}`;
+    /** What the server is known to hold. The difference with `ydoc` is what is still unsent. */
+    let syncedDoc = new Y.Doc();
     let fragment = ydoc.getXmlFragment('prosemirror');
     let awareness = new Awareness(ydoc);
     const userColor = user.color || pickCollabUserColor(user.id);
@@ -324,7 +344,19 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let retryAttempts = 0;
-    let flushing = false;
+    let inFlightUpdate: Uint8Array | null = null;
+    let flushPromise: Promise<void> | null = null;
+    let reportedUnsent = false;
+    /** Changes when the document is rebuilt, which makes answers to older requests meaningless. */
+    let epoch = 0;
+    let needsState = true;
+    let discardLocalOnNextState = false;
+    let localOnlyEdits = 0;
+    let acknowledgedLocalEdits = 0;
+    let persistTimer: ReturnType<typeof setTimeout> | null = null;
+    let persisted = false;
+    let adoptedKeys: string[] = [];
+    let adoptedKept = false;
 
     let pendingAwarenessClients = new Set<number>();
     let awarenessTimer: ReturnType<typeof setTimeout> | null = null;
@@ -335,6 +367,62 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
         onStatusChange?.(next);
     };
 
+    const hasUnsent = () => inFlightUpdate !== null || pendingUpdates.length > 0;
+
+    const hasLocalOnlyEdits = () => localOnlyEdits !== acknowledgedLocalEdits;
+
+    const syncedState = () => Y.encodeStateAsUpdate(syncedDoc);
+
+    const unsentUpdate = () => ({
+        base: syncedState(),
+        update: Y.encodeStateAsUpdate(ydoc, Y.encodeStateVector(syncedDoc)),
+    });
+
+    const unsentEntry = () => ({
+        key: unsentKey,
+        userId: user.id,
+        stateEndpoint,
+        deltaEndpoint,
+        ...unsentUpdate(),
+    });
+
+    const persistUnsent = () => {
+        if (persistTimer) clearTimeout(persistTimer);
+        persistTimer = null;
+        if (destroyed || effectiveReadOnly || !hasUnsent()) return;
+        persisted = true;
+        void saveUnsentEdits(unsentEntry());
+    };
+
+    const schedulePersist = (delay: number) => {
+        if (persistTimer || destroyed) return;
+        persistTimer = setTimeout(persistUnsent, delay);
+    };
+
+    const reportUnsent = () => {
+        const next = hasUnsent();
+        if (destroyed || next === reportedUnsent) return;
+        reportedUnsent = next;
+        markUnsent(unsentKey, next);
+        if (next) {
+            schedulePersist(PERSIST_AFTER_MS);
+        } else {
+            if (persistTimer) clearTimeout(persistTimer);
+            persistTimer = null;
+            if (persisted || adoptedKeys.length > 0) releaseUnsentEdits([unsentKey, ...adoptedKeys]);
+            persisted = false;
+            adoptedKeys = [];
+        }
+        onUnsentChange?.(next);
+    };
+
+    const dropUnsent = () => {
+        const text = unsentText(unsentUpdate());
+        pendingUpdates = [];
+        inFlightUpdate = null;
+        if (text) onUnsentDropped?.(text);
+    };
+
     const scheduleFlush = (delay = flushDelayMs) => {
         if (destroyed || flushTimer || effectiveReadOnly) return;
         flushTimer = setTimeout(() => {
@@ -343,25 +431,44 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
         }, delay);
     };
 
+    const recover = async () => {
+        if (needsState) await fetchAndApplyState();
+        if (!needsState) await flushNow();
+    };
+
     const scheduleRetry = () => {
-        if (destroyed || retryTimer || effectiveReadOnly) return;
+        if (destroyed || retryTimer) return;
         retryAttempts += 1;
-        const backoff = Math.min(10000, 400 * 2 ** Math.min(retryAttempts - 1, 5));
         retryTimer = setTimeout(() => {
             retryTimer = null;
-            void flushNow();
-        }, backoff);
+            void recover();
+        }, retryDelay(retryAttempts));
+    };
+
+    const adoptKeptEdits = async (): Promise<void> => {
+        const kept = await takeUnsentEdits(user.id, deltaEndpoint);
+        if (destroyed) return;
+        for (const edits of kept) {
+            adoptedKeys.push(edits.key);
+            Y.applyUpdate(ydoc, rebaseUnsent(edits, syncedState()));
+        }
+        if (!hasUnsent() && adoptedKeys.length > 0) {
+            releaseUnsentEdits(adoptedKeys);
+            adoptedKeys = [];
+        }
     };
 
     const fetchAndApplyState = async (): Promise<void> => {
         if (destroyed) return;
+        needsState = true;
         setStatus(status === 'connected' ? 'reconnecting' : 'connecting');
         const res = await docsRequest<CollabStateResponse>('GET', stateEndpoint);
         if (destroyed) return;
 
         if (!res.ok || !res.data) {
-            if (res.networkError || res.status === 0) {
-                setStatus('offline');
+            if (isTransientFailure(res)) {
+                setStatus(res.networkError || res.status === 0 ? 'offline' : 'reconnecting');
+                scheduleRetry();
             } else {
                 setStatus('disconnected');
                 if (res.message) onError?.(res.message);
@@ -381,9 +488,12 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
         if (res.data.state_b64) {
             const bytes = base64ToBytes(res.data.state_b64);
             if (bytes.length > 0) {
-                applyFullSnapshot(bytes);
+                applyFullSnapshot(bytes, discardLocalOnNextState);
             }
         }
+        discardLocalOnNextState = false;
+        needsState = false;
+        retryAttempts = 0;
 
         onRemoteSynced?.({
             contentVersion: res.data.content_version,
@@ -391,76 +501,110 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
             updatedAt: res.data.updated_at,
         });
         setStatus('connected');
+        if (!adoptedKept && !effectiveReadOnly) {
+            adoptedKept = true;
+            await adoptKeptEdits();
+        }
     };
 
-    const flushNow = async (): Promise<void> => {
-        if (destroyed || flushing || effectiveReadOnly) return;
+    const reloadWithoutLocalEdits = async () => {
+        discardLocalOnNextState = true;
+        await fetchAndApplyState();
+    };
+
+    /** Sends until nothing is left, or until a failure hands over to the retry timer. */
+    const flushNow = (): Promise<void> => {
+        const drain = async () => {
+            let rebases = 0;
+            do {
+                if (await sendPending()) rebases += 1;
+                if (rebases >= MAX_IMMEDIATE_REBASES) scheduleRetry();
+            } while (!destroyed && !effectiveReadOnly && pendingUpdates.length > 0 && !retryTimer);
+        };
+        flushPromise ??= drain().finally(() => {
+            flushPromise = null;
+            reportUnsent();
+        });
+        return flushPromise;
+    };
+
+    /** Returns whether the server asked for the edits to be merged onto a replaced document. */
+    const sendPending = async (): Promise<boolean> => {
+        if (destroyed || effectiveReadOnly) return false;
         if (flushTimer) {
             clearTimeout(flushTimer);
             flushTimer = null;
         }
-        if (pendingUpdates.length === 0) return;
+        if (pendingUpdates.length === 0) return false;
 
-        flushing = true;
         const batch = pendingUpdates;
         pendingUpdates = [];
         const merged = batch.length === 1 ? batch[0] : Y.mergeUpdates(batch);
+        inFlightUpdate = merged;
+        const sentEpoch = epoch;
 
-        try {
-            const res = await docsRequest<CollabDeltaResponse>('POST', deltaEndpoint, {
-                update_b64: bytesToBase64(merged),
-            });
-            if (destroyed) return;
+        const res = await docsRequest<CollabDeltaResponse>('POST', deltaEndpoint, {
+            update_b64: bytesToBase64(merged),
+        });
+        // A rebuild while waiting already queued these edits again on the new document.
+        if (destroyed || sentEpoch !== epoch) return false;
 
-            if (res.status === 409 && res.data?.change_request_required) {
-                effectiveReadOnly = true;
-                pendingUpdates = [];
-                setStatus('connected');
-                onChangeRequestRequired?.();
-                return;
+        if (needsRebase(res)) {
+            await fetchAndApplyState();
+            if (sentEpoch === epoch) {
+                inFlightUpdate = null;
+                pendingUpdates = [unsentUpdate().update];
             }
+            return true;
+        }
 
+        if (res.status === 409 && res.data?.change_request_required) {
+            dropUnsent();
+            effectiveReadOnly = true;
+            setStatus('connected');
+            onChangeRequestRequired?.();
+            return false;
+        }
+
+        if (!res.ok && isTransientFailure(res)) {
+            inFlightUpdate = null;
+            pendingUpdates = [merged, ...pendingUpdates];
+            setStatus(res.networkError || res.status === 0 ? 'offline' : 'reconnecting');
+            scheduleRetry();
+            persistUnsent();
+            return false;
+        }
+
+        if (!res.ok) {
+            dropUnsent();
             if (res.status === 403) {
                 effectiveReadOnly = true;
-                pendingUpdates = [];
                 onReadOnly?.(res.message);
-                await fetchAndApplyState();
-                return;
+            } else if (res.message) {
+                onError?.(res.message);
             }
+            await reloadWithoutLocalEdits();
+            return false;
+        }
 
-            if (!res.ok) {
-                if (res.networkError || res.status === 0 || res.status >= 500) {
-                    pendingUpdates = [merged, ...pendingUpdates];
-                    setStatus(res.networkError || res.status === 0 ? 'offline' : 'reconnecting');
-                    scheduleRetry();
-                    return;
-                }
-                if (res.message) onError?.(res.message);
-                await fetchAndApplyState();
-                return;
-            }
+        inFlightUpdate = null;
+        Y.applyUpdate(syncedDoc, merged);
+        retryAttempts = 0;
+        setStatus('connected');
 
-            retryAttempts = 0;
-            setStatus('connected');
-
-            if (res.data?.resync_required && res.data.canonical_state_b64) {
-                const canonical = base64ToBytes(res.data.canonical_state_b64);
-                if (canonical.length > 0) {
-                    applyFullSnapshot(canonical);
-                }
-            }
-
-            onRemoteSynced?.({
-                contentVersion: res.data?.content_version,
-                draftVersion: res.data?.draft_version,
-                updatedAt: res.data?.updated_at,
-            });
-        } finally {
-            flushing = false;
-            if (!destroyed && pendingUpdates.length > 0 && !retryTimer) {
-                scheduleFlush(flushDelayMs);
+        if (res.data?.resync_required && res.data.canonical_state_b64) {
+            const canonical = base64ToBytes(res.data.canonical_state_b64);
+            if (canonical.length > 0) {
+                applyFullSnapshot(canonical);
             }
         }
+
+        onRemoteSynced?.({
+            contentVersion: res.data?.content_version,
+            draftVersion: res.data?.draft_version,
+            updatedAt: res.data?.updated_at,
+        });
+        return false;
     };
 
     const flushAwareness = async () => {
@@ -483,9 +627,14 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
     const handleDocUpdate = (update: Uint8Array, origin: unknown) => {
         if (destroyed) return;
         if (origin === REMOTE_ORIGIN || origin === RESYNC_ORIGIN) return;
-        if (effectiveReadOnly) return;
+        if (effectiveReadOnly) {
+            localOnlyEdits += 1;
+            return;
+        }
 
         pendingUpdates.push(update);
+        reportUnsent();
+        if (persisted) schedulePersist(PERSIST_DEBOUNCE_MS);
         scheduleFlush();
     };
 
@@ -508,23 +657,27 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
         }
     };
 
-    function applyFullSnapshot(bytes: Uint8Array) {
+    function applyFullSnapshot(bytes: Uint8Array, discardLocal = false) {
         if (destroyed) return;
-        if (!hasAppliedState && fragment.length === 0) {
+        const firstState = !hasAppliedState;
+        hasAppliedState = true;
+
+        if (!discardLocal && sharesHistory(syncedState(), bytes)) {
+            Y.applyUpdate(syncedDoc, bytes);
             Y.applyUpdate(ydoc, bytes, RESYNC_ORIGIN);
-            hasAppliedState = true;
+            if (!firstState) onReset?.();
             return;
         }
 
-        if (flushTimer) {
-            clearTimeout(flushTimer);
-            flushTimer = null;
-        }
-        if (retryTimer) {
-            clearTimeout(retryTimer);
-            retryTimer = null;
-        }
+        const hasLocal = !discardLocal && (hasUnsent() || hasLocalOnlyEdits());
+        const rebased = hasLocal ? rebaseUnsent(unsentUpdate(), bytes) : null;
+
+        epoch += 1;
+        inFlightUpdate = null;
         pendingUpdates = [];
+        syncedDoc.destroy();
+        syncedDoc = new Y.Doc();
+        Y.applyUpdate(syncedDoc, bytes);
 
         if (onPluginsChange) {
             ydoc.off('update', handleDocUpdate);
@@ -550,26 +703,29 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
             fragment = nextFragment;
             awareness = nextAwareness;
             plugins = buildPlugins(nextFragment, nextAwareness);
-            hasAppliedState = true;
-            onPluginsChange(plugins);
         } else {
-            const localSv = Y.decodeStateVector(Y.encodeStateVector(ydoc));
-            const decoded = Y.decodeUpdate(bytes);
-            const hasOverlap = decoded.structs.some((s) => (localSv.get(s.id.client) ?? 0) > s.id.clock);
-
-            if (!hasOverlap && fragment.length > 0) {
-                ydoc.transact(() => {
-                    if (fragment.length > 0) {
-                        fragment.delete(0, fragment.length);
-                    }
-                }, RESYNC_ORIGIN);
-            }
+            ydoc.transact(() => {
+                if (fragment.length > 0) {
+                    fragment.delete(0, fragment.length);
+                }
+            }, RESYNC_ORIGIN);
             Y.applyUpdate(ydoc, bytes, RESYNC_ORIGIN);
-            hasAppliedState = true;
         }
 
+        // A local origin puts the edits back in the outgoing queue.
+        if (rebased) Y.applyUpdate(ydoc, rebased);
+        onPluginsChange?.(plugins);
+        reportUnsent();
         onReset?.();
     }
+
+    const applyRemoteUpdate = (bytes: Uint8Array) => {
+        Y.applyUpdate(syncedDoc, bytes);
+        Y.applyUpdate(ydoc, bytes, REMOTE_ORIGIN);
+        hasAppliedState = true;
+        // An earlier broadcast was missed, so this one cannot be shown until the full state arrives.
+        if (syncedDoc.store.pendingStructs && !needsState) void fetchAndApplyState();
+    };
 
     ydoc.on('update', handleDocUpdate);
     awareness.on('update', handleAwarenessUpdate);
@@ -584,8 +740,7 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
             if (payload.reset) {
                 applyFullSnapshot(bytes);
             } else {
-                Y.applyUpdate(ydoc, bytes, REMOTE_ORIGIN);
-                hasAppliedState = true;
+                applyRemoteUpdate(bytes);
             }
             onRemoteSynced?.({
                 contentVersion: payload.content_version,
@@ -610,8 +765,7 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
             if (payload.reset) {
                 applyFullSnapshot(bytes);
             } else {
-                Y.applyUpdate(ydoc, bytes, REMOTE_ORIGIN);
-                hasAppliedState = true;
+                applyRemoteUpdate(bytes);
             }
             onRemoteSynced?.({
                 draftVersion: payload.draft_version,
@@ -636,12 +790,52 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
         }
     }
 
+    let stopWatchingConnection: (() => void) | null = null;
+    if (echoIsConfigured()) {
+        try {
+            let dropped = false;
+            stopWatchingConnection = echo().connector.onConnectionChange((next) => {
+                if (next !== 'connected') {
+                    dropped = true;
+                } else if (dropped) {
+                    // Broadcasts sent while the socket was down are gone, so load what they carried.
+                    dropped = false;
+                    void fetchAndApplyState();
+                }
+            });
+        } catch {
+            // Echo unavailable; HTTP sync still works cleanly
+        }
+    }
+
+    const handleOnline = () => {
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = null;
+        void recover();
+    };
+    if (typeof window !== 'undefined') {
+        window.addEventListener('online', handleOnline);
+        window.addEventListener('pagehide', persistUnsent);
+    }
+
+    ownUnsentEdits(unsentKey);
     await fetchAndApplyState();
 
     const destroy = () => {
         if (destroyed) return;
+        const entry = hasUnsent() && !effectiveReadOnly ? unsentEntry() : null;
         destroyed = true;
+        markUnsent(unsentKey, false);
+        if (entry) keepUnsentEdits(entry, onUnsentDropped);
+        // The entry above already contains the edits adopted from earlier visits.
+        releaseUnsentEdits(entry ? adoptedKeys : [unsentKey, ...adoptedKeys]);
 
+        stopWatchingConnection?.();
+        if (typeof window !== 'undefined') {
+            window.removeEventListener('online', handleOnline);
+            window.removeEventListener('pagehide', persistUnsent);
+        }
+        if (persistTimer) clearTimeout(persistTimer);
         if (flushTimer) {
             clearTimeout(flushTimer);
             flushTimer = null;
@@ -678,6 +872,7 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
 
         awareness.destroy();
         ydoc.destroy();
+        syncedDoc.destroy();
         setStatus('disconnected');
     };
 
@@ -695,6 +890,7 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
             return plugins;
         },
         getStatus: () => status,
+        hasUnsent,
         setMode: (mode: EditorCollabMode) => {
             if (destroyed) return;
             currentMode = mode;
@@ -704,6 +900,14 @@ export async function createYjsCollabBridge(options: YjsBridgeOptions): Promise<
         redo: (view: EditorView) => redo(view.state),
         flushNow,
         resync: fetchAndApplyState,
+        hasLocalOnlyEdits,
+        captureSent: () => ({ state: Y.encodeStateAsUpdate(ydoc), localEdits: localOnlyEdits }),
+        acknowledgeSent: async (sent) => {
+            if (destroyed) return;
+            Y.applyUpdate(syncedDoc, sent.state);
+            acknowledgedLocalEdits = sent.localEdits;
+            await fetchAndApplyState();
+        },
         destroy,
     };
 }

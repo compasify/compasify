@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { showUnsentDropped } from '@/components/docs/unsentDroppedToast';
 import { AssetsTab } from '@/components/docs/AssetsTab';
 import { ConvertSelectionToIssueModal, type ConvertedIssue } from '@/components/docs/ConvertSelectionToIssueModal';
 import { DocsLayout } from '@/components/docs/DocsLayout';
@@ -99,6 +100,7 @@ const DocsAiAssistantDrawer = lazy(() =>
 );
 
 const AUTOSAVE_DELAY = 800;
+const SUGGEST_DELAY = 900;
 const OFFLINE_RETRY_DELAY = 5000;
 
 type BlockedState = { kind: 'locked' | 'denied' | 'validation' | 'error'; message?: string | null };
@@ -185,10 +187,14 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
     const [changeRequestCount, setChangeRequestCount] = useState<number>(docs.changeRequestCount ?? 0);
     const [collabStatus, setCollabStatus] = useState<CollabConnectionStatus>('disconnected');
+    const [collabUnsent, setCollabUnsent] = useState(false);
+    const [titleUnsent, setTitleUnsent] = useState(false);
     const [collabPlugins, setCollabPlugins] = useState<Plugin[] | null>(null);
     const [suggestions, setSuggestions] = useState<SuggestionSummary[]>(() =>
         extractSuggestionsFromDoc(docs.page.content_json),
     );
+    const titleDirtyRef = useRef(false);
+    const suggestDirtyRef = useRef(false);
     const collabBridgeRef = useRef<YjsBridgeInstance | null>(null);
     const [spaceModalState, setSpaceModalState] = useState<{ open: boolean; mode: 'create' | 'manage' }>({
         open: false,
@@ -495,7 +501,14 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             if (dirtyRef.current) setSyncStatus('offline');
         };
         const onBeforeUnload = (e: BeforeUnloadEvent) => {
-            if (dirtyRef.current) e.preventDefault();
+            if (
+                dirtyRef.current ||
+                titleDirtyRef.current ||
+                suggestDirtyRef.current ||
+                collabBridgeRef.current?.hasUnsent()
+            ) {
+                e.preventDefault();
+            }
         };
         window.addEventListener('online', onOnline);
         window.addEventListener('offline', onOffline);
@@ -530,15 +543,36 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         syncSourceToEditor(latestSourceRef.current);
     }, [syncSourceToEditor]);
 
+    /** Saves source edits before the realtime bridge reloads the page from the server. */
+    const saveSourceEdits = useCallback(async (): Promise<boolean> => {
+        flushPendingSourceSync();
+        if (!canEditRef.current) return true;
+        for (let attempt = 0; attempt < 3 && dirtyRef.current; attempt++) {
+            while (savingRef.current) await new Promise((resolve) => setTimeout(resolve, 50));
+            if (dirtyRef.current) await flushRef.current();
+        }
+        if (dirtyRef.current) toast.error(t('docs.sync.needsSave'));
+        return !dirtyRef.current;
+    }, [flushPendingSourceSync, t]);
+
     const handleViewModeChange = useCallback(
-        (nextMode: DocEditorViewMode) => {
+        async (nextMode: DocEditorViewMode) => {
             if (nextMode === viewModeRef.current) return;
             if (viewModeRef.current === 'rich') {
+                // Leaving rich mode closes the realtime bridge, so the server must have every edit first.
+                const bridge = collabBridgeRef.current;
+                await bridge?.flushNow();
+                if (bridge?.hasUnsent()) {
+                    toast.error(t('docs.sync.needsSave'));
+                    return;
+                }
                 const currentDoc = (editorRef.current?.getJSON() as TipTapDoc | undefined) ?? page.content_json;
                 const md = tipTapToMarkdown(currentDoc);
                 latestSourceRef.current = md;
                 sourcePendingSyncRef.current = false;
                 setSourceMarkdown(md);
+            } else if (nextMode === 'rich') {
+                if (!(await saveSourceEdits())) return;
             } else {
                 flushPendingSourceSync();
             }
@@ -548,7 +582,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             }
             setViewMode(nextMode);
         },
-        [flushPendingSourceSync, isRichDoc, page.content_json],
+        [flushPendingSourceSync, isRichDoc, page.content_json, saveSourceEdits, t],
     );
 
     const handleSourceChange = useCallback(
@@ -580,7 +614,62 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     }, [flushPendingSourceSync, page.content_json, t]);
 
     const suggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const sendSuggestionRef = useRef<() => Promise<void>>(async () => {});
+    const suggestSendingRef = useRef(false);
     const titleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const scheduleSuggestion = useCallback((delay: number) => {
+        if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
+        suggestTimerRef.current = setTimeout(() => {
+            suggestTimerRef.current = null;
+            void sendSuggestionRef.current();
+        }, delay);
+    }, []);
+
+    sendSuggestionRef.current = async () => {
+        if (suggestSendingRef.current) return;
+        suggestSendingRef.current = true;
+        try {
+            for (let attempt = 0; attempt < 4 && suggestDirtyRef.current; attempt++) {
+                const bridge = collabBridgeRef.current;
+                const doc = editorRef.current?.getJSON();
+                if (!bridge || !doc) return;
+                const sent = bridge.captureSent();
+                suggestDirtyRef.current = false;
+                setSyncStatus('saving');
+                const res = await docsRequest<{ content_version?: number; conflict?: boolean }>(
+                    'POST',
+                    `/docs/${page.id}/suggestions/propose`,
+                    { expected_version: versionRef.current, proposed_content_json: doc },
+                );
+                if (res.ok) {
+                    if (res.data?.content_version) versionRef.current = res.data.content_version;
+                    await bridge.acknowledgeSent(sent);
+                    setSyncStatus(suggestDirtyRef.current ? 'saving' : 'saved');
+                    continue;
+                }
+                if (res.status === 409 && res.data?.conflict) {
+                    // Someone saved first: load their version under this suggestion and send it again.
+                    suggestDirtyRef.current = true;
+                    await bridge.resync();
+                    continue;
+                }
+                if (res.networkError || res.status >= 500) {
+                    suggestDirtyRef.current = true;
+                    setSyncStatus('offline');
+                    return;
+                }
+                setSyncStatus('blocked');
+                toast.error(res.message ?? t('docs.sync.suggestionRefused'));
+                return;
+            }
+        } finally {
+            suggestSendingRef.current = false;
+            if (suggestDirtyRef.current && collabBridgeRef.current && !suggestTimerRef.current) {
+                scheduleSuggestion(OFFLINE_RETRY_DELAY);
+            }
+        }
+    };
 
     const handleEditorChange = useCallback(
         (doc: TipTapDoc) => {
@@ -592,19 +681,14 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 setSourceMarkdown(md);
             }
             if (collabBridgeRef.current && viewModeRef.current === 'rich') {
-                if (!canEditRef.current && editorModeRef.current === 'suggesting') {
-                    if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
-                    suggestTimerRef.current = setTimeout(() => {
-                        void docsRequest<{ content_version?: number }>('POST', `/docs/${page.id}/suggestions/propose`, {
-                            expected_version: versionRef.current,
-                            proposed_content_json: doc,
-                        }).then((res) => {
-                            if (res.ok && res.data?.content_version) {
-                                versionRef.current = res.data.content_version;
-                                setSyncStatus('saved');
-                            }
-                        });
-                    }, 900);
+                if (
+                    !canEditRef.current &&
+                    editorModeRef.current === 'suggesting' &&
+                    collabBridgeRef.current.hasLocalOnlyEdits()
+                ) {
+                    suggestDirtyRef.current = true;
+                    setSyncStatus('saving');
+                    scheduleSuggestion(SUGGEST_DELAY);
                 }
                 return;
             }
@@ -612,8 +696,39 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             dirtyRef.current = true;
             schedule();
         },
-        [page.id, schedule],
+        [schedule, scheduleSuggestion],
     );
+
+    const setTitleDirty = (dirty: boolean) => {
+        titleDirtyRef.current = dirty;
+        setTitleUnsent(dirty);
+    };
+
+    const saveTitle = async (): Promise<void> => {
+        if (titleTimerRef.current) clearTimeout(titleTimerRef.current);
+        titleTimerRef.current = null;
+        if (!titleDirtyRef.current) return;
+        const sentTitle = titleRef.current;
+        const res = await docsRequest<PageDto>('PATCH', `/docs/${page.id}`, { title: sentTitle });
+        if (res.ok && res.data) {
+            const updated = res.data;
+            setPage((prev) => ({ ...updated, content_json: prev.content_json, title: titleRef.current }));
+            setTree((prev) => prev.map((item) => (item.id === page.id ? { ...item, title: updated.title } : item)));
+            if (titleRef.current === sentTitle) {
+                setTitleDirty(false);
+                setSyncStatus('saved');
+            }
+        } else if (res.networkError || res.status >= 500) {
+            setSyncStatus('offline');
+            titleTimerRef.current ??= setTimeout(() => void saveTitle(), OFFLINE_RETRY_DELAY);
+        } else {
+            setTitleDirty(false);
+            setSyncStatus('blocked');
+            toast.error(res.message ?? t('docs.errors.generic'));
+        }
+    };
+    const saveTitleRef = useRef(saveTitle);
+    saveTitleRef.current = saveTitle;
 
     const handleTitleChange = (next: string) => {
         setTitle(next);
@@ -622,24 +737,8 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         if (collabBridgeRef.current && viewModeRef.current === 'rich') {
             if (titleTimerRef.current) clearTimeout(titleTimerRef.current);
             setSyncStatus('saving');
-            titleTimerRef.current = setTimeout(() => {
-                titleTimerRef.current = null;
-                void docsRequest<PageDto>('PATCH', `/docs/${page.id}`, { title: titleRef.current }).then((res) => {
-                    if (res.ok && res.data) {
-                        const updated = res.data;
-                        setPage((prev) => ({ ...updated, content_json: prev.content_json, title: titleRef.current }));
-                        setTree((prev) =>
-                            prev.map((item) => (item.id === page.id ? { ...item, title: updated.title } : item)),
-                        );
-                        setSyncStatus('saved');
-                    } else if (res.networkError) {
-                        setSyncStatus('offline');
-                    } else {
-                        setSyncStatus('blocked');
-                        toast.error(res.message ?? t('docs.errors.generic'));
-                    }
-                });
-            }, AUTOSAVE_DELAY);
+            setTitleDirty(true);
+            titleTimerRef.current = setTimeout(() => void saveTitle(), AUTOSAVE_DELAY);
             return;
         }
         dirtyRef.current = true;
@@ -716,7 +815,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 content_version: payload.content_version,
                 updated_at: payload.updated_at,
             }));
-            if (!titleTimerRef.current) {
+            if (!titleDirtyRef.current) {
                 setTitle(payload.title);
                 titleRef.current = payload.title;
             }
@@ -833,7 +932,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                 content_version: latest.content_version,
                                 updated_at: latest.updated_at,
                             }));
-                            if (!titleTimerRef.current) {
+                            if (!titleDirtyRef.current) {
                                 setTitle(latest.title);
                                 titleRef.current = latest.title;
                             }
@@ -850,6 +949,10 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 onError: (msg) => {
                     if (!cancelled) toast.error(msg);
                 },
+                onUnsentChange: (next) => {
+                    if (!cancelled) setCollabUnsent(next);
+                },
+                onUnsentDropped: (text) => showUnsentDropped(t, text),
             });
 
             if (cancelled) {
@@ -866,13 +969,17 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 clearTimeout(suggestTimerRef.current);
                 suggestTimerRef.current = null;
             }
-            if (titleTimerRef.current) {
-                clearTimeout(titleTimerRef.current);
-                titleTimerRef.current = null;
+            // The first request leaves before the bridge below is closed.
+            if (suggestDirtyRef.current) void sendSuggestionRef.current();
+            if (titleDirtyRef.current) void saveTitleRef.current();
+            const bridge = collabBridgeRef.current;
+            if (bridge?.hasUnsent() && bridge.getStatus() !== 'connected') {
+                toast.info(t('docs.sync.unsentKept'));
             }
-            collabBridgeRef.current?.destroy();
+            bridge?.destroy();
             collabBridgeRef.current = null;
             setCollabPlugins(null);
+            setCollabUnsent(false);
         };
     }, [page.id, viewMode, requireChangeRequests, effectiveCanEdit, props.auth?.user]);
 
@@ -952,7 +1059,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         if (templateForm.name.trim()) body.name = templateForm.name.trim();
         if (templateForm.description.trim()) body.description = templateForm.description.trim();
         if (templateForm.category.trim()) body.category = templateForm.category.trim();
-        if (dirtyRef.current) await flushRef.current();
+        if (!(await saveEverything())) return;
         const res = await docsRequest<PageTemplateDto>('POST', `/docs/${page.id}/save-as-template`, body);
         if (res.ok) {
             setTemplateOpen(false);
@@ -1137,6 +1244,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 clearTimeout(titleTimerRef.current);
                 titleTimerRef.current = null;
             }
+            setTitleDirty(false);
             const normalizedDoc = normalizeDocContent(restored.content_json);
             versionRef.current = restored.content_version;
             setTitle(restored.title);
@@ -1340,16 +1448,15 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     }, []);
 
     const exitEditMode = useCallback(async () => {
-        if (dirtyRef.current && canEditRef.current) {
-            await flushRef.current();
-        }
         if (viewModeRef.current !== 'rich') {
-            flushPendingSourceSync();
+            if (!(await saveSourceEdits())) return;
             setViewMode('rich');
+        } else if (dirtyRef.current && canEditRef.current) {
+            await flushRef.current();
         }
         setEditorMode('viewing');
         syncEditQueryParam(false);
-    }, [flushPendingSourceSync]);
+    }, [saveSourceEdits]);
 
     const handleEditorModeChange = useCallback(
         async (nextMode: EditorCollabMode) => {
@@ -1386,13 +1493,24 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [enterEditMode, isRichDoc]);
 
+    /** Waits until the server holds every edit, because versions and templates are copied from there. */
+    const saveEverything = async (): Promise<boolean> => {
+        if (viewModeRef.current !== 'rich' || !collabBridgeRef.current) return saveSourceEdits();
+        await saveTitle();
+        await collabBridgeRef.current.flushNow();
+        if (!titleDirtyRef.current && !collabBridgeRef.current.hasUnsent()) return true;
+        toast.error(t('docs.sync.needsSave'));
+        return false;
+    };
+
     const handlePublishUpdate = async (
         notifyWatchers: boolean,
         opts?: { versionName?: string; versionNote?: string },
     ): Promise<boolean> => {
         setPublishBusy(true);
-        if (dirtyRef.current) {
-            await flushRef.current();
+        if (!(await saveEverything())) {
+            setPublishBusy(false);
+            return false;
         }
         const body: Record<string, unknown> = { notify_watchers: notifyWatchers };
         if (opts?.versionName?.trim()) body.version_name = opts.versionName.trim();
@@ -1422,6 +1540,13 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         return true;
     };
 
+    const collabStalled = collabStatus === 'offline' || collabStatus === 'reconnecting';
+    const visibleSyncStatus: SyncStatus =
+        collabUnsent && collabStalled
+            ? 'blocked'
+            : (collabUnsent || titleUnsent) && syncStatus === 'saved'
+              ? 'saving'
+              : syncStatus;
     const restrictedAncestor = docs.restrictedAncestor ?? page.restricted_ancestor ?? null;
     const databaseId = typeof page.properties?.database_id === 'number' ? page.properties.database_id : null;
     const smartLinkUrl = typeof page.properties?.external_url === 'string' ? page.properties.external_url : '';
@@ -1451,7 +1576,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             page={page}
                             tree={tree}
                             title={title}
-                            syncStatus={syncStatus}
+                            syncStatus={visibleSyncStatus}
                             currentUserId={currentUserId}
                             permissions={permissions}
                             commentCount={openComments}

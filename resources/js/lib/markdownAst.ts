@@ -158,6 +158,200 @@ function stripFrontmatter(md: string): string {
     return match ? md.slice(match[0].length) : md;
 }
 
+const PRESERVED_NODE_TYPES = new Set([
+    ...INLINE_NODE_TYPES,
+    'paragraph',
+    'heading',
+    'horizontalRule',
+    'codeBlock',
+    'mermaidBlock',
+    'layoutColumns',
+    'layoutColumn',
+    'tabsBlock',
+    'tabPanel',
+    'excerpt',
+    'excerptInclude',
+    'contentByLabel',
+    'pagePropertiesReport',
+    'inlineTasksReport',
+    'inlineDatabase',
+    'jqlIssuesBlock',
+    'openApiBlock',
+    'syncedBlock',
+    'blockquote',
+    'callout',
+    'toggleBlock',
+    'tocBlock',
+    'image',
+    'mediaEmbed',
+    'smartLink',
+    'mathBlock',
+    'footnoteDefinition',
+    'bulletList',
+    'orderedList',
+    'taskList',
+    'listItem',
+    'taskItem',
+    'table',
+    'tableRow',
+    'tableHeader',
+    'tableCell',
+]);
+const PRESERVED_MARK_TYPES = new Set([
+    'code',
+    'bold',
+    'italic',
+    'strike',
+    'underline',
+    'subscript',
+    'superscript',
+    'highlight',
+    'textStyle',
+    'link',
+    'commentHighlight',
+    'suggestionInsert',
+    'suggestionDelete',
+]);
+const URL_ATTRS = ['href', 'src', 'url', 'spec_url', 'icon_url', 'image_url'];
+const DIRECTIVE_BLOCK_TYPES = new Set(['inlineDatabase', 'jqlIssuesBlock', 'openApiBlock', 'table']);
+
+function hasSafeUrls(attrs: unknown): boolean {
+    if (attrs === undefined || attrs === null) return true;
+    if (typeof attrs !== 'object' || Array.isArray(attrs)) return false;
+    const record = attrs as Record<string, unknown>;
+    return URL_ATTRS.every((key) => !record[key] || (typeof record[key] === 'string' && isSafeUrl(record[key])));
+}
+
+/** Rejects node types the editor cannot load, because one unknown type would blank the whole page. */
+function isPreservableNode(raw: unknown, depth = 0): raw is TipTapNode {
+    if (!raw || typeof raw !== 'object' || depth >= MAX_NESTING_DEPTH) return false;
+    const node = raw as TipTapNode;
+    if (!PRESERVED_NODE_TYPES.has(node.type) || !hasSafeUrls(node.attrs)) return false;
+    if (node.type === 'text' && (typeof node.text !== 'string' || !node.text)) return false;
+    if (node.marks !== undefined) {
+        if (!Array.isArray(node.marks)) return false;
+        if (!node.marks.every((m) => m && PRESERVED_MARK_TYPES.has(m.type) && hasSafeUrls(m.attrs))) return false;
+    }
+    if (node.content === undefined) return true;
+    return Array.isArray(node.content) && node.content.every((child) => isPreservableNode(child, depth + 1));
+}
+
+/** One-line JSON directive for blocks that Markdown has no syntax for. */
+function serializeBlockDirective(node: TipTapNode): string {
+    const json = JSON.stringify({ type: node.type, attrs: node.attrs, content: node.content });
+    return `<!-- block:${json.replace(/</g, '\\u003c').replace(/>/g, '\\u003e')} -->`;
+}
+
+function parseBlockDirective(line: string): TipTapNode | null {
+    if (!line.startsWith('<!-- block:') || !line.endsWith('-->')) return null;
+    try {
+        const raw = JSON.parse(line.slice(11, -3).trim()) as unknown;
+        return isPreservableNode(raw) && DIRECTIVE_BLOCK_TYPES.has(raw.type) ? raw : null;
+    } catch {
+        return null;
+    }
+}
+
+function parseSyncedBlockAttrs(line: string): Record<string, unknown> | null {
+    if (!line.startsWith(':::synced{')) return null;
+    try {
+        const raw = JSON.parse(line.slice(9)) as Record<string, unknown>;
+        if (typeof raw.sync_group_id !== 'string') return null;
+        if (raw.sync_group_id && !isSafeAnchorId(raw.sync_group_id)) return null;
+        return {
+            sync_group_id: raw.sync_group_id,
+            source_page_id: typeof raw.source_page_id === 'number' ? raw.source_page_id : null,
+            restricted: raw.restricted === true,
+            can_edit: raw.can_edit !== false,
+        };
+    } catch {
+        return null;
+    }
+}
+
+/** Marks that attach comments and suggestions to text, with the tag that carries them in Markdown source. */
+const ANNOTATION_TAGS: Record<string, { tag: string; attrs: Record<string, string> }> = {
+    commentHighlight: { tag: 'comment', attrs: { anchorId: 'id' } },
+    suggestionInsert: {
+        tag: 'ins',
+        attrs: {
+            suggestion_id: 'data-suggestion-id',
+            author_id: 'data-author-id',
+            author_name: 'data-author-name',
+            created_at: 'data-created-at',
+        },
+    },
+    suggestionDelete: {
+        tag: 'del',
+        attrs: {
+            suggestion_id: 'data-suggestion-id',
+            author_id: 'data-author-id',
+            author_name: 'data-author-name',
+            created_at: 'data-created-at',
+        },
+    },
+};
+
+function escapeTagAttr(value: string): string {
+    return value
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\s+/g, ' ');
+}
+
+function unescapeTagAttr(value: string): string {
+    return value
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&amp;/g, '&');
+}
+
+function wrapAnnotations(out: string, marks: TipTapMark[] | undefined): string {
+    let wrapped = out;
+    for (const mark of marks ?? []) {
+        const spec = ANNOTATION_TAGS[mark.type];
+        if (!spec) continue;
+        const attrs = Object.entries(spec.attrs)
+            .map(([key, name]) => [name, strAttr(mark.attrs, key)])
+            .filter(([, value]) => value)
+            .map(([name, value]) => ` ${name}="${escapeTagAttr(value)}"`)
+            .join('');
+        if (attrs) wrapped = `<${spec.tag}${attrs}>${wrapped}</${spec.tag}>`;
+    }
+    return wrapped;
+}
+
+function parseAnnotation(text: string, start: number): { mark: TipTapMark; inner: string; end: number } | null {
+    for (const [type, spec] of Object.entries(ANNOTATION_TAGS)) {
+        if (!text.startsWith(`<${spec.tag} `, start)) continue;
+        const openEnd = text.indexOf('>', start);
+        if (openEnd === -1) return null;
+        const openTag = text.slice(start, openEnd);
+        const attrs: Record<string, unknown> = {};
+        for (const [key, name] of Object.entries(spec.attrs)) {
+            const value = openTag.match(new RegExp(` ${name}="([^"]*)"`))?.[1];
+            if (value === undefined) continue;
+            attrs[key] = key === 'author_id' ? Number(value) || 0 : unescapeTagAttr(value);
+        }
+        if (!attrs.anchorId && !attrs.suggestion_id) return null;
+
+        const tagRe = new RegExp(`<${spec.tag} |</${spec.tag}>`, 'g');
+        tagRe.lastIndex = openEnd + 1;
+        let depth = 1;
+        for (let m = tagRe.exec(text); m; m = tagRe.exec(text)) {
+            depth += m[0].startsWith('</') ? -1 : 1;
+            if (depth === 0) {
+                return { mark: { type, attrs }, inner: text.slice(openEnd + 1, m.index), end: tagRe.lastIndex };
+            }
+        }
+        return null;
+    }
+    return null;
+}
+
 function splitTableRow(line: string): string[] {
     let inner = line.trim();
     if (inner.startsWith('|')) inner = inner.slice(1);
@@ -439,6 +633,26 @@ function parseInline(text: string, depth = 0): TipTapNode[] {
                 i = close + 1;
                 continue;
             }
+        }
+
+        // Line break <br>
+        const lineBreak = text[i] === '<' ? /^<br\s*\/?>/i.exec(text.slice(i, i + 8)) : null;
+        if (lineBreak) {
+            nodes.push({ type: 'hardBreak' });
+            i += lineBreak[0].length;
+            continue;
+        }
+
+        // Comment and suggestion anchors
+        const annotation = text[i] === '<' ? parseAnnotation(text, i) : null;
+        if (annotation) {
+            for (const n of parseInline(annotation.inner, depth + 1)) {
+                const marks = [...(n.marks ?? []), annotation.mark];
+                if (n.type === 'text') pushText(n.text ?? '', marks);
+                else nodes.push({ ...n, marks });
+            }
+            i = annotation.end;
+            continue;
         }
 
         // Underline <u>...</u>
@@ -823,6 +1037,14 @@ function parseBlocks(lines: string[], depth = 0): TipTapNode[] {
             continue;
         }
 
+        const directiveBlock = parseBlockDirective(trimmed);
+        if (directiveBlock) {
+            pendingCodeMeta = null;
+            blocks.push(directiveBlock);
+            i++;
+            continue;
+        }
+
         // TOC directive
         if (trimmed === '[[toc]]' || trimmed === '<!-- compasify:toc -->') {
             pendingCodeMeta = null;
@@ -1154,6 +1376,24 @@ function parseBlocks(lines: string[], depth = 0): TipTapNode[] {
             }
         }
 
+        // :::synced{"sync_group_id":"..."}
+        const syncedAttrs = parseSyncedBlockAttrs(trimmed);
+        const syncedContainer = syncedAttrs ? extractColonContainerLines(lines, i) : null;
+        if (syncedAttrs && syncedContainer) {
+            pendingCodeMeta = null;
+            // The editor rejects a page where one synced block contains another.
+            const inner = parseBlocks(syncedContainer.body, depth + 1).flatMap((n) =>
+                n.type === 'syncedBlock' ? (n.content ?? []) : [n],
+            );
+            blocks.push({
+                type: 'syncedBlock',
+                attrs: syncedAttrs,
+                content: inner.length > 0 ? inner : [{ type: 'paragraph' }],
+            });
+            i = syncedContainer.nextIndex;
+            continue;
+        }
+
         // :::excerpt{name="..." hidden=false}
         if (trimmed.startsWith(':::excerpt')) {
             pendingCodeMeta = null;
@@ -1329,7 +1569,7 @@ function parseBlocks(lines: string[], depth = 0): TipTapNode[] {
         while (
             i < lines.length &&
             lines[i].trim() !== '' &&
-            !/^(#{1,6}\s|>\s?|`{3,}|~{3,}|<details|:::(columns|tabs|excerpt|toggle)|\[\[toc\]\]|\[\[page:\d+\||\[\[excerpt-include:\d+|<!-- (smartlink|media|code|macro):|\$\$|\[\^)/.test(
+            !/^(#{1,6}\s|>\s?|`{3,}|~{3,}|<details|:::(columns|tabs|excerpt|toggle|synced)|\[\[toc\]\]|\[\[page:\d+\||\[\[excerpt-include:\d+|<!-- (smartlink|media|code|macro|block):|\$\$|\[\^)/.test(
                 lines[i].trim(),
             ) &&
             !matchListLine(lines[i])
@@ -1338,7 +1578,12 @@ function parseBlocks(lines: string[], depth = 0): TipTapNode[] {
             paraLines.push(lines[i]);
             i++;
         }
-        blocks.push(...paragraphNodes(paraLines.join(' ')));
+        // Two trailing spaces are Markdown's own line break.
+        const paragraphText = paraLines
+            .map((l, idx) => (idx < paraLines.length - 1 && / {2,}$/.test(l) ? `${l.trimEnd()}<br>` : `${l} `))
+            .join('')
+            .slice(0, -1);
+        blocks.push(...paragraphNodes(paragraphText));
     }
 
     return blocks;
@@ -1362,92 +1607,94 @@ function strAttr(attrs: Record<string, unknown> | undefined, key: string, fallba
 
 function serializeInline(nodes: TipTapNode[] | undefined, clean: boolean): string {
     if (!nodes) return '';
+    const serializeNode = (node: TipTapNode): string => {
+        switch (node.type) {
+            case 'text': {
+                let out = node.text ?? '';
+                for (const mark of node.marks ?? []) {
+                    if (mark.type === 'code') out = `\`${out}\``;
+                    else if (mark.type === 'bold') out = `**${out}**`;
+                    else if (mark.type === 'italic') out = `*${out}*`;
+                    else if (mark.type === 'strike') out = `~~${out}~~`;
+                    else if (mark.type === 'underline') out = `<u>${out}</u>`;
+                    else if (mark.type === 'subscript') out = `<sub>${out}</sub>`;
+                    else if (mark.type === 'superscript') out = `<sup>${out}</sup>`;
+                    else if (mark.type === 'highlight') {
+                        const color =
+                            typeof mark.attrs?.color === 'string' && isSafeCssColor(mark.attrs.color)
+                                ? mark.attrs.color.trim()
+                                : '';
+                        out = color ? `<mark data-color="${color}">${out}</mark>` : `<mark>${out}</mark>`;
+                    } else if (mark.type === 'textStyle') {
+                        const color =
+                            typeof mark.attrs?.color === 'string' && isSafeCssColor(mark.attrs.color)
+                                ? mark.attrs.color.trim()
+                                : '';
+                        if (color) out = `<span style="color:${color}">${out}</span>`;
+                    } else if (mark.type === 'link') {
+                        const href = typeof mark.attrs?.href === 'string' ? mark.attrs.href : '';
+                        if (href) out = `[${out}](${href})`;
+                    }
+                }
+                return out;
+            }
+            case 'hardBreak':
+                return clean ? '  \n' : '<br>';
+            case 'issueEmbed': {
+                const key = strAttr(node.attrs, 'issue_key');
+                return clean ? key : `[[issue:${key}]]`;
+            }
+            case 'pageEmbed': {
+                const id = Number(node.attrs?.page_id ?? 0);
+                const title = strAttr(node.attrs, 'title');
+                return clean ? `[${title || `Page #${id}`}](/docs/${id})` : `[[page:${id}|${title}]]`;
+            }
+            case 'mention': {
+                const id = strAttr(node.attrs, 'id');
+                const label = strAttr(node.attrs, 'label', id);
+                if (clean) return `@${label}`;
+                const type = node.attrs?.type === 'team' ? 'team' : 'user';
+                const handle = strAttr(node.attrs, 'handle');
+                return `[[mention:${type}|${id}|${label}${handle ? `|${handle}` : ''}]]`;
+            }
+            case 'statusBadge': {
+                const label = strAttr(node.attrs, 'label');
+                const color = strAttr(node.attrs, 'color', 'neutral');
+                return clean ? `[${label}]` : `<!-- status:${color}|${label} -->`;
+            }
+            case 'dateInline': {
+                const date = strAttr(node.attrs, 'date');
+                if (!isValidIsoDate(date)) return '';
+                return clean ? date : `<!-- date:${date} -->`;
+            }
+            case 'anchor': {
+                const id = strAttr(node.attrs, 'id');
+                if (!isSafeAnchorId(id)) return '';
+                return clean ? '' : `<!-- anchor:${id} -->`;
+            }
+            case 'excerptInclude': {
+                const pageId = Number(node.attrs?.page_id ?? 0);
+                const excerptName = strAttr(node.attrs, 'excerpt_name').trim();
+                if (!pageId) return '';
+                return excerptName ? `[[excerpt-include:${pageId}|${excerptName}]]` : `[[excerpt-include:${pageId}]]`;
+            }
+            case 'mathInline':
+                return `$${strAttr(node.attrs, 'latex')}$`;
+            case 'footnoteReference':
+                return `[^${strAttr(node.attrs, 'id', '1')}]`;
+            case 'image': {
+                const src = strAttr(node.attrs, 'src');
+                const alt = strAttr(node.attrs, 'alt');
+                return `![${alt}](${src})`;
+            }
+            default:
+                return serializeInline(node.content, clean);
+        }
+    };
     return nodes
         .map((node) => {
-            switch (node.type) {
-                case 'text': {
-                    let out = node.text ?? '';
-                    for (const mark of node.marks ?? []) {
-                        if (mark.type === 'code') out = `\`${out}\``;
-                        else if (mark.type === 'bold') out = `**${out}**`;
-                        else if (mark.type === 'italic') out = `*${out}*`;
-                        else if (mark.type === 'strike') out = `~~${out}~~`;
-                        else if (mark.type === 'underline') out = `<u>${out}</u>`;
-                        else if (mark.type === 'subscript') out = `<sub>${out}</sub>`;
-                        else if (mark.type === 'superscript') out = `<sup>${out}</sup>`;
-                        else if (mark.type === 'highlight') {
-                            const color =
-                                typeof mark.attrs?.color === 'string' && isSafeCssColor(mark.attrs.color)
-                                    ? mark.attrs.color.trim()
-                                    : '';
-                            out = color ? `<mark data-color="${color}">${out}</mark>` : `<mark>${out}</mark>`;
-                        } else if (mark.type === 'textStyle') {
-                            const color =
-                                typeof mark.attrs?.color === 'string' && isSafeCssColor(mark.attrs.color)
-                                    ? mark.attrs.color.trim()
-                                    : '';
-                            if (color) out = `<span style="color:${color}">${out}</span>`;
-                        } else if (mark.type === 'link') {
-                            const href = typeof mark.attrs?.href === 'string' ? mark.attrs.href : '';
-                            if (href) out = `[${out}](${href})`;
-                        }
-                    }
-                    return out;
-                }
-                case 'hardBreak':
-                    return '  \n';
-                case 'issueEmbed': {
-                    const key = strAttr(node.attrs, 'issue_key');
-                    return clean ? key : `[[issue:${key}]]`;
-                }
-                case 'pageEmbed': {
-                    const id = Number(node.attrs?.page_id ?? 0);
-                    const title = strAttr(node.attrs, 'title');
-                    return clean ? `[${title || `Page #${id}`}](/docs/${id})` : `[[page:${id}|${title}]]`;
-                }
-                case 'mention': {
-                    const id = strAttr(node.attrs, 'id');
-                    const label = strAttr(node.attrs, 'label', id);
-                    if (clean) return `@${label}`;
-                    const type = node.attrs?.type === 'team' ? 'team' : 'user';
-                    const handle = strAttr(node.attrs, 'handle');
-                    return `[[mention:${type}|${id}|${label}${handle ? `|${handle}` : ''}]]`;
-                }
-                case 'statusBadge': {
-                    const label = strAttr(node.attrs, 'label');
-                    const color = strAttr(node.attrs, 'color', 'neutral');
-                    return clean ? `[${label}]` : `<!-- status:${color}|${label} -->`;
-                }
-                case 'dateInline': {
-                    const date = strAttr(node.attrs, 'date');
-                    if (!isValidIsoDate(date)) return '';
-                    return clean ? date : `<!-- date:${date} -->`;
-                }
-                case 'anchor': {
-                    const id = strAttr(node.attrs, 'id');
-                    if (!isSafeAnchorId(id)) return '';
-                    return clean ? '' : `<!-- anchor:${id} -->`;
-                }
-                case 'excerptInclude': {
-                    const pageId = Number(node.attrs?.page_id ?? 0);
-                    const excerptName = strAttr(node.attrs, 'excerpt_name').trim();
-                    if (!pageId) return '';
-                    return excerptName
-                        ? `[[excerpt-include:${pageId}|${excerptName}]]`
-                        : `[[excerpt-include:${pageId}]]`;
-                }
-                case 'mathInline':
-                    return `$${strAttr(node.attrs, 'latex')}$`;
-                case 'footnoteReference':
-                    return `[^${strAttr(node.attrs, 'id', '1')}]`;
-                case 'image': {
-                    const src = strAttr(node.attrs, 'src');
-                    const alt = strAttr(node.attrs, 'alt');
-                    return `![${alt}](${src})`;
-                }
-                default:
-                    return serializeInline(node.content, clean);
-            }
+            const out = serializeNode(node);
+            return clean || !out || node.type === 'hardBreak' ? out : wrapAnnotations(out, node.marks);
         })
         .join('');
 }
@@ -1482,9 +1729,25 @@ function serializeList(node: TipTapNode, depth: number, clean: boolean): string 
         .join('\n');
 }
 
+/** Markdown cells hold one line of inline text and cannot span rows or columns. */
+function fitsMarkdownTable(rows: TipTapNode[]): boolean {
+    return rows.every((row) =>
+        (row.content ?? []).every((cell) => {
+            const blocks = cell.content ?? [];
+            return (
+                Number(cell.attrs?.colspan ?? 1) === 1 &&
+                Number(cell.attrs?.rowspan ?? 1) === 1 &&
+                blocks.length <= 1 &&
+                blocks.every((b) => b.type === 'paragraph')
+            );
+        }),
+    );
+}
+
 function serializeTable(node: TipTapNode, clean: boolean): string {
     const rows = node.content ?? [];
     if (rows.length === 0) return '';
+    if (!clean && !fitsMarkdownTable(rows)) return serializeBlockDirective(node);
     const matrix = rows.map((r) =>
         (r.content ?? []).map((cell) =>
             (cell.content ?? [])
@@ -1582,6 +1845,14 @@ function serializeBlock(node: TipTapNode, clean: boolean): string {
             return clean ? '' : `<!-- macro:page-properties-report ${JSON.stringify(node.attrs ?? {})} -->`;
         case 'inlineTasksReport':
             return clean ? '' : `<!-- macro:inline-tasks-report ${JSON.stringify(node.attrs ?? {})} -->`;
+        case 'inlineDatabase':
+        case 'jqlIssuesBlock':
+        case 'openApiBlock':
+            return clean ? '' : serializeBlockDirective(node);
+        case 'syncedBlock': {
+            const inner = serializeBlocks(node.content, clean);
+            return clean ? inner : `:::synced${JSON.stringify(node.attrs ?? {})}\n${inner}\n:::`;
+        }
         case 'blockquote': {
             const inner = serializeBlocks(node.content, clean);
             return inner

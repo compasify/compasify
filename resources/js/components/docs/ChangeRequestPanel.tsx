@@ -18,6 +18,7 @@ import type { Plugin } from '@tiptap/pm/state';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { showUnsentDropped } from '@/components/docs/unsentDroppedToast';
 import type { CollabConnectionStatus, YjsBridgeInstance } from '@/components/editor/collab/yjsBridge';
 import { DocumentEditor } from '@/components/editor/DocumentEditor';
 import { TipTapEditor } from '@/components/editor/TipTapEditor';
@@ -443,6 +444,7 @@ export function ChangeRequestPanel({
                 onError: (msg) => {
                     if (!cancelled) toast.error(msg);
                 },
+                onUnsentDropped: (text) => showUnsentDropped(t, text),
             });
 
             if (cancelled) {

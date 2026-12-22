@@ -1,3 +1,4 @@
+import type { Node as PmNode } from '@tiptap/pm/model';
 import { Color, TextStyle } from '@tiptap/extension-text-style';
 import Highlight from '@tiptap/extension-highlight';
 import Image from '@tiptap/extension-image';
@@ -76,6 +77,7 @@ import {
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
+import { caretAfterReplace } from '@/components/editor/collab/caretAfterReplace';
 import { IssueTypeIcon } from '@/components/icons/JiraIcons';
 import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
@@ -1099,6 +1101,18 @@ export function DocumentEditor({
         });
     }, [collabPlugins]);
 
+    // A new document means a new editor instance; the person typing must not lose their place.
+    const caretRef = useRef<{ doc: PmNode; from: number; to: number } | null>(null);
+    const caretExtensionRef = useRef(collabExtension);
+    if (caretExtensionRef.current !== collabExtension) {
+        const previous = editorRef.current;
+        if (caretExtensionRef.current && collabExtension && previous && !previous.isDestroyed && previous.isFocused) {
+            const { from, to } = previous.state.selection;
+            caretRef.current = { doc: previous.state.doc, from, to };
+        }
+        caretExtensionRef.current = collabExtension;
+    }
+
     const editor = useEditor(
         {
             editable,
@@ -1376,6 +1390,18 @@ export function DocumentEditor({
     );
 
     editorRef.current = editor;
+
+    useEffect(() => {
+        const caret = caretRef.current;
+        if (!editor || !caret || caret.doc === editor.state.doc) return;
+        caretRef.current = null;
+        const at = (pos: number) => caretAfterReplace(caret.doc, editor.state.doc, pos);
+        editor
+            .chain()
+            .setTextSelection({ from: at(caret.from), to: at(caret.to) })
+            .focus(undefined, { scrollIntoView: false })
+            .run();
+    }, [editor]);
 
     useEffect(() => {
         onEditorReady?.(editor);

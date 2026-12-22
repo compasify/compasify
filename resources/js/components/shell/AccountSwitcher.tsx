@@ -1,5 +1,6 @@
 import { Link, usePage } from '@inertiajs/react';
 import { LogOut, Settings, User as UserIcon } from 'lucide-react';
+import { clearUnsentEdits, hasUnsentEdits } from '@/components/editor/collab/unsentEditsStore';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
     DropdownMenu,
@@ -58,7 +59,14 @@ export function AccountSwitcher() {
                 )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem asChild>
-                    <Link href="/logout" method="post" as="button" className="w-full text-[var(--danger-fg)]">
+                    <Link
+                        href="/logout"
+                        method="post"
+                        as="button"
+                        className="w-full text-[var(--danger-fg)]"
+                        onBefore={() => !hasUnsentEdits() || window.confirm(t('docs.sync.logoutUnsent'))}
+                        onSuccess={() => void clearUnsentEdits()}
+                    >
                         <LogOut className="h-4 w-4" />
                         <span>{t('nav.logout')}</span>
                     </Link>
