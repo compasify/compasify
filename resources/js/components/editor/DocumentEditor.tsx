@@ -28,6 +28,7 @@ import {
     Copy,
     FilePlus2,
     Highlighter,
+    ImagePlus,
     History,
     IndentDecrease,
     IndentIncrease,
@@ -44,6 +45,7 @@ import {
     RemoveFormatting,
     Rows3,
     Strikethrough,
+    Table as TableIcon,
     Subscript as SubscriptIcon,
     Superscript as SuperscriptIcon,
     Trash2,
@@ -1211,6 +1213,38 @@ export function DocumentEditor({
 
                           <Separator orientation="vertical" className="mx-1 h-4" />
 
+                          <ToolbarButton
+                              disabled={!(collabEnabled ? yHistoryState.canUndo : state.canUndo)}
+                              label={`${t('ui.toolbarUndo')} (Ctrl+Z)`}
+                              testId="toolbar-undo"
+                              onClick={() => {
+                                  if (collabEnabledRef.current) {
+                                      yUndo(editor.state);
+                                      editor.view.focus();
+                                  } else {
+                                      (chain() as unknown as { undo?: () => { run: () => boolean } }).undo?.().run();
+                                  }
+                              }}
+                          >
+                              <Undo2 className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <ToolbarButton
+                              disabled={!(collabEnabled ? yHistoryState.canRedo : state.canRedo)}
+                              label={`${t('ui.toolbarRedo')} (Ctrl+Y)`}
+                              testId="toolbar-redo"
+                              onClick={() => {
+                                  if (collabEnabledRef.current) {
+                                      yRedo(editor.state);
+                                      editor.view.focus();
+                                  } else {
+                                      (chain() as unknown as { redo?: () => { run: () => boolean } }).redo?.().run();
+                                  }
+                              }}
+                          >
+                              <Redo2 className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <Separator orientation="vertical" className="mx-1 h-4" />
+
                           {/* Group 2: Text style, inline formatting, lists, colors */}
                           <DropdownMenu>
                               <DropdownMenuTrigger asChild>
@@ -1344,6 +1378,13 @@ export function DocumentEditor({
                               onClick={() => chain().toggleItalic().run()}
                           >
                               <Italic className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <ToolbarButton
+                              active={state.underline}
+                              label={`${t('docs.editor.underline')} (Ctrl+U)`}
+                              onClick={() => chain().toggleUnderline().run()}
+                          >
+                              <Underline className="h-3.5 w-3.5" />
                           </ToolbarButton>
                           <DropdownMenu>
                               <Tooltip>
@@ -1483,12 +1524,49 @@ export function DocumentEditor({
                               </DropdownMenuContent>
                           </DropdownMenu>
 
+                          <ColorPickerPopover
+                              activeColor={state.textColor}
+                              swatches={TEXT_COLOR_SWATCHES}
+                              label={t('docs.editor.textColor')}
+                              resetLabel={t('docs.editor.clearColor')}
+                              icon={<Palette className="h-3.5 w-3.5" />}
+                              onSelect={(color) => chain().setColor(color).run()}
+                              onReset={() => chain().unsetColor().run()}
+                              testId="toolbar-text-color"
+                          />
+                          <ColorPickerPopover
+                              activeColor={state.highlightColor}
+                              swatches={HIGHLIGHT_COLOR_SWATCHES}
+                              label={t('docs.editor.highlightColor')}
+                              resetLabel={t('docs.editor.clearColor')}
+                              icon={<Highlighter className="h-3.5 w-3.5" />}
+                              onSelect={(color) => chain().setHighlight({ color }).run()}
+                              onReset={() => chain().unsetHighlight().run()}
+                              testId="toolbar-highlight-color"
+                          />
+
+                          <Separator orientation="vertical" className="mx-1 h-4" />
+
                           <ToolbarButton
                               active={state.bulletList}
                               label={`${t('ui.cmdBulletList')} (Ctrl+Shift+8)`}
                               onClick={() => chain().toggleBulletList().run()}
                           >
                               <List className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <ToolbarButton
+                              active={state.orderedList}
+                              label={`${t('ui.cmdOrderedList')} (Ctrl+Shift+7)`}
+                              onClick={() => chain().toggleOrderedList().run()}
+                          >
+                              <ListOrdered className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <ToolbarButton
+                              active={state.taskList}
+                              label={`${t('ui.cmdChecklist')} (Ctrl+Shift+6)`}
+                              onClick={() => chain().toggleTaskList().run()}
+                          >
+                              <CheckSquare className="h-3.5 w-3.5" />
                           </ToolbarButton>
                           <DropdownMenu>
                               <Tooltip>
@@ -1551,6 +1629,19 @@ export function DocumentEditor({
                               onApply={(url) => chain().extendMarkRange('link').setLink({ href: url }).run()}
                               onRemove={() => chain().extendMarkRange('link').unsetLink().run()}
                           />
+                          <ToolbarButton label={t('ui.cmdUploadImage')} onClick={() => imageInputRef.current?.click()}>
+                              <ImagePlus className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <ToolbarButton
+                              label={t('ui.cmdTable')}
+                              onClick={() => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
+                          >
+                              <TableIcon className="h-3.5 w-3.5" />
+                          </ToolbarButton>
+                          <TableSizePopover
+                              label={t('docs.editor.tableSize')}
+                              onSelect={(rows, cols) => chain().insertTable({ rows, cols, withHeaderRow: true }).run()}
+                          />
                           <EditorInsertMenu
                               items={blocks.map((block) => ({
                                   id: block.id,
@@ -1588,67 +1679,6 @@ export function DocumentEditor({
                                   <TooltipContent>{t('docs.editor.moreTools')}</TooltipContent>
                               </Tooltip>
                               <PopoverContent align="end" className="flex w-auto items-center gap-0.5 p-1">
-                                  <ColorPickerPopover
-                                      activeColor={state.textColor}
-                                      swatches={TEXT_COLOR_SWATCHES}
-                                      label={t('docs.editor.textColor')}
-                                      resetLabel={t('docs.editor.clearColor')}
-                                      icon={<Palette className="h-3.5 w-3.5" />}
-                                      onSelect={(color) => chain().setColor(color).run()}
-                                      onReset={() => chain().unsetColor().run()}
-                                      testId="toolbar-text-color"
-                                  />
-                                  <ColorPickerPopover
-                                      activeColor={state.highlightColor}
-                                      swatches={HIGHLIGHT_COLOR_SWATCHES}
-                                      label={t('docs.editor.highlightColor')}
-                                      resetLabel={t('docs.editor.clearColor')}
-                                      icon={<Highlighter className="h-3.5 w-3.5" />}
-                                      onSelect={(color) => chain().setHighlight({ color }).run()}
-                                      onReset={() => chain().unsetHighlight().run()}
-                                      testId="toolbar-highlight-color"
-                                  />
-                                  <TableSizePopover
-                                      label={t('docs.editor.tableSize')}
-                                      onSelect={(rows, cols) =>
-                                          chain().insertTable({ rows, cols, withHeaderRow: true }).run()
-                                      }
-                                  />
-                                  <Separator orientation="vertical" className="mx-1 h-4" />
-                                  <ToolbarButton
-                                      disabled={!(collabEnabled ? yHistoryState.canUndo : state.canUndo)}
-                                      label={`${t('ui.toolbarUndo')} (Ctrl+Z)`}
-                                      testId="toolbar-undo"
-                                      onClick={() => {
-                                          if (collabEnabledRef.current) {
-                                              yUndo(editor.state);
-                                              editor.view.focus();
-                                          } else {
-                                              (chain() as unknown as { undo?: () => { run: () => boolean } })
-                                                  .undo?.()
-                                                  .run();
-                                          }
-                                      }}
-                                  >
-                                      <Undo2 className="h-3.5 w-3.5" />
-                                  </ToolbarButton>
-                                  <ToolbarButton
-                                      disabled={!(collabEnabled ? yHistoryState.canRedo : state.canRedo)}
-                                      label={`${t('ui.toolbarRedo')} (Ctrl+Y)`}
-                                      testId="toolbar-redo"
-                                      onClick={() => {
-                                          if (collabEnabledRef.current) {
-                                              yRedo(editor.state);
-                                              editor.view.focus();
-                                          } else {
-                                              (chain() as unknown as { redo?: () => { run: () => boolean } })
-                                                  .redo?.()
-                                                  .run();
-                                          }
-                                      }}
-                                  >
-                                      <Redo2 className="h-3.5 w-3.5" />
-                                  </ToolbarButton>
                                   {onOpenHistory && (
                                       <ToolbarButton
                                           label={t('docs.editor.viewHistory')}
