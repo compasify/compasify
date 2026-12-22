@@ -4863,6 +4863,15 @@ export const vi: TranslationDict = {
         },
     },
     docs: {
+        sidePane: {
+            action: 'Xem cạnh trang khác',
+            title: 'Trang bên cạnh',
+            search: 'Tìm trang…',
+            none: 'Không có trang nào.',
+            change: 'Chọn trang khác',
+            open: 'Mở trang này',
+            failed: 'Không mở được trang.',
+        },
         freshness: {
             title: 'Nội dung có thể đã lỗi thời',
             done: 'đã hoàn thành',

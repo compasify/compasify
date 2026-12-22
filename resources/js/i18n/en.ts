@@ -4858,6 +4858,15 @@ export const en = {
         },
     },
     docs: {
+        sidePane: {
+            action: 'View beside another page',
+            title: 'Side page',
+            search: 'Search pages…',
+            none: 'No pages found.',
+            change: 'Choose another page',
+            open: 'Open this page',
+            failed: 'Could not open the page.',
+        },
         freshness: {
             title: 'This page may be out of date',
             done: 'is done',

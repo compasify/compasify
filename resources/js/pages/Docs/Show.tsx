@@ -49,6 +49,7 @@ import { useCreatePage } from '@/components/docs/useCreatePage';
 import { VersionHistoryTab, type RestoredVersion } from '@/components/docs/VersionHistoryTab';
 import { applyAiRewrite } from '@/components/editor/EditorAssistControls';
 import { FreshnessBanner } from '@/components/docs/FreshnessBanner';
+import { SidePagePane } from '@/components/docs/SidePagePane';
 import { DocumentEditor, type DocumentEditorSelection } from '@/components/editor/DocumentEditor';
 import { DocEditorContext } from '@/components/editor/extensions/DocEditorContext';
 import {
@@ -302,14 +303,26 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         : effectiveCanEdit;
     const isEditing = isRichDoc ? editorMode !== 'viewing' : effectiveCanEdit;
 
+    // A second page read beside this one; the address keeps it across reloads.
+    const [sidePane, setSidePane] = useState<{ pageId: number | null } | null>(() => {
+        const id = Number(typeof window === 'undefined' ? 0 : new URLSearchParams(window.location.search).get('side'));
+        return id > 0 ? { pageId: id } : null;
+    });
+    useEffect(() => {
+        const url = new URL(window.location.href);
+        if (sidePane?.pageId) url.searchParams.set('side', String(sidePane.pageId));
+        else url.searchParams.delete('side');
+        window.history.replaceState(window.history.state, '', url);
+    }, [sidePane]);
+
     // Below 1440px a side pane and the main navigation leave too little room to write.
     useEffect(() => {
-        if (!paneOpen || focusMode) return;
+        if ((!paneOpen && !sidePane) || focusMode) return;
         document.body.dataset.docsPane = 'open';
         return () => {
             delete document.body.dataset.docsPane;
         };
-    }, [paneOpen, focusMode]);
+    }, [paneOpen, sidePane, focusMode]);
 
     useEffect(() => {
         if (!effectiveCanEdit) {
@@ -1666,6 +1679,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                 setTemplateOpen(true);
                             }}
                             onExport={() => setExportOpen(true)}
+                            onOpenSideBySide={() => setSidePane({ pageId: null })}
                             onToggleFullWidth={() => {
                                 const nextWidth: PageWidthMode = fullWidth ? 'narrow' : 'max';
                                 void patchMeta({
@@ -2246,6 +2260,16 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             />
                         )}
                     </div>
+                    {sidePane && !focusMode && (
+                        <SidePagePane
+                            pageId={sidePane.pageId}
+                            pages={tree}
+                            currentPageId={page.id}
+                            spaceId={space.id}
+                            onSelect={(pageId) => setSidePane({ pageId })}
+                            onClose={() => setSidePane(null)}
+                        />
+                    )}
 
                     {paneOpen && !focusMode && (
                         <RightNavigationPane

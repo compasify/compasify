@@ -130,6 +130,7 @@ export function PageHeader({
     onDelete,
     onSaveTemplate,
     onExport,
+    onOpenSideBySide,
     onToggleFullWidth,
     onCopyLink,
     onCopyMarkdown,
@@ -181,6 +182,7 @@ export function PageHeader({
     onDelete: () => void;
     onSaveTemplate: () => void;
     onExport: () => void;
+    onOpenSideBySide?: () => void;
     onToggleFullWidth: () => void;
     onCopyLink: () => void;
     onCopyMarkdown?: () => void;
@@ -825,6 +827,12 @@ export function PageHeader({
                             </>
                         )}
                         <DropdownMenuSeparator />
+                        {onOpenSideBySide && (
+                            <DropdownMenuItem onSelect={onOpenSideBySide} data-testid="page-side-by-side">
+                                <Columns2 className="h-3.5 w-3.5" />
+                                {t('docs.sidePane.action')}
+                            </DropdownMenuItem>
+                        )}
                         <DropdownMenuItem onSelect={onCopyLink}>
                             <Copy className="h-3.5 w-3.5" />
                             {t('docs.share.copyLink')}
