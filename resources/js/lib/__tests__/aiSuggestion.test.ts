@@ -56,6 +56,12 @@ describe('suggestRewrite', () => {
         expect(changed).toEqual([' and not usable']);
     });
 
+    it('copies clean Markdown as last approved', () => {
+        const doc = propose('Export is planned.', 'Export is done.');
+
+        expect(tipTapToMarkdown(doc, { clean: true }).trim()).toBe('Export is planned.');
+    });
+
     it('proposes nothing when the rewrite says the same', () => {
         expect(extractSuggestionsFromDoc(propose('Same text.\n\n- a', 'Same text.\n\n- a'))).toEqual([]);
     });

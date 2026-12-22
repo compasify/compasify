@@ -1610,6 +1610,8 @@ function serializeInline(nodes: TipTapNode[] | undefined, clean: boolean): strin
     const serializeNode = (node: TipTapNode): string => {
         switch (node.type) {
             case 'text': {
+                // Clean output is the text as last approved, without suggestion markup.
+                if (clean && node.marks?.some((mark) => mark.type === 'suggestionInsert')) return '';
                 let out = node.text ?? '';
                 for (const mark of node.marks ?? []) {
                     if (mark.type === 'code') out = `\`${out}\``;
