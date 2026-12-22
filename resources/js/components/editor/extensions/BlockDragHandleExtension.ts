@@ -705,8 +705,25 @@ export const BlockDragHandleExtension = Extension.create<BlockDragHandleOptions>
                         (editorView as unknown as { dragging: unknown }).dragging = null;
                     });
 
+                    let pointerX: number | null = null;
+                    let pointerY: number | null = null;
+
+                    const onTyping = (e: KeyboardEvent) => {
+                        if (menuOpen) return;
+                        const isShortcut = e.metaKey || (e.ctrlKey && !e.altKey);
+                        const isTextKey =
+                            e.key.length === 1 ||
+                            ['Backspace', 'Delete', 'Enter', 'Tab', 'Process'].includes(e.key) ||
+                            e.isComposing;
+                        if (!isShortcut && isTextKey) hideGutter();
+                    };
+
                     const onMouseMove = (e: MouseEvent) => {
                         if (!editor.isEditable || menuOpen) return;
+                        // Some browsers emit mousemove when content reflows under a resting pointer.
+                        if (e.clientX === pointerX && e.clientY === pointerY) return;
+                        pointerX = e.clientX;
+                        pointerY = e.clientY;
                         if (hideTimer !== null) {
                             window.clearTimeout(hideTimer);
                             hideTimer = null;
@@ -763,6 +780,7 @@ export const BlockDragHandleExtension = Extension.create<BlockDragHandleOptions>
                     };
 
                     const editorDom = editorView.dom;
+                    editorDom.addEventListener('keydown', onTyping, true);
                     editorDom.addEventListener('mousemove', onMouseMove);
                     editorDom.addEventListener('mouseleave', onMouseLeave);
                     gutter.addEventListener('mouseenter', onGutterEnter);
@@ -810,6 +828,7 @@ export const BlockDragHandleExtension = Extension.create<BlockDragHandleOptions>
                         destroy() {
                             if (hideTimer !== null) window.clearTimeout(hideTimer);
                             cancelSubmenuHide();
+                            editorDom.removeEventListener('keydown', onTyping, true);
                             editorDom.removeEventListener('mousemove', onMouseMove);
                             editorDom.removeEventListener('mouseleave', onMouseLeave);
                             gutter.removeEventListener('mouseenter', onGutterEnter);

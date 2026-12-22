@@ -128,6 +128,7 @@ Always reuse primitives from `@/components/ui/*` (and `cn()` from `@/lib/utils`)
 - Issue descriptions & comments use `.tiptap-prose` (compact headings, `0.45rem` block rhythm, `.tiptap-mention` pills).
 - Native Docs use `.doc-prose` (`0.9375rem`, `line-height: 1.7`, generous heading rhythm with `scroll-margin-top: 4.5rem`).
 - Reuse existing prose classes for callouts (`.doc-callout-*`), status badges (`.status-badge-*`), embeds (`.doc-issue-card`, `.doc-page-embed`), and collaborative suggestion marks (`.suggestion-insert`, `.suggestion-delete`) so Light, Dark, Focus Mode, and `@media print` all work automatically.
+- Editor hover affordances (the block gutter's add and drag buttons) hide as soon as the user types and return only when the pointer moves over a block, so they never compete with the text being written.
 
 ---
 
