@@ -1,5 +1,5 @@
 import { router, usePage } from '@inertiajs/react';
-import { Database, FileText, Folder, Newspaper } from 'lucide-react';
+import { Database, FileText, Folder, Newspaper, PenTool } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,6 +17,7 @@ const PAGE_KINDS = [
     { value: 'blog_post', icon: Newspaper, label: 'globalCreate.doc.blog' },
     { value: 'database', icon: Database, label: 'globalCreate.doc.database' },
     { value: 'folder', icon: Folder, label: 'globalCreate.doc.folder' },
+    { value: 'whiteboard', icon: PenTool, label: 'globalCreate.doc.whiteboard' },
 ] as const;
 
 /** The space whose documents are on screen, else the current project's, else the workspace default. */

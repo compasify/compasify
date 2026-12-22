@@ -29,6 +29,11 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import {
+    type ColumnSource,
+    columnSourceReady,
+    DatabaseColumnSourceFields,
+} from '@/components/docs/DatabaseColumnSourceFields';
 import { DatabaseCalendar, DatabaseGallery, DatabaseTimeline } from '@/components/docs/DatabaseLayouts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -49,7 +54,10 @@ export type DatabaseColumnType =
     | 'date'
     | 'person'
     | 'issue_link'
-    | 'checkbox';
+    | 'checkbox'
+    | 'relation'
+    | 'rollup'
+    | 'formula';
 
 export interface DatabaseColumnDef {
     id: string;
@@ -57,6 +65,16 @@ export interface DatabaseColumnDef {
     type: DatabaseColumnType;
     options?: string[];
     width?: number;
+    database_id?: number;
+    relation_column_id?: string;
+    target_column_id?: string;
+    aggregate?: string;
+    expression?: string;
+}
+
+export interface DatabaseRelation {
+    rows: { id: number; title: string }[];
+    columns: { id: string; name: string }[];
 }
 
 export interface DatabaseViewFilter {
@@ -106,6 +124,7 @@ export interface PageDatabasePayload {
     views: PageDatabaseViewDto[];
     rows: PageDatabaseRowDto[];
     issue_previews: Record<string, DocIssuePreview>;
+    relations?: Record<string, DatabaseRelation>;
     person_users: Record<string, UserSummary>;
     can_edit: boolean;
 }
@@ -141,6 +160,9 @@ const COLUMN_TYPES: DatabaseColumnType[] = [
     'person',
     'issue_link',
     'checkbox',
+    'relation',
+    'rollup',
+    'formula',
 ];
 
 const NONE_VALUE = '__none__';
@@ -179,6 +201,7 @@ export function InlineDatabaseView({
     const [newColName, setNewColName] = useState('');
     const [newColType, setNewColType] = useState<DatabaseColumnType>('text');
     const [newColOptions, setNewColOptions] = useState('Todo, In Progress, Done');
+    const [newColSource, setNewColSource] = useState<ColumnSource>({});
 
     // Add filter state
     const [filterOpen, setFilterOpen] = useState(false);
@@ -277,7 +300,7 @@ export function InlineDatabaseView({
     const handleAddColumn = async () => {
         if (!data || !canEdit) return;
         const cleanName = newColName.trim();
-        if (!cleanName) return;
+        if (!cleanName || !columnSourceReady(newColType, newColSource)) return;
         const slug = cleanName
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, '_')
@@ -298,6 +321,7 @@ export function InlineDatabaseView({
                 name: cleanName,
                 type: newColType,
                 ...(options.length > 0 ? { options } : {}),
+                ...newColSource,
             },
         ];
         const res = await docsRequest('PATCH', `/docs/databases/${data.database.id}`, {
@@ -305,6 +329,7 @@ export function InlineDatabaseView({
         });
         if (res.ok) {
             setNewColName('');
+            setNewColSource({});
             setColOpen(false);
             refresh();
             toast.success(t('docs.database.columnAdded'));
@@ -439,6 +464,7 @@ export function InlineDatabaseView({
     const cellLabel = (column: DatabaseColumnDef, value: unknown): string => {
         if (column.type === 'person') return data?.person_users[String(value)]?.name ?? '';
         if (column.type === 'checkbox') return value ? '✓' : '';
+        if (column.type === 'relation') return relationTitles(data?.relations?.[column.id], value).join(', ');
         return cellText(value);
     };
 
@@ -753,19 +779,35 @@ export function InlineDatabaseView({
                                 />
                                 <Select
                                     value={newColType}
-                                    onValueChange={(v) => setNewColType(v as DatabaseColumnType)}
+                                    onValueChange={(v) => {
+                                        setNewColType(v as DatabaseColumnType);
+                                        setNewColSource({});
+                                    }}
                                 >
                                     <SelectTrigger className="h-7 text-xs">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
                                         {COLUMN_TYPES.map((ct) => (
-                                            <SelectItem key={ct} value={ct} className="text-xs">
+                                            <SelectItem
+                                                key={t(`docs.database.type_${ct}`)}
+                                                value={ct}
+                                                className="text-xs"
+                                            >
                                                 {ct}
                                             </SelectItem>
                                         ))}
                                     </SelectContent>
                                 </Select>
+                                <DatabaseColumnSourceFields
+                                    type={newColType}
+                                    source={newColSource}
+                                    onChange={setNewColSource}
+                                    spaceId={data.database.space_id}
+                                    databaseId={data.database.id}
+                                    columns={columns}
+                                    relations={data.relations ?? {}}
+                                />
                                 {(newColType === 'select' || newColType === 'status') && (
                                     <Input
                                         value={newColOptions}
@@ -933,6 +975,7 @@ export function InlineDatabaseView({
                                                     value={row.cells?.[col.id]}
                                                     canEdit={canEdit}
                                                     issuePreviews={data.issue_previews}
+                                                    relation={data.relations?.[col.id]}
                                                     personUsers={data.person_users}
                                                     onChange={(val) => void handleUpdateCell(row.id, col.id, val)}
                                                 />
@@ -1036,12 +1079,18 @@ function formatCellString(v: unknown): string {
     return '';
 }
 
+function relationTitles(relation: DatabaseRelation | undefined, value: unknown): string[] {
+    if (!Array.isArray(value)) return [];
+    return value.flatMap((id) => relation?.rows.find((row) => row.id === id)?.title ?? []);
+}
+
 function DatabaseCellEditor({
     col,
     value,
     canEdit,
     issuePreviews,
     personUsers,
+    relation,
     onChange,
 }: {
     col: DatabaseColumnDef;
@@ -1049,6 +1098,7 @@ function DatabaseCellEditor({
     canEdit: boolean;
     issuePreviews: Record<string, DocIssuePreview>;
     personUsers: Record<string, UserSummary>;
+    relation?: DatabaseRelation;
     onChange: (next: unknown) => void;
 }) {
     const { t } = useTranslation();
@@ -1057,6 +1107,50 @@ function DatabaseCellEditor({
     useEffect(() => {
         setDraft(formatCellString(value));
     }, [value]);
+
+    if (col.type === 'relation') {
+        const ids = Array.isArray(value) ? (value as number[]) : [];
+        const titles = relationTitles(relation, ids).join(', ');
+        if (!canEdit) return <span>{titles}</span>;
+        return (
+            <Popover>
+                <PopoverTrigger asChild>
+                    <button
+                        type="button"
+                        className="min-h-6 w-full cursor-pointer truncate text-left"
+                        aria-label={col.name}
+                    >
+                        {titles || <span className="text-[var(--text-muted)]">—</span>}
+                    </button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="max-h-64 w-64 space-y-1 overflow-y-auto p-2">
+                    {(relation?.rows ?? []).map((row) => (
+                        <label key={row.id} className="flex cursor-pointer items-center gap-2 text-xs">
+                            <Checkbox
+                                checked={ids.includes(row.id)}
+                                onCheckedChange={(on) => {
+                                    const next = on ? [...ids, row.id] : ids.filter((id) => id !== row.id);
+                                    onChange(next.length > 0 ? next : null);
+                                }}
+                            />
+                            <span className="truncate">{row.title}</span>
+                        </label>
+                    ))}
+                </PopoverContent>
+            </Popover>
+        );
+    }
+
+    if (col.type === 'rollup' || col.type === 'formula') {
+        const shown = typeof value === 'number' ? Math.round(value * 100) / 100 : value;
+        return (
+            <span className="text-[var(--text-secondary)]">
+                {typeof shown === 'string' || typeof shown === 'number' || typeof shown === 'boolean'
+                    ? String(shown)
+                    : ''}
+            </span>
+        );
+    }
 
     if (col.type === 'checkbox') {
         const checked = Boolean(value);

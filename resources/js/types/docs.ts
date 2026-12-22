@@ -5,7 +5,7 @@ import type { Project } from './org';
 export type PageScope = 'workspace' | 'project';
 export type PageAccess = 'public' | 'private';
 export type PageSpaceKind = 'workspace' | 'project' | 'team' | 'personal';
-export type PageContentType = 'page' | 'blog_post' | 'folder' | 'database' | 'smart_link';
+export type PageContentType = 'page' | 'blog_post' | 'folder' | 'database' | 'smart_link' | 'whiteboard';
 export type PageApprovalStatus = 'draft' | 'in_review' | 'approved' | 'changes_requested';
 export type PageVerificationStatus = 'unverified' | 'verified' | 'needs_review';
 export type TipTapDoc = Record<string, unknown>;
@@ -172,6 +172,8 @@ export interface PageViewProps {
 }
 
 export interface PageProperties {
+    /** Notes of a whiteboard page. */
+    whiteboard?: unknown;
     summary?: string | null;
     owner?: string | null;
     external_url?: string | null;

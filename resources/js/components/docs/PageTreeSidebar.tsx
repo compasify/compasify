@@ -10,6 +10,7 @@ import {
 } from '@dnd-kit/core';
 import { Link, router, usePage } from '@inertiajs/react';
 import {
+    PenTool,
     Archive,
     ArrowUpDown,
     BadgeCheck,
@@ -81,7 +82,12 @@ export type SidebarCreateOptions = {
 };
 
 function canHaveChildren(node: PageTreeItem): boolean {
-    return node.content_type !== 'database' && node.content_type !== 'smart_link' && node.content_type !== 'blog_post';
+    return (
+        node.content_type !== 'database' &&
+        node.content_type !== 'whiteboard' &&
+        node.content_type !== 'smart_link' &&
+        node.content_type !== 'blog_post'
+    );
 }
 
 type TreeNode = PageTreeItem & { children: TreeNode[] };
@@ -304,6 +310,12 @@ function TreeRow({
                                     >
                                         <Database className="h-3.5 w-3.5" />
                                         {t('docs.createTypes.database')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onSelect={() => onCreateChild(node.id, { contentType: 'whiteboard' })}
+                                    >
+                                        <PenTool className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.whiteboard')}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem onSelect={() => onOpenSmartLink(node.id)}>
                                         <Link2 className="h-3.5 w-3.5" />
@@ -1028,6 +1040,12 @@ export function PageTreeSidebar({
                                         {t('docs.createTypes.database')}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
+                                        onSelect={() => onCreatePage(null, { contentType: 'whiteboard' })}
+                                    >
+                                        <PenTool className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.whiteboard')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
                                         onSelect={() =>
                                             setSmartLinkState({
                                                 open: true,
@@ -1236,6 +1254,10 @@ export function PageTreeSidebar({
                                 <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'database' })}>
                                     <Database className="h-3.5 w-3.5" />
                                     {t('docs.createTypes.database')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'whiteboard' })}>
+                                    <PenTool className="h-3.5 w-3.5" />
+                                    {t('docs.createTypes.whiteboard')}
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                     onSelect={() =>

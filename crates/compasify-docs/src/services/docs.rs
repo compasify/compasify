@@ -137,7 +137,11 @@ pub async fn create_page_in_space(actor: &User, params: NewSpacePage<'_>) -> lar
             }
             Some(laravel::now())
         }
-        PageContentType::Page | PageContentType::Folder | PageContentType::Database | PageContentType::SmartLink => {
+        PageContentType::Page
+        | PageContentType::Folder
+        | PageContentType::Database
+        | PageContentType::SmartLink
+        | PageContentType::Whiteboard => {
             if let Some(parent_id) = params.parent_id {
                 ensure_valid_parent_in_space(params.organization_id, parent_id, params.space.id, None).await?;
             }

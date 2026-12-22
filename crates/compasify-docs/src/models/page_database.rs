@@ -19,6 +19,9 @@ pub enum PageDatabaseColumnType {
     Person,
     IssueLink,
     Checkbox,
+    Relation,
+    Rollup,
+    Formula,
 }
 
 impl PageDatabaseColumnType {
@@ -32,6 +35,9 @@ impl PageDatabaseColumnType {
             Self::Person => "person",
             Self::IssueLink => "issue_link",
             Self::Checkbox => "checkbox",
+            Self::Relation => "relation",
+            Self::Rollup => "rollup",
+            Self::Formula => "formula",
         }
     }
 
@@ -45,6 +51,9 @@ impl PageDatabaseColumnType {
             "person" => Some(Self::Person),
             "issue_link" => Some(Self::IssueLink),
             "checkbox" => Some(Self::Checkbox),
+            "relation" => Some(Self::Relation),
+            "rollup" => Some(Self::Rollup),
+            "formula" => Some(Self::Formula),
             _ => None,
         }
     }

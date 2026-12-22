@@ -1,6 +1,6 @@
 import { isUntitled } from '@/lib/docsApi';
 import { Link } from '@inertiajs/react';
-import { Clock, Database, ExternalLink, FileText, Folder, Link2, Plus } from 'lucide-react';
+import { Clock, Database, ExternalLink, FileText, Folder, Link2, Plus, PenTool } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { PageTypeIcon } from '@/components/docs/PageTypeIcon';
@@ -46,6 +46,10 @@ export function FolderView({
                 <DropdownMenuItem onSelect={() => onCreateChild(folderId, { contentType: 'database' })}>
                     <Database className="h-3.5 w-3.5" />
                     {t('docs.createTypes.database')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => onCreateChild(folderId, { contentType: 'whiteboard' })}>
+                    <PenTool className="h-3.5 w-3.5" />
+                    {t('docs.createTypes.whiteboard')}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => onCreateChild(folderId, { contentType: 'folder' })}>
                     <Folder className="h-3.5 w-3.5" />

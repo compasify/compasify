@@ -43,6 +43,7 @@ pub enum PageContentType {
     Folder,
     Database,
     SmartLink,
+    Whiteboard,
 }
 
 impl PageContentType {
@@ -53,6 +54,7 @@ impl PageContentType {
             Self::Folder => "folder",
             Self::Database => "database",
             Self::SmartLink => "smart_link",
+            Self::Whiteboard => "whiteboard",
         }
     }
 

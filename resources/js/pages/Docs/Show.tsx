@@ -50,6 +50,7 @@ import { VersionHistoryTab, type RestoredVersion } from '@/components/docs/Versi
 import { applyAiRewrite } from '@/components/editor/EditorAssistControls';
 import { FreshnessBanner } from '@/components/docs/FreshnessBanner';
 import { MeetingNotesDialog } from '@/components/docs/MeetingNotesDialog';
+import { DocsWhiteboard, type StickyNote } from '@/components/docs/DocsWhiteboard';
 import { SidePagePane } from '@/components/docs/SidePagePane';
 import { DocumentEditor, type DocumentEditorSelection } from '@/components/editor/DocumentEditor';
 import { DocEditorContext } from '@/components/editor/extensions/DocEditorContext';
@@ -128,6 +129,8 @@ function writePaneTab(tab: PaneTab | null) {
     else url.searchParams.delete('paneTab');
     window.history.replaceState(window.history.state, '', url.toString());
 }
+
+const NO_NOTES: StickyNote[] = [];
 
 export default function DocsShow({ docs }: { docs: DocsShowPayload }) {
     return <DocsShowPage key={docs.page.id} docs={docs} />;
@@ -1594,6 +1597,9 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
               : syncStatus;
     const restrictedAncestor = docs.restrictedAncestor ?? page.restricted_ancestor ?? null;
     const databaseId = typeof page.properties?.database_id === 'number' ? page.properties.database_id : null;
+    const whiteboardNotes = Array.isArray(page.properties?.whiteboard)
+        ? (page.properties.whiteboard as StickyNote[])
+        : NO_NOTES;
     const smartLinkUrl = typeof page.properties?.external_url === 'string' ? page.properties.external_url : '';
 
     return (
@@ -2103,6 +2109,17 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                                 {t('docs.errors.generic')}
                                             </p>
                                         )}
+                                    </div>
+                                ) : contentType === 'whiteboard' ? (
+                                    <div className="mt-4">
+                                        <DocsWhiteboard
+                                            key={page.id}
+                                            pageId={page.id}
+                                            notes={whiteboardNotes}
+                                            editable={effectiveCanEdit}
+                                            defaultProjectId={page.project_id ?? docs.project?.id ?? null}
+                                            onSave={(notes) => void patchMetaRef.current({ whiteboard: notes })}
+                                        />
                                     </div>
                                 ) : contentType === 'smart_link' ? (
                                     <SmartLinkView

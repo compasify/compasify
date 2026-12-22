@@ -1,4 +1,4 @@
-import { Database, FileText, Folder, FolderOpen, Link2, Newspaper } from 'lucide-react';
+import { Database, FileText, Folder, FolderOpen, Link2, Newspaper, PenTool } from 'lucide-react';
 import type { PageContentType } from '@/types/docs';
 
 export function PageTypeIcon({
@@ -26,6 +26,8 @@ export function PageTypeIcon({
             );
         case 'database':
             return <Database className={`${className} shrink-0 text-[var(--accent-fg)]`} />;
+        case 'whiteboard':
+            return <PenTool className={`${className} shrink-0 text-[var(--accent-fg)]`} />;
         case 'smart_link':
             return <Link2 className={`${className} shrink-0 text-[var(--text-muted)]`} />;
         case 'blog_post':

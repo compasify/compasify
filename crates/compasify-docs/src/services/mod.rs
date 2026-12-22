@@ -17,6 +17,7 @@ pub mod docs_permissions;
 pub mod docs_spaces;
 pub mod docs_template_locale;
 pub mod docs_templates;
+pub mod database_formula;
 pub mod page_ai;
 pub mod page_redirects;
 pub mod page_search;

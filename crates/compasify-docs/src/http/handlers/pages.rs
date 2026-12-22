@@ -98,6 +98,7 @@ pub struct UpdatePageMetaInput {
     pub cover_color: Sometimes<Option<String>>,
     pub view_props: Sometimes<Value>,
     pub properties: Sometimes<Value>,
+    pub whiteboard: Sometimes<Value>,
     pub label_ids: Sometimes<Vec<u64>>,
 }
 
@@ -511,7 +512,10 @@ async fn create_from_input(
         "folder" => PageContentType::Folder,
         "database" => PageContentType::Database,
         "smart_link" => PageContentType::SmartLink,
-        _ => invalid!(content_type => "Content type must be page, blog_post, folder, database, or smart_link."),
+        "whiteboard" => PageContentType::Whiteboard,
+        _ => {
+            invalid!(content_type => "Content type must be page, blog_post, folder, database, smart_link, or whiteboard.")
+        }
     };
     let clean_external_url = if content_type == PageContentType::SmartLink {
         let raw = form.external_url.as_deref().unwrap_or("").trim();
@@ -529,6 +533,7 @@ async fn create_from_input(
         title = match content_type {
             PageContentType::Folder => Some("Untitled folder".to_owned()),
             PageContentType::Database => Some("Untitled database".to_owned()),
+            PageContentType::Whiteboard => Some("Untitled whiteboard".to_owned()),
             PageContentType::SmartLink => Some(
                 clean_external_url
                     .as_deref()
@@ -1187,11 +1192,53 @@ pub async fn update_meta(
         update!(page { view_props: merged }).await?;
     }
     if let Sometimes::Present(properties) = form.properties {
-        let sanitized = match tiptap::sanitize_page_properties(&properties) {
+        let mut sanitized = match tiptap::sanitize_page_properties(&properties) {
             Ok(val) => val,
             Err(msg) => invalid!(properties => msg),
         };
+        // These belong to the page type, so editing the other properties must not drop them.
+        for key in ["database_id", "external_url", "whiteboard"] {
+            if let Some(kept) = page.properties.get(key) {
+                sanitized[key] = kept.clone();
+            }
+        }
+        if page.content_type == PageContentType::SmartLink
+            && let Some(url) = properties.get("external_url").and_then(Value::as_str).map(str::trim)
+        {
+            let lower = url.to_ascii_lowercase();
+            if !lower.starts_with("http://") && !lower.starts_with("https://") {
+                invalid!(properties => "A valid http(s) URL is required for a Smart Link.");
+            }
+            sanitized["external_url"] = json!(url);
+        }
         update!(page { properties: sanitized }).await?;
+    }
+    if let Sometimes::Present(notes) = form.whiteboard {
+        if page.content_type != PageContentType::Whiteboard {
+            invalid!(whiteboard => "This page is not a whiteboard.");
+        }
+        let notes = match tiptap::sanitize_whiteboard_notes(&notes) {
+            Ok(val) => val,
+            Err(msg) => invalid!(whiteboard => msg),
+        };
+        // Kept as page text so search and Ask AI find what the board says.
+        let text = notes
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|note| note.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut props = page.properties.clone();
+        if !props.is_object() {
+            props = json!({});
+        }
+        props["whiteboard"] = notes;
+        update!(page {
+            properties: props,
+            content_stripped: Some(text),
+        })
+        .await?;
     }
     if let Sometimes::Present(label_ids) = form.label_ids {
         sync_labels(&page, &label_ids).await?;

@@ -17,7 +17,7 @@ use crate::models::{
     OrganizationMember, Page, PageContentType, PageDatabase, PageDatabaseColumnType, PageDatabaseEntry,
     PageDatabasePolicy, PageDatabaseView, PageDatabaseViewLayout, PagePolicy, PageSpace, Project, User,
 };
-use crate::services::{docs, docs_spaces, tiptap};
+use crate::services::{database_formula, docs, docs_spaces, tiptap};
 use crate::support::lexorank;
 use compasify_core::services::org_context::ensure_user_has_organization;
 
@@ -114,6 +114,23 @@ struct ColumnDef {
     options: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     width: Option<u64>,
+    #[serde(flatten)]
+    computed: ColumnSource,
+}
+
+/// Where a relation, rollup or formula column takes its values from.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct ColumnSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    database_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relation_column_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target_column_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aggregate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expression: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -253,6 +270,7 @@ pub async fn store(
         Some(raw) => parse_columns_schema(&raw)?,
         None => default_columns(),
     };
+    ensure_linkable(&user, org.id, &cols).await?;
     let columns_json = serde_json::to_value(&cols).unwrap_or_else(|_| json!([]));
     let visible_ids: Vec<String> = cols.iter().map(|c| c.id.clone()).collect();
 
@@ -361,7 +379,7 @@ pub async fn show(
         .await?
     };
 
-    let all_rows = PageDatabaseEntry::query()
+    let mut all_rows = PageDatabaseEntry::query()
         .filter(PageDatabaseEntry::database_id.eq(page_database.id))
         .order_by(PageDatabaseEntry::sort_order.asc())
         .order_by(PageDatabaseEntry::id.asc())
@@ -369,6 +387,7 @@ pub async fn show(
         .await?;
 
     let cols = parse_columns_from_value(&page_database.columns_schema);
+    let relations = compute_cells(&user, &page_database, &cols, &mut all_rows).await?;
     let filtered_rows = apply_view_filters_and_sorts(&all_rows, &cols, &active_view);
 
     let views_list = if views.is_empty() {
@@ -376,7 +395,8 @@ pub async fn show(
     } else {
         views
     };
-    let payload = build_database_show_payload(&user, &page_database, &views_list, &active_view, &filtered_rows).await?;
+    let mut payload = build_database_show_payload(&user, &page_database, &views_list, &active_view, &filtered_rows).await?;
+    payload["relations"] = json!(relations);
     Ok(Json(payload))
 }
 
@@ -413,6 +433,7 @@ pub async fn update(
 
     if let Sometimes::Present(raw_schema) = form.columns_schema {
         let cols = parse_columns_schema(&raw_schema)?;
+        ensure_linkable(&user, page_database.organization_id, &cols).await?;
         let schema_json = serde_json::to_value(&cols).unwrap_or_else(|_| json!([]));
         update!(page_database {
             columns_schema: schema_json,
@@ -794,6 +815,7 @@ fn default_columns() -> Vec<ColumnDef> {
             col_type: PageDatabaseColumnType::Text,
             options: Vec::new(),
             width: Some(240),
+            computed: ColumnSource::default(),
         },
         ColumnDef {
             id: "status".to_owned(),
@@ -801,6 +823,7 @@ fn default_columns() -> Vec<ColumnDef> {
             col_type: PageDatabaseColumnType::Status,
             options: vec!["Todo".to_owned(), "In Progress".to_owned(), "Done".to_owned()],
             width: Some(150),
+            computed: ColumnSource::default(),
         },
         ColumnDef {
             id: "assignee".to_owned(),
@@ -808,6 +831,7 @@ fn default_columns() -> Vec<ColumnDef> {
             col_type: PageDatabaseColumnType::Person,
             options: Vec::new(),
             width: Some(160),
+            computed: ColumnSource::default(),
         },
     ]
 }
@@ -877,16 +901,200 @@ fn parse_columns_schema(raw: &Value) -> laravel::Result<Vec<ColumnDef>> {
 
         let width = obj.get("width").and_then(Value::as_u64).map(|w| w.clamp(60, 800));
 
+        let computed = parse_column_source(col_type, obj)?;
+
         cols.push(ColumnDef {
             id: raw_id.to_owned(),
             name,
             col_type,
             options,
             width,
+            computed,
         });
     }
 
+    for col in &cols {
+        let is_relation = |id: &str| {
+            cols.iter()
+                .any(|c| c.id == id && c.col_type == PageDatabaseColumnType::Relation)
+        };
+        if col.col_type == PageDatabaseColumnType::Rollup
+            && !col.computed.relation_column_id.as_deref().is_some_and(is_relation)
+        {
+            invalid!(columns_schema => "A rollup needs a relation column of this database.");
+        }
+    }
+
     Ok(cols)
+}
+
+fn parse_column_source(
+    col_type: PageDatabaseColumnType,
+    obj: &serde_json::Map<String, Value>,
+) -> laravel::Result<ColumnSource> {
+    let text = |key: &str, limit: usize| {
+        obj.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(limit).collect::<String>())
+    };
+    let mut source = ColumnSource::default();
+    match col_type {
+        PageDatabaseColumnType::Relation => {
+            source.database_id = obj.get("database_id").and_then(Value::as_u64);
+            if source.database_id.is_none() {
+                invalid!(columns_schema => "Choose the database this relation points to.");
+            }
+        }
+        PageDatabaseColumnType::Rollup => {
+            source.relation_column_id = text("relation_column_id", 64);
+            source.target_column_id = text("target_column_id", 64);
+            source.aggregate = text("aggregate", 16);
+            if !source
+                .aggregate
+                .as_deref()
+                .is_some_and(|a| database_formula::AGGREGATES.contains(&a))
+            {
+                invalid!(columns_schema => "Choose how the rollup combines its values.");
+            }
+        }
+        PageDatabaseColumnType::Formula => {
+            source.expression = text("expression", database_formula::MAX_EXPRESSION_CHARS);
+            // Checked with empty cells, so a formula that cannot be read is never saved.
+            if let Err(message) =
+                database_formula::evaluate(source.expression.as_deref().unwrap_or(""), &|_| Value::Null)
+            {
+                invalid!(columns_schema => message);
+            }
+        }
+        _ => {}
+    }
+    Ok(source)
+}
+
+struct RelatedRow {
+    id: u64,
+    title: String,
+    cells: Value,
+}
+
+/// Fills relation, rollup and formula cells for reading, and lists what each relation can link to.
+/// A related database the reader may not see contributes nothing.
+async fn compute_cells(
+    user: &User,
+    db: &PageDatabase,
+    cols: &[ColumnDef],
+    rows: &mut [PageDatabaseEntry],
+) -> laravel::Result<HashMap<String, Value>> {
+    let mut related: HashMap<&str, Vec<RelatedRow>> = HashMap::new();
+    let mut relations = HashMap::new();
+    for col in cols.iter().filter(|c| c.col_type == PageDatabaseColumnType::Relation) {
+        let Some(target_id) = col.computed.database_id else {
+            continue;
+        };
+        let Some(target) = PageDatabase::find(target_id).await? else {
+            continue;
+        };
+        if target.organization_id != db.organization_id
+            || PageDatabasePolicy::view(user, &target).await? != Access::allow()
+        {
+            continue;
+        }
+        let target_cols = parse_columns_from_value(&target.columns_schema);
+        let entries = PageDatabaseEntry::query()
+            .filter(PageDatabaseEntry::database_id.eq(target.id))
+            .order_by(PageDatabaseEntry::sort_order.asc())
+            .order_by(PageDatabaseEntry::id.asc())
+            .get()
+            .await?;
+        let list: Vec<RelatedRow> = entries
+            .into_iter()
+            .map(|entry| RelatedRow {
+                id: entry.id,
+                title: derive_row_page_title(None, &entry.cells, &target_cols),
+                cells: entry.cells.clone(),
+            })
+            .collect();
+        relations.insert(
+            col.id.clone(),
+            json!({
+                "rows": list.iter().map(|r| json!({ "id": r.id, "title": r.title })).collect::<Vec<_>>(),
+                "columns": target_cols.iter().map(|c| json!({ "id": c.id, "name": c.name })).collect::<Vec<_>>(),
+            }),
+        );
+        related.insert(col.id.as_str(), list);
+    }
+
+    for row in rows.iter_mut() {
+        let mut cells = row.cells.as_object().cloned().unwrap_or_default();
+        // In column order, so a formula can use the rollups and formulas before it.
+        for col in cols {
+            let value = match col.col_type {
+                PageDatabaseColumnType::Rollup => {
+                    let source = &col.computed;
+                    let Some(relation) = source.relation_column_id.as_deref() else {
+                        continue;
+                    };
+                    let Some(list) = related.get(relation) else {
+                        continue;
+                    };
+                    let linked = cells
+                        .get(relation)
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    let values: Vec<Value> = linked
+                        .iter()
+                        .filter_map(Value::as_u64)
+                        .filter_map(|id| list.iter().find(|r| r.id == id))
+                        .map(|r| {
+                            source
+                                .target_column_id
+                                .as_deref()
+                                .and_then(|column| r.cells.get(column))
+                                .cloned()
+                                .unwrap_or(Value::Null)
+                        })
+                        .collect();
+                    database_formula::aggregate(source.aggregate.as_deref().unwrap_or("count"), &values)
+                }
+                PageDatabaseColumnType::Formula => {
+                    let lookup = |name: &str| {
+                        cols.iter()
+                            .find(|c| c.name.eq_ignore_ascii_case(name))
+                            .and_then(|c| cells.get(&c.id))
+                            .cloned()
+                            .unwrap_or(Value::Null)
+                    };
+                    database_formula::evaluate(col.computed.expression.as_deref().unwrap_or(""), &lookup)
+                        .unwrap_or(Value::Null)
+                }
+                _ => continue,
+            };
+            cells.insert(col.id.clone(), value);
+        }
+        row.cells = Value::Object(cells);
+    }
+
+    Ok(relations)
+}
+
+/// A relation may only point at a database of this organization that its author can read.
+async fn ensure_linkable(user: &User, organization_id: u64, cols: &[ColumnDef]) -> laravel::Result<()> {
+    for target_id in cols.iter().filter_map(|c| c.computed.database_id) {
+        let allowed = match PageDatabase::find(target_id).await? {
+            Some(target) => {
+                target.organization_id == organization_id
+                    && PageDatabasePolicy::view(user, &target).await? == Access::allow()
+            }
+            None => false,
+        };
+        if !allowed {
+            invalid!(columns_schema => "That database cannot be linked.");
+        }
+    }
+    Ok(())
 }
 
 fn parse_columns_from_value(raw: &Value) -> Vec<ColumnDef> {
@@ -1048,6 +1256,15 @@ fn validate_cell_value(col: &ColumnDef, val: &Value) -> laravel::Result<Value> {
             }
             Ok(Value::String(raw_key))
         }
+        PageDatabaseColumnType::Relation => {
+            let Some(items) = val.as_array() else {
+                invalid!(cells => format!("Column '{}' expects a list of rows.", col.name));
+            };
+            let ids: Vec<u64> = items.iter().filter_map(Value::as_u64).take(50).collect();
+            Ok(if ids.is_empty() { Value::Null } else { json!(ids) })
+        }
+        // Worked out when read; whatever a client sends is not stored.
+        PageDatabaseColumnType::Rollup | PageDatabaseColumnType::Formula => Ok(Value::Null),
     }
 }
 

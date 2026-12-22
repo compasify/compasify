@@ -1437,3 +1437,140 @@ async fn synced_block_export_zip_headings_stats_redaction_and_openapi_depth_bomb
 
     Ok(())
 }
+
+#[laravel::test]
+async fn whiteboards_keep_bounded_notes_and_other_property_edits_leave_them_alone(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let board = create_page(
+        &app,
+        &f.owner,
+        json!({ "content_type": "whiteboard", "title": "Ideas" }),
+    )
+    .await;
+    let board_id = board["id"].as_u64().unwrap();
+    app.patch(format!("/docs/{board_id}"))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(
+            json!({ "whiteboard": [{ "id": "a", "text": "Launch checklist", "color": "plaid", "x": -5, "y": 9999 }] }),
+        )
+        .await
+        .assert_ok();
+    app.patch(format!("/docs/{board_id}"))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({ "properties": { "summary": "Brainstorm" } }))
+        .await
+        .assert_ok();
+
+    let saved = Page::find_or_fail(board_id).await?;
+    assert_eq!(saved.properties["summary"], "Brainstorm");
+    assert_eq!(saved.properties["whiteboard"][0]["color"], "yellow");
+    assert_eq!(saved.properties["whiteboard"][0]["x"], 0);
+    assert_eq!(saved.properties["whiteboard"][0]["y"], 4000);
+    assert_eq!(saved.content_stripped.as_deref(), Some("Launch checklist"));
+
+    let link = create_page(
+        &app,
+        &f.owner,
+        json!({ "content_type": "smart_link", "title": "Spec", "external_url": "https://example.test/a" }),
+    )
+    .await;
+    let link_id = link["id"].as_u64().unwrap();
+    app.patch(format!("/docs/{link_id}"))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({ "properties": { "external_url": "https://example.test/b" } }))
+        .await
+        .assert_ok();
+    assert_eq!(
+        Page::find_or_fail(link_id).await?.properties["external_url"],
+        "https://example.test/b"
+    );
+    app.patch(format!("/docs/{link_id}"))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({ "whiteboard": [] }))
+        .await
+        .assert_status(422);
+    Ok(())
+}
+
+#[laravel::test]
+async fn database_relations_feed_rollups_and_formulas(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    app.post("/docs/spaces")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({ "key": "REL", "name": "Relations", "kind": "workspace" }))
+        .await
+        .assert_status(201);
+    let create_database = |body: Value| {
+        let app = &app;
+        let owner = &f.owner;
+        async move {
+            let created: Value = app
+                .post("/docs/spaces/REL/databases")
+                .acting_as(owner)
+                .header("accept", "application/json")
+                .json(body)
+                .await
+                .assert_status(201)
+                .json();
+            created["database"]["id"].as_u64().unwrap()
+        }
+    };
+
+    let tasks = create_database(json!({
+        "title": "Tasks",
+        "columns_schema": [
+            { "id": "name", "name": "Name", "type": "text" },
+            { "id": "points", "name": "Points", "type": "number" }
+        ],
+        "initial_rows": [{ "name": "Design", "points": 3 }, { "name": "Build", "points": 5 }]
+    }))
+    .await;
+    let shown: Value = app
+        .get(format!("/docs/databases/{tasks}"))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    let ids: Vec<u64> = shown["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_u64().unwrap())
+        .collect();
+
+    let epics = create_database(json!({
+        "title": "Epics",
+        "columns_schema": [
+            { "id": "name", "name": "Name", "type": "text" },
+            { "id": "tasks", "name": "Tasks", "type": "relation", "database_id": tasks },
+            { "id": "total", "name": "Total", "type": "rollup", "relation_column_id": "tasks", "target_column_id": "points", "aggregate": "sum" },
+            { "id": "double", "name": "Double", "type": "formula", "expression": "{Total} * 2" }
+        ],
+        "initial_rows": [{ "name": "Launch", "tasks": ids, "total": 999 }]
+    }))
+    .await;
+    let shown: Value = app
+        .get(format!("/docs/databases/{epics}"))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(shown["rows"][0]["cells"]["total"], 8.0);
+    assert_eq!(shown["rows"][0]["cells"]["double"], 16.0);
+    assert_eq!(shown["relations"]["tasks"]["rows"][1]["title"], "Build");
+
+    app.patch(format!("/docs/databases/{epics}"))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({ "columns_schema": [{ "id": "bad", "name": "Bad", "type": "formula", "expression": "1 +" }] }))
+        .await
+        .assert_status(422);
+    Ok(())
+}

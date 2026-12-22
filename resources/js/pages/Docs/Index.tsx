@@ -1,5 +1,6 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
+    PenTool,
     Database,
     FileText,
     Folder,
@@ -251,6 +252,10 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                         <DropdownMenuItem onSelect={() => void createPage({ contentType: 'database' })}>
                             <Database className="h-3.5 w-3.5" />
                             {t('docs.createTypes.database')}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => void createPage({ contentType: 'whiteboard' })}>
+                            <PenTool className="h-3.5 w-3.5" />
+                            {t('docs.createTypes.whiteboard')}
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => void createPage({ contentType: 'folder' })}>
                             <Folder className="h-3.5 w-3.5" />
