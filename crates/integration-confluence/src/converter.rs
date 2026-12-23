@@ -1,7 +1,12 @@
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 use xmlparser::{ElementEnd, Token, Tokenizer};
 
-use crate::types::{ConfluenceImageRef, ConfluencePageLinkRef, ConvertedConfluenceDoc};
+use crate::types::{
+    ConfluenceFileRef, ConfluenceImageRef, ConfluencePageLinkRef, ConversionResources, ConvertedConfluenceDoc,
+    ResolvedFile,
+};
 
 pub const MAX_XML_DEPTH: usize = 64;
 pub const MAX_XML_NODES: usize = 100_000;
@@ -9,24 +14,55 @@ pub const MAX_XML_NODES: usize = 100_000;
 /// Converts Confluence Storage XHTML into TipTap ProseMirror JSON, clean sanitized HTML,
 /// Markdown, plain text, and extracted image/attachment and page link references.
 pub fn confluence_storage_to_doc(title: &str, storage_xhtml: &str, base_url: &str) -> ConvertedConfluenceDoc {
-    let base_trimmed = base_url.trim().trim_end_matches('/');
-    let mut image_refs = Vec::new();
-    let mut page_links = Vec::new();
-    let blocks = parse_storage_blocks(storage_xhtml, base_trimmed, &mut image_refs, &mut page_links);
+    let (blocks, collected) = parse_storage_blocks(storage_xhtml, base_url, &ConversionResources::default());
+    render_doc(title, &blocks, collected)
+}
 
-    let tiptap_json = render_tiptap_doc(&blocks);
-    let clean_html = render_clean_html(&blocks);
-    let markdown = render_markdown(&blocks);
-    let plain_text = render_plain_text(&blocks);
+/// Same conversion with files and mentions already resolved. Files that could not be fetched and
+/// documents too large to convert leave a visible note instead of disappearing.
+pub fn confluence_storage_to_doc_with(
+    title: &str,
+    storage_xhtml: &str,
+    base_url: &str,
+    resources: &ConversionResources,
+) -> ConvertedConfluenceDoc {
+    let (mut blocks, collected) = parse_storage_blocks(storage_xhtml, base_url, resources);
+    if collected.is_oversized {
+        blocks = vec![notice_block(
+            if resources.vietnamese {
+                "Trang Confluence này quá lớn hoặc lồng quá nhiều cấp nên nội dung chưa được nhập."
+            } else {
+                "This Confluence page is too large or too deeply nested, so its content was not imported."
+            }
+            .to_owned(),
+            Vec::new(),
+        )];
+    }
+    render_doc(title, &blocks, collected)
+}
 
+/// The URL the converter writes for a file attached to the page itself until the file is resolved.
+pub fn attachment_placeholder(base_url: &str, filename: &str) -> String {
+    let encoded: String = url::form_urlencoded::byte_serialize(filename.as_bytes()).collect();
+    format!(
+        "{}/download/attachments/{encoded}",
+        base_url.trim().trim_end_matches('/')
+    )
+}
+
+fn render_doc(title: &str, blocks: &[BlockNode], collected: Collected) -> ConvertedConfluenceDoc {
     ConvertedConfluenceDoc {
         title: title.to_owned(),
-        tiptap_json,
-        clean_html,
-        markdown,
-        plain_text,
-        image_refs,
-        page_links,
+        tiptap_json: render_tiptap_doc(blocks),
+        clean_html: render_clean_html(blocks),
+        markdown: render_markdown(blocks),
+        plain_text: render_plain_text(blocks),
+        image_refs: collected.image_refs,
+        page_links: collected.page_links,
+        file_refs: collected.file_refs,
+        mention_refs: collected.mention_refs,
+        unsupported_macros: collected.unsupported_macros,
+        is_oversized: collected.is_oversized,
     }
 }
 
@@ -368,6 +404,8 @@ enum InlineNode {
     Image { src: String, alt: Option<String> },
     StatusBadge { label: String, color: String },
     JiraIssue { key: String },
+    Mention { user_id: u64, label: String },
+    Anchor { id: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -384,6 +422,8 @@ struct TaskItem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TableCell {
     is_header: bool,
+    colspan: u32,
+    rowspan: u32,
     blocks: Vec<BlockNode>,
 }
 
@@ -415,6 +455,20 @@ enum BlockNode {
         blocks: Vec<BlockNode>,
     },
     Toc,
+    Excerpt {
+        name: Option<String>,
+        hidden: bool,
+        blocks: Vec<BlockNode>,
+    },
+    /// Content that lives on other pages. It can only be linked once those pages exist here, so the
+    /// callout carries what is needed to find them and reads as a plain notice until then.
+    PageReference {
+        kind: &'static str,
+        space_key: String,
+        title: String,
+        excerpt_name: String,
+        notice: String,
+    },
     CodeBlock {
         language: Option<String>,
         code: String,
@@ -461,18 +515,221 @@ impl RawElement {
     }
 }
 
+#[derive(Default)]
+struct Collected {
+    image_refs: Vec<ConfluenceImageRef>,
+    page_links: Vec<ConfluencePageLinkRef>,
+    file_refs: Vec<ConfluenceFileRef>,
+    mention_refs: Vec<String>,
+    unsupported_macros: BTreeMap<String, usize>,
+    is_oversized: bool,
+}
+
 struct ParseContext<'a> {
     base_url: &'a str,
-    image_refs: &'a mut Vec<ConfluenceImageRef>,
-    page_links: &'a mut Vec<ConfluencePageLinkRef>,
+    resources: &'a ConversionResources,
+    collected: Collected,
+    /// Blocks found inside inline content; they are placed right after the paragraph holding them.
+    pending_blocks: Vec<BlockNode>,
+}
+
+impl<'a> ParseContext<'a> {
+    fn new(base_url: &'a str, resources: &'a ConversionResources) -> Self {
+        Self {
+            base_url,
+            resources,
+            collected: Collected::default(),
+            pending_blocks: Vec::new(),
+        }
+    }
+
+    /// Records a referenced attachment and returns its placeholder URL.
+    fn reference_file(&mut self, file: &AttachmentTarget) -> String {
+        let encode = |raw: &str| url::form_urlencoded::byte_serialize(raw.as_bytes()).collect::<String>();
+        let placeholder = match file.page_title.as_deref() {
+            Some(title) => format!(
+                "{}/download/attachments/{}/{}/{}",
+                self.base_url,
+                encode(file.space_key.as_deref().unwrap_or("_")),
+                encode(title),
+                encode(&file.filename)
+            ),
+            None => attachment_placeholder(self.base_url, &file.filename),
+        };
+        if !self.collected.file_refs.iter().any(|f| f.placeholder == placeholder) {
+            self.collected.file_refs.push(ConfluenceFileRef {
+                placeholder: placeholder.clone(),
+                filename: file.filename.clone(),
+                space_key: file.space_key.clone(),
+                page_title: file.page_title.clone(),
+            });
+        }
+        placeholder
+    }
+
+    fn file_text(&self, filename: &str) -> String {
+        if self.resources.vietnamese {
+            format!("[Không nhập được tệp “{filename}” từ Confluence]")
+        } else {
+            format!("[The file “{filename}” could not be imported from Confluence]")
+        }
+    }
+
+    fn image_node(&self, src: String, alt: Option<String>, name: &str) -> InlineNode {
+        match self.resources.files.get(&src) {
+            Some(ResolvedFile::Available(url)) => InlineNode::Image { src: url.clone(), alt },
+            Some(ResolvedFile::Unavailable) => plain_text_node(self.file_text(name)),
+            None => InlineNode::Image { src, alt },
+        }
+    }
+
+    /// A link to an attachment, or the visible failure note when it could not be fetched.
+    fn push_file_link(
+        &mut self,
+        file: &AttachmentTarget,
+        label: Option<&str>,
+        marks: &[InlineMark],
+        out: &mut Vec<InlineNode>,
+    ) {
+        let placeholder = self.reference_file(file);
+        let href = match self.resources.files.get(&placeholder) {
+            Some(ResolvedFile::Available(url)) => url.clone(),
+            Some(ResolvedFile::Unavailable) => {
+                push_normalized_text(out, &self.file_text(&file.filename), marks);
+                return;
+            }
+            None => placeholder,
+        };
+        let next = push_mark(marks, InlineMark::Link { href, title: None });
+        push_normalized_text(out, label.unwrap_or(&file.filename), &next);
+    }
+
+    fn push_mention(&mut self, reference: &str, marks: &[InlineMark], out: &mut Vec<InlineNode>) {
+        if !self.collected.mention_refs.iter().any(|r| r == reference) {
+            self.collected.mention_refs.push(reference.to_owned());
+        }
+        match self.resources.mentions.get(reference) {
+            Some(mention) => match mention.user_id {
+                Some(user_id) => out.push(InlineNode::Mention {
+                    user_id,
+                    label: mention.label.clone(),
+                }),
+                None => push_normalized_text(out, &format!("@{}", mention.label), marks),
+            },
+            None => push_normalized_text(out, &format!("@{reference}"), marks),
+        }
+    }
+
+    fn unsupported_macro(&mut self, name: &str, blocks: Vec<BlockNode>) -> BlockNode {
+        let name = if name.is_empty() { "?" } else { name };
+        *self.collected.unsupported_macros.entry(name.to_owned()).or_insert(0) += 1;
+        notice_block(
+            if self.resources.vietnamese {
+                format!("Macro “{name}” của Confluence chưa được hỗ trợ nên không nhập được.")
+            } else {
+                format!("The Confluence macro “{name}” is not supported and could not be imported.")
+            },
+            blocks,
+        )
+    }
+}
+
+struct AttachmentTarget {
+    filename: String,
+    space_key: Option<String>,
+    page_title: Option<String>,
+}
+
+fn plain_text_node(text: String) -> InlineNode {
+    InlineNode::Text {
+        text,
+        marks: Vec::new(),
+    }
+}
+
+fn notice_block(text: String, blocks: Vec<BlockNode>) -> BlockNode {
+    BlockNode::Callout {
+        kind: "warning".to_owned(),
+        title: Some(text),
+        blocks,
+    }
+}
+
+fn trimmed_attr(el: &RawElement, name: &str) -> Option<String> {
+    el.attr(name).map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+fn find_descendant<'n>(el: &'n RawElement, tag: &str) -> Option<&'n RawElement> {
+    el.children.iter().find_map(|child| match child {
+        RawNode::Element(cel) if cel.tag == tag => Some(cel),
+        RawNode::Element(cel) => find_descendant(cel, tag),
+        _ => None,
+    })
+}
+
+/// Reads `<ri:attachment>`; a nested `<ri:page>` means the file belongs to that other page.
+fn attachment_target(el: &RawElement) -> Option<AttachmentTarget> {
+    let owner = find_descendant(el, "ri:page");
+    Some(AttachmentTarget {
+        filename: trimmed_attr(el, "ri:filename")?,
+        space_key: owner.and_then(|p| trimmed_attr(p, "ri:space-key")),
+        page_title: owner.and_then(|p| trimmed_attr(p, "ri:content-title")),
+    })
+}
+
+fn user_reference(el: &RawElement) -> Option<String> {
+    ["ri:userkey", "ri:username", "ri:account-id"]
+        .iter()
+        .find_map(|name| trimmed_attr(el, name))
+}
+
+fn macro_name(el: &RawElement) -> String {
+    el.attr("ac:name")
+        .or_else(|| el.attr("name"))
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
+}
+
+fn macro_param(el: &RawElement, name: &str) -> Option<String> {
+    el.children.iter().find_map(|child| match child {
+        RawNode::Element(cel) if cel.tag == "ac:parameter" && macro_name(cel) == name => {
+            Some(collect_raw_text(&cel.children).trim().to_owned()).filter(|s| !s.is_empty())
+        }
+        _ => None,
+    })
+}
+
+/// The page an include-style macro points at: an `<ri:page>` or the older `SPACE:Title` text form.
+fn macro_page_target(el: &RawElement) -> (String, String) {
+    if let Some(page) = find_descendant(el, "ri:page") {
+        return (
+            trimmed_attr(page, "ri:space-key").unwrap_or_default(),
+            trimmed_attr(page, "ri:content-title").unwrap_or_default(),
+        );
+    }
+    let raw = macro_param(el, "")
+        .or_else(|| macro_param(el, "page"))
+        .unwrap_or_default();
+    match raw.split_once(':') {
+        Some((space, title)) if !space.is_empty() && !space.contains(char::is_whitespace) => {
+            (space.to_owned(), title.trim().to_owned())
+        }
+        _ => (String::new(), raw),
+    }
 }
 
 fn parse_storage_blocks(
     storage_xhtml: &str,
     base_url: &str,
-    image_refs: &mut Vec<ConfluenceImageRef>,
-    page_links: &mut Vec<ConfluencePageLinkRef>,
-) -> Vec<BlockNode> {
+    resources: &ConversionResources,
+) -> (Vec<BlockNode>, Collected) {
+    let mut ctx = ParseContext::new(base_url.trim().trim_end_matches('/'), resources);
+    let blocks = parse_blocks(storage_xhtml, &mut ctx);
+    (blocks, ctx.collected)
+}
+
+fn parse_blocks(storage_xhtml: &str, ctx: &mut ParseContext<'_>) -> Vec<BlockNode> {
     let trimmed = storage_xhtml.trim();
     if trimmed.is_empty() {
         return Vec::new();
@@ -543,13 +800,8 @@ fn parse_storage_blocks(
                                 parent.children.push(RawNode::Element(popped));
                             } else {
                                 // Closed root element
-                                let mut ctx = ParseContext {
-                                    base_url,
-                                    image_refs,
-                                    page_links,
-                                };
                                 let mut blocks = Vec::new();
-                                convert_children_to_blocks(&popped.children, 0, &mut ctx, &mut blocks);
+                                convert_children_to_blocks(&popped.children, 0, ctx, &mut blocks);
                                 return blocks;
                             }
                         }
@@ -588,6 +840,7 @@ fn parse_storage_blocks(
     }
 
     if limit_exceeded {
+        ctx.collected.is_oversized = true;
         return Vec::new();
     }
 
@@ -600,13 +853,8 @@ fn parse_storage_blocks(
     }
 
     if let Some(root) = stack.pop() {
-        let mut ctx = ParseContext {
-            base_url,
-            image_refs,
-            page_links,
-        };
         let mut blocks = Vec::new();
-        convert_children_to_blocks(&root.children, 0, &mut ctx, &mut blocks);
+        convert_children_to_blocks(&root.children, 0, ctx, &mut blocks);
         if !blocks.is_empty() || !had_error {
             return blocks;
         }
@@ -906,24 +1154,22 @@ fn convert_children_to_blocks(nodes: &[RawNode], depth: usize, ctx: &mut ParseCo
                     collect_inlines_from_element(el, depth + 1, &[], ctx, &mut inline_buf);
                 } else {
                     flush_inlines(&mut inline_buf, out);
+                    out.append(&mut ctx.pending_blocks);
                     convert_block_element(el, depth + 1, ctx, out);
+                    out.append(&mut ctx.pending_blocks);
                 }
             }
         }
     }
     flush_inlines(&mut inline_buf, out);
+    out.append(&mut ctx.pending_blocks);
 }
 
 fn is_inline_macro(el: &RawElement) -> bool {
     if el.tag != "ac:structured-macro" {
         return false;
     }
-    let macro_name = el
-        .attr("ac:name")
-        .or_else(|| el.attr("name"))
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    matches!(macro_name.as_str(), "status" | "jira")
+    matches!(macro_name(el).as_str(), "status" | "jira" | "anchor")
 }
 
 fn is_ignored_tag(tag: &str) -> bool {
@@ -953,6 +1199,8 @@ fn is_inline_tag(tag: &str) -> bool {
             | "ac:image"
             | "ac:link"
             | "ri:user"
+            | "ac:emoticon"
+            | "time"
     )
 }
 
@@ -1030,11 +1278,7 @@ fn convert_structured_macro(el: &RawElement, depth: usize, ctx: &mut ParseContex
     if depth > MAX_XML_DEPTH {
         return;
     }
-    let macro_name = el
-        .attr("ac:name")
-        .or_else(|| el.attr("name"))
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let macro_name = macro_name(el);
 
     let mut language: Option<String> = None;
     let mut title: Option<String> = None;
@@ -1129,7 +1373,141 @@ fn convert_structured_macro(el: &RawElement, depth: usize, ctx: &mut ParseContex
         "toc" => {
             out.push(BlockNode::Toc);
         }
+        "excerpt" => {
+            let mut inner = Vec::new();
+            convert_children_to_blocks(&rich_body_nodes, depth + 1, ctx, &mut inner);
+            if inner.is_empty() {
+                inner.push(BlockNode::Paragraph { inlines: Vec::new() });
+            }
+            out.push(BlockNode::Excerpt {
+                name: macro_param(el, "name"),
+                hidden: macro_param(el, "hidden").is_some_and(|v| v.eq_ignore_ascii_case("true")),
+                blocks: inner,
+            });
+        }
+        "children" | "pagetree" => out.push(BlockNode::PageReference {
+            kind: "children",
+            space_key: String::new(),
+            title: String::new(),
+            excerpt_name: String::new(),
+            notice: if ctx.resources.vietnamese {
+                "Danh sách trang con xuất hiện ở đây khi các trang con đã được nhập vào Docs."
+            } else {
+                "The list of child pages appears here once they are imported into Docs."
+            }
+            .to_owned(),
+        }),
+        "include" | "excerpt-include" => {
+            let (space_key, title) = macro_page_target(el);
+            if title.is_empty() {
+                let placeholder = ctx.unsupported_macro(&macro_name, Vec::new());
+                out.push(placeholder);
+                return;
+            }
+            if macro_name == "include" {
+                // Docs can embed an excerpt but not a whole page, so this becomes a link.
+                *ctx.collected.unsupported_macros.entry(macro_name.clone()).or_insert(0) += 1;
+            }
+            let notice = if ctx.resources.vietnamese {
+                format!("Nội dung lấy từ trang “{title}” chưa hiển thị được vì trang đó chưa được nhập.")
+            } else {
+                format!("Content from the page “{title}” cannot be shown because that page was not imported.")
+            };
+            out.push(BlockNode::PageReference {
+                kind: if macro_name == "include" { "include" } else { "excerpt" },
+                space_key,
+                title,
+                excerpt_name: macro_param(el, "name").unwrap_or_default(),
+                notice,
+            });
+        }
+        "drawio" | "drawio-sketch" | "gliffy" => {
+            let Some(diagram) = macro_param(el, "diagramname").or_else(|| macro_param(el, "name")) else {
+                let placeholder = ctx.unsupported_macro(&macro_name, Vec::new());
+                out.push(placeholder);
+                return;
+            };
+            let own_file = |filename: String| AttachmentTarget {
+                filename,
+                space_key: None,
+                page_title: None,
+            };
+            let preview = own_file(format!("{diagram}.png"));
+            let source = own_file(diagram.clone());
+            let preview_src = ctx.reference_file(&preview);
+            let source_src = ctx.reference_file(&source);
+
+            let mut source_link = Vec::new();
+            if ctx.resources.files.get(&source_src) != Some(&ResolvedFile::Unavailable) {
+                ctx.push_file_link(&source, None, &[], &mut source_link);
+            }
+            let source_blocks = if source_link.is_empty() {
+                Vec::new()
+            } else {
+                vec![BlockNode::Paragraph { inlines: source_link }]
+            };
+            if ctx.resources.files.get(&preview_src) == Some(&ResolvedFile::Unavailable) {
+                let placeholder = ctx.unsupported_macro(&macro_name, source_blocks);
+                out.push(placeholder);
+                return;
+            }
+            ctx.collected.image_refs.push(ConfluenceImageRef {
+                src: preview_src.clone(),
+                filename: Some(preview.filename.clone()),
+                alt: Some(diagram.clone()),
+                is_attachment: true,
+            });
+            let image = ctx.image_node(preview_src, Some(diagram), &preview.filename);
+            out.push(BlockNode::Paragraph { inlines: vec![image] });
+            out.extend(source_blocks);
+        }
+        "view-file" | "viewpdf" | "viewdoc" | "viewxls" | "viewppt" | "multimedia" => {
+            let target = find_descendant(el, "ri:attachment")
+                .and_then(attachment_target)
+                .or_else(|| {
+                    macro_param(el, "name").map(|filename| AttachmentTarget {
+                        filename,
+                        space_key: None,
+                        page_title: None,
+                    })
+                });
+            match target {
+                Some(file) => {
+                    let mut inlines = Vec::new();
+                    ctx.push_file_link(&file, None, &[], &mut inlines);
+                    out.push(BlockNode::Paragraph { inlines });
+                }
+                None => {
+                    let placeholder = ctx.unsupported_macro(&macro_name, Vec::new());
+                    out.push(placeholder);
+                }
+            }
+        }
+        "attachments" | "gallery" if !ctx.resources.attachment_names.is_empty() => {
+            let names = ctx.resources.attachment_names.clone();
+            let mut items = Vec::with_capacity(names.len());
+            for filename in names {
+                let mut inlines = Vec::new();
+                let file = AttachmentTarget {
+                    filename,
+                    space_key: None,
+                    page_title: None,
+                };
+                ctx.push_file_link(&file, None, &[], &mut inlines);
+                items.push(ListItem {
+                    blocks: vec![BlockNode::Paragraph { inlines }],
+                });
+            }
+            out.push(BlockNode::BulletList { items });
+        }
+        // Layout and grouping wrappers: their body is all there is to keep.
+        "section" | "column" | "div" | "details" => {
+            convert_children_to_blocks(&rich_body_nodes, depth + 1, ctx, out);
+        }
         _ => {
+            let mut inner = Vec::new();
+            let out_blocks = &mut *out;
+            let out = &mut inner;
             if !rich_body_nodes.is_empty() {
                 convert_children_to_blocks(&rich_body_nodes, depth + 1, ctx, out);
             } else if let Some(text) = plain_body {
@@ -1143,6 +1521,8 @@ fn convert_structured_macro(el: &RawElement, depth: usize, ctx: &mut ParseContex
                     });
                 }
             }
+            let placeholder = ctx.unsupported_macro(&macro_name, inner);
+            out_blocks.push(placeholder);
         }
     }
 }
@@ -1226,7 +1606,18 @@ fn collect_table_rows(nodes: &[RawNode], depth: usize, ctx: &mut ParseContext<'_
                             if blocks.is_empty() {
                                 blocks.push(BlockNode::Paragraph { inlines: Vec::new() });
                             }
-                            cells.push(TableCell { is_header, blocks });
+                            let span = |name: &str| {
+                                cel.attr(name)
+                                    .and_then(|v| v.trim().parse::<u32>().ok())
+                                    .unwrap_or(1)
+                                    .clamp(1, 32)
+                            };
+                            cells.push(TableCell {
+                                is_header,
+                                colspan: span("colspan"),
+                                rowspan: span("rowspan"),
+                                blocks,
+                            });
                         }
                     }
                     if !cells.is_empty() {
@@ -1308,13 +1699,14 @@ fn collect_inlines_from_element(
                     .or_else(|| el.attr("title"))
                     .map(|s| s.trim().to_owned())
                     .filter(|s| !s.is_empty());
-                ctx.image_refs.push(ConfluenceImageRef {
+                ctx.collected.image_refs.push(ConfluenceImageRef {
                     src: src.clone(),
                     filename: None,
                     alt: alt.clone(),
                     is_attachment: false,
                 });
-                out.push(InlineNode::Image { src, alt });
+                let name = alt.clone().unwrap_or_else(|| src.clone());
+                out.push(ctx.image_node(src, alt, &name));
             }
         }
         "ac:image" => {
@@ -1329,18 +1721,11 @@ fn collect_inlines_from_element(
                 if let RawNode::Element(cel) = child {
                     match cel.tag.as_str() {
                         "ri:attachment" => {
-                            if let Some(filename) = cel.attr("ri:filename").map(str::trim).filter(|s| !s.is_empty()) {
-                                let encoded =
-                                    url::form_urlencoded::byte_serialize(filename.as_bytes()).collect::<String>();
-                                let src = if ctx.base_url.is_empty() {
-                                    format!("/download/attachments/{encoded}")
-                                } else {
-                                    format!("{}/download/attachments/{encoded}", ctx.base_url)
-                                };
+                            if let Some(file) = attachment_target(cel) {
                                 resolved = Some(ConfluenceImageRef {
-                                    src,
-                                    filename: Some(filename.to_owned()),
-                                    alt: alt.clone().or_else(|| Some(filename.to_owned())),
+                                    src: ctx.reference_file(&file),
+                                    filename: Some(file.filename.clone()),
+                                    alt: alt.clone().or(Some(file.filename)),
                                     is_attachment: true,
                                 });
                             }
@@ -1362,44 +1747,40 @@ fn collect_inlines_from_element(
                 }
             }
             if let Some(img_ref) = resolved {
-                out.push(InlineNode::Image {
-                    src: img_ref.src.clone(),
-                    alt: img_ref.alt.clone(),
-                });
-                ctx.image_refs.push(img_ref);
+                let name = img_ref.filename.clone().unwrap_or_else(|| img_ref.src.clone());
+                out.push(ctx.image_node(img_ref.src.clone(), img_ref.alt.clone(), &name));
+                ctx.collected.image_refs.push(img_ref);
             }
         }
         "ac:link" => {
-            let mut label: Option<String> = None;
+            let mut body: Option<&RawElement> = None;
             let mut page_title: Option<String> = None;
             let mut space_key: Option<String> = None;
+            let mut file: Option<AttachmentTarget> = None;
+            let mut user: Option<String> = None;
             for child in &el.children {
                 if let RawNode::Element(cel) = child {
                     match cel.tag.as_str() {
                         "ri:page" => {
-                            page_title = cel
-                                .attr("ri:content-title")
-                                .map(|s| s.trim().to_owned())
-                                .filter(|s| !s.is_empty());
-                            space_key = cel
-                                .attr("ri:space-key")
-                                .map(|s| s.trim().to_owned())
-                                .filter(|s| !s.is_empty());
+                            page_title = trimmed_attr(cel, "ri:content-title");
+                            space_key = trimmed_attr(cel, "ri:space-key");
                         }
-                        "ac:plain-text-link-body" | "ac:link-body" => {
-                            let txt = collect_raw_text(&cel.children).trim().to_owned();
-                            if !txt.is_empty() {
-                                label = Some(txt);
-                            }
-                        }
+                        "ri:attachment" => file = attachment_target(cel),
+                        "ri:user" => user = user_reference(cel),
+                        "ac:plain-text-link-body" | "ac:link-body" => body = Some(cel),
                         _ => {}
                     }
                 }
             }
-            let display = label
-                .or_else(|| page_title.clone())
-                .unwrap_or_else(|| "Confluence Page".to_owned());
-            if let Some(pt) = page_title {
+            let label = body
+                .map(|b| collect_raw_text(&b.children).trim().to_owned())
+                .filter(|s| !s.is_empty());
+
+            if let Some(reference) = user {
+                ctx.push_mention(&reference, marks, out);
+            } else if let Some(file) = file {
+                ctx.push_file_link(&file, label.as_deref(), marks, out);
+            } else if let Some(pt) = page_title {
                 let sk = space_key.unwrap_or_default();
                 let encoded_title = url::form_urlencoded::byte_serialize(pt.as_bytes()).collect::<String>();
                 let encoded_space = if sk.is_empty() {
@@ -1407,12 +1788,9 @@ fn collect_inlines_from_element(
                 } else {
                     url::form_urlencoded::byte_serialize(sk.as_bytes()).collect::<String>()
                 };
-                let href = if ctx.base_url.is_empty() {
-                    format!("/display/{encoded_space}/{encoded_title}")
-                } else {
-                    format!("{}/display/{encoded_space}/{encoded_title}", ctx.base_url)
-                };
-                ctx.page_links.push(ConfluencePageLinkRef {
+                let href = format!("{}/display/{encoded_space}/{encoded_title}", ctx.base_url);
+                let display = label.unwrap_or_else(|| pt.clone());
+                ctx.collected.page_links.push(ConfluencePageLinkRef {
                     space_key: sk,
                     title: pt,
                     placeholder_href: href.clone(),
@@ -1420,54 +1798,44 @@ fn collect_inlines_from_element(
                 let next = push_mark(marks, InlineMark::Link { href, title: None });
                 push_normalized_text(out, &display, &next);
             } else {
+                let display = label.unwrap_or_else(|| "Confluence Page".to_owned());
                 push_normalized_text(out, &display, marks);
             }
+            // A link body may be an image, which cannot carry the link itself but must not vanish.
+            if let Some(body) = body {
+                collect_link_body_images(body, depth + 1, ctx, out);
+            }
+        }
+        "ri:user" => {
+            if let Some(reference) = user_reference(el) {
+                ctx.push_mention(&reference, marks, out);
+            }
+        }
+        "time" => {
+            if let Some(date) = trimmed_attr(el, "datetime") {
+                push_normalized_text(out, &date, marks);
+            } else {
+                collect_inlines_from_children(&el.children, depth + 1, marks, ctx, out);
+            }
+        }
+        "ac:emoticon" => {
+            let symbol = trimmed_attr(el, "ac:emoji-fallback")
+                .unwrap_or_else(|| emoticon_symbol(el.attr("ac:name").unwrap_or("")));
+            push_normalized_text(out, &symbol, marks);
         }
         "ac:structured-macro" => {
-            let macro_name = el
-                .attr("ac:name")
-                .or_else(|| el.attr("name"))
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let mut params: Vec<(String, String)> = Vec::new();
-            for child in &el.children {
-                if let RawNode::Element(cel) = child
-                    && cel.tag == "ac:parameter"
-                {
-                    let pname = cel
-                        .attr("ac:name")
-                        .or_else(|| cel.attr("name"))
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    let val = collect_raw_text(&cel.children).trim().to_owned();
-                    params.push((pname, val));
-                }
-            }
-            let param = |name: &str| {
-                params
-                    .iter()
-                    .find(|(k, _)| k == name)
-                    .map(|(_, v)| v.as_str())
-                    .unwrap_or("")
-            };
-            match macro_name.as_str() {
+            let name = macro_name(el);
+            match name.as_str() {
                 "status" => {
-                    let label: String = param("title").trim().chars().take(64).collect();
+                    let label: String = macro_param(el, "title").unwrap_or_default().chars().take(64).collect();
                     if !label.is_empty() {
-                        let color = match param("colour").trim().to_ascii_lowercase().as_str() {
-                            "green" => "green",
-                            "yellow" => "yellow",
-                            "red" => "red",
-                            "blue" => "blue",
-                            "purple" => "purple",
-                            _ => match param("color").trim().to_ascii_lowercase().as_str() {
-                                "green" => "green",
-                                "yellow" => "yellow",
-                                "red" => "red",
-                                "blue" => "blue",
-                                "purple" => "purple",
-                                _ => "neutral",
-                            },
+                        let raw_color = macro_param(el, "colour")
+                            .or_else(|| macro_param(el, "color"))
+                            .unwrap_or_default()
+                            .to_ascii_lowercase();
+                        let color = match raw_color.as_str() {
+                            known @ ("green" | "yellow" | "red" | "blue" | "purple") => known,
+                            _ => "neutral",
                         };
                         out.push(InlineNode::StatusBadge {
                             label,
@@ -1475,22 +1843,76 @@ fn collect_inlines_from_element(
                         });
                     }
                 }
-                "jira" => {
-                    let raw_key = param("key").trim().to_ascii_uppercase();
-                    if is_valid_issue_key(&raw_key) {
-                        out.push(InlineNode::JiraIssue { key: raw_key });
-                    } else {
-                        let fallback = param("jqlquery").trim();
-                        if !fallback.is_empty() {
-                            push_normalized_text(out, fallback, marks);
-                        }
+                "anchor" => {
+                    if let Some(id) = macro_param(el, "") {
+                        out.push(InlineNode::Anchor { id });
                     }
                 }
-                _ => collect_inlines_from_children(&el.children, depth + 1, marks, ctx, out),
+                "jira" => {
+                    let key = macro_param(el, "key").unwrap_or_default().to_ascii_uppercase();
+                    if is_valid_issue_key(&key) {
+                        out.push(InlineNode::JiraIssue { key });
+                    } else {
+                        let query = macro_param(el, "jqlquery")
+                            .map(|jql| {
+                                vec![BlockNode::Paragraph {
+                                    inlines: vec![plain_text_node(jql)],
+                                }]
+                            })
+                            .unwrap_or_default();
+                        let placeholder = ctx.unsupported_macro("jira", query);
+                        ctx.pending_blocks.push(placeholder);
+                    }
+                }
+                _ => {
+                    let mut waiting = std::mem::take(&mut ctx.pending_blocks);
+                    convert_structured_macro(el, depth + 1, ctx, &mut waiting);
+                    ctx.pending_blocks = waiting;
+                }
             }
         }
         _ => collect_inlines_from_children(&el.children, depth + 1, marks, ctx, out),
     }
+}
+
+fn collect_link_body_images(el: &RawElement, depth: usize, ctx: &mut ParseContext<'_>, out: &mut Vec<InlineNode>) {
+    if depth > MAX_XML_DEPTH {
+        return;
+    }
+    for child in &el.children {
+        if let RawNode::Element(cel) = child {
+            if matches!(cel.tag.as_str(), "ac:image" | "img") {
+                collect_inlines_from_element(cel, depth + 1, &[], ctx, out);
+            } else {
+                collect_link_body_images(cel, depth + 1, ctx, out);
+            }
+        }
+    }
+}
+
+fn emoticon_symbol(name: &str) -> String {
+    match name {
+        "smile" => "🙂",
+        "sad" => "🙁",
+        "cheeky" => "😛",
+        "laugh" => "😀",
+        "wink" => "😉",
+        "thumbs-up" => "👍",
+        "thumbs-down" => "👎",
+        "information" => "ℹ️",
+        "tick" => "✅",
+        "cross" => "❌",
+        "warning" => "⚠️",
+        "plus" => "➕",
+        "minus" => "➖",
+        "question" => "❓",
+        "light-on" | "light-off" => "💡",
+        "yellow-star" | "red-star" | "green-star" | "blue-star" => "⭐",
+        "heart" => "❤️",
+        "broken-heart" => "💔",
+        other => return format!(":{other}:"),
+    }
+    .to_owned()
 }
 
 fn is_valid_issue_key(candidate: &str) -> bool {
@@ -1699,6 +2121,31 @@ fn render_tiptap_block(block: &BlockNode) -> Value {
             })
         }
         BlockNode::Toc => json!({ "type": "tocBlock" }),
+        BlockNode::Excerpt { name, hidden, blocks } => json!({
+            "type": "excerpt",
+            "attrs": { "name": name, "hidden": hidden },
+            "content": blocks.iter().map(render_tiptap_block).collect::<Vec<_>>()
+        }),
+        BlockNode::PageReference {
+            kind,
+            space_key,
+            title,
+            excerpt_name,
+            notice,
+        } => json!({
+            "type": "callout",
+            "attrs": {
+                "tone": "info",
+                "icon": "🔗",
+                "confluence_reference": {
+                    "kind": kind,
+                    "space_key": space_key,
+                    "title": title,
+                    "excerpt_name": excerpt_name
+                }
+            },
+            "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": notice }] }]
+        }),
         BlockNode::CodeBlock { language, code } => {
             let attrs = json!({ "language": language });
             if code.is_empty() {
@@ -1757,10 +2204,16 @@ fn render_tiptap_block(block: &BlockNode) -> Value {
                         .iter()
                         .map(|cell| {
                             let cell_type = if cell.is_header { "tableHeader" } else { "tableCell" };
-                            json!({
-                                "type": cell_type,
-                                "content": cell.blocks.iter().map(render_tiptap_block).collect::<Vec<_>>()
-                            })
+                            let content = cell.blocks.iter().map(render_tiptap_block).collect::<Vec<_>>();
+                            if cell.colspan == 1 && cell.rowspan == 1 {
+                                json!({ "type": cell_type, "content": content })
+                            } else {
+                                json!({
+                                    "type": cell_type,
+                                    "attrs": { "colspan": cell.colspan, "rowspan": cell.rowspan },
+                                    "content": content
+                                })
+                            }
                         })
                         .collect();
                     json!({ "type": "tableRow", "content": cell_vals })
@@ -1797,6 +2250,11 @@ fn render_tiptap_inlines(inlines: &[InlineNode]) -> Vec<Value> {
                     "issue_key": key
                 }
             }),
+            InlineNode::Mention { user_id, label } => json!({
+                "type": "mention",
+                "attrs": { "id": user_id, "label": label, "type": "user" }
+            }),
+            InlineNode::Anchor { id } => json!({ "type": "anchor", "attrs": { "id": id } }),
             InlineNode::Text { text, marks } => {
                 if marks.is_empty() {
                     json!({ "type": "text", "text": text })
@@ -1891,6 +2349,14 @@ fn render_html_block(block: &BlockNode, out: &mut String) {
         BlockNode::Toc => {
             out.push_str(r#"<nav class="toc" data-toc-block="true"></nav>"#);
         }
+        BlockNode::Excerpt { blocks, .. } => {
+            for b in blocks {
+                render_html_block(b, out);
+            }
+        }
+        BlockNode::PageReference { notice, .. } => {
+            out.push_str(&format!("<p><em>{}</em></p>", escape_xml(notice)));
+        }
         BlockNode::CodeBlock { language, code } => {
             if let Some(lang) = language.as_deref().filter(|s| !s.is_empty()) {
                 out.push_str(&format!(
@@ -1941,7 +2407,15 @@ fn render_html_block(block: &BlockNode, out: &mut String) {
                 out.push_str("<tr>");
                 for cell in &row.cells {
                     let tag = if cell.is_header { "th" } else { "td" };
-                    out.push_str(&format!("<{tag}>"));
+                    out.push('<');
+                    out.push_str(tag);
+                    if cell.colspan > 1 {
+                        out.push_str(&format!(r#" colspan="{}""#, cell.colspan));
+                    }
+                    if cell.rowspan > 1 {
+                        out.push_str(&format!(r#" rowspan="{}""#, cell.rowspan));
+                    }
+                    out.push('>');
                     for b in &cell.blocks {
                         render_html_block(b, out);
                     }
@@ -1983,6 +2457,10 @@ fn render_html_inlines(inlines: &[InlineNode], out: &mut String) {
                     escape_xml(key)
                 ));
             }
+            InlineNode::Mention { label, .. } => {
+                out.push_str(&format!("<span>@{}</span>", escape_xml(label)));
+            }
+            InlineNode::Anchor { .. } => {}
             InlineNode::Text { text, marks } => {
                 let mut wrapped = escape_xml(text);
                 for mark in marks.iter().rev() {
@@ -2079,6 +2557,8 @@ fn render_markdown_block(block: &BlockNode, indent: usize) -> String {
             }
         }
         BlockNode::Toc => "[[toc]]".to_owned(),
+        BlockNode::Excerpt { blocks, .. } => render_markdown(blocks),
+        BlockNode::PageReference { notice, .. } => format!("> {notice}"),
         BlockNode::CodeBlock { language, code } => {
             let lang = language.as_deref().unwrap_or("");
             format!("```{lang}\n{code}\n```")
@@ -2185,6 +2665,8 @@ fn render_markdown_inlines(inlines: &[InlineNode]) -> String {
             InlineNode::JiraIssue { key } => {
                 out.push_str(&format!("[[issue:{key}]]"));
             }
+            InlineNode::Mention { label, .. } => out.push_str(&format!("@{label}")),
+            InlineNode::Anchor { .. } => {}
             InlineNode::Text { text, marks } => {
                 let mut wrapped = text.clone();
                 for mark in marks {
@@ -2259,6 +2741,15 @@ fn collect_plain_text_block(block: &BlockNode, out: &mut String) {
             }
         }
         BlockNode::Toc => {}
+        BlockNode::Excerpt { blocks, .. } => {
+            for b in blocks {
+                collect_plain_text_block(b, out);
+            }
+        }
+        BlockNode::PageReference { notice, .. } => {
+            out.push_str(notice);
+            ensure_newline(out);
+        }
         BlockNode::CodeBlock { code, .. } => {
             out.push_str(code);
             ensure_newline(out);
@@ -2314,6 +2805,11 @@ fn collect_plain_text_inlines(inlines: &[InlineNode], out: &mut String) {
             InlineNode::JiraIssue { key } => {
                 out.push_str(key);
             }
+            InlineNode::Mention { label, .. } => {
+                out.push('@');
+                out.push_str(label);
+            }
+            InlineNode::Anchor { .. } => {}
             InlineNode::Text { text, .. } => out.push_str(text),
         }
     }
@@ -2411,5 +2907,158 @@ mod tests {
         assert_eq!(doc.tiptap_json["content"].as_array().unwrap().len(), 1);
         assert_eq!(doc.tiptap_json["content"][0]["type"], "paragraph");
         assert!(doc.tiptap_json["content"][0].get("content").is_none());
+    }
+
+    fn node_types<'a>(node: &'a Value, out: &mut Vec<&'a Value>) {
+        out.push(node);
+        for child in node["content"].as_array().into_iter().flatten() {
+            node_types(child, out);
+        }
+    }
+
+    fn find_node<'a>(doc: &'a Value, kind: &str) -> Option<&'a Value> {
+        let mut nodes = Vec::new();
+        node_types(doc, &mut nodes);
+        nodes.into_iter().find(|n| n["type"] == kind)
+    }
+
+    #[test]
+    fn unsupported_macros_leave_a_counted_callout_and_keep_their_body() {
+        let storage = r#"<p>Before <ac:structured-macro ac:name="roadmap"><ac:parameter ac:name="source">x</ac:parameter></ac:structured-macro> after</p>
+<ac:structured-macro ac:name="chart"><ac:rich-text-body><p>Quarterly numbers</p></ac:rich-text-body></ac:structured-macro>
+<p><ac:structured-macro ac:name="jira"><ac:parameter ac:name="jqlQuery">project = OPS</ac:parameter></ac:structured-macro></p>"#;
+        let doc = confluence_storage_to_doc("T", storage, "https://wiki.example.com");
+        let content = doc.tiptap_json["content"].as_array().unwrap();
+        let callouts: Vec<&Value> = content.iter().filter(|n| n["type"] == "callout").collect();
+        assert_eq!(callouts.len(), 3);
+        assert!(callouts[0].to_string().contains("roadmap"));
+        assert!(callouts[1].to_string().contains("Quarterly numbers"));
+        assert!(callouts[2].to_string().contains("project = OPS"));
+        assert_eq!(doc.unsupported_macros.get("roadmap"), Some(&1));
+        assert_eq!(doc.unsupported_macros.get("chart"), Some(&1));
+        assert_eq!(doc.unsupported_macros.get("jira"), Some(&1));
+        assert!(doc.plain_text.contains("Before"));
+        assert!(doc.plain_text.contains("after"));
+    }
+
+    #[test]
+    fn resolves_files_and_mentions_and_marks_failed_images() {
+        let storage = r#"<p><ac:link><ri:attachment ri:filename="Quarter plan.pdf"/></ac:link>
+<ac:image><ri:attachment ri:filename="lost.png"/></ac:image>
+<ac:link><ri:user ri:userkey="abc1"/></ac:link> <ac:link><ri:user ri:userkey="abc2"/></ac:link></p>"#;
+        let base = "https://wiki.example.com";
+        let first = confluence_storage_to_doc("T", storage, base);
+        assert_eq!(first.mention_refs, vec!["abc1", "abc2"]);
+        let pdf = first
+            .file_refs
+            .iter()
+            .find(|f| f.filename == "Quarter plan.pdf")
+            .unwrap();
+        let png = first.file_refs.iter().find(|f| f.filename == "lost.png").unwrap();
+
+        let mut resources = ConversionResources::default();
+        resources.files.insert(
+            pdf.placeholder.clone(),
+            ResolvedFile::Available("/projects/1/plan.pdf".to_owned()),
+        );
+        resources
+            .files
+            .insert(png.placeholder.clone(), ResolvedFile::Unavailable);
+        resources.mentions.insert(
+            "abc1".to_owned(),
+            crate::types::ResolvedMention {
+                user_id: Some(7),
+                label: "An Nguyen".to_owned(),
+            },
+        );
+        resources.mentions.insert(
+            "abc2".to_owned(),
+            crate::types::ResolvedMention {
+                user_id: None,
+                label: "Former Colleague".to_owned(),
+            },
+        );
+        let doc = confluence_storage_to_doc_with("T", storage, base, &resources);
+        let json = doc.tiptap_json.to_string();
+        assert!(json.contains("/projects/1/plan.pdf"));
+        assert!(json.contains("lost.png"));
+        assert!(find_node(&doc.tiptap_json, "image").is_none());
+        assert_eq!(find_node(&doc.tiptap_json, "mention").unwrap()["attrs"]["id"], 7);
+        assert!(doc.plain_text.contains("@Former Colleague"));
+
+        resources.vietnamese = true;
+        let localized = confluence_storage_to_doc_with("T", storage, base, &resources);
+        assert!(localized.plain_text.contains("Không nhập được tệp"));
+    }
+
+    #[test]
+    fn keeps_table_spans_excerpts_and_page_references() {
+        let storage = r#"<table><tbody><tr><th colspan="2">Head</th></tr><tr><td rowspan="3">A</td><td>B</td></tr></tbody></table>
+<ac:structured-macro ac:name="excerpt"><ac:parameter ac:name="name">summary</ac:parameter><ac:rich-text-body><p>Short</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="excerpt-include"><ac:parameter ac:name=""><ac:link><ri:page ri:space-key="ENG" ri:content-title="Handbook"/></ac:link></ac:parameter></ac:structured-macro>
+<ac:structured-macro ac:name="children"/>"#;
+        let doc = confluence_storage_to_doc("T", storage, "");
+        assert_eq!(
+            find_node(&doc.tiptap_json, "tableHeader").unwrap()["attrs"]["colspan"],
+            2
+        );
+        assert_eq!(find_node(&doc.tiptap_json, "tableCell").unwrap()["attrs"]["rowspan"], 3);
+        assert_eq!(
+            find_node(&doc.tiptap_json, "excerpt").unwrap()["attrs"]["name"],
+            "summary"
+        );
+        let references: Vec<&Value> = doc.tiptap_json["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|n| n.pointer("/attrs/confluence_reference"))
+            .collect();
+        assert_eq!(references.len(), 2);
+        assert_eq!(references[0]["kind"], "excerpt");
+        assert_eq!(references[0]["title"], "Handbook");
+        assert_eq!(references[1]["kind"], "children");
+        assert!(doc.unsupported_macros.is_empty());
+    }
+
+    #[test]
+    fn drawio_uses_the_stored_preview_and_links_the_source() {
+        let storage = r#"<ac:structured-macro ac:name="drawio"><ac:parameter ac:name="diagramName">Network</ac:parameter></ac:structured-macro>"#;
+        let base = "https://wiki.example.com";
+        let first = confluence_storage_to_doc("T", storage, base);
+        let placeholder = |name: &str| {
+            first
+                .file_refs
+                .iter()
+                .find(|f| f.filename == name)
+                .unwrap()
+                .placeholder
+                .clone()
+        };
+        let mut resources = ConversionResources::default();
+        resources
+            .files
+            .insert(placeholder("Network.png"), ResolvedFile::Available("/a.png".to_owned()));
+        resources
+            .files
+            .insert(placeholder("Network"), ResolvedFile::Available("/a.drawio".to_owned()));
+        let doc = confluence_storage_to_doc_with("T", storage, base, &resources);
+        assert_eq!(find_node(&doc.tiptap_json, "image").unwrap()["attrs"]["src"], "/a.png");
+        assert!(doc.tiptap_json.to_string().contains("/a.drawio"));
+        assert!(doc.unsupported_macros.is_empty());
+
+        resources
+            .files
+            .insert(placeholder("Network.png"), ResolvedFile::Unavailable);
+        let missing = confluence_storage_to_doc_with("T", storage, base, &resources);
+        assert_eq!(missing.unsupported_macros.get("drawio"), Some(&1));
+        assert!(find_node(&missing.tiptap_json, "callout").is_some());
+    }
+
+    #[test]
+    fn oversized_pages_say_so_instead_of_importing_empty() {
+        let deep = format!("{}<p>Too deep</p>{}", "<div>".repeat(80), "</div>".repeat(80));
+        let doc = confluence_storage_to_doc_with("Deep", &deep, "", &ConversionResources::default());
+        assert!(doc.is_oversized);
+        assert_eq!(doc.tiptap_json["content"][0]["type"], "callout");
     }
 }

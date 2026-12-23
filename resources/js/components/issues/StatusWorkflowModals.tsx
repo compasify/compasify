@@ -673,7 +673,7 @@ export function ViewWorkflowModal({
                                     size="icon"
                                     className="h-7 w-7"
                                     onClick={() => setZoom((z) => Math.max(60, z - 15))}
-                                    aria-label="Zoom out"
+                                    aria-label={t('issues.statusActions.zoomOut')}
                                 >
                                     <ZoomOut className="size-3.5" />
                                 </Button>
@@ -686,7 +686,7 @@ export function ViewWorkflowModal({
                                     size="icon"
                                     className="h-7 w-7"
                                     onClick={() => setZoom((z) => Math.min(140, z + 15))}
-                                    aria-label="Zoom in"
+                                    aria-label={t('issues.statusActions.zoomIn')}
                                 >
                                     <ZoomIn className="size-3.5" />
                                 </Button>

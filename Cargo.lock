@@ -1262,6 +1262,7 @@ dependencies = [
  "compasify-docs",
  "compasify-docs-export",
  "compasify-enterprise",
+ "compasify-mcp",
  "compasify-openapi",
  "compasify-richtext",
  "compasify-sched",

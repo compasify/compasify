@@ -527,6 +527,15 @@ async fn analytics_zero_results_stale_pages_and_retention_scheduler(app: Applica
             .update()
             .await?;
     }
+    // A page keeps the date it had in Confluence, but it only just arrived here
+    let imported_id = create_page(&app, &f.owner, json!({ "space_key": "RETA", "title": "Imported Page" })).await;
+    let imported_i64 = imported_id as i64;
+    db::query!(
+        "UPDATE pages SET updated_at = NOW() - interval '400 days', external_source = 'confluence', external_id = '77'
+         WHERE id = {imported_i64}"
+    )
+    .update()
+    .await?;
     let other_trash_i64 = other_trash_id as i64;
     db::query!("UPDATE pages SET deleted_at = NOW() - interval '45 days' WHERE id = {other_trash_i64}")
         .update()
@@ -567,6 +576,10 @@ async fn analytics_zero_results_stale_pages_and_retention_scheduler(app: Applica
     assert!(
         Page::find(stale_page_id).await?.is_some_and(|p| !p.is_deleted()),
         "approved page must survive draft retention"
+    );
+    assert!(
+        Page::find(imported_id).await?.is_some_and(|p| !p.is_deleted()),
+        "a freshly imported page must survive whatever its original date"
     );
     assert!(Page::find(other_trash_id).await?.is_some(), "RETB trash must survive");
     assert!(
@@ -620,5 +633,38 @@ async fn concurrent_multi_reviewer_decide_transitions_to_approved(app: Applicati
     let final_page = Page::find_or_fail(page_id).await?;
     assert_eq!(final_page.approval_status, PageApprovalStatus::Approved);
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn approval_requests_reach_each_reviewer_in_their_language(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let vietnamese = User::factory().locale("vi").create().await?;
+    create!(OrganizationMember {
+        organization_id: f.org.id,
+        user_id: vietnamese.id,
+        role: OrgRole::Member,
+        joined_at: laravel::now(),
+    })
+    .await?;
+    let page_id = create_page(&app, &f.author, json!({ "title": "Quy trình" })).await;
+    app.post(format!("/docs/{page_id}/approvals"))
+        .acting_as(&f.author)
+        .header("accept", "application/json")
+        .json(json!({ "reviewer_ids": [f.reviewer.id, vietnamese.id] }))
+        .await
+        .assert_status(201);
+
+    for (reviewer, expected) in [
+        (&f.reviewer, "requested your approval on"),
+        (&vietnamese, "cho bạn duyệt"),
+    ] {
+        let notification = Notification::first_where(
+            Notification::user_id.eq(reviewer.id) & Notification::event_type.eq("page_approval_requested"),
+        )
+        .await?
+        .unwrap();
+        assert!(notification.title.contains(expected), "{}", notification.title);
+    }
     Ok(())
 }

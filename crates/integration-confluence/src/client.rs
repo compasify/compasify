@@ -10,11 +10,14 @@ use url::Url;
 
 use crate::converter::{confluence_storage_to_doc, markdown_to_confluence_storage};
 use crate::types::{
-    ConfluenceAttachmentRef, ConfluenceAuthMode, ConfluenceConfig, ConfluenceConnectionReport, ConfluencePageDetail,
-    ConfluenceSpace,
+    ConfluenceAttachmentRef, ConfluenceAuthMode, ConfluenceComment, ConfluenceConfig, ConfluenceConnectionReport,
+    ConfluencePageBatch, ConfluencePageDetail, ConfluenceReadRestrictions, ConfluenceSpace, ConfluenceUser,
 };
 
 const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
+const CHILD_PAGE_SIZE: usize = 100;
+/// Stops a server that never reports the end of a listing from looping forever.
+const MAX_CHILD_PAGES: usize = 100;
 
 /// Async SSRF-safe and Custom-CA-TLS-aware REST client for Confluence Data Center and Cloud.
 #[derive(Debug, Clone, Copy, Default)]
@@ -244,50 +247,228 @@ impl ConfluenceClient {
         })
     }
 
-    /// Lists pages within a space using `GET /rest/api/content`.
+    /// Lists one slice of a space's pages using `GET /rest/api/content`.
     pub async fn list_space_pages(
         &self,
         ctx: &PluginContext,
         space_key: &str,
         limit: usize,
         start: usize,
-    ) -> SdkResult<Vec<ConfluencePageDetail>> {
+    ) -> SdkResult<ConfluencePageBatch> {
         let space_key = space_key.trim();
         if space_key.is_empty() {
             return Err(SdkError::InvalidConfig(
                 "Confluence space_key cannot be empty".to_owned(),
             ));
         }
-        let (cfg, auth_secret) = extract_config_and_secret(ctx)?;
+        let (cfg, _) = extract_config_and_secret(ctx)?;
         let limit = limit.clamp(1, 100);
-        let url = build_endpoint_url(
-            &cfg.base_url,
-            &["rest", "api", "content"],
-            &[
-                ("spaceKey", space_key.to_owned()),
-                ("type", "page".to_owned()),
-                ("expand", "body.storage,space,version,ancestors".to_owned()),
-                ("limit", limit.to_string()),
+        let body = self
+            .get_json(
+                ctx,
+                &["rest", "api", "content"],
+                &[
+                    ("spaceKey", space_key.to_owned()),
+                    ("type", "page".to_owned()),
+                    (
+                        "expand",
+                        "body.storage,space,version,ancestors,history,metadata.labels,children.attachment".to_owned(),
+                    ),
+                    ("limit", limit.to_string()),
+                    ("start", start.to_string()),
+                ],
+                "list_space_pages",
+            )
+            .await?;
+        let results = json_results(&body);
+        Ok(ConfluencePageBatch {
+            next_start: next_start(&body, start, results.len(), limit),
+            pages: results
+                .iter()
+                .map(|item| parse_page_detail(&cfg.base_url, item))
+                .collect(),
+        })
+    }
+
+    /// Asks Confluence how many pages a space holds. Older servers do not report a total.
+    pub async fn count_space_pages(&self, ctx: &PluginContext, space_key: &str) -> SdkResult<Option<u64>> {
+        let escaped = space_key.trim().replace('\\', "\\\\").replace('"', "\\\"");
+        let body = self
+            .get_json(
+                ctx,
+                &["rest", "api", "content", "search"],
+                &[
+                    ("cql", format!(r#"space = "{escaped}" AND type = page"#)),
+                    ("limit", "1".to_owned()),
+                ],
+                "count_space_pages",
+            )
+            .await?;
+        Ok(["totalSize", "totalCount"]
+            .iter()
+            .find_map(|key| body.get(*key).and_then(Value::as_u64)))
+    }
+
+    /// Finds a current page by its exact title within a space.
+    pub async fn find_page_by_title(
+        &self,
+        ctx: &PluginContext,
+        space_key: &str,
+        title: &str,
+    ) -> SdkResult<Option<ConfluencePageDetail>> {
+        let (cfg, _) = extract_config_and_secret(ctx)?;
+        let body = self
+            .get_json(
+                ctx,
+                &["rest", "api", "content"],
+                &[
+                    ("spaceKey", space_key.trim().to_owned()),
+                    ("title", title.to_owned()),
+                    ("type", "page".to_owned()),
+                    ("expand", "space,version,ancestors".to_owned()),
+                    ("limit", "1".to_owned()),
+                ],
+                "find_page_by_title",
+            )
+            .await?;
+        Ok(json_results(&body)
+            .first()
+            .map(|item| parse_page_detail(&cfg.base_url, item)))
+    }
+
+    /// Lists every attachment of a page, following pagination.
+    pub async fn list_attachments(
+        &self,
+        ctx: &PluginContext,
+        page_id: &str,
+    ) -> SdkResult<Vec<ConfluenceAttachmentRef>> {
+        let items = self
+            .list_children(ctx, page_id, "attachment", "version", &[], "list_attachments")
+            .await?;
+        Ok(items.iter().filter_map(|att| parse_attachment(page_id, att)).collect())
+    }
+
+    /// Lists every comment of a page, replies and inline comments included.
+    pub async fn list_comments(&self, ctx: &PluginContext, page_id: &str) -> SdkResult<Vec<ConfluenceComment>> {
+        let items = self
+            .list_children(
+                ctx,
+                page_id,
+                "comment",
+                "body.storage,history,version,ancestors,extensions.inlineProperties,extensions.resolution",
+                &[("depth", "all".to_owned())],
+                "list_comments",
+            )
+            .await?;
+        Ok(items.iter().filter_map(parse_comment).collect())
+    }
+
+    /// Reads who may view a page. Only restrictions set on the page itself are returned.
+    pub async fn read_restrictions(&self, ctx: &PluginContext, page_id: &str) -> SdkResult<ConfluenceReadRestrictions> {
+        let body = self
+            .get_json(
+                ctx,
+                &["rest", "api", "content", page_id, "restriction", "byOperation", "read"],
+                &[
+                    ("expand", "restrictions.user,restrictions.group".to_owned()),
+                    ("limit", "200".to_owned()),
+                ],
+                "read_restrictions",
+            )
+            .await?;
+        let restrictions = body.get("restrictions").ok_or_else(|| {
+            SdkError::Transport("Confluence read_restrictions returned no restriction data".to_owned())
+        })?;
+        let subjects = |kind: &str| -> SdkResult<Vec<Value>> {
+            restrictions
+                .get(kind)
+                .and_then(|v| v.get("results"))
+                .and_then(Value::as_array)
+                .cloned()
+                .ok_or_else(|| {
+                    SdkError::Transport(format!(
+                        "Confluence read_restrictions returned no {kind} restriction list"
+                    ))
+                })
+        };
+        Ok(ConfluenceReadRestrictions {
+            users: subjects("user")?.iter().map(parse_user).collect(),
+            groups: subjects("group")?
+                .iter()
+                .map(|g| g.get("name").and_then(Value::as_str).unwrap_or("?").to_owned())
+                .collect(),
+        })
+    }
+
+    /// Looks a person up by the identifier used in storage markup: a user key or a username.
+    pub async fn find_user(&self, ctx: &PluginContext, key_or_username: &str) -> SdkResult<ConfluenceUser> {
+        let mut last_err = None;
+        for param in ["key", "username"] {
+            match self
+                .get_json(
+                    ctx,
+                    &["rest", "api", "user"],
+                    &[(param, key_or_username.to_owned())],
+                    "find_user",
+                )
+                .await
+            {
+                Ok(body) => return Ok(parse_user(&body)),
+                Err(err) => last_err = Some(err),
+            }
+        }
+        Err(last_err.unwrap_or_else(|| SdkError::NotFound("Confluence user not found".to_owned())))
+    }
+
+    async fn list_children(
+        &self,
+        ctx: &PluginContext,
+        page_id: &str,
+        kind: &str,
+        expand: &str,
+        extra: &[(&str, String)],
+        op: &str,
+    ) -> SdkResult<Vec<Value>> {
+        let mut out = Vec::new();
+        let mut start = 0;
+        for _ in 0..MAX_CHILD_PAGES {
+            let mut query = vec![
+                ("limit", CHILD_PAGE_SIZE.to_string()),
                 ("start", start.to_string()),
-            ],
-        )?;
+                ("expand", expand.to_owned()),
+            ];
+            query.extend(extra.iter().cloned());
+            let body = self
+                .get_json(ctx, &["rest", "api", "content", page_id, "child", kind], &query, op)
+                .await?;
+            let results = json_results(&body);
+            let next = next_start(&body, start, results.len(), CHILD_PAGE_SIZE);
+            out.extend(results);
+            match next {
+                Some(value) => start = value,
+                None => return Ok(out),
+            }
+        }
+        Err(SdkError::Transport(format!(
+            "Confluence {op} did not finish after {MAX_CHILD_PAGES} pages of results"
+        )))
+    }
+
+    async fn get_json(
+        &self,
+        ctx: &PluginContext,
+        segments: &[&str],
+        query: &[(&str, String)],
+        op: &str,
+    ) -> SdkResult<Value> {
+        let (cfg, auth_secret) = extract_config_and_secret(ctx)?;
+        let url = build_endpoint_url(&cfg.base_url, segments, query)?;
         let (client, _) = self.build_pinned_client(ctx, &url).await?;
         let resp = apply_auth(client.get(&url), &cfg, &auth_secret)
             .send()
             .await
-            .map_err(|err| SdkError::Transport(format!("Confluence list_space_pages failed: {err}")))?;
-        let body = parse_json_response(resp, "list_space_pages").await?;
-
-        let results = body
-            .get("results")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-
-        Ok(results
-            .iter()
-            .map(|item| parse_page_detail(&cfg.base_url, item))
-            .collect())
+            .map_err(|err| SdkError::Transport(format!("Confluence {op} failed: {err}")))?;
+        parse_json_response(resp, op).await
     }
 
     /// Creates a Confluence page via `POST /rest/api/content`, converting `content_markdown`
@@ -789,6 +970,89 @@ async fn read_error_snippet(resp: reqwest::Response) -> String {
         .unwrap_or_else(|_| "<unreadable response>".to_owned())
 }
 
+fn json_results(body: &Value) -> Vec<Value> {
+    body.get("results")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Servers may cap `limit` below what was asked, so an explicit next link counts as much as a full slice.
+fn next_start(body: &Value, start: usize, received: usize, limit: usize) -> Option<usize> {
+    if received == 0 {
+        return None;
+    }
+    let has_next_link = body
+        .get("_links")
+        .and_then(|l| l.get("next"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty());
+    (has_next_link || received >= limit).then_some(start + received)
+}
+
+fn parse_user(value: &Value) -> ConfluenceUser {
+    let field = |name: &str| {
+        value
+            .get(name)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    ConfluenceUser {
+        user_key: field("userKey").or_else(|| field("accountId")),
+        username: field("username"),
+        display_name: field("displayName").or_else(|| field("publicName")),
+        email: field("email"),
+    }
+}
+
+fn parse_attachment(page_id: &str, att: &Value) -> Option<ConfluenceAttachmentRef> {
+    let title = att.get("title").and_then(Value::as_str)?.trim().to_owned();
+    let media_type = att
+        .get("metadata")
+        .and_then(|m| m.get("mediaType"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            att.get("extensions")
+                .and_then(|e| e.get("mediaType"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("application/octet-stream")
+        .to_owned();
+    let download_path = att
+        .get("_links")
+        .and_then(|l| l.get("download"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("/download/attachments/{page_id}/{title}"));
+    Some(ConfluenceAttachmentRef {
+        title,
+        media_type,
+        download_path,
+    })
+}
+
+fn parse_comment(item: &Value) -> Option<ConfluenceComment> {
+    let text = |path: &str| item.pointer(path).and_then(Value::as_str).map(str::to_owned);
+    Some(ConfluenceComment {
+        id: extract_content_id(item)?,
+        parent_id: item
+            .get("ancestors")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.last())
+            .and_then(extract_content_id),
+        author: item
+            .pointer("/history/createdBy")
+            .or_else(|| item.pointer("/version/by"))
+            .map(parse_user),
+        created_at_iso: text("/history/createdDate").or_else(|| text("/version/when")),
+        storage_xhtml: text("/body/storage/value").unwrap_or_default(),
+        quoted_text: text("/extensions/inlineProperties/originalSelection").filter(|s| !s.trim().is_empty()),
+        is_resolved: text("/extensions/resolution/status").is_some_and(|s| s.eq_ignore_ascii_case("resolved")),
+    })
+}
+
 fn extract_content_id(item: &Value) -> Option<String> {
     if let Some(id_str) = item.get("id").and_then(Value::as_str) {
         let trimmed = id_str.trim();
@@ -896,35 +1160,7 @@ fn parse_page_detail(base_url: &str, item: &Value) -> ConfluencePageDetail {
         .and_then(|c| c.get("attachment"))
         .and_then(|a| a.get("results"))
         .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|att| {
-                    let att_title = att.get("title").and_then(Value::as_str)?.trim().to_owned();
-                    let media_type = att
-                        .get("metadata")
-                        .and_then(|m| m.get("mediaType"))
-                        .and_then(Value::as_str)
-                        .or_else(|| {
-                            att.get("extensions")
-                                .and_then(|e| e.get("mediaType"))
-                                .and_then(Value::as_str)
-                        })
-                        .unwrap_or("application/octet-stream")
-                        .to_owned();
-                    let download_path = att
-                        .get("_links")
-                        .and_then(|l| l.get("download"))
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| format!("/download/attachments/{id}/{att_title}"));
-                    Some(ConfluenceAttachmentRef {
-                        title: att_title,
-                        media_type,
-                        download_path,
-                    })
-                })
-                .collect()
-        })
+        .map(|arr| arr.iter().filter_map(|att| parse_attachment(&id, att)).collect())
         .unwrap_or_default();
 
     ConfluencePageDetail {
@@ -938,5 +1174,26 @@ fn parse_page_detail(base_url: &str, item: &Value) -> ConfluencePageDetail {
         updated_at_iso,
         parent_id,
         attachments,
+        ancestor_ids: item
+            .get("ancestors")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(extract_content_id).collect())
+            .unwrap_or_default(),
+        labels: item
+            .pointer("/metadata/labels/results")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|l| l.get("name").and_then(Value::as_str))
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        author: item.pointer("/history/createdBy").map(parse_user),
+        created_at_iso: item
+            .pointer("/history/createdDate")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
     }
 }

@@ -52,6 +52,7 @@ export default function IssuesShow({
     linkedDocs = [],
     checklistItems,
     aiEnabled = false,
+    maxUploadBytes,
 }: {
     issue: IssueDetailDto;
     subtasks: IssueSummaryDto[];
@@ -78,6 +79,7 @@ export default function IssuesShow({
     linkedDocs?: LinkedDocDto[];
     checklistItems?: ChecklistItemDto[];
     aiEnabled?: boolean;
+    maxUploadBytes?: number;
 }) {
     return (
         <ProjectLayout project={issue.project}>
@@ -109,6 +111,7 @@ export default function IssuesShow({
                 linkedDocs={linkedDocs}
                 checklistItems={checklistItems}
                 aiEnabled={aiEnabled}
+                maxUploadBytes={maxUploadBytes}
             />
         </ProjectLayout>
     );

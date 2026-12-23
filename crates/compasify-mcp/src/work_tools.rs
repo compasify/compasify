@@ -29,8 +29,11 @@ const NO_RUNTIME_DISCOVERY_TOOLS: &[&str] = &[
 ];
 
 #[cfg(feature = "agent-runtime")]
-const WRITE_TOOLS: &[&str] = &[
+const RUNTIME_TOOLS: &[&str] = &[
     "create_issue",
+    "issue_comments",
+    "update_issue",
+    "log_work",
     "create_subtask",
     "comment_issue",
     "transition_issue",
@@ -49,7 +52,7 @@ pub fn is_work_tool(name: &str) -> bool {
         return true;
     }
     #[cfg(feature = "agent-runtime")]
-    if WRITE_TOOLS.contains(&name) {
+    if RUNTIME_TOOLS.contains(&name) {
         return true;
     }
     false
@@ -280,6 +283,60 @@ pub fn tool_definitions() -> Vec<Value> {
                 }
             }),
             json!({
+                "name": "issue_comments",
+                "description": "List comments on a visible issue (read:issues)",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "key": {"type": "string", "minLength": 1, "maxLength": 64},
+                        "dry_run": dry_run
+                    },
+                    "required": ["key"],
+                    "additionalProperties": false
+                }
+            }),
+            json!({
+                "name": "update_issue",
+                "description": "Change fields of a visible issue; send only the fields to change. Use transition_issue for the status (write:issues)",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "key": {"type": "string", "minLength": 1, "maxLength": 64},
+                        "summary": {"type": "string", "minLength": 1, "maxLength": 500},
+                        "issue_type_id": id,
+                        "priority_id": id,
+                        "assignee_id": id,
+                        "parent_id": id,
+                        "sprint_id": id,
+                        "story_points": {"type": "number"},
+                        "start_date": {"type": "string", "minLength": 10, "maxLength": 10},
+                        "due_date": {"type": "string", "minLength": 10, "maxLength": 10},
+                        "labels": {"type": "array", "items": {"type": "string"}},
+                        "custom_fields": {"type": "object"},
+                        "idempotency_key": idem,
+                        "dry_run": dry_run
+                    },
+                    "required": ["key"],
+                    "additionalProperties": false
+                }
+            }),
+            json!({
+                "name": "log_work",
+                "description": "Log time spent on a visible issue, for example 1h 30m (write:issues)",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "key": {"type": "string", "minLength": 1, "maxLength": 64},
+                        "time_spent": {"type": "string", "minLength": 1, "maxLength": 32},
+                        "description": {"type": "string", "minLength": 1, "maxLength": 8000},
+                        "idempotency_key": idem,
+                        "dry_run": dry_run
+                    },
+                    "required": ["key", "time_spent"],
+                    "additionalProperties": false
+                }
+            }),
+            json!({
                 "name": "transition_issue",
                 "description": "Transition an issue through its workflow, optionally supplying comment and fields.handoff evidence (write:issues)",
                 "inputSchema": {
@@ -439,6 +496,24 @@ pub fn build_request(name: &str, base: &Url, args: &mut Map<String, Value>) -> R
             let raw = args.remove("key").ok_or("Missing key")?;
             let key = validate_issue_key(raw.as_str().ok_or("Invalid issue key")?)?;
             (Method::POST, format!("issues/{key}/comments"), true)
+        }
+        #[cfg(feature = "agent-runtime")]
+        "issue_comments" => {
+            let raw = args.remove("key").ok_or("Missing key")?;
+            let key = validate_issue_key(raw.as_str().ok_or("Invalid issue key")?)?;
+            (Method::GET, format!("issues/{key}/comments"), false)
+        }
+        #[cfg(feature = "agent-runtime")]
+        "update_issue" => {
+            let raw = args.remove("key").ok_or("Missing key")?;
+            let key = validate_issue_key(raw.as_str().ok_or("Invalid issue key")?)?;
+            (Method::PATCH, format!("issues/{key}"), true)
+        }
+        #[cfg(feature = "agent-runtime")]
+        "log_work" => {
+            let raw = args.remove("key").ok_or("Missing key")?;
+            let key = validate_issue_key(raw.as_str().ok_or("Invalid issue key")?)?;
+            (Method::POST, format!("issues/{key}/worklogs"), true)
         }
         #[cfg(feature = "agent-runtime")]
         "transition_issue" => {

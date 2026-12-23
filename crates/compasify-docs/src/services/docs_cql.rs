@@ -1493,7 +1493,10 @@ impl<'a> CqlCompiler<'a> {
                 let mut clean = Vec::with_capacity(values.len());
                 for v in &values {
                     let norm = v.trim().to_ascii_lowercase();
-                    if !matches!(norm.as_str(), "page" | "blog_post" | "folder" | "database" | "smart_link" | "whiteboard") {
+                    if !matches!(
+                        norm.as_str(),
+                        "page" | "blog_post" | "folder" | "database" | "smart_link" | "whiteboard"
+                    ) {
                         return Err(CqlError {
                             message: format!(
                                 "Invalid content type '{v}'. Expected 'page', 'blog_post', 'folder', 'database', or 'smart_link'."

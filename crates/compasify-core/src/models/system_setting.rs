@@ -92,6 +92,7 @@ pub struct SystemSetting {
     pub mail_smtp_password_encrypted: Option<String>,
     #[default]
     pub mail_smtp_encryption: String,
+    pub mail_smtp_custom_ca_pem: Option<String>,
 }
 
 impl SystemSetting {

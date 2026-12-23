@@ -24,7 +24,9 @@ pub use compasify_work_core::models::{
     WorkflowFactory, WorkflowScheme, WorkflowSchemeEntry, WorkflowSchemeFactory, WorkflowStatus, WorkflowTransition,
     WorkflowTransitionFactory, Worklog, WorklogFactory, WorklogPolicy,
 };
-pub use dev_integration::{DevIntegration, DevIntegrationPolicy, DevLinkKind, DevProvider, IssueDevLink};
+pub use dev_integration::{
+    DevIntegration, DevIntegrationPolicy, DevLinkKind, DevProvider, IssueDevLink, MergeRequestSummary,
+};
 pub use directory::{
     DirectoryConfig, DirectoryConfigFactory, DirectoryConfigPolicy, ExternalIdentity, ExternalIdentityFactory,
     OidcProvider, OidcProviderFactory, OidcProviderPolicy, OrganizationDomain, OrganizationDomainPolicy,

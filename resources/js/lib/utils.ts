@@ -12,6 +12,12 @@ export function getInitials(name?: string | null): string {
     return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase();
 }
 
+/** The way this computer's keyboard shows a shortcut: `⌘⇧F` on a Mac, `Ctrl+Shift+F` elsewhere. */
+export function shortcutLabel(key: string, shift = false): string {
+    const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+    return mac ? `⌘${shift ? '⇧' : ''}${key}` : `Ctrl+${shift ? 'Shift+' : ''}${key}`;
+}
+
 const NON_DECOMPOSABLE_LATIN_MAP: Record<string, string> = {
     đ: 'd',
     Đ: 'd',

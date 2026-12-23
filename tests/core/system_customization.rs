@@ -33,7 +33,7 @@ async fn system_settings_defaults_preserve_existing_behavior(app: Application) -
     assert_eq!(settings.normalized_default_timezone(), "UTC");
     assert_eq!(settings.normalized_default_week_start(), "monday");
     assert!(!settings.announcement_enabled);
-    assert!(settings.allow_public_registration);
+    assert!(!settings.allow_public_registration);
     assert!(settings.allowed_signup_domains.is_empty());
     assert!(settings.allow_password_login);
     assert!(!settings.maintenance_mode);
@@ -145,6 +145,7 @@ async fn defaults_announcements_and_custom_links_propagate_to_ui_and_new_users(
     app.patch("/admin/system-settings")
         .acting_as(&admin)
         .json(json!({
+            "allow_public_registration": true,
             "default_locale": "vi",
             "default_theme": "dark",
             "default_ui_density": "compact",
@@ -215,6 +216,7 @@ async fn registration_domains_password_policy_and_maintenance_mode_are_enforced(
     app.patch("/admin/system-settings")
         .acting_as(&admin)
         .json(json!({
+            "allow_public_registration": true,
             "allowed_signup_domains": ["@acme.io", "subsidiary.vn"],
         }))
         .await

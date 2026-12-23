@@ -125,7 +125,10 @@ async fn a_page_is_flagged_when_work_it_mentions_finishes_until_someone_confirms
     assert!(!signals(&app, &owner, page_id).await.is_empty());
     // Search and Ask AI read the text as last approved.
     let stored = Page::find_or_fail(page_id).await?.content_stripped.unwrap_or_default();
-    assert!(stored.contains("Export is planned") && !stored.contains("Done."), "{stored}");
+    assert!(
+        stored.contains("Export is planned") && !stored.contains("Done."),
+        "{stored}"
+    );
 
     app.get(format!("/docs/{page_id}/freshness"))
         .acting_as(&outsider)

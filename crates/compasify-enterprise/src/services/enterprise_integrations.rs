@@ -10,7 +10,8 @@ use integration_chat::{
     parse_interaction, parse_slash_command, verify_platform_webhook,
 };
 use integration_confluence::{
-    ConfluenceClient, ConfluenceConnectionReport, ConfluencePageDetail, ConfluenceSpace, confluence_storage_to_doc,
+    ConfluenceClient, ConfluenceConnectionReport, ConfluencePageDetail, ConfluenceSpace, ConversionResources,
+    ResolvedFile, attachment_placeholder, confluence_storage_to_doc, confluence_storage_to_doc_with,
 };
 use integration_gitlab::{
     AlertProviderKind, CiProviderKind, CreateGitLabIssueInput, GitLabClient, GitLabGroup, GitLabProjectDto,
@@ -24,7 +25,7 @@ use integration_mail_ingest::{
 use integration_sdk::{
     ChatDeliveryReceipt, ChatUnfurlIssue, CreateBranchInput, CreateMergeRequestInput, CreateWikiPageInput,
     PluginContext, RemoteIssueLinkInput, ScmBranch, ScmMergeRequest, SecretMap, SelfHostedTlsConfig, SsrfPolicy,
-    WikiPage, WikiPageSummary, constant_time_eq,
+    WikiPage, WikiPageSummary, constant_time_eq, generate_random_urlsafe_token,
 };
 use laravel::auth::Authorizable;
 use laravel::cache;
@@ -40,21 +41,25 @@ use sha2::{Digest, Sha256};
 use crate::actions::issues::create::{CreateIssueParams, create_issue_with_options};
 use crate::actions::issues::update::{UpdateIssueParams, assign_issue_to_self, update_issue};
 use crate::actions::issues::worklog::log_work;
+use crate::bridges::confluence_import::{DraftMetadata, FileStage, NewDraft, fingerprint, save_draft};
+use crate::bridges::confluence_report::{ImportOptions, ImportReport};
 use crate::events::IssueCommented;
 use crate::models::ProjectPolicy;
 use crate::models::{
     ActivityAction, AlertIncident, Attachment, ChatConnection, ChatProjectChannel, ChatUserLink, CiAlertReceiver,
     Comment, ConfluenceImportBatch, ConfluenceInstance, ConfluenceSpaceMapping, DevIntegration, DevLinkKind,
     DevProvider, EmailMessageThread, GitLabInstance, GitLabIssueSyncLink, GitLabRepoMapping, ImportedDocDraft,
-    IntegrationDeliveryLog, Issue, IssueActivity, IssueConfluenceLink, IssueKeyRedirect, IssuePolicy, IssueType,
-    MailIngestConfig, OrgRole, OrganizationMember, Priority, Project, ProjectPermission, Sprint, Status,
+    IntegrationDeliveryLog, Issue, IssueActivity, IssueConfluenceLink, IssueDevLink, IssueKeyRedirect, IssuePolicy,
+    IssueType, MailIngestConfig, OrgRole, OrganizationMember, Priority, Project, ProjectPermission, Sprint, Status,
     StatusCategory, User, Version,
 };
-use crate::services::file_storage::{self, UploadPolicy};
+use crate::services::file_storage;
 use crate::services::jql_executor::JqlExecutor;
 use crate::services::permissions::PermissionService;
 use crate::services::tiptap;
 use crate::services::workflow_engine::{TransitionInput, WorkflowEngine};
+
+use super::dev_webhooks::{SmartOutcome, SmartTransitionTarget, transition_for_merge_request};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -396,11 +401,25 @@ impl ConfluenceService {
     }
 
     pub async fn list_spaces(inst: &ConfluenceInstance) -> laravel::Result<Vec<ConfluenceSpace>> {
+        const SPACES_PER_REQUEST: usize = 250;
+        const MAX_REQUESTS: usize = 40;
         let ctx = Self::build_context(inst)?;
-        ConfluenceClient::new()
-            .list_spaces(&ctx, 100, 0)
-            .await
-            .map_err(|err| laravel::Error::msg(err.to_string()))
+        let client = ConfluenceClient::new();
+        let mut spaces: Vec<ConfluenceSpace> = Vec::new();
+        let mut seen = HashSet::new();
+        for _ in 0..MAX_REQUESTS {
+            let fetched = client
+                .list_spaces(&ctx, SPACES_PER_REQUEST, spaces.len())
+                .await
+                .map_err(|err| laravel::Error::msg(err.to_string()))?;
+            let known = spaces.len();
+            spaces.extend(fetched.into_iter().filter(|space| seen.insert(space.key.clone())));
+            // Confluence may answer with fewer spaces than asked for, so only an empty step ends the list.
+            if spaces.len() == known {
+                break;
+            }
+        }
+        Ok(spaces)
     }
 
     pub async fn search_pages(
@@ -611,156 +630,6 @@ impl ConfluenceService {
             .map_err(|err| laravel::Error::msg(err.to_string()))
     }
 
-    pub async fn import_space_pages(
-        user: &User,
-        project: &Project,
-        inst: &ConfluenceInstance,
-        space_key: &str,
-        limit: usize,
-    ) -> laravel::Result<(ConfluenceImportBatch, Vec<ImportedDocDraft>)> {
-        let ctx = Self::build_context(inst)?;
-        let client = ConfluenceClient::new();
-        let max_pages = limit.clamp(1, 500);
-        let page_size: usize = 50;
-        let mut pages = Vec::new();
-        let mut seen_page_ids = std::collections::HashSet::new();
-        let mut start: usize = 0;
-
-        while pages.len() < max_pages {
-            let remaining = max_pages - pages.len();
-            let fetch_limit = remaining.min(page_size);
-            let fetched = client
-                .list_space_pages(&ctx, space_key, fetch_limit, start)
-                .await
-                .map_err(|err| laravel::Error::msg(err.to_string()))?;
-            let fetched_count = fetched.len();
-            if fetched_count == 0 {
-                break;
-            }
-            for page in fetched {
-                if seen_page_ids.insert(page.id.clone()) {
-                    pages.push(page);
-                    if pages.len() >= max_pages {
-                        break;
-                    }
-                }
-            }
-            if fetched_count < fetch_limit {
-                break;
-            }
-            start += fetched_count;
-        }
-
-        let settings = file_storage::resolve_settings().await?;
-        let (disk_name, active_disk) = file_storage::active_disk(&settings)?;
-
-        let mut batch = create!(ConfluenceImportBatch {
-            organization_id: project.organization_id,
-            project_id: project.id,
-            confluence_instance_id: Some(inst.id),
-            space_key,
-            started_by: user.id,
-            status: "running",
-            pages_imported: 0,
-            storage_disk: &disk_name,
-        })
-        .await?;
-
-        let mut drafts = Vec::new();
-
-        for page in pages {
-            let mut converted = confluence_storage_to_doc(&page.title, &page.storage_xhtml, &inst.base_url);
-            let mut src_replacements: Vec<(String, String)> = Vec::new();
-            let mut blocked_srcs: Vec<(String, String)> = Vec::new();
-
-            for (idx, img) in converted.image_refs.iter().enumerate() {
-                let candidate_download: String = if img.is_attachment {
-                    if let Some(att) = page
-                        .attachments
-                        .iter()
-                        .find(|a| img.filename.as_deref() == Some(a.title.as_str()))
-                    {
-                        att.download_path.clone()
-                    } else if let Some(ref fname) = img.filename {
-                        let encoded: String = url::form_urlencoded::byte_serialize(fname.as_bytes()).collect();
-                        format!("/download/attachments/{}/{}", page.id, encoded)
-                    } else {
-                        img.src.clone()
-                    }
-                } else {
-                    img.src.clone()
-                };
-
-                if let Ok((_ct, bytes)) = client.download_attachment(&ctx, &candidate_download).await
-                    && !bytes.is_empty()
-                {
-                    let raw_name = img.filename.as_deref().unwrap_or("asset.bin");
-                    match file_storage::inspect_magic_bytes(&bytes, raw_name, UploadPolicy::PageAsset) {
-                        Ok(_) => {
-                            let safe_name = sanitize_archive_filename(raw_name);
-                            let asset_filename = format!("{}-{}-{}", page.id, idx, safe_name);
-                            let rel_path = format!("confluence-imports/{}/{}/{}", project.id, batch.id, asset_filename);
-                            if active_disk.put(&rel_path, bytes).await.is_ok() {
-                                let local_url = format!(
-                                    "/projects/{}/confluence/imports/{}/assets/{}",
-                                    project.id, batch.id, asset_filename
-                                );
-                                src_replacements.push((img.src.clone(), local_url));
-                            }
-                        }
-                        Err(reason) => {
-                            tracing::warn!(
-                                page_id = %page.id,
-                                filename = raw_name,
-                                reason = %reason,
-                                "Blocked unsafe Confluence attachment during import"
-                            );
-                            blocked_srcs.push((img.src.clone(), String::new()));
-                        }
-                    }
-                }
-            }
-
-            if !src_replacements.is_empty() {
-                rewrite_tiptap_image_srcs(&mut converted.tiptap_json, &src_replacements);
-                converted.clean_html = rewrite_html_image_srcs(&converted.clean_html, &src_replacements);
-                converted.markdown = rewrite_markdown_image_srcs(&converted.markdown, &src_replacements);
-            }
-            if !blocked_srcs.is_empty() {
-                rewrite_tiptap_image_srcs(&mut converted.tiptap_json, &blocked_srcs);
-                converted.tiptap_json = tiptap::sanitize_doc_for_page(&converted.tiptap_json);
-                converted.clean_html = tiptap::to_clean_html("", &converted.tiptap_json, true, &HashMap::new());
-                converted.markdown = tiptap::to_markdown_body(&converted.tiptap_json, true, &HashMap::new());
-            }
-
-            let draft = create!(ImportedDocDraft {
-                organization_id: project.organization_id,
-                project_id: project.id,
-                batch_id: batch.id,
-                external_page_id: &page.id,
-                parent_external_id: page.parent_id.as_deref(),
-                title: &page.title,
-                source_url: &page.url,
-                content_json: converted.tiptap_json,
-                content_html: &converted.clean_html,
-                content_markdown: &converted.markdown,
-                content_stripped: &converted.plain_text,
-                created_by: user.id,
-            })
-            .await?;
-            drafts.push(draft);
-        }
-
-        let imported_count = drafts.len() as i32;
-        update!(batch {
-            status: "completed",
-            pages_imported: imported_count,
-        })
-        .await?;
-
-        Ok((batch, drafts))
-    }
-
     pub async fn import_space_archive(
         user: &User,
         project: &Project,
@@ -770,152 +639,57 @@ impl ConfluenceService {
         let entries = read_bounded_confluence_zip(zip_bytes)?;
         let entry_map: HashMap<String, Vec<u8>> = entries.into_iter().collect();
 
-        let entities_entry = entry_map.iter().find(|(path, _)| {
-            path.eq_ignore_ascii_case("entities.xml") || path.to_ascii_lowercase().ends_with("/entities.xml")
-        });
-
-        let settings = file_storage::resolve_settings().await?;
-        let (disk_name, active_disk) = file_storage::active_disk(&settings)?;
-
-        if let Some((_xml_path, xml_bytes)) = entities_entry {
-            let xml_str = std::str::from_utf8(xml_bytes).map_err(|_| {
-                laravel::Error::new(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    std::io::Error::other("Confluence entities.xml must be valid UTF-8."),
-                )
-            })?;
-            let parsed = parse_confluence_entities_xml(xml_str)?;
-            let space_key = space_key_override
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .or(parsed.space_key)
-                .unwrap_or_else(|| "SPACE".to_owned());
-
-            let mut batch = create!(ConfluenceImportBatch {
-                organization_id: project.organization_id,
-                project_id: project.id,
-                confluence_instance_id: None::<u64>,
-                space_key: &space_key,
-                started_by: user.id,
-                status: "running",
-                pages_imported: 0,
-                storage_disk: &disk_name,
+        let entities = entry_map
+            .iter()
+            .find(|(path, _)| {
+                path.eq_ignore_ascii_case("entities.xml") || path.to_ascii_lowercase().ends_with("/entities.xml")
             })
-            .await?;
-
-            let mut drafts = Vec::new();
-            for page in parsed.pages {
-                let mut converted = confluence_storage_to_doc(&page.title, &page.storage_xhtml, "");
-                let mut src_replacements: Vec<(String, String)> = Vec::new();
-                let mut blocked_srcs: Vec<(String, String)> = Vec::new();
-
-                for (idx, img) in converted.image_refs.iter().enumerate() {
-                    if !img.is_attachment {
-                        continue;
-                    }
-                    let Some(fname) = img.filename.as_deref() else {
-                        continue;
-                    };
-                    let att_id = page
-                        .attachments
-                        .iter()
-                        .find(|a| a.filename.eq_ignore_ascii_case(fname))
-                        .map(|a| a.id.as_str());
-                    if let Some(att_bytes) = find_confluence_archive_attachment(&entry_map, &page.id, att_id, fname) {
-                        match file_storage::inspect_magic_bytes(att_bytes, fname, UploadPolicy::PageAsset) {
-                            Ok(_) => {
-                                let safe_name = sanitize_archive_filename(fname);
-                                let asset_filename = format!("{}-{}-{}", page.id, idx, safe_name);
-                                let rel_path =
-                                    format!("confluence-imports/{}/{}/{}", project.id, batch.id, asset_filename);
-                                if active_disk.put(&rel_path, att_bytes.to_vec()).await.is_ok() {
-                                    let local_url = format!(
-                                        "/projects/{}/confluence/imports/{}/assets/{}",
-                                        project.id, batch.id, asset_filename
-                                    );
-                                    src_replacements.push((img.src.clone(), local_url));
-                                }
-                            }
-                            Err(reason) => {
-                                tracing::warn!(
-                                    page_id = %page.id,
-                                    filename = fname,
-                                    reason = %reason,
-                                    "Blocked unsafe Confluence archive attachment"
-                                );
-                                blocked_srcs.push((img.src.clone(), String::new()));
-                            }
-                        }
-                    }
-                }
-
-                if !src_replacements.is_empty() {
-                    rewrite_tiptap_image_srcs(&mut converted.tiptap_json, &src_replacements);
-                    converted.clean_html = rewrite_html_image_srcs(&converted.clean_html, &src_replacements);
-                    converted.markdown = rewrite_markdown_image_srcs(&converted.markdown, &src_replacements);
-                }
-                if !blocked_srcs.is_empty() {
-                    rewrite_tiptap_image_srcs(&mut converted.tiptap_json, &blocked_srcs);
-                    converted.tiptap_json = tiptap::sanitize_doc_for_page(&converted.tiptap_json);
-                    converted.clean_html = tiptap::to_clean_html("", &converted.tiptap_json, true, &HashMap::new());
-                    converted.markdown = tiptap::to_markdown_body(&converted.tiptap_json, true, &HashMap::new());
-                }
-
-                let source_url = format!("/confluence-archive/{space_key}/{}", page.id);
-                let draft = create!(ImportedDocDraft {
-                    organization_id: project.organization_id,
-                    project_id: project.id,
-                    batch_id: batch.id,
-                    external_page_id: &page.id,
-                    parent_external_id: page.parent_id.as_deref(),
-                    title: &page.title,
-                    source_url: &source_url,
-                    content_json: converted.tiptap_json,
-                    content_html: &converted.clean_html,
-                    content_markdown: &converted.markdown,
-                    content_stripped: &converted.plain_text,
-                    created_by: user.id,
+            .map(|(_, xml)| {
+                std::str::from_utf8(xml)
+                    .map_err(|_| unprocessable("Confluence entities.xml must be valid UTF-8."))
+                    .and_then(parse_confluence_entities_xml)
+            })
+            .transpose()?;
+        let mut html_paths: Vec<String> = Vec::new();
+        if entities.is_none() {
+            html_paths = entry_map
+                .keys()
+                .filter(|p| {
+                    let lower = p.to_ascii_lowercase();
+                    lower.ends_with(".html") || lower.ends_with(".htm")
                 })
-                .await?;
-                drafts.push(draft);
+                .cloned()
+                .collect();
+            html_paths.sort();
+            if html_paths.is_empty() {
+                return Err(unprocessable(
+                    "Archive does not contain Confluence entities.xml or HTML pages.",
+                ));
             }
-
-            let imported_count = drafts.len() as i32;
-            update!(batch {
-                status: "completed",
-                pages_imported: imported_count,
-            })
-            .await?;
-            return Ok((batch, drafts));
-        }
-
-        // Fallback: Confluence HTML export (.html / index.html)
-        let mut html_paths: Vec<String> = entry_map
-            .keys()
-            .filter(|p| {
-                let lower = p.to_ascii_lowercase();
-                lower.ends_with(".html") || lower.ends_with(".htm")
-            })
-            .cloned()
-            .collect();
-        html_paths.sort();
-        if html_paths.is_empty() {
-            return Err(laravel::Error::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                std::io::Error::other("Archive does not contain Confluence entities.xml or HTML pages."),
-            ));
-        }
-        if html_paths.len() > 1 {
-            html_paths.retain(|p| !p.eq_ignore_ascii_case("index.html"));
+            if html_paths.len() > 1 {
+                html_paths.retain(|p| !p.eq_ignore_ascii_case("index.html"));
+            }
         }
 
         let space_key = space_key_override
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("HTML")
-            .to_owned();
+            .map(str::to_owned)
+            .or_else(|| entities.as_ref().and_then(|e| e.space_key.clone()))
+            .unwrap_or_else(|| if entities.is_some() { "SPACE" } else { "HTML" }.to_owned());
+        let options = ImportOptions {
+            is_fetched: true,
+            vietnamese: user.locale.starts_with("vi"),
+            ..Default::default()
+        };
+        let mut report = ImportReport::default();
+        report.notes.insert("archive_without_history".to_owned());
+        if entities.is_none() {
+            report.notes.insert("archive_without_access".to_owned());
+        }
 
+        let settings = file_storage::resolve_settings().await?;
+        let (disk_name, _) = file_storage::active_disk(&settings)?;
         let mut batch = create!(ConfluenceImportBatch {
             organization_id: project.organization_id,
             project_id: project.id,
@@ -925,50 +699,169 @@ impl ConfluenceService {
             status: "running",
             pages_imported: 0,
             storage_disk: &disk_name,
+            options_json: serde_json::to_value(&options)?,
+            report_json: serde_json::to_value(&report)?,
         })
         .await?;
 
+        let outcome = match entities {
+            Some(parsed) => {
+                Self::stage_entities_archive(user, &mut batch, parsed, &entry_map, options.vietnamese, &mut report)
+                    .await
+            }
+            None => Self::stage_html_archive(user, &mut batch, &html_paths, &entry_map, &mut report).await,
+        };
+        let drafts = match outcome {
+            Ok(drafts) => drafts,
+            Err(err) => {
+                let message: String = err.to_string().chars().take(1000).collect();
+                update!(batch {
+                    status: "failed",
+                    error_message: Some(message.as_str()),
+                    finished_at: Some(laravel::now()),
+                })
+                .await?;
+                return Err(err);
+            }
+        };
+        update!(batch {
+            status: "completed",
+            total_pages: Some(drafts.len() as i32),
+            report_json: serde_json::to_value(&report)?,
+            finished_at: Some(laravel::now()),
+        })
+        .await?;
+        Ok((batch, drafts))
+    }
+
+    async fn stage_entities_archive(
+        user: &User,
+        batch: &mut ConfluenceImportBatch,
+        parsed: ParsedConfluenceSpaceXml,
+        entry_map: &HashMap<String, Vec<u8>>,
+        vietnamese: bool,
+        report: &mut ImportReport,
+    ) -> laravel::Result<Vec<ImportedDocDraft>> {
+        let stage = FileStage::open(batch).await?;
+        let parents: HashMap<String, Option<String>> = parsed
+            .pages
+            .iter()
+            .map(|page| (page.id.clone(), page.parent_id.clone()))
+            .collect();
+        let mut drafts = Vec::new();
+        for page in parsed.pages {
+            let first_pass = confluence_storage_to_doc(&page.title, &page.storage_xhtml, "");
+            let mut names: Vec<(String, Option<&str>)> = page
+                .attachments
+                .iter()
+                .map(|a| (a.filename.clone(), Some(a.id.as_str())))
+                .collect();
+            for file in first_pass.file_refs.iter().filter(|f| f.page_title.is_none()) {
+                if !names.iter().any(|(name, _)| name.eq_ignore_ascii_case(&file.filename)) {
+                    names.push((file.filename.clone(), None));
+                }
+            }
+
+            let mut resources = ConversionResources {
+                vietnamese,
+                attachment_names: page.attachments.iter().map(|a| a.filename.clone()).collect(),
+                ..Default::default()
+            };
+            let mut files = Vec::new();
+            for (idx, (name, attachment_id)) in names.iter().enumerate() {
+                let resolved = match find_confluence_archive_attachment(entry_map, &page.id, *attachment_id, name) {
+                    Some(bytes) => match stage.put(&page.id, idx, name, bytes, false).await? {
+                        Ok(file) => {
+                            let url = stage.url(&file);
+                            files.push(file);
+                            report.files_imported += 1;
+                            ResolvedFile::Available(url)
+                        }
+                        Err(reason) => {
+                            report.file_issue(&page.title, name, "rejected", Some(reason));
+                            ResolvedFile::Unavailable
+                        }
+                    },
+                    None => {
+                        report.file_issue(&page.title, name, "missing", None);
+                        ResolvedFile::Unavailable
+                    }
+                };
+                resources
+                    .files
+                    .insert(attachment_placeholder("", name), resolved.clone());
+                for file in &first_pass.file_refs {
+                    if file.page_title.is_none() && file.filename.eq_ignore_ascii_case(name) {
+                        resources.files.insert(file.placeholder.clone(), resolved.clone());
+                    }
+                }
+            }
+            for file in first_pass.file_refs.iter().filter(|f| f.page_title.is_some()) {
+                report.file_issue(&page.title, &file.filename, "missing", None);
+                resources
+                    .files
+                    .insert(file.placeholder.clone(), ResolvedFile::Unavailable);
+            }
+
+            let converted = confluence_storage_to_doc_with(&page.title, &page.storage_xhtml, "", &resources);
+            report.count_macros(&converted.unsupported_macros);
+            if converted.is_oversized {
+                report.page_issue(&page.title, "oversized", None);
+            }
+            // The export names people by internal keys only, so restricted pages stay with the importer.
+            let is_restricted = is_restricted_in_archive(&page.id, &parents, &parsed.restricted_page_ids);
+            if is_restricted {
+                report.restricted_pages += 1;
+                report.page_issue(&page.title, "access_unknown", None);
+            }
+            let metadata = DraftMetadata {
+                fingerprint: fingerprint(&page.title, &page.storage_xhtml, &files),
+                ..Default::default()
+            };
+            let source_url = format!("/confluence-archive/{}/{}", batch.space_key, page.id);
+            let draft = save_draft(
+                user,
+                batch,
+                report,
+                NewDraft {
+                    external_page_id: &page.id,
+                    parent_external_id: page.parent_id.as_deref(),
+                    title: &page.title,
+                    source_url: &source_url,
+                    content_json: converted.tiptap_json,
+                    content_html: &converted.clean_html,
+                    content_markdown: &converted.markdown,
+                    content_stripped: &converted.plain_text,
+                    files: &files,
+                    metadata: &metadata,
+                    is_restricted,
+                },
+            )
+            .await?;
+            drafts.push(draft);
+        }
+        Ok(drafts)
+    }
+
+    async fn stage_html_archive(
+        user: &User,
+        batch: &mut ConfluenceImportBatch,
+        html_paths: &[String],
+        entry_map: &HashMap<String, Vec<u8>>,
+        report: &mut ImportReport,
+    ) -> laravel::Result<Vec<ImportedDocDraft>> {
+        let stage = FileStage::open(batch).await?;
         let mut drafts = Vec::new();
         for (page_idx, html_path) in html_paths.iter().enumerate() {
-            let Some(html_bytes) = entry_map.get(html_path) else {
+            let Some(html) = entry_map.get(html_path) else {
                 continue;
             };
-            let Ok(html_str) = std::str::from_utf8(html_bytes) else {
+            let Ok(html_str) = std::str::from_utf8(html) else {
+                report.page_issue(html_path, "unreadable", None);
                 continue;
             };
             let parsed = tiptap::html_to_doc(html_str, &tiptap::ImportLinkContext::default());
             let mut doc = parsed.doc;
-            let base_dir = html_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-            let mut placeholder_replacements: Vec<(String, String)> = Vec::new();
-
-            for (asset_idx, link) in parsed.unresolved_links.iter().enumerate() {
-                if let tiptap::UnresolvedLinkKind::RelativeAsset { path, .. } = &link.kind
-                    && let Some(resolved_zip_path) = resolve_relative_zip_path(base_dir, path)
-                    && let Some(asset_bytes) = entry_map.get(&resolved_zip_path)
-                {
-                    let fname = resolved_zip_path.rsplit('/').next().unwrap_or("asset.bin");
-                    if file_storage::inspect_magic_bytes(asset_bytes, fname, UploadPolicy::PageAsset).is_ok() {
-                        let safe_name = sanitize_archive_filename(fname);
-                        let asset_filename = format!("html-{page_idx}-{asset_idx}-{safe_name}");
-                        let rel_path = format!("confluence-imports/{}/{}/{}", project.id, batch.id, asset_filename);
-                        if active_disk.put(&rel_path, asset_bytes.clone()).await.is_ok() {
-                            let local_url = format!(
-                                "/projects/{}/confluence/imports/{}/assets/{}",
-                                project.id, batch.id, asset_filename
-                            );
-                            placeholder_replacements.push((link.placeholder_token.clone(), local_url));
-                        }
-                    }
-                }
-            }
-
-            if !placeholder_replacements.is_empty() {
-                rewrite_tiptap_image_srcs(&mut doc, &placeholder_replacements);
-            }
-            let doc = tiptap::sanitize_doc_for_page(&doc);
-            let clean_html = tiptap::to_clean_html("", &doc, true, &HashMap::new());
-            let markdown = tiptap::to_markdown_body(&doc, true, &HashMap::new());
-            let plain_text = tiptap::extract_text(&doc);
             let title = parsed
                 .inferred_title
                 .filter(|t| !t.trim().is_empty())
@@ -981,35 +874,70 @@ impl ConfluenceService {
                         .trim_end_matches(".htm")
                         .to_owned()
                 });
-            let external_id = format!("html-{page_idx}");
-            let source_url = format!("/confluence-archive/{space_key}/{html_path}");
+            let base_dir = html_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+            let staged_page = format!("html-{page_idx}");
+            let mut replacements: Vec<(String, String)> = Vec::new();
+            let mut files = Vec::new();
 
-            let draft = create!(ImportedDocDraft {
-                organization_id: project.organization_id,
-                project_id: project.id,
-                batch_id: batch.id,
-                external_page_id: &external_id,
-                parent_external_id: None::<&str>,
-                title: &title,
-                source_url: &source_url,
-                content_json: doc,
-                content_html: &clean_html,
-                content_markdown: &markdown,
-                content_stripped: &plain_text,
-                created_by: user.id,
-            })
+            for (asset_idx, link) in parsed.unresolved_links.iter().enumerate() {
+                let tiptap::UnresolvedLinkKind::RelativeAsset { path, .. } = &link.kind else {
+                    continue;
+                };
+                let name = path
+                    .split(['?', '#'])
+                    .next()
+                    .and_then(|p| p.rsplit('/').next())
+                    .unwrap_or("asset.bin");
+                let bytes = resolve_relative_zip_path(base_dir, path).and_then(|resolved| entry_map.get(&resolved));
+                let Some(bytes) = bytes else {
+                    report.file_issue(&title, name, "missing", None);
+                    continue;
+                };
+                match stage.put(&staged_page, asset_idx, name, bytes, false).await? {
+                    Ok(file) => {
+                        replacements.push((link.placeholder_token.clone(), stage.url(&file)));
+                        files.push(file);
+                        report.files_imported += 1;
+                    }
+                    Err(reason) => report.file_issue(&title, name, "rejected", Some(reason)),
+                }
+            }
+
+            rewrite_placeholders(&mut doc, &replacements);
+            let doc = tiptap::sanitize_doc_for_page(&doc);
+            let clean_html = tiptap::to_clean_html("", &doc, true, &HashMap::new());
+            let markdown = tiptap::to_markdown_body(&doc, true, &HashMap::new());
+            let plain_text = tiptap::extract_text(&doc);
+            // Pages of an HTML export have no id of their own; the file path is stable between exports.
+            let path_hash = hex::encode(Sha256::digest(format!("{}/{html_path}", batch.space_key).as_bytes()));
+            let external_id = format!("html-{}", &path_hash[..16]);
+            let source_url = format!("/confluence-archive/{}/{html_path}", batch.space_key);
+            let metadata = DraftMetadata {
+                fingerprint: fingerprint(&title, html_str, &files),
+                ..Default::default()
+            };
+            let draft = save_draft(
+                user,
+                batch,
+                report,
+                NewDraft {
+                    external_page_id: &external_id,
+                    parent_external_id: None,
+                    title: &title,
+                    source_url: &source_url,
+                    content_json: doc,
+                    content_html: &clean_html,
+                    content_markdown: &markdown,
+                    content_stripped: &plain_text,
+                    files: &files,
+                    metadata: &metadata,
+                    is_restricted: false,
+                },
+            )
             .await?;
             drafts.push(draft);
         }
-
-        let imported_count = drafts.len() as i32;
-        update!(batch {
-            status: "completed",
-            pages_imported: imported_count,
-        })
-        .await?;
-
-        Ok((batch, drafts))
+        Ok(drafts)
     }
 
     pub fn build_sprint_retro_xhtml(project: &Project, sprint: &Sprint, issues: &[Issue]) -> String {
@@ -1161,45 +1089,50 @@ fn validate_safe_http_url(raw_url: &str) -> laravel::Result<()> {
     Ok(())
 }
 
-fn rewrite_tiptap_image_srcs(node: &mut Value, replacements: &[(String, String)]) {
-    match node {
-        Value::Object(map) => {
-            if map.get("type").and_then(Value::as_str) == Some("image")
-                && let Some(attrs) = map.get_mut("attrs").and_then(Value::as_object_mut)
-                && let Some(src) = attrs.get("src").and_then(Value::as_str)
-                && let Some((_, new_src)) = replacements.iter().find(|(old, _)| old == src)
-            {
-                attrs.insert("src".to_owned(), Value::String(new_src.clone()));
-            }
-            if let Some(content) = map.get_mut("content") {
-                rewrite_tiptap_image_srcs(content, replacements);
+fn rewrite_placeholders(node: &mut Value, replacements: &[(String, String)]) {
+    let resolve = |slot: &mut Value| {
+        if let Some((_, url)) = slot
+            .as_str()
+            .and_then(|current| replacements.iter().find(|(token, _)| token == current))
+        {
+            *slot = Value::String(url.clone());
+        }
+    };
+    if let Some(src) = node.pointer_mut("/attrs/src") {
+        resolve(src);
+    }
+    if let Some(marks) = node.get_mut("marks").and_then(Value::as_array_mut) {
+        for mark in marks {
+            if let Some(href) = mark.pointer_mut("/attrs/href") {
+                resolve(href);
             }
         }
-        Value::Array(arr) => {
-            for item in arr {
-                rewrite_tiptap_image_srcs(item, replacements);
-            }
+    }
+    if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
+        for child in children {
+            rewrite_placeholders(child, replacements);
         }
-        _ => {}
     }
 }
 
-fn rewrite_html_image_srcs(html: &str, replacements: &[(String, String)]) -> String {
-    let mut out = html.to_owned();
-    for (old_src, new_src) in replacements {
-        let old_escaped = xml_escape(old_src);
-        out = out.replace(&format!("src=\"{old_escaped}\""), &format!("src=\"{new_src}\""));
-        out = out.replace(&format!("src=\"{old_src}\""), &format!("src=\"{new_src}\""));
+/// A view restriction covers the page it is set on and everything below it.
+fn is_restricted_in_archive(
+    page_id: &str,
+    parents: &HashMap<String, Option<String>>,
+    restricted: &HashSet<String>,
+) -> bool {
+    let mut current = Some(page_id);
+    // Bounded by the number of pages, so a loop in the export cannot hang the import.
+    for _ in 0..=parents.len() {
+        let Some(id) = current else {
+            return false;
+        };
+        if restricted.contains(id) {
+            return true;
+        }
+        current = parents.get(id).and_then(|parent| parent.as_deref());
     }
-    out
-}
-
-fn rewrite_markdown_image_srcs(md: &str, replacements: &[(String, String)]) -> String {
-    let mut out = md.to_owned();
-    for (old_src, new_src) in replacements {
-        out = out.replace(&format!("]({old_src})"), &format!("]({new_src})"));
-    }
-    out
+    false
 }
 
 fn xml_escape(raw: &str) -> String {
@@ -1216,24 +1149,6 @@ const CONFLUENCE_MAX_SINGLE_FILE_BYTES: usize = 10 * 1024 * 1024;
 const CONFLUENCE_MAX_ZIP_RATIO: u64 = 100;
 const CONFLUENCE_MAX_XML_DEPTH: usize = 64;
 const CONFLUENCE_MAX_XML_NODES: usize = 100_000;
-
-fn sanitize_archive_filename(raw_name: &str) -> String {
-    let clean: String = raw_name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if clean.is_empty() {
-        "asset.bin".to_owned()
-    } else {
-        clean
-    }
-}
 
 fn unprocessable(msg: impl Into<String>) -> laravel::Error {
     laravel::Error::new(StatusCode::UNPROCESSABLE_ENTITY, std::io::Error::other(msg.into()))
@@ -1410,6 +1325,7 @@ struct ParsedEntitiesPage {
 struct ParsedConfluenceSpaceXml {
     space_key: Option<String>,
     pages: Vec<ParsedEntitiesPage>,
+    restricted_page_ids: HashSet<String>,
 }
 
 fn parse_confluence_entities_xml(xml: &str) -> laravel::Result<ParsedConfluenceSpaceXml> {
@@ -1431,6 +1347,10 @@ fn parse_confluence_entities_xml(xml: &str) -> laravel::Result<ParsedConfluenceS
         file_name: String,
         body_content_ids: Vec<String>,
         attachment_ids: Vec<String>,
+        kind: String,
+        owning_set_id: Option<String>,
+        has_permissions: bool,
+        is_old_version: bool,
     }
 
     let mut reader = Reader::from_str(xml);
@@ -1450,6 +1370,8 @@ fn parse_confluence_entities_xml(xml: &str) -> laravel::Result<ParsedConfluenceS
     let mut raw_pages: Vec<RawObject> = Vec::new();
     let mut bodies: HashMap<String, ParsedEntitiesBody> = HashMap::new();
     let mut attachments: HashMap<String, ParsedEntitiesAttachment> = HashMap::new();
+    let mut view_sets: Vec<RawObject> = Vec::new();
+    let mut used_set_ids: HashSet<String> = HashSet::new();
 
     loop {
         match reader.read_event() {
@@ -1542,7 +1464,16 @@ fn parse_confluence_entities_xml(xml: &str) -> laravel::Result<ParsedConfluenceS
                                     && prop_class.as_deref() == Some("Page")
                                 {
                                     obj.parent_id = Some(val);
-                                } else if prop_name.as_deref() == Some("content") {
+                                } else if collection_name.as_deref() == Some("contentPermissions") {
+                                    obj.has_permissions = true;
+                                } else if prop_name.as_deref() == Some("owningSet") {
+                                    obj.owning_set_id = Some(val);
+                                } else if prop_name.as_deref() == Some("originalVersion") {
+                                    obj.is_old_version = true;
+                                } else if matches!(
+                                    prop_name.as_deref(),
+                                    Some("content" | "owningContent" | "containerContent")
+                                ) {
                                     obj.page_ref_id = Some(val);
                                 } else if prop_name.is_none() && collection_name.is_none() && obj.id.is_empty() {
                                     obj.id = val;
@@ -1564,6 +1495,7 @@ fn parse_confluence_entities_xml(xml: &str) -> laravel::Result<ParsedConfluenceS
                                     "title" => obj.title = val.trim().to_owned(),
                                     "key" => obj.space_key = val.trim().to_owned(),
                                     "contentStatus" => obj.content_status = val.trim().to_owned(),
+                                    "type" => obj.kind = val.trim().to_owned(),
                                     "bodyType" => obj.body_type = Some(val.trim().to_owned()),
                                     "body" => obj.body = val,
                                     "fileName" | "filename" => obj.file_name = val.trim().to_owned(),
@@ -1578,7 +1510,11 @@ fn parse_confluence_entities_xml(xml: &str) -> laravel::Result<ParsedConfluenceS
                                 "Space" if !finished.space_key.is_empty() => {
                                     space_keys.push(finished.space_key);
                                 }
-                                "Page" => raw_pages.push(finished),
+                                "Page" if !finished.is_old_version => raw_pages.push(finished),
+                                "ContentPermissionSet" if finished.kind.eq_ignore_ascii_case("view") => {
+                                    view_sets.push(finished);
+                                }
+                                "ContentPermission" => used_set_ids.extend(finished.owning_set_id),
                                 "BodyContent" if !finished.id.is_empty() => {
                                     bodies.insert(
                                         finished.id.clone(),
@@ -1590,7 +1526,7 @@ fn parse_confluence_entities_xml(xml: &str) -> laravel::Result<ParsedConfluenceS
                                         },
                                     );
                                 }
-                                "Attachment" if !finished.id.is_empty() => {
+                                "Attachment" if !finished.id.is_empty() && !finished.is_old_version => {
                                     let fname = if !finished.file_name.is_empty() {
                                         finished.file_name
                                     } else {
@@ -1664,6 +1600,8 @@ fn parse_confluence_entities_xml(xml: &str) -> laravel::Result<ParsedConfluenceS
             }
         }
 
+        page_atts.sort_by(|a, b| (a.id.len(), &a.id).cmp(&(b.id.len(), &b.id)));
+
         pages.push(ParsedEntitiesPage {
             id: rp.id,
             title: rp.title,
@@ -1676,6 +1614,11 @@ fn parse_confluence_entities_xml(xml: &str) -> laravel::Result<ParsedConfluenceS
     Ok(ParsedConfluenceSpaceXml {
         space_key: space_keys.into_iter().next(),
         pages,
+        restricted_page_ids: view_sets
+            .into_iter()
+            .filter(|set| set.has_permissions || used_set_ids.contains(&set.id))
+            .filter_map(|set| set.page_ref_id)
+            .collect(),
     })
 }
 
@@ -1691,8 +1634,12 @@ fn find_confluence_archive_attachment<'a>(
             .iter()
             .filter(|(p, _)| p.starts_with(&prefix) || **p == format!("attachments/{page_id}/{att_id}"))
             .collect();
-        versioned.sort_by(|a, b| b.0.cmp(a.0));
-        if let Some((_, bytes)) = versioned.first() {
+        // File names are version numbers, so 10 comes after 9.
+        versioned.sort_by_key(|(path, _)| {
+            let name = path.rsplit('/').next().unwrap_or_default();
+            (name.parse::<u64>().unwrap_or(0), path.as_str())
+        });
+        if let Some((_, bytes)) = versioned.last() {
             return Some(bytes.as_slice());
         }
     }
@@ -1705,6 +1652,11 @@ fn find_confluence_archive_attachment<'a>(
     let lower_fname = filename.to_ascii_lowercase();
     entries
         .iter()
+        .filter(|(p, _)| {
+            // Another page may have a file of the same name, possibly one its readers may not share.
+            p.strip_prefix("attachments/")
+                .is_none_or(|rest| rest.split('/').next() == Some(page_id) || !rest.contains('/'))
+        })
         .find(|(p, _)| {
             p.rsplit('/')
                 .next()
@@ -1907,7 +1859,8 @@ impl GitLabService {
             "gitlab_webhook_secret",
             inst.webhook_secret_ciphertext.as_deref(),
         )?
-        .unwrap_or_else(|| format!("gl-{}", inst.id));
+        .filter(|secret| !secret.trim().is_empty())
+        .unwrap_or_else(|| generate_random_urlsafe_token(24));
 
         let dev_int = create!(DevIntegration {
             organization_id: inst.organization_id,
@@ -1933,11 +1886,25 @@ impl GitLabService {
         mapping: &mut GitLabRepoMapping,
     ) -> laravel::Result<u64> {
         let ctx = Self::build_context(inst).await?;
-        let secret = decrypt_enterprise_secret(
+        let stored_secret = decrypt_enterprise_secret(
             inst.organization_id,
             "gitlab_webhook_secret",
             inst.webhook_secret_ciphertext.as_deref(),
-        )?;
+        )?
+        .filter(|secret| !secret.trim().is_empty());
+        let secret = match stored_secret {
+            Some(secret) => secret,
+            None => {
+                // Deliveries without a secret are always rejected, so a hook must never be registered without one.
+                let secret = generate_random_urlsafe_token(24);
+                let ciphertext = encrypt_enterprise_secret(inst.organization_id, "gitlab_webhook_secret", &secret)?;
+                update!(inst {
+                    webhook_secret_ciphertext: ciphertext.as_deref(),
+                })
+                .await?;
+                secret
+            }
+        };
         let hook_url = format!("{}/webhooks/gitlab/instance/{}", app_base_url(), inst.id);
         let project_ref = if mapping.gitlab_project_id.trim().is_empty() {
             mapping.path_with_namespace.as_str()
@@ -1945,16 +1912,104 @@ impl GitLabService {
             mapping.gitlab_project_id.as_str()
         };
 
-        let info = GitLabClient::new()
-            .register_webhook(&ctx, project_ref, RegisterWebhookInput::new(hook_url, secret))
+        let client = GitLabClient::new();
+        let info = client
+            .register_webhook(&ctx, project_ref, RegisterWebhookInput::new(hook_url, Some(secret)))
             .await
             .map_err(|err| laravel::Error::msg(err.to_string()))?;
+        if let Some(previous) = mapping.remote_webhook_id.filter(|id| *id != info.id)
+            && let Err(error) = client.remove_webhook(&ctx, project_ref, previous).await
+        {
+            tracing::warn!(mapping_id = mapping.id, %error, "Could not remove the replaced GitLab webhook");
+        }
 
         update!(mapping {
             remote_webhook_id: Some(info.id),
         })
         .await?;
         Ok(info.id)
+    }
+
+    /// Links branches and merge requests that existed before the webhook. Never changes issue status.
+    pub async fn import_mapping_history(
+        inst: &mut GitLabInstance,
+        mapping: &mut GitLabRepoMapping,
+    ) -> laravel::Result<usize> {
+        const MAX_PAGES: usize = 5;
+        let ctx = Self::build_context(inst).await?;
+        let dev_int_id = Self::ensure_dev_integration_for_mapping(inst, mapping).await?;
+        let project_ref = if mapping.gitlab_project_id.trim().is_empty() {
+            mapping.path_with_namespace.as_str()
+        } else {
+            mapping.gitlab_project_id.as_str()
+        };
+        let client = GitLabClient::new();
+        let branches = client
+            .list_branch_names(&ctx, project_ref, MAX_PAGES)
+            .await
+            .map_err(|err| laravel::Error::msg(err.to_string()))?;
+        let merge_requests = client
+            .list_recent_merge_requests(&ctx, project_ref, MAX_PAGES)
+            .await
+            .map_err(|err| laravel::Error::msg(err.to_string()))?;
+
+        let repo = mapping.path_with_namespace.as_str();
+        let web_url = mapping.web_url.trim_end_matches('/');
+        let mut linked = 0;
+        for branch in &branches {
+            for key in integration_gitlab::extract_branch_issue_keys(branch) {
+                let Some(issue) = resolve_project_issue(inst.organization_id, mapping.project_id, &key).await? else {
+                    continue;
+                };
+                upsert_issue_dev_link(
+                    issue.id,
+                    dev_int_id,
+                    DevLinkKind::Branch,
+                    &format!("branch:{repo}:{branch}"),
+                    branch,
+                    &format!("{web_url}/-/tree/{branch}"),
+                    repo,
+                    Some(branch),
+                    "active",
+                    None,
+                    json!({ "branch": branch }),
+                )
+                .await?;
+                linked += 1;
+            }
+        }
+        // Oldest first, so the most recent activity ends up on top.
+        for mr in merge_requests.iter().rev() {
+            for key in integration_gitlab::merge_request_delivered_keys(&mr.title, &mr.source_branch, None) {
+                let Some(issue) = resolve_project_issue(inst.organization_id, mapping.project_id, &key).await? else {
+                    continue;
+                };
+                upsert_issue_dev_link(
+                    issue.id,
+                    dev_int_id,
+                    DevLinkKind::PullRequest,
+                    &format!("mr:{repo}!{}", mr.iid),
+                    &format!("!{} {}", mr.iid, mr.title),
+                    &mr.web_url,
+                    repo,
+                    Some(&mr.source_branch),
+                    &mr.state,
+                    (!mr.author_username.is_empty()).then_some(mr.author_username.as_str()),
+                    json!({
+                        "iid": mr.iid,
+                        "state": mr.state,
+                        "draft": mr.draft,
+                        "merge_status": mr.merge_status,
+                        "has_conflicts": mr.has_conflicts,
+                        "source_branch": mr.source_branch,
+                        "target_branch": mr.target_branch,
+                    }),
+                )
+                .await?;
+                linked += 1;
+            }
+        }
+        Ok(linked)
     }
 
     pub async fn remove_mapping_webhook(
@@ -2133,12 +2188,15 @@ impl GitLabService {
 
         for mut mapping in matched_mappings {
             let dev_int_id = Self::ensure_dev_integration_for_mapping(inst, &mut mapping).await?;
+            let mut event = event.clone();
+            attach_redmine_references(&mapping, &mut event).await?;
             let repo_web_url = event.repo_web_url.as_deref().unwrap_or(&mapping.web_url);
 
             match &event.kind {
                 GitLabWebhookKind::Push { branch, commits, .. } => {
+                    let mut branch_keys = integration_gitlab::extract_issue_keys(branch);
                     if !branch.is_empty() {
-                        for key in integration_gitlab::extract_issue_keys(branch) {
+                        for key in integration_gitlab::extract_branch_issue_keys(branch) {
                             if let Some(issue) =
                                 resolve_project_issue(inst.organization_id, mapping.project_id, &key).await?
                             {
@@ -2157,11 +2215,13 @@ impl GitLabService {
                                 )
                                 .await?;
                                 links_upserted += 1;
+                                if !branch_keys.contains(&key) {
+                                    branch_keys.push(key);
+                                }
                             }
                         }
                     }
 
-                    let branch_keys = integration_gitlab::extract_issue_keys(branch);
                     for commit in commits {
                         let first_line = commit.message.lines().next().unwrap_or(&commit.message);
                         let ambiguous = commit.issue_keys.len() > 1
@@ -2194,7 +2254,7 @@ impl GitLabService {
 
                         if mapping.smart_commits_enabled && !commit.smart_commits.is_empty() {
                             let author_email = commit.author_email.as_deref().or(event.actor_email.as_deref());
-                            let author = resolve_strict_org_member_by_email(inst.organization_id, author_email).await?;
+                            let author = resolve_gitlab_member(inst, None, author_email).await?;
 
                             for cmd in &commit.smart_commits {
                                 let Some(issue) =
@@ -2206,7 +2266,7 @@ impl GitLabService {
 
                                 let Some(ref actor) = author else {
                                     warnings.push(format!(
-                                        "Skipped smart commit for {} (commit {}): author email '{}' does not match an active org member.",
+                                        "Skipped smart commit for {} (commit {}): author email '{}' does not match an active member. Link this GitLab user under Integrations > GitLab.",
                                         cmd.issue_key,
                                         commit.sha,
                                         author_email.unwrap_or("<missing>")
@@ -2277,7 +2337,9 @@ impl GitLabService {
                 GitLabWebhookKind::MergeRequest {
                     iid,
                     title,
+                    description,
                     state,
+                    action,
                     draft,
                     merge_status,
                     has_conflicts,
@@ -2315,6 +2377,63 @@ impl GitLabService {
                             links_upserted += 1;
                         }
                     }
+
+                    let became_ready = action == "update"
+                        && event.raw_payload.pointer("/changes/draft/previous") == Some(&Value::Bool(true))
+                        && event.raw_payload.pointer("/changes/draft/current") == Some(&Value::Bool(false));
+                    let target = match action.as_str() {
+                        // GitLab titles a revert with the original title, which would close the issue it reopens.
+                        "merge" if !title.starts_with("Revert ") => Some(SmartTransitionTarget::Done),
+                        "open" | "reopen" if !*draft => Some(SmartTransitionTarget::InReview),
+                        _ if became_ready => Some(SmartTransitionTarget::InReview),
+                        _ => None,
+                    };
+                    if let Some(target) = target.filter(|_| mapping.smart_commits_enabled) {
+                        let actor =
+                            resolve_gitlab_member(inst, event.actor_username.as_deref(), event.actor_email.as_deref())
+                                .await?;
+                        let mut delivered = integration_gitlab::merge_request_delivered_keys(
+                            title,
+                            source_branch,
+                            description.as_deref(),
+                        );
+                        let numbers = integration_gitlab::extract_numeric_references(&format!(
+                            "{title}\n{}",
+                            description.as_deref().unwrap_or("")
+                        ));
+                        for key in redmine_issue_keys(mapping.project_id, &numbers).await? {
+                            if !delivered.contains(&key) {
+                                delivered.push(key);
+                            }
+                        }
+                        for key in delivered {
+                            let Some(issue) =
+                                resolve_project_issue(inst.organization_id, mapping.project_id, &key).await?
+                            else {
+                                continue;
+                            };
+                            let has_open_merge_request = matches!(target, SmartTransitionTarget::Done)
+                                && IssueDevLink::query()
+                                    .filter(
+                                        IssueDevLink::issue_id.eq(issue.id)
+                                            & IssueDevLink::kind.eq(DevLinkKind::PullRequest)
+                                            & IssueDevLink::status.eq("opened"),
+                                    )
+                                    .exists()
+                                    .await?;
+                            if has_open_merge_request {
+                                continue;
+                            }
+                            match transition_for_merge_request(&issue, target, actor.as_ref()).await? {
+                                SmartOutcome::Applied => smart_transitions += 1,
+                                SmartOutcome::Skipped => (),
+                                SmartOutcome::Failed => warnings.push(format!(
+                                    "{} was not moved for merge request !{iid}; check its workflow and required evidence.",
+                                    issue.key
+                                )),
+                            }
+                        }
+                    }
                 }
                 GitLabWebhookKind::Pipeline {
                     pipeline_id,
@@ -2325,10 +2444,11 @@ impl GitLabService {
                     web_url,
                     jobs,
                 } => {
+                    let ci_keys = ci_issue_keys(&mapping, &event.issue_keys, git_ref).await?;
                     let association = resolve_ci_issue(
                         inst.organization_id,
                         mapping.project_id,
-                        &event.issue_keys,
+                        &ci_keys,
                         &event.repo_path,
                         Some(sha),
                         Some(dev_int_id),
@@ -2363,10 +2483,11 @@ impl GitLabService {
                     deployable_url,
                     ..
                 } => {
+                    let ci_keys = ci_issue_keys(&mapping, &event.issue_keys, git_ref).await?;
                     let association = resolve_ci_issue(
                         inst.organization_id,
                         mapping.project_id,
-                        &event.issue_keys,
+                        &ci_keys,
                         &event.repo_path,
                         Some(sha),
                         Some(dev_int_id),
@@ -3165,6 +3286,38 @@ pub(super) async fn upsert_issue_dev_link(
     let now: Timestamp = laravel::now().into();
     let ambiguous = metadata["association_ambiguous"].as_bool().unwrap_or(false);
 
+    if matches!(kind, DevLinkKind::Branch | DevLinkKind::PullRequest) {
+        db::query!(
+            "INSERT INTO issue_dev_links
+                (issue_id, dev_integration_id, kind, external_id, title, url, repo_name, branch_name, status, author_name, metadata, occurred_at, created_at, updated_at)
+             VALUES ({iid}, {did}, {kind_str}, {external_id}, {title_t}, {url_t}, {repo_name}, {branch_name}, {status}, {author_name}, {metadata}, {now}, {now}, {now})
+             ON CONFLICT (dev_integration_id, kind, external_id, issue_id) WHERE kind IN ('branch', 'pull_request')
+             DO UPDATE SET
+                title = EXCLUDED.title,
+                url = EXCLUDED.url,
+                repo_name = EXCLUDED.repo_name,
+                branch_name = EXCLUDED.branch_name,
+                status = EXCLUDED.status,
+                author_name = COALESCE(EXCLUDED.author_name, issue_dev_links.author_name),
+                metadata = EXCLUDED.metadata,
+                occurred_at = EXCLUDED.occurred_at,
+                updated_at = EXCLUDED.updated_at"
+        )
+        .insert()
+        .await?;
+        if matches!(kind, DevLinkKind::PullRequest) {
+            // An issue dropped from the title keeps its link, so its state must follow the merge request too.
+            db::query!(
+                "UPDATE issue_dev_links SET status = {status}, updated_at = {now}
+                 WHERE dev_integration_id = {did} AND kind = 'pull_request' AND external_id = {external_id}
+                   AND status <> {status}"
+            )
+            .update()
+            .await?;
+        }
+        return Ok(());
+    }
+
     db::query!(
         "WITH claim AS (
             INSERT INTO dev_commit_associations (organization_id, repo_name, commit_sha, first_issue_id, is_ambiguous)
@@ -3181,7 +3334,7 @@ pub(super) async fn upsert_issue_dev_link(
          INSERT INTO issue_dev_links
             (issue_id, dev_integration_id, kind, external_id, title, url, repo_name, branch_name, status, author_name, metadata, occurred_at, created_at, updated_at)
          VALUES ({iid}, {did}, {kind_str}, {external_id}, {title_t}, {url_t}, {repo_name}, {branch_name}, {status}, {author_name}, {metadata}, {now}, {now}, {now})
-         ON CONFLICT (dev_integration_id, kind, external_id) DO UPDATE SET
+         ON CONFLICT (dev_integration_id, kind, external_id) WHERE kind IN ('commit', 'ci_run') DO UPDATE SET
             issue_id = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.issue_id ELSE EXCLUDED.issue_id END,
             title = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.title ELSE EXCLUDED.title END,
             url = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.url ELSE EXCLUDED.url END,
@@ -3471,6 +3624,100 @@ pub fn verified_ci_association(table: &str) -> db::Condition {
                 & (col("dev_commit_associations.is_ambiguous").eq(true)
                     | col("dev_commit_associations.first_issue_id").ne(col(format!("{table}.issue_id")))),
         ))
+}
+
+/// Maps Redmine issue numbers to keys of issues imported into this project.
+async fn redmine_issue_keys(project_id: u64, numbers: &[String]) -> laravel::Result<Vec<String>> {
+    let project_id = project_id as i64;
+    let mut keys = Vec::new();
+    for number in numbers {
+        let rows = db::query!(
+            "SELECT issue.key FROM sync_issue_origins origin
+             JOIN sync_connections connection ON connection.id = origin.connection_id
+             JOIN issues issue ON issue.id = origin.issue_id
+             WHERE connection.provider = 'redmine' AND origin.source_id = {number}
+               AND issue.project_id = {project_id} AND issue.deleted_at IS NULL
+             LIMIT 2"
+        )
+        .select()
+        .await?;
+        // Two Redmine servers can share a number; guessing would link the wrong issue.
+        if let [row] = rows.as_slice() {
+            keys.push(row.try_get::<String>("key")?);
+        }
+    }
+    Ok(keys)
+}
+
+/// Lets `refs #1234` in commits and merge requests keep working for issues imported from Redmine.
+async fn attach_redmine_references(
+    mapping: &GitLabRepoMapping,
+    event: &mut integration_gitlab::NormalizedGitLabEvent,
+) -> laravel::Result<()> {
+    match &mut event.kind {
+        GitLabWebhookKind::Push { commits, .. } => {
+            for commit in commits {
+                let numbers = integration_gitlab::extract_numeric_references(&commit.message);
+                for key in redmine_issue_keys(mapping.project_id, &numbers).await? {
+                    if !commit.issue_keys.contains(&key) {
+                        commit.issue_keys.push(key);
+                    }
+                }
+            }
+        }
+        GitLabWebhookKind::MergeRequest { title, description, .. } => {
+            let text = format!("{title}\n{}", description.as_deref().unwrap_or(""));
+            let numbers = integration_gitlab::extract_numeric_references(&text);
+            for key in redmine_issue_keys(mapping.project_id, &numbers).await? {
+                if !event.issue_keys.contains(&key) {
+                    event.issue_keys.push(key);
+                }
+            }
+        }
+        _ => (),
+    }
+    Ok(())
+}
+
+/// Falls back to a lowercase branch key only when it names a real issue, so `release-2` stays unassociated.
+async fn ci_issue_keys(mapping: &GitLabRepoMapping, keys: &[String], git_ref: &str) -> laravel::Result<Vec<String>> {
+    if !keys.is_empty() {
+        return Ok(keys.to_vec());
+    }
+    let mut found = Vec::new();
+    for key in integration_gitlab::extract_branch_issue_keys(git_ref) {
+        if resolve_project_issue(mapping.organization_id, mapping.project_id, &key)
+            .await?
+            .is_some()
+        {
+            found.push(key);
+        }
+    }
+    Ok(found)
+}
+
+/// Finds the member behind a GitLab identity: an administrator's explicit link first, then a matching account email.
+async fn resolve_gitlab_member(
+    inst: &GitLabInstance,
+    username: Option<&str>,
+    email: Option<&str>,
+) -> laravel::Result<Option<User>> {
+    let instance_id = inst.id as i64;
+    let username = username.map(str::trim).unwrap_or("");
+    let email = email.map(str::trim).unwrap_or("");
+    let row = db::query!(
+        "SELECT member_user.email FROM gitlab_user_links link
+         JOIN users member_user ON member_user.id = link.user_id
+         WHERE link.gitlab_instance_id = {instance_id}
+           AND ((lower(link.gitlab_username) = lower({username}) AND {username} <> '')
+             OR (lower(link.commit_email) = lower({email}) AND {email} <> ''))
+         ORDER BY (lower(link.gitlab_username) = lower({username})) IS TRUE DESC
+         LIMIT 1"
+    )
+    .select_one()
+    .await?;
+    let linked_email = row.map(|row| row.try_get::<String>("email")).transpose()?;
+    resolve_strict_org_member_by_email(inst.organization_id, linked_email.as_deref().or(Some(email))).await
 }
 
 async fn resolve_strict_org_member_by_email(org_id: u64, raw_email: Option<&str>) -> laravel::Result<Option<User>> {

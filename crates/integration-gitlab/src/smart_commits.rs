@@ -58,6 +58,70 @@ pub fn extract_issue_keys(text: &str) -> Vec<String> {
     keys
 }
 
+/// Extracts issue keys from a branch name, where lowercase keys such as `feat/kan-12` are the norm.
+///
+/// Prose stays case-sensitive because words like `utf-8` would otherwise read as keys.
+pub fn extract_branch_issue_keys(branch: &str) -> Vec<String> {
+    extract_issue_keys(&branch.to_ascii_uppercase())
+}
+
+const CLOSING_WORDS: [&str; 9] = [
+    "close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved",
+];
+const REFERENCE_WORDS: [&str; 4] = ["ref", "refs", "references", "issueid"];
+
+/// Byte offset just past the first whole word of `line` contained in `words`.
+fn after_first_word(line: &str, words: &[&[&str]]) -> Option<usize> {
+    let mut start = None;
+    for (index, ch) in line.char_indices().chain([(line.len(), ' ')]) {
+        if ch.is_alphanumeric() || ch == '_' {
+            start.get_or_insert(index);
+        } else if let Some(begin) = start.take() {
+            let word = &line[begin..index];
+            if words
+                .iter()
+                .any(|group| group.iter().any(|known| word.eq_ignore_ascii_case(known)))
+            {
+                return Some(index);
+            }
+        }
+    }
+    None
+}
+
+/// Issue keys a merge request delivers: those in its title or branch, or after a closing word in its description.
+/// A key merely mentioned in the description is related work, not delivered work.
+pub fn merge_request_delivered_keys(title: &str, source_branch: &str, description: Option<&str>) -> Vec<String> {
+    let mut keys = extract_issue_keys(title);
+    keys.extend(extract_branch_issue_keys(source_branch));
+    for line in description.unwrap_or("").lines() {
+        if let Some(offset) = after_first_word(line, &[&CLOSING_WORDS]) {
+            keys.extend(extract_issue_keys(&line[offset..]));
+        }
+    }
+    let mut seen = HashSet::new();
+    keys.retain(|key| seen.insert(key.clone()));
+    keys
+}
+
+/// Redmine-style numeric references (`refs #1234`, `fixes #12, #13`) in order of appearance.
+pub fn extract_numeric_references(text: &str) -> Vec<String> {
+    let mut numbers: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let Some(offset) = after_first_word(line, &[&CLOSING_WORDS, &REFERENCE_WORDS]) else {
+            continue;
+        };
+        for part in line[offset..].split('#').skip(1) {
+            let digits = part.chars().take_while(char::is_ascii_digit).count();
+            let ends_cleanly = !part[digits..].starts_with(|ch: char| ch.is_alphanumeric());
+            if (1..=18).contains(&digits) && ends_cleanly && !numbers.iter().any(|known| known == &part[..digits]) {
+                numbers.push(part[..digits].to_owned());
+            }
+        }
+    }
+    numbers
+}
+
 /// Parses Compasify Smart Commit commands from a commit message.
 ///
 /// Supported syntax:

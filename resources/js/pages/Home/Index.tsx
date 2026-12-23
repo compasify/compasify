@@ -29,6 +29,7 @@ import { Button } from '@/components/ui/button';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps } from '@/types/auth';
+import { shortcutLabel } from '@/lib/utils';
 
 type ShowcaseTab = 'board' | 'timeline' | 'docs' | 'agents';
 
@@ -299,7 +300,7 @@ export default function HomeIndex() {
                                             ENG · Platform Core
                                         </span>
                                     </div>
-                                    <span className="font-mono text-[11px]">⌘K</span>
+                                    <span className="font-mono text-[11px]">{shortcutLabel('K')}</span>
                                 </div>
 
                                 <div className="p-4 sm:p-6">

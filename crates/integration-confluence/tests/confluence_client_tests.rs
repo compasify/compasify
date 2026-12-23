@@ -565,7 +565,7 @@ async fn pat_and_basic_auth_crud_search_links_and_plugin_contract() {
     assert!(page.content_markdown.contains("## Overview"));
     assert!(page.content_markdown.contains("**Rust**"));
 
-    let space_pages = client.list_space_pages(&ctx, "ENG", 10, 0).await.unwrap();
+    let space_pages = client.list_space_pages(&ctx, "ENG", 10, 0).await.unwrap().pages;
     assert_eq!(space_pages.len(), 1);
 
     let (mime, bytes) = client

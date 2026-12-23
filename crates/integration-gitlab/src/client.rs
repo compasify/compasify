@@ -458,6 +458,42 @@ impl GitLabClient {
         Ok(out)
     }
 
+    /// Lists the most recently updated merge requests in any state, up to `max_pages` pages of 100.
+    pub async fn list_recent_merge_requests(
+        &self,
+        ctx: &PluginContext,
+        project: &str,
+        max_pages: usize,
+    ) -> SdkResult<Vec<GitLabMergeRequestDetail>> {
+        let base = resolve_base_url(None, ctx)?;
+        let url = format!(
+            "{base}/api/v4/projects/{}/merge_requests?state=all&order_by=updated_at&sort=desc",
+            encode_gitlab_id(project)
+        );
+        let rows = get_json_pages(ctx, &url, max_pages).await?;
+        Ok(rows.iter().map(parse_merge_request_detail).collect())
+    }
+
+    /// Lists repository branch names, up to `max_pages` pages of 100.
+    pub async fn list_branch_names(
+        &self,
+        ctx: &PluginContext,
+        project: &str,
+        max_pages: usize,
+    ) -> SdkResult<Vec<String>> {
+        let base = resolve_base_url(None, ctx)?;
+        let url = format!(
+            "{base}/api/v4/projects/{}/repository/branches?order_by=updated_desc",
+            encode_gitlab_id(project)
+        );
+        let rows = get_json_pages(ctx, &url, max_pages).await?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| row.get("name").and_then(Value::as_str))
+            .map(str::to_owned)
+            .collect())
+    }
+
     async fn fetch_mr_approvals_best_effort(
         &self,
         ctx: &PluginContext,
@@ -802,6 +838,19 @@ async fn get_json_array(ctx: &PluginContext, url: &str) -> SdkResult<Vec<Value>>
             "expected JSON array from GitLab API v4 endpoint".to_owned(),
         )),
     }
+}
+
+async fn get_json_pages(ctx: &PluginContext, url: &str, max_pages: usize) -> SdkResult<Vec<Value>> {
+    let mut rows = Vec::new();
+    for page in 1..=max_pages {
+        let batch = get_json_array(ctx, &format!("{url}&per_page=100&page={page}")).await?;
+        let is_last = batch.len() < 100;
+        rows.extend(batch);
+        if is_last {
+            break;
+        }
+    }
+    Ok(rows)
 }
 
 async fn post_json_value(ctx: &PluginContext, url: &str, body: &Value) -> SdkResult<Value> {

@@ -9,6 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useTranslation } from '@/i18n';
 import { docsRequest } from '@/lib/docsApi';
 import type { PageCommentDto, PageLabelDto, TipTapDoc } from '@/types/docs';
+import { getInitials } from '@/lib/utils';
 
 function docHasText(doc: TipTapDoc | null): boolean {
     if (!doc) return false;
@@ -95,7 +96,7 @@ export function PageFooterBar({
     const hasCommentSection = canComment || commentCount > 0;
     if (!hasLabelsSection && !hasCommentSection) return null;
 
-    const initials = (currentUser?.name ?? '?').slice(0, 2).toUpperCase();
+    const initials = getInitials(currentUser?.name ?? '?');
 
     return (
         <footer

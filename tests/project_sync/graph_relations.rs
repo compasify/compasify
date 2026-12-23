@@ -284,6 +284,9 @@ async fn graph_legacy_url_follows_current_key_but_not_other_sources_or_lost_acce
     )
     .statement()
     .await?;
+    db::query!("DELETE FROM sync_issue_origins WHERE connection_id={connection}")
+        .delete()
+        .await?;
     app.get(&other).acting_as(&owner).await.assert_not_found();
     Ok(())
 }

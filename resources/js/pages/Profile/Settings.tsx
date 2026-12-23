@@ -3,6 +3,7 @@ import { Clock, Copy, FolderLock, Key, Link2, ShieldCheck, Trash2, Unlink, Uploa
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { SocialProviderIcon } from '@/components/auth/SocialLoginButtons';
+import { ConnectAiAssistant } from '@/components/profile/ConnectAiAssistant';
 import { SessionManager } from '@/components/profile/SessionManager';
 import { TwoFactorSettings } from '@/components/profile/TwoFactorSettings';
 import { AgentRuntimePreference, type AgentRuntimeSetting } from '@/components/settings/AgentRuntimePreference';
@@ -48,6 +49,7 @@ export default function ProfileSettings({
     agentRuntime,
     connectedSocialAccounts = [],
     canDisconnectSocial = true,
+    mcpUrl = null,
 }: {
     profile: UserSummary;
     workHoursConfig?: UserSummary['work_hours_config'];
@@ -59,6 +61,7 @@ export default function ProfileSettings({
     agentRuntime?: AgentRuntimeSetting;
     connectedSocialAccounts?: ConnectedSocialAccountDto[];
     canDisconnectSocial?: boolean;
+    mcpUrl?: string | null;
 }) {
     const { t, locale } = useTranslation();
     const { theme, setTheme } = useTheme();
@@ -203,6 +206,8 @@ export default function ProfileSettings({
                     <h1 className="text-2xl font-bold tracking-tight">{t('profile.title')}</h1>
                     <p className="text-sm text-[var(--text-muted)]">{t('profile.subtitle')}</p>
                 </div>
+
+                <ConnectAiAssistant url={mcpUrl} token={newApiToken} />
 
                 {agentRuntime && (
                     <AgentRuntimePreference

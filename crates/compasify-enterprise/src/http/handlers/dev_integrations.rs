@@ -3,7 +3,7 @@ use laravel::http::Created;
 use laravel::inertia::{self, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::validation::{Sometimes, ValidRequest};
+use laravel::validation::{Sometimes, ValidRequest, invalid};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -410,12 +410,16 @@ pub async fn store(
     let org = ensure_user_has_organization(&mut user).await?;
     user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
     let (form, request) = input.into_parts();
+    let webhook_secret = form.webhook_secret.trim();
+    if webhook_secret.is_empty() {
+        invalid!(webhook_secret => "Enter a webhook secret.");
+    }
 
     let integration = create!(DevIntegration {
         organization_id: org.id,
         provider: form.provider,
         name: form.name.trim(),
-        webhook_secret: form.webhook_secret.trim(),
+        webhook_secret,
         api_token: form.api_token.as_deref().map(str::trim).filter(|s| !s.is_empty()),
         repo_filter: form.repo_filter.as_deref().map(str::trim).filter(|s| !s.is_empty()),
         smart_transitions_enabled: form.smart_transitions_enabled.unwrap_or(true),

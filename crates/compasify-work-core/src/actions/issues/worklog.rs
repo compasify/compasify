@@ -7,54 +7,82 @@ use serde_json::json;
 use crate::events::IssueUpdated;
 use crate::models::{ActivityAction, CapacityRate, Issue, IssueActivity, JobRole, TimesheetPeriod, User, Worklog};
 
+#[derive(Clone, Copy)]
+enum BareNumber {
+    Minutes,
+    Hours,
+}
+
+/// Parses a duration from the API and other machine callers, where a number without a unit means minutes.
 pub fn parse_jira_duration(input: &str) -> Option<i32> {
-    let trimmed = input.trim().to_lowercase();
-    if trimmed.is_empty() {
+    parse_duration(input, BareNumber::Minutes).filter(|&minutes| minutes > 0)
+}
+
+/// Parses a duration a person typed in a form, where a number without a unit means hours. Zero is accepted.
+pub fn parse_entered_duration(input: &str) -> Option<i32> {
+    parse_duration(input, BareNumber::Hours)
+}
+
+pub fn invalid_duration_message(locale: &str) -> &'static str {
+    if locale == "vi" {
+        "Thời gian không hợp lệ. Hãy nhập ví dụ 2h, 1,5h, 1h30 hoặc 45m; chỉ nhập số thì tính là giờ."
+    } else {
+        "Enter a valid duration such as 2h, 1.5h, 1h30 or 45m. A number on its own means hours."
+    }
+}
+
+fn parse_duration(input: &str, bare: BareNumber) -> Option<i32> {
+    let text = input.trim().to_lowercase().replace(',', ".");
+    if text.is_empty() {
         return None;
     }
-
-    if let Ok(mins) = trimmed.parse::<i32>() {
-        return (mins > 0).then_some(mins);
-    }
-
-    let mut total_minutes: i32 = 0;
-    let mut num_buf = String::new();
-    let mut matched_any = false;
-
-    for ch in trimmed.chars() {
-        if ch.is_ascii_digit() {
-            num_buf.push(ch);
-        } else if ch.is_whitespace() {
-            if !num_buf.is_empty() {
-                return None;
-            }
-        } else {
-            let val: i32 = num_buf.parse().ok()?;
-            num_buf.clear();
-            let multiplier = match ch {
-                'w' => 5 * 8 * 60, // Jira standard 5d/w, 8h/d
-                'd' => 8 * 60,     // Jira standard 8h/d
-                'h' => 60,
-                'm' => 1,
-                _ => return None,
-            };
-            total_minutes = total_minutes.checked_add(val.checked_mul(multiplier)?)?;
-            matched_any = true;
-        }
-    }
-
-    if !num_buf.is_empty() {
-        // Trailing number without unit treated as minutes if no unit matched, else invalid
-        if !matched_any {
-            let val: i32 = num_buf.parse().ok()?;
-            total_minutes = val;
-            matched_any = true;
-        } else {
+    if let Some((hours, minutes)) = text.split_once(':') {
+        let is_number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        if !is_number(hours) || !is_number(minutes) || minutes.len() != 2 {
             return None;
         }
+        let minutes: i32 = minutes.parse().ok().filter(|&m| m < 60)?;
+        return hours.parse::<i32>().ok()?.checked_mul(60)?.checked_add(minutes);
     }
 
-    (matched_any && total_minutes > 0).then_some(total_minutes)
+    let mut total = 0.0_f64;
+    let mut previous_unit = None;
+    let mut rest = text.as_str();
+    while !rest.is_empty() {
+        let number_len = rest
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(rest.len());
+        let (number, tail) = rest.split_at(number_len);
+        if !number.starts_with(|c: char| c.is_ascii_digit()) || !number.ends_with(|c: char| c.is_ascii_digit()) {
+            return None;
+        }
+        let is_whole = !number.contains('.');
+        let value: f64 = number.parse().ok()?;
+
+        let tail = tail.trim_start();
+        let Some(unit) = tail.chars().next() else {
+            total += match (previous_unit, bare) {
+                (Some('h'), _) if is_whole && value < 60.0 => value,
+                (None, BareNumber::Minutes) if is_whole => value,
+                (None, BareNumber::Hours) => value * 60.0,
+                _ => return None,
+            };
+            break;
+        };
+        let minutes_per_unit = match unit {
+            'w' => 5.0 * 8.0 * 60.0,
+            'd' => 8.0 * 60.0,
+            'h' => 60.0,
+            'm' if is_whole => 1.0,
+            _ => return None,
+        };
+        total += value * minutes_per_unit;
+        previous_unit = Some(unit);
+        rest = tail[unit.len_utf8()..].trim_start();
+    }
+
+    let total = total.round();
+    (total <= f64::from(i32::MAX)).then_some(total as i32)
 }
 
 pub fn format_minutes(minutes: i32) -> String {
@@ -385,4 +413,65 @@ pub async fn import_work(
     .scalar::<i64>()
     .await?
     .ok_or_else(|| laravel::abort(409))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_entered_duration, parse_jira_duration};
+
+    #[test]
+    fn both_parsers_accept_the_ways_people_write_hours() {
+        for parse in [parse_entered_duration, parse_jira_duration] {
+            for (input, minutes) in [
+                ("1.5h", 90),
+                ("1,5h", 90),
+                ("1h30", 90),
+                ("1h 30m", 90),
+                ("1:30", 90),
+                ("1 h", 60),
+                ("0:45", 45),
+                ("45m", 45),
+                ("1d 2h", 600),
+                ("1w", 2400),
+            ] {
+                assert_eq!(parse(input), Some(minutes), "{input}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_bare_number_means_hours_only_when_a_person_typed_it() {
+        assert_eq!(parse_entered_duration("2"), Some(120));
+        assert_eq!(parse_entered_duration("1,5"), Some(90));
+        assert_eq!(parse_entered_duration("0"), Some(0));
+
+        assert_eq!(parse_jira_duration("2"), Some(2));
+        assert_eq!(parse_jira_duration("90"), Some(90));
+        assert_eq!(parse_jira_duration("1.5"), None);
+        assert_eq!(parse_jira_duration("0"), None);
+    }
+
+    #[test]
+    fn malformed_durations_are_rejected() {
+        for input in [
+            "",
+            "  ",
+            "abc",
+            "h",
+            "-1h",
+            "1.2.3h",
+            ".5h",
+            "1h75",
+            "1:5",
+            "1:75",
+            "1:30:00",
+            "1d 3",
+            "5x",
+            "1.5m",
+            "99999999999999h",
+        ] {
+            assert_eq!(parse_entered_duration(input), None, "{input}");
+            assert_eq!(parse_jira_duration(input), None, "{input}");
+        }
+    }
 }

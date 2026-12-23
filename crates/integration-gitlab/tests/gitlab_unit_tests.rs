@@ -112,6 +112,36 @@ fn extract_issue_keys_enforces_boundaries_and_prefix_length() {
 }
 
 #[test]
+fn branch_keys_ignore_case_but_prose_does_not() {
+    use integration_gitlab::extract_branch_issue_keys;
+    assert_eq!(extract_branch_issue_keys("feat/kan-12-login"), vec!["KAN-12"]);
+    assert_eq!(extract_branch_issue_keys("KAN-7"), vec!["KAN-7"]);
+    assert!(extract_issue_keys("switch to utf-8").is_empty());
+}
+
+#[test]
+fn merge_request_delivers_only_titled_branched_or_closed_keys() {
+    use integration_gitlab::merge_request_delivered_keys;
+    assert_eq!(
+        merge_request_delivered_keys(
+            "KAN-1: login",
+            "feat/kan-2-form",
+            Some("Related to KAN-9\nCloses KAN-3, KAN-1\nprefix KAN-8"),
+        ),
+        vec!["KAN-1", "KAN-2", "KAN-3"]
+    );
+}
+
+#[test]
+fn numeric_references_need_a_reference_word() {
+    use integration_gitlab::extract_numeric_references;
+    assert_eq!(
+        extract_numeric_references("Sửa lỗi, refs #1234 and #56\nfixes: #7\nsee #99\nrefs #12abc"),
+        vec!["1234", "56", "7"]
+    );
+}
+
+#[test]
 fn parse_duration_sequence_supports_weeks_days_hours_minutes() {
     assert_eq!(parse_duration_sequence("1h30m"), Some(90));
     assert_eq!(parse_duration_sequence("1.5h"), Some(90));

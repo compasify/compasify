@@ -1,15 +1,100 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use integration_sync::Timestamp;
+use jiff::civil::{Date, date};
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::graph::Definition;
 use crate::{Client, Failure, Result};
 
-const MAX_ITEMS: usize = 10_000;
-const MAX_BYTES: usize = 24 * 1024 * 1024;
+const MAX_WIKI_TEXT: usize = 512 * 1024;
 const PAGE: usize = 100;
 const MAX_PASSES: usize = 4;
+
+/// How much one read may hold in memory before it has to be split.
+#[derive(Clone, Copy)]
+struct Bound {
+    items: u64,
+    bytes: usize,
+}
+
+const WINDOW: Bound = Bound {
+    items: 10_000,
+    bytes: 24 * 1024 * 1024,
+};
+/// Redmine filters by whole days, so a single busy day is the smallest window that exists.
+const SINGLE_DAY: Bound = Bound {
+    items: 100_000,
+    bytes: 128 * 1024 * 1024,
+};
+
+/// Walks a date range from oldest to newest in windows small enough to read.
+/// A row that changes during the walk only moves to a later date, so reading in
+/// this order can return it twice but never skip it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct DateWalk {
+    next: Date,
+    end: Date,
+    days: i64,
+}
+
+impl DateWalk {
+    pub fn new(first: Date, last: Date) -> Self {
+        let end = last.max(first);
+        Self {
+            next: first,
+            end,
+            days: days_between(first, end),
+        }
+    }
+
+    /// Time entries may be logged on any past or future day.
+    pub fn all_time() -> Self {
+        Self::new(date(1970, 1, 1), date(2199, 12, 31))
+    }
+
+    pub fn window(&self) -> (Date, Date) {
+        (self.next, plus_days(self.next, self.days - 1).min(self.end))
+    }
+
+    /// Halves the current window. Returns `false` when it is already a single day.
+    pub fn shrink(&mut self) -> bool {
+        let (first, last) = self.window();
+        let width = days_between(first, last);
+        self.days = (width / 2).max(1);
+        width > 1
+    }
+
+    /// Moves past the current window. Returns `false` when the range is finished.
+    pub fn advance(&mut self) -> bool {
+        let (first, last) = self.window();
+        if last >= self.end {
+            return false;
+        }
+        self.days = days_between(first, last) * 2;
+        self.next = plus_days(last, 1);
+        true
+    }
+
+    fn bound(&self) -> Bound {
+        let (first, last) = self.window();
+        if first == last { SINGLE_DAY } else { WINDOW }
+    }
+}
+
+fn days_between(first: Date, last: Date) -> i64 {
+    first.until(last).map_or(1, |span| i64::from(span.get_days()) + 1)
+}
+
+fn plus_days(from: Date, days: i64) -> Date {
+    from.saturating_add(jiff::Span::new().days(days))
+}
+
+fn utc_day(at: Timestamp) -> Date {
+    at.to_zoned_datetime(TimeZone::UTC).date()
+}
 
 #[derive(Deserialize, Serialize, Eq, PartialEq)]
 pub struct Project {
@@ -106,6 +191,37 @@ pub struct WikiPageRow {
     pub updated_on: Option<Timestamp>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WikiEntry {
+    pub title: String,
+    pub parent_title: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WikiIndex {
+    pub pages: Vec<WikiEntry>,
+    /// Pages whose title cannot be requested safely.
+    pub unsupported: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VersionRow {
+    pub id: i64,
+    pub project_id: i64,
+    pub name: String,
+    pub description: Option<String>,
+    pub closed: bool,
+    pub due_date: Option<Date>,
+    pub updated_on: Option<Timestamp>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TimeEntries {
+    pub rows: Vec<TimeEntryRow>,
+    /// Entries without a usable number of hours.
+    pub invalid: usize,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimeEntryRow {
     pub id: i64,
@@ -143,11 +259,44 @@ fn issue(body: Value, project: i64) -> Result<SourceRow> {
     Ok(SourceRow { id, updated_at, body })
 }
 
+fn text(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn select(rows: impl IntoIterator<Item = Value>, project: i64, window: Window) -> Result<Vec<SourceRow>> {
+    let lower = window.lower()?;
+    let mut result = Vec::new();
+    for body in rows {
+        let row = issue(body, project)?;
+        if row.updated_at <= window.upper && lower.is_none_or(|t| row.updated_at >= t) {
+            result.push(row);
+        }
+    }
+    result.sort_unstable_by_key(|row| (row.updated_at, row.id));
+    Ok(result)
+}
+
+fn issue_params(project: i64) -> Result<Vec<(&'static str, String)>> {
+    if project <= 0 {
+        return Err(Failure::Configuration);
+    }
+    Ok(vec![
+        ("project_id", project.to_string()),
+        ("subproject_id", "!*".into()),
+        ("status_id", "*".into()),
+        ("sort", "updated_on:asc,id:asc".into()),
+    ])
+}
+
 impl Client {
     pub async fn discover(&self) -> Result<Discovery> {
         let (current, version) = self.json("users/current.json", &[]).await?;
         positive(&current["user"]["id"])?;
-        let rows = self.stable_pages("projects", &[]).await?;
+        let rows = self.stable_pages("projects", &[], WINDOW).await?;
         let mut projects = Vec::new();
         for (id, row) in rows {
             let name = row["name"]
@@ -195,39 +344,37 @@ impl Client {
         })
     }
 
+    /// Reads every matching issue at once. Returns `Failure::Limit` when there are too
+    /// many; the caller then reads them with `issue_walk` and `issues_within`.
     pub async fn issues(&self, project: i64, window: Window) -> Result<Vec<SourceRow>> {
-        if project <= 0 {
-            return Err(Failure::Configuration);
-        }
-        let lower = window.lower()?;
-        let mut params = vec![
-            ("project_id", project.to_string()),
-            ("subproject_id", "!*".into()),
-            ("status_id", "*".into()),
-            ("sort", "updated_on:asc,id:asc".into()),
-        ];
-        if let Some(start) = lower {
+        let mut params = issue_params(project)?;
+        if let Some(start) = window.lower()? {
             // Redmine versions differ in datetime filter precision. Request a
             // conservative day boundary and enforce the exact UTC interval locally.
-            let day =
-                Timestamp::from_second(start.as_second().saturating_sub(86_400)).map_err(|_| Failure::Configuration)?;
-            params.push((
-                "updated_on",
-                format!(">={}", day.to_string().get(..10).ok_or(Failure::Configuration)?),
-            ));
+            params.push(("updated_on", format!(">={}", plus_days(utc_day(start), -1))));
         }
-        let mut result = Vec::new();
-        for body in self.stable_pages("issues", &params).await?.into_values() {
-            let row = issue(body, project)?;
-            if row.updated_at <= window.upper && lower.is_none_or(|t| row.updated_at >= t) {
-                result.push(row);
-            }
-        }
-        result.sort_unstable_by_key(|row| (row.updated_at, row.id));
-        Ok(result)
+        let rows = self.stable_pages("issues", &params, WINDOW).await?;
+        select(rows.into_values(), project, window)
     }
 
-    pub async fn detail(&self, project: i64, id: i64, upper: Timestamp) -> Result<SourceRow> {
+    /// The source filters by its own time zone, so the range is one day wider on both ends.
+    pub fn issue_walk(window: Window) -> Result<DateWalk> {
+        let first = match window.lower()? {
+            Some(start) => plus_days(utc_day(start), -1),
+            None => date(1970, 1, 1),
+        };
+        Ok(DateWalk::new(first, plus_days(utc_day(window.upper), 1)))
+    }
+
+    pub async fn issues_within(&self, project: i64, window: Window, walk: &DateWalk) -> Result<Vec<SourceRow>> {
+        let mut params = issue_params(project)?;
+        let (first, last) = walk.window();
+        params.push(("updated_on", format!("><{first}|{last}")));
+        let rows = self.stable_pages("issues", &params, walk.bound()).await?;
+        select(rows.into_values(), project, window)
+    }
+
+    pub async fn detail(&self, project: i64, id: i64) -> Result<SourceRow> {
         if project <= 0 || id <= 0 {
             return Err(Failure::Configuration);
         }
@@ -238,7 +385,7 @@ impl Client {
             )
             .await?;
         let row = issue(body.get_mut("issue").ok_or(Failure::InvalidResponse)?.take(), project)?;
-        if row.id != id || row.updated_at > upper {
+        if row.id != id {
             return Err(Failure::Inconsistent);
         }
         Ok(row)
@@ -343,83 +490,114 @@ impl Client {
         .await
     }
 
-    pub async fn wiki_pages(&self, project_id: i64) -> Result<Vec<WikiPageRow>> {
+    pub async fn wiki_index(&self, project_id: i64) -> Result<WikiIndex> {
         if project_id <= 0 {
             return Err(Failure::Configuration);
         }
-        let index = match self.json(&format!("projects/{project_id}/wiki/index.json"), &[]).await {
-            Ok((body, _)) => body,
-            Err(Failure::Missing | Failure::Denied) => return Ok(Vec::new()),
-            Err(err) => return Err(err),
-        };
-        let Some(entries) = index.get("wiki_pages").and_then(Value::as_array) else {
-            return Ok(Vec::new());
-        };
-        let mut pages = Vec::new();
-        for entry in entries.iter().take(500) {
-            let Some(title) = entry["title"].as_str().map(str::trim).filter(|t| {
-                !t.is_empty() && t.len() <= 255 && !t.contains('/') && !t.contains('\\') && !t.contains("..")
-            }) else {
-                continue;
-            };
-            let encoded = encode_path_segment(title);
-            let Ok((detail, _)) = self
-                .json(&format!("projects/{project_id}/wiki/{encoded}.json"), &[])
-                .await
-            else {
-                continue;
-            };
-            let Some(page) = detail.get("wiki_page") else {
-                continue;
-            };
-            let text = page["text"].as_str().unwrap_or_default();
-            if text.len() > 512 * 1024 {
-                continue;
+        let (body, _) = self
+            .json(&format!("projects/{project_id}/wiki/index.json"), &[])
+            .await?;
+        let entries = body
+            .get("wiki_pages")
+            .and_then(Value::as_array)
+            .ok_or(Failure::InvalidResponse)?;
+        let mut index = WikiIndex::default();
+        for entry in entries {
+            match text(entry.get("title")).filter(|title| safe_wiki_title(title)) {
+                Some(title) => index.pages.push(WikiEntry {
+                    title,
+                    parent_title: text(entry.pointer("/parent/title")),
+                }),
+                None => index.unsupported += 1,
             }
-            let parent_title = page
-                .pointer("/parent/title")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-            let author_id = page.pointer("/author/id").and_then(Value::as_i64).filter(|n| *n > 0);
-            let author_name = page
-                .pointer("/author/name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-            let updated_on = page.get("updated_on").and_then(|v| source_clock(v).ok());
-            pages.push(WikiPageRow {
-                title: title.to_owned(),
-                parent_title,
-                text: text.to_owned(),
-                author_id,
-                author_name,
-                updated_on,
-            });
         }
-        Ok(pages)
+        Ok(index)
     }
 
-    pub async fn time_entries(&self, project_id: i64) -> Result<Vec<TimeEntryRow>> {
+    pub async fn wiki_page(&self, project_id: i64, title: &str) -> Result<WikiPageRow> {
+        if project_id <= 0 || !safe_wiki_title(title) {
+            return Err(Failure::Configuration);
+        }
+        let encoded = encode_path_segment(title);
+        let (body, _) = self
+            .json(&format!("projects/{project_id}/wiki/{encoded}.json"), &[])
+            .await?;
+        let page = body.get("wiki_page").ok_or(Failure::InvalidResponse)?;
+        let content = page["text"].as_str().unwrap_or_default();
+        if content.len() > MAX_WIKI_TEXT {
+            return Err(Failure::Limit);
+        }
+        Ok(WikiPageRow {
+            title: title.to_owned(),
+            parent_title: text(page.pointer("/parent/title")),
+            text: content.to_owned(),
+            author_id: page.pointer("/author/id").and_then(Value::as_i64).filter(|n| *n > 0),
+            author_name: text(page.pointer("/author/name")),
+            updated_on: page.get("updated_on").and_then(|v| source_clock(v).ok()),
+        })
+    }
+
+    /// Versions a project can use, including those shared by other projects.
+    pub async fn versions(&self, project_id: i64) -> Result<Vec<VersionRow>> {
         if project_id <= 0 {
             return Err(Failure::Configuration);
         }
-        let rows = match self
-            .stable_pages("time_entries", &[("project_id", project_id.to_string())])
-            .await
-        {
-            Ok(rows) => rows,
-            Err(Failure::Missing | Failure::Denied) => return Ok(Vec::new()),
-            Err(err) => return Err(err),
-        };
+        let (body, _) = self.json(&format!("projects/{project_id}/versions.json"), &[]).await?;
+        let items = body
+            .get("versions")
+            .and_then(Value::as_array)
+            .ok_or(Failure::InvalidResponse)?;
+        items
+            .iter()
+            .map(|row| {
+                Ok(VersionRow {
+                    id: positive(&row["id"])?,
+                    project_id: row.pointer("/project/id").and_then(Value::as_i64).unwrap_or(project_id),
+                    name: text(row.get("name")).ok_or(Failure::InvalidResponse)?,
+                    description: text(row.get("description")),
+                    closed: row["status"].as_str() == Some("closed"),
+                    due_date: row["due_date"].as_str().and_then(|raw| raw.parse().ok()),
+                    updated_on: row.get("updated_on").and_then(|v| source_clock(v).ok()),
+                })
+            })
+            .collect()
+    }
+
+    /// Issue field definitions. Redmine only answers an administrator key.
+    pub async fn issue_fields(&self) -> Result<Vec<Definition>> {
+        let (body, _) = self.json("custom_fields.json", &[]).await?;
+        let items = body
+            .get("custom_fields")
+            .and_then(Value::as_array)
+            .ok_or(Failure::InvalidResponse)?;
+        Ok(items
+            .iter()
+            .filter_map(|row| serde_json::from_value::<Definition>(row.clone()).ok())
+            .filter(|field| field.customized_type == "issue")
+            .collect())
+    }
+
+    /// Reads all entries, or only those spent within the current window of `walk`.
+    pub async fn time_entries(&self, project_id: i64, walk: Option<&DateWalk>) -> Result<TimeEntries> {
+        if project_id <= 0 {
+            return Err(Failure::Configuration);
+        }
+        let mut params = vec![("project_id", project_id.to_string())];
+        let mut bound = WINDOW;
+        if let Some(walk) = walk {
+            let (first, last) = walk.window();
+            params.extend([("from", first.to_string()), ("to", last.to_string())]);
+            bound = walk.bound();
+        }
+        let rows = self.stable_pages("time_entries", &params, bound).await?;
+        let mut invalid = 0;
         let mut out = Vec::with_capacity(rows.len());
         for (id, row) in rows {
             let Some(hours) = row["hours"]
                 .as_f64()
                 .filter(|h| h.is_finite() && *h > 0.0 && *h <= 10_000.0)
             else {
+                invalid += 1;
                 continue;
             };
             let issue_id = row.pointer("/issue/id").and_then(Value::as_i64).filter(|n| *n > 0);
@@ -429,28 +607,10 @@ impl Client {
                 .filter(|n| *n > 0)
                 .unwrap_or(project_id);
             let user_id = row.pointer("/user/id").and_then(Value::as_i64).filter(|n| *n > 0);
-            let user_name = row
-                .pointer("/user/name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-            let activity_name = row
-                .pointer("/activity/name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-            let comments = row["comments"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-            let spent_on = row["spent_on"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
+            let user_name = text(row.pointer("/user/name"));
+            let activity_name = text(row.pointer("/activity/name"));
+            let comments = text(row.get("comments"));
+            let spent_on = text(row.get("spent_on"));
             out.push(TimeEntryRow {
                 id,
                 issue_id,
@@ -463,13 +623,18 @@ impl Client {
                 spent_on,
             });
         }
-        Ok(out)
+        Ok(TimeEntries { rows: out, invalid })
     }
 
-    async fn stable_pages(&self, resource: &str, params: &[(&str, String)]) -> Result<BTreeMap<i64, Value>> {
+    async fn stable_pages(
+        &self,
+        resource: &str,
+        params: &[(&str, String)],
+        bound: Bound,
+    ) -> Result<BTreeMap<i64, Value>> {
         let mut previous = None;
         for _ in 0..MAX_PASSES {
-            match self.pages(resource, params).await {
+            match self.pages(resource, params, bound).await {
                 Ok(rows) if previous.as_ref() == Some(&rows) => return Ok(rows),
                 Ok(rows) => previous = Some(rows),
                 Err(Failure::Inconsistent) => previous = None,
@@ -479,7 +644,7 @@ impl Client {
         Err(Failure::Inconsistent)
     }
 
-    async fn pages(&self, resource: &str, params: &[(&str, String)]) -> Result<BTreeMap<i64, Value>> {
+    async fn pages(&self, resource: &str, params: &[(&str, String)], bound: Bound) -> Result<BTreeMap<i64, Value>> {
         let mut rows = BTreeMap::new();
         let mut offset = 0;
         let mut total = None;
@@ -489,7 +654,7 @@ impl Client {
             query.extend([("limit", PAGE.to_string()), ("offset", offset.to_string())]);
             let (mut page, _) = self.json(&format!("{resource}.json"), &query).await?;
             let count = page["total_count"].as_u64().ok_or(Failure::InvalidResponse)?;
-            if count > MAX_ITEMS as u64 {
+            if count > bound.items {
                 return Err(Failure::Limit);
             }
             if total.replace(count).is_some_and(|n| n != count) || page["offset"].as_u64() != Some(offset) {
@@ -511,7 +676,7 @@ impl Client {
             offset += items.len() as u64;
             for item in items.drain(..) {
                 bytes += item.to_string().len();
-                if bytes > MAX_BYTES {
+                if bytes > bound.bytes {
                     return Err(Failure::Limit);
                 }
                 let id = positive(&item["id"])?;
@@ -524,6 +689,14 @@ impl Client {
             }
         }
     }
+}
+
+fn safe_wiki_title(title: &str) -> bool {
+    !title.trim().is_empty()
+        && title.len() <= 255
+        && !title.contains('/')
+        && !title.contains('\\')
+        && !title.contains("..")
 }
 
 fn encode_path_segment(raw: &str) -> String {
@@ -551,4 +724,55 @@ fn list_and_detail_parser_requires_exact_microsecond_clocks() {
         bad[field] = serde_json::json!("2026-12-13T09:00:00.123456001Z");
         assert!(matches!(issue(bad, 7), Err(Failure::InvalidResponse)));
     }
+}
+
+/// Simulates a source that refuses windows above the row limit.
+#[cfg(test)]
+fn read_all(mut walk: DateWalk, rows: &[(Date, u32)]) -> Vec<(Date, u32)> {
+    let mut seen = Vec::new();
+    loop {
+        let (first, last) = walk.window();
+        let hits: Vec<_> = rows.iter().filter(|(day, _)| *day >= first && *day <= last).collect();
+        if hits.len() as u64 > walk.bound().items {
+            assert!(walk.shrink());
+            continue;
+        }
+        seen.extend(hits.into_iter().copied());
+        if !walk.advance() {
+            return seen;
+        }
+    }
+}
+
+#[test]
+fn date_windows_read_every_row_exactly_once_above_the_single_read_limit() {
+    let start = date(2015, 3, 1);
+    let mut rows: Vec<(Date, u32)> = (0..35_000).map(|n| (plus_days(start, i64::from(n) / 12), n)).collect();
+    // A bulk edit puts more rows on one day than a normal window accepts.
+    rows.extend((35_000..50_000).map(|n| (date(2020, 6, 6), n)));
+    let mut seen = read_all(DateWalk::new(date(1970, 1, 1), date(2030, 1, 1)), &rows);
+    assert_eq!(seen.len(), rows.len());
+    seen.sort_unstable();
+    rows.sort_unstable();
+    assert_eq!(seen, rows);
+}
+
+#[test]
+fn date_windows_move_from_old_to_new_without_gaps_or_overlaps() {
+    let mut walk = DateWalk::new(date(2024, 2, 27), date(2024, 3, 9));
+    assert!(walk.shrink());
+    let mut expected = date(2024, 2, 27);
+    loop {
+        let (first, last) = walk.window();
+        assert_eq!(first, expected);
+        assert!(last >= first && last <= date(2024, 3, 9));
+        expected = plus_days(last, 1);
+        if !walk.advance() {
+            break;
+        }
+    }
+    assert_eq!(expected, date(2024, 3, 10));
+    let mut single = DateWalk::new(date(2024, 1, 1), date(2024, 1, 1));
+    assert!(!single.shrink());
+    assert!(!single.advance());
 }

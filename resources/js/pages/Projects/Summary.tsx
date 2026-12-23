@@ -20,6 +20,7 @@ import { buildJsonHeaders } from '@/lib/http';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { StatusCategory } from '@/types/issue';
 import type { Project, ProjectTeamMiniDto } from '@/types/org';
+import { getInitials } from '@/lib/utils';
 
 interface SummaryStats {
     total: number;
@@ -529,7 +530,7 @@ export default function ProjectSummary({
                                                                 <AvatarImage src={act.actor.avatar_url} />
                                                             )}
                                                             <AvatarFallback className="bg-[var(--accent-primary)] text-[9px] text-white">
-                                                                {(act.actor?.name ?? 'SY').slice(0, 2).toUpperCase()}
+                                                                {getInitials(act.actor?.name ?? 'SY')}
                                                             </AvatarFallback>
                                                         </Avatar>
                                                         <div className="min-w-0 flex-1 space-y-0.5">
@@ -753,7 +754,7 @@ export default function ProjectSummary({
                                                                         <AvatarImage src={row.assignee.avatar_url} />
                                                                     )}
                                                                     <AvatarFallback className="text-[9px]">
-                                                                        {name.slice(0, 2).toUpperCase()}
+                                                                        {getInitials(name)}
                                                                     </AvatarFallback>
                                                                 </Avatar>
                                                                 <span className="truncate font-medium text-[var(--text-primary)]">

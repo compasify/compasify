@@ -16,7 +16,10 @@ use crate::models::{
 };
 use crate::services::board_filters::{BoardFilterContext, eval_jql_matching_ids, matches_filter_spec};
 use crate::services::jql_executor::{JqlExecError, JqlExecutor};
-use crate::services::workflow_engine::{AvailableTransitionDto, WorkflowEngine};
+use crate::services::workflow_engine::{AvailableTransitionDto, TransitionResolver};
+
+/// The most cards one board page sends; the page tells people how many it left out.
+const BOARD_ISSUE_LIMIT: usize = 1000;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct StatusTimeStatDto {
@@ -90,7 +93,7 @@ pub struct BoardShowQuery {
 pub async fn build_board_issue_dtos(
     user: &User,
     project: &Project,
-    issues: Vec<Issue>,
+    mut issues: Vec<Issue>,
     epics_map: &HashMap<u64, EpicSummaryMini>,
     blocked_ids: &HashSet<u64>,
     subtask_counts: &HashMap<u64, usize>,
@@ -123,9 +126,8 @@ pub async fn build_board_issue_dtos(
         }
     }
 
-    let mut out = Vec::with_capacity(issues.len());
-    for mut iss in issues {
-        iss.load((
+    issues
+        .load((
             Issue::issue_type,
             Issue::status,
             Issue::priority,
@@ -137,8 +139,11 @@ pub async fn build_board_issue_dtos(
         ))
         .await?;
 
+    let mut resolver = TransitionResolver::new(user);
+    let mut out = Vec::with_capacity(issues.len());
+    for iss in issues {
         let home_project = home_projects.get(&iss.project_id).unwrap_or(project);
-        let transitions = WorkflowEngine::available_transitions(user, home_project, &iss).await?;
+        let transitions = resolver.available(home_project, &iss).await?;
         let epic = iss.epic_id.and_then(|eid| epics_map.get(&eid).cloned());
         let is_blocked =
             blocked_ids.contains(&iss.id) || iss.labels.iter().any(|l| l.name.eq_ignore_ascii_case("blocked"));
@@ -573,10 +578,11 @@ async fn render_project_board(
     };
 
     let filtered_ids: Vec<u64> = filtered_issues.iter().map(|i| i.id).collect();
+    let matching_issue_count = filtered_issues.len();
     let board_issues = build_board_issue_dtos(
         &user,
         &project,
-        filtered_issues,
+        limit_board_issues(filtered_issues, BOARD_ISSUE_LIMIT),
         &epics_map,
         &blocked_ids,
         &subtask_counts,
@@ -668,6 +674,7 @@ async fn render_project_board(
             "activeSprint" => active_sprint,
             "futureSprints" => future_sprints,
             "issues" => board_issues,
+            "matchingIssueCount" => matching_issue_count,
             "statusTotals" => status_totals,
             "querySwimlanes" => query_swimlanes,
             "activeQuickFilterIds" => active_qf_ids.into_iter().collect::<Vec<u64>>(),
@@ -694,6 +701,29 @@ async fn render_project_board(
             }),
         },
     ))
+}
+
+/// Keeps board order and drops finished work first, so an oversized board still shows open work.
+fn limit_board_issues(issues: Vec<Issue>, limit: usize) -> Vec<Issue> {
+    if issues.len() <= limit {
+        return issues;
+    }
+    let is_done = |issue: &Issue| issue.status.category == StatusCategory::Done;
+    let mut open_slots = limit.min(issues.iter().filter(|issue| !is_done(issue)).count());
+    let mut done_slots = limit - open_slots;
+    issues
+        .into_iter()
+        .filter(|issue| {
+            let slots = if is_done(issue) {
+                &mut done_slots
+            } else {
+                &mut open_slots
+            };
+            let keep = *slots > 0;
+            *slots = slots.saturating_sub(1);
+            keep
+        })
+        .collect()
 }
 
 async fn compute_status_time_stats(issue_ids: &[u64], statuses: &[Status]) -> laravel::Result<Vec<StatusTimeStatDto>> {

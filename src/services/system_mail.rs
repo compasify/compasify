@@ -7,7 +7,8 @@ use laravel::http::client;
 use laravel::mail::{Email, SentMessage, Transport};
 use rustls::ClientConfig;
 use rustls::RootCertStore;
-use rustls_pki_types::ServerName;
+use rustls_pki_types::pem::PemObject;
+use rustls_pki_types::{CertificateDer, ServerName};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -270,6 +271,13 @@ async fn send_via_smtp(
         .as_deref()
         .map(decrypt_smtp_password)
         .transpose()?;
+    let encrypted = matches!(encryption.as_str(), "tls" | "smtps" | "starttls");
+    if username.is_some() && !encrypted {
+        return Err(mail_err(
+            "SMTP sign-in needs an encrypted connection. Choose STARTTLS or TLS, or remove the username.",
+        ));
+    }
+    let custom_ca_pem = settings.mail_smtp_custom_ca_pem.clone();
 
     let mut raw_mime = email.to_mime().await?;
     if effective_from.0 != email.from().email() || effective_from.1.as_deref() != email.from().name() {
@@ -297,7 +305,7 @@ async fn send_via_smtp(
 
         match encryption.as_str() {
             "tls" | "smtps" => {
-                let tls_stream = upgrade_tls(tcp, &host_owned).await?;
+                let tls_stream = upgrade_tls(tcp, &host_owned, custom_ca_pem.as_deref()).await?;
                 smtp_dialogue(
                     tls_stream,
                     &host_owned,
@@ -317,7 +325,7 @@ async fn send_via_smtp(
                 send_cmd(&mut reader, "STARTTLS").await?;
                 expect_code(&mut reader, 220).await?;
                 let tcp = reader.into_inner();
-                let tls_stream = upgrade_tls(tcp, &host_owned).await?;
+                let tls_stream = upgrade_tls(tcp, &host_owned, custom_ca_pem.as_deref()).await?;
                 smtp_dialogue_post_banner(
                     tls_stream,
                     username.as_deref(),
@@ -371,12 +379,36 @@ fn replace_from_header(mime: &[u8], new_from: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
-async fn upgrade_tls(tcp: TcpStream, host: &str) -> laravel::Result<tokio_rustls::client::TlsStream<TcpStream>> {
+/// Trusts the server's certificate authorities plus those in `custom_ca_pem`.
+pub fn smtp_root_store(custom_ca_pem: Option<&str>) -> laravel::Result<RootCertStore> {
     let mut roots = RootCertStore::empty();
-    let native = rustls_native_certs::load_native_certs();
-    for cert in native.certs {
+    for cert in rustls_native_certs::load_native_certs().certs {
         let _ = roots.add(cert);
     }
+
+    if let Some(pem) = custom_ca_pem.map(str::trim).filter(|s| !s.is_empty()) {
+        let mut added = 0_usize;
+        for cert in CertificateDer::pem_slice_iter(pem.as_bytes()) {
+            let cert = cert.map_err(|e| mail_err(format!("The SMTP CA certificate is not valid PEM: {e}")))?;
+            roots
+                .add(cert)
+                .map_err(|e| mail_err(format!("The SMTP CA certificate was rejected: {e}")))?;
+            added += 1;
+        }
+        if added == 0 {
+            return Err(mail_err("The SMTP CA certificate contains no PEM certificate."));
+        }
+    }
+
+    Ok(roots)
+}
+
+async fn upgrade_tls(
+    tcp: TcpStream,
+    host: &str,
+    custom_ca_pem: Option<&str>,
+) -> laravel::Result<tokio_rustls::client::TlsStream<TcpStream>> {
+    let roots = smtp_root_store(custom_ca_pem)?;
     #[allow(deprecated)]
     let config = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .with_safe_default_protocol_versions()

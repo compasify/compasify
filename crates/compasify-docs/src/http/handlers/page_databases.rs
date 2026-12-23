@@ -395,7 +395,8 @@ pub async fn show(
     } else {
         views
     };
-    let mut payload = build_database_show_payload(&user, &page_database, &views_list, &active_view, &filtered_rows).await?;
+    let mut payload =
+        build_database_show_payload(&user, &page_database, &views_list, &active_view, &filtered_rows).await?;
     payload["relations"] = json!(relations);
     Ok(Json(payload))
 }

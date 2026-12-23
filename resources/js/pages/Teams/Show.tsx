@@ -50,7 +50,7 @@ export default function TeamShow({
                             className="flex h-10 w-10 items-center justify-center rounded-lg text-sm font-bold text-white"
                             style={{ backgroundColor: team.avatar_color }}
                         >
-                            {team.name.slice(0, 2).toUpperCase()}
+                            {getInitials(team.name)}
                         </span>
                         <div>
                             <h1 className="text-xl font-bold">{team.name}</h1>

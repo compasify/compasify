@@ -141,7 +141,7 @@ export default function ProjectReleases({
                     <EmptyState
                         variant="generic"
                         title={t('agile.releases.noVersions')}
-                        description={t('agile.releases.title')}
+                        description={t('agile.releases.noVersionsHint')}
                         actionLabel={canAdminister ? t('agile.releases.createVersion') : undefined}
                         onAction={canAdminister ? () => openEditor() : undefined}
                     />

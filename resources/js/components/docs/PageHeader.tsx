@@ -63,6 +63,7 @@ import type { EditorCollabMode } from '@/components/editor/extensions/Suggestion
 import { ApprovalStatusBadge, VerificationStatusBadge } from './PageApprovalPanel';
 import { ancestorsOf } from './PageTreeSidebar';
 import { PresenceSyncBar, type SyncStatus } from './PresenceSyncBar';
+import { getInitials } from '@/lib/utils';
 
 function IconAction({
     label,
@@ -133,6 +134,7 @@ export function PageHeader({
     onExport,
     onOpenSideBySide,
     onMeetingNotes,
+    onIssueDrafts,
     onToggleFullWidth,
     onCopyLink,
     onCopyMarkdown,
@@ -187,6 +189,7 @@ export function PageHeader({
     onExport: () => void;
     onOpenSideBySide?: () => void;
     onMeetingNotes?: () => void;
+    onIssueDrafts?: () => void;
     onToggleFullWidth: () => void;
     onCopyLink: () => void;
     onCopyMarkdown?: () => void;
@@ -687,7 +690,7 @@ export function PageHeader({
                                                                 />
                                                             )}
                                                             <AvatarFallback className="bg-[var(--accent-primary)] text-[9px] font-semibold text-white">
-                                                                {w.user.name.slice(0, 2).toUpperCase()}
+                                                                {getInitials(w.user.name)}
                                                             </AvatarFallback>
                                                         </Avatar>
                                                         <span className="truncate text-[var(--text-primary)]">
@@ -853,6 +856,12 @@ export function PageHeader({
                             <DropdownMenuItem onSelect={onMeetingNotes} data-testid="page-meeting-notes">
                                 <NotebookPen className="h-3.5 w-3.5" />
                                 {t('docs.meeting.action')}
+                            </DropdownMenuItem>
+                        )}
+                        {onIssueDrafts && (
+                            <DropdownMenuItem onSelect={onIssueDrafts} data-testid="page-issue-drafts-open">
+                                <NotebookPen className="h-3.5 w-3.5" />
+                                {t('docs.issueDrafts.action')}
                             </DropdownMenuItem>
                         )}
                         <DropdownMenuItem onSelect={onCopyLink}>

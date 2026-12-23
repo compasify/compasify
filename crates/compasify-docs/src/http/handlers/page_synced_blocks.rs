@@ -337,6 +337,15 @@ pub async fn update(
 }
 
 pub async fn hydrate_synced_blocks_for_viewer(viewer: &User, doc: &Value) -> laravel::Result<Value> {
+    synced_blocks_for_viewer(viewer, doc, false).await
+}
+
+/// Hides what the viewer may not see in a saved version, and keeps the rest as it was saved.
+pub async fn redact_synced_blocks_for_viewer(viewer: &User, doc: &Value) -> laravel::Result<Value> {
+    synced_blocks_for_viewer(viewer, doc, true).await
+}
+
+async fn synced_blocks_for_viewer(viewer: &User, doc: &Value, as_saved: bool) -> laravel::Result<Value> {
     let sync_ids = extract_sync_group_ids(doc);
     if sync_ids.is_empty() {
         return Ok(doc.clone());
@@ -407,7 +416,7 @@ pub async fn hydrate_synced_blocks_for_viewer(viewer: &User, doc: &Value) -> lar
         );
     }
 
-    fn rewrite(node: &Value, resolved: &HashMap<String, HydratedBlock>) -> Value {
+    fn rewrite(node: &Value, resolved: &HashMap<String, HydratedBlock>, as_saved: bool) -> Value {
         let Some(obj) = node.as_object() else {
             return node.clone();
         };
@@ -425,10 +434,19 @@ pub async fn hydrate_synced_blocks_for_viewer(viewer: &User, doc: &Value) -> lar
                     can_edit,
                     content,
                 }) => {
-                    let blocks = content
-                        .as_array()
-                        .filter(|a| !a.is_empty())
-                        .cloned()
+                    let saved = obj
+                        .get("content")
+                        .and_then(Value::as_array)
+                        .filter(|_| as_saved)
+                        .map(|blocks| {
+                            blocks
+                                .iter()
+                                .map(|block| rewrite(block, resolved, as_saved))
+                                .collect::<Vec<_>>()
+                        });
+                    let blocks = saved
+                        .or_else(|| content.as_array().cloned())
+                        .filter(|blocks| !blocks.is_empty())
                         .unwrap_or_else(|| vec![json!({ "type": "paragraph" })]);
                     json!({
                         "type": "syncedBlock",
@@ -465,7 +483,7 @@ pub async fn hydrate_synced_blocks_for_viewer(viewer: &User, doc: &Value) -> lar
             {
                 out.insert(
                     k.clone(),
-                    Value::Array(arr.iter().map(|c| rewrite(c, resolved)).collect()),
+                    Value::Array(arr.iter().map(|c| rewrite(c, resolved, as_saved)).collect()),
                 );
             } else {
                 out.insert(k.clone(), v.clone());
@@ -474,7 +492,7 @@ pub async fn hydrate_synced_blocks_for_viewer(viewer: &User, doc: &Value) -> lar
         Value::Object(out)
     }
 
-    Ok(rewrite(doc, &resolved))
+    Ok(rewrite(doc, &resolved, as_saved))
 }
 
 #[derive(Clone, Debug)]

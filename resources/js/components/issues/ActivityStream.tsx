@@ -232,7 +232,7 @@ export function ActivityStream({
     canComment,
     focusCommentNonce = 0,
     defaultTab = 'comments',
-    aiEnabled = true,
+    aiEnabled = false,
     aiProjectId,
     aiContextTitle,
     onSelectIssue,

@@ -1,0 +1,107 @@
+import type { Locale } from '@/types/auth';
+
+/** Short confirmations the server writes in English; `{}` stands for a name or number it fills in. */
+const VI: Record<string, string> = {
+    'Welcome to {}!': 'Chào mừng bạn đến với {}!',
+    'Workspace setup complete!': 'Đã thiết lập xong không gian làm việc!',
+    'Issue {} created.': 'Đã tạo {}.',
+    'Issue {} moved to trash.': 'Đã chuyển {} vào thùng rác.',
+    'Item restored from trash.': 'Đã khôi phục từ thùng rác.',
+    'Item permanently deleted.': 'Đã xóa vĩnh viễn.',
+    'Project {} created.': 'Đã tạo dự án {}.',
+    'Project {} deleted.': 'Đã xóa dự án {}.',
+    'Project settings saved.': 'Đã lưu cài đặt dự án.',
+    'Project icon updated.': 'Đã cập nhật biểu tượng dự án.',
+    'Project background updated.': 'Đã cập nhật ảnh nền dự án.',
+    'Project role created.': 'Đã tạo vai trò dự án.',
+    'Project role deleted.': 'Đã xóa vai trò dự án.',
+    'Project creation permissions updated.': 'Đã cập nhật quyền tạo dự án.',
+    "Version '{}' created.": 'Đã tạo phiên bản {}.',
+    'Version updated.': 'Đã cập nhật phiên bản.',
+    'Version deleted.': 'Đã xóa phiên bản.',
+    "Sprint '{}' created.": 'Đã tạo sprint {}.',
+    'Sprint updated.': 'Đã cập nhật sprint.',
+    'Sprint deleted.': 'Đã xóa sprint.',
+    "Saved template '{}'.": 'Đã lưu mẫu {}.',
+    "Template '{}' deleted.": 'Đã xóa mẫu {}.',
+    "Published Confluence release notes '{}'.": 'Đã đăng ghi chú phát hành {} lên Confluence.',
+    "Created Confluence retro page '{}'.": 'Đã tạo trang tổng kết {} trên Confluence.',
+    'Team created.': 'Đã tạo nhóm.',
+    'Team updated.': 'Đã cập nhật nhóm.',
+    'Team deleted.': 'Đã xóa nhóm.',
+    'Team member updated.': 'Đã cập nhật thành viên nhóm.',
+    'Member removed from team.': 'Đã đưa thành viên ra khỏi nhóm.',
+    'Group created.': 'Đã tạo nhóm người dùng.',
+    'Group updated.': 'Đã cập nhật nhóm người dùng.',
+    'Group deleted.': 'Đã xóa nhóm người dùng.',
+    'Member added to group.': 'Đã thêm thành viên vào nhóm người dùng.',
+    'Member removed from group.': 'Đã đưa thành viên ra khỏi nhóm người dùng.',
+    'Member permissions updated.': 'Đã cập nhật quyền của thành viên.',
+    "Suspended '{}'.": 'Đã tạm khóa {}.',
+    "Reactivated '{}'.": 'Đã mở lại tài khoản {}.',
+    'Switched to {}.': 'Đã chuyển sang {}.',
+    'Organization created.': 'Đã tạo tổ chức.',
+    'Organization settings updated.': 'Đã cập nhật cài đặt tổ chức.',
+    'Organization logo updated.': 'Đã cập nhật logo tổ chức.',
+    'Permission scheme created.': 'Đã tạo sơ đồ phân quyền.',
+    'Permission scheme updated.': 'Đã cập nhật sơ đồ phân quyền.',
+    'Permission scheme deleted.': 'Đã xóa sơ đồ phân quyền.',
+    'Sent {} invitation(s).': 'Đã gửi {} lời mời.',
+    'No invitations specified.': 'Chưa nhập người cần mời.',
+    'Invitation created.': 'Đã tạo lời mời.',
+    'Invitation revoked.': 'Đã thu hồi lời mời.',
+    'Shareable invite link generated.': 'Đã tạo liên kết mời.',
+    'System settings updated.': 'Đã cập nhật cài đặt hệ thống.',
+    'Social login provider settings updated.': 'Đã cập nhật cài đặt đăng nhập bằng tài khoản ngoài.',
+    'Branding asset updated.': 'Đã cập nhật hình ảnh thương hiệu.',
+    'Branding asset reset to default.': 'Đã khôi phục hình ảnh thương hiệu mặc định.',
+    'Test email sent to {}.': 'Đã gửi email thử tới {}.',
+    'Test email failed: {}': 'Không gửi được email thử: {}',
+    'Profile updated.': 'Đã cập nhật hồ sơ.',
+    'Avatar updated.': 'Đã cập nhật ảnh đại diện.',
+    'Availability settings updated.': 'Đã cập nhật lịch vắng mặt.',
+    'Password updated.': 'Đã đổi mật khẩu.',
+    'Two-factor authentication enabled.': 'Đã bật xác thực hai yếu tố.',
+    'Two-factor authentication disabled.': 'Đã tắt xác thực hai yếu tố.',
+    'Recovery codes regenerated.': 'Đã tạo lại mã khôi phục.',
+    'API token created.': 'Đã tạo mã API.',
+    'API token revoked.': 'Đã thu hồi mã API.',
+    'Connected {} account.': 'Đã liên kết tài khoản {}.',
+    'Disconnected {} account.': 'Đã hủy liên kết tài khoản {}.',
+    'That social account is not connected.': 'Tài khoản này chưa được liên kết.',
+    'Set a password or connect another login provider before disconnecting your only sign-in method.':
+        'Hãy đặt mật khẩu hoặc liên kết tài khoản khác trước khi hủy cách đăng nhập duy nhất.',
+    'Session revoked.': 'Đã đăng xuất phiên đó.',
+    'All other sessions revoked.': 'Đã đăng xuất mọi phiên khác.',
+    'Logged out of other devices.': 'Đã đăng xuất khỏi các thiết bị khác.',
+    'Your session was revoked. Please sign in again.': 'Phiên của bạn đã bị thu hồi. Hãy đăng nhập lại.',
+    'This account has been suspended.': 'Tài khoản này đã bị tạm khóa.',
+    'Your verification challenge expired. Please sign in again.': 'Mã xác minh đã hết hạn. Hãy đăng nhập lại.',
+    'Your password has been reset.': 'Đã đặt lại mật khẩu.',
+    'Your email has been verified.': 'Đã xác minh email.',
+    'Verification link sent.': 'Đã gửi liên kết xác minh.',
+    "If that email has an account, we've sent it a reset link.":
+        'Nếu email này có tài khoản, chúng tôi đã gửi liên kết đặt lại mật khẩu.',
+    "We couldn't confirm your email address or account.": 'Không xác nhận được email hoặc tài khoản của bạn.',
+    'Your account is not provisioned for this organization.': 'Tài khoản của bạn chưa được cấp quyền vào tổ chức này.',
+};
+
+const PATTERNS = Object.entries(VI)
+    .filter(([source]) => source.includes('{}'))
+    .map(([source, target]) => {
+        const [before, after] = source.split('{}');
+        return { before, after, target };
+    });
+
+/** Text written by the server, in the reader's language when we have it and unchanged otherwise. */
+export function serverMessage(message: string, locale: Locale): string {
+    if (locale !== 'vi') return message;
+    if (VI[message]) return VI[message];
+    for (const { before, after, target } of PATTERNS) {
+        if (message.length > before.length + after.length && message.startsWith(before) && message.endsWith(after)) {
+            const value = message.slice(before.length, message.length - after.length);
+            return target.replace('{}', () => value);
+        }
+    }
+    return message;
+}

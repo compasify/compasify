@@ -20,3 +20,6 @@ export const DocEditorContext = createContext<DocEditorContextValue>({
 export function useDocEditorContext(): DocEditorContextValue {
     return useContext(DocEditorContext);
 }
+
+/** Whether AI is set up here; an editor that is not told otherwise follows it. */
+export const AiEnabledContext = createContext(true);

@@ -31,6 +31,7 @@ import { IssueTypeIcon, ProjectAvatar } from '@/components/icons/JiraIcons';
 import { Badge } from '@/components/ui/badge';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
+import { isModuleEnabled } from '@/lib/modules';
 import { cn } from '@/lib/utils';
 import type { SharedPageProps } from '@/types/auth';
 import type { IssueTypeDto } from '@/types/issue';
@@ -215,12 +216,17 @@ export function ProjectSettingsLayout({
                     icon: Shield,
                     badge: policiesCount > 0 ? String(policiesCount) : undefined,
                 },
-                {
-                    id: 'approvals',
-                    label: t('projects.settingsNav.approvals'),
-                    href: `${base}/settings?section=approvals`,
-                    icon: FileCheck2,
-                },
+                // Only phase gates follow this flow, and they live on the governance page.
+                ...(isModuleEnabled(page.props.enabledModules, 'governance')
+                    ? [
+                          {
+                              id: 'approvals' as const,
+                              label: t('projects.settingsNav.approvals'),
+                              href: `${base}/settings?section=approvals`,
+                              icon: FileCheck2,
+                          },
+                      ]
+                    : []),
                 {
                     id: 'integrations',
                     label: t('projects.settingsNav.integrations'),

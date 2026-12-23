@@ -536,7 +536,7 @@ async fn confluence_offline_archive_and_batch_promote_on_s3(app: Application) ->
         .await?;
     assert_eq!(assets.len(), 1);
     assert_eq!(assets[0].storage_disk, "s3");
-    assert_eq!(assets[0].filename, "100-0-arch.png");
+    assert_eq!(assets[0].filename, "arch.png");
     s3_disk.assert_exists(&assets[0].storage_path).await;
     app.get(assets[0].url()).acting_as(&f.dev).await.assert_ok();
 

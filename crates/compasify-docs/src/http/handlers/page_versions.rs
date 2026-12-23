@@ -134,8 +134,20 @@ pub async fn show(
     page_version.load(PageVersion::author).await?;
 
     let mut payload = version_summary(&page_version);
-    payload["content_json"] = page_version.content_json.clone();
-    payload["content_html"] = json!(page_version.content_html);
+    let content =
+        crate::http::handlers::page_synced_blocks::redact_synced_blocks_for_viewer(&user, &page_version.content_json)
+            .await?;
+    payload["content_html"] = if content == page_version.content_json {
+        json!(page_version.content_html)
+    } else {
+        json!(tiptap::to_clean_html(
+            "",
+            &content,
+            true,
+            &std::collections::HashMap::new()
+        ))
+    };
+    payload["content_json"] = content;
     Ok(Json(payload).into_response())
 }
 
@@ -224,6 +236,10 @@ pub async fn diff(
     docs_approval_content::ensure_version_readable(&user, &page, &from_version).await?;
     from_version.load(PageVersion::author).await?;
 
+    from_version.content_json =
+        crate::http::handlers::page_synced_blocks::redact_synced_blocks_for_viewer(&user, &from_version.content_json)
+            .await?;
+
     // Without `to`, the version is compared with the page as it stands, leaving out what is still
     // only suggested, as the approval check does.
     let (to_version, result) = match query.to {
@@ -234,6 +250,11 @@ pub async fn diff(
             }
             docs_approval_content::ensure_version_readable(&user, &page, &to_version).await?;
             to_version.load(PageVersion::author).await?;
+            to_version.content_json = crate::http::handlers::page_synced_blocks::redact_synced_blocks_for_viewer(
+                &user,
+                &to_version.content_json,
+            )
+            .await?;
             let result = docs_diff::diff_documents(
                 &from_version.title,
                 &from_version.content_json,
@@ -253,6 +274,8 @@ pub async fn diff(
             } else {
                 page.content_json.clone()
             };
+            let current =
+                crate::http::handlers::page_synced_blocks::redact_synced_blocks_for_viewer(&user, &current).await?;
             let result = docs_diff::diff_documents(
                 &from_version.title,
                 &tiptap::approved_document(&from_version.content_json),

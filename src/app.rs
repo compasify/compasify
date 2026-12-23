@@ -6,8 +6,10 @@ use laravel::foundation::{ApplicationBuilder, ServiceProvider};
 use laravel::http::middleware::{ConvertEmptyStringsToNull, TrimStrings};
 use laravel::{Application, inertia, model};
 
+use crate::config::deployment::{self, ProxyConfig};
 use crate::http::middleware::{
-    HandleInertiaRequests, ensure_active_user, example_middleware, maintenance_mode, normalize_input,
+    HandleInertiaRequests, ensure_active_user, example_middleware, hide_disabled_modules, maintenance_mode,
+    normalize_input,
 };
 use crate::models::User;
 use crate::routes;
@@ -69,6 +71,7 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_migrations(migrations())
         .booted(|_| async {
+            deployment::refuse_placeholder_secrets(&laravel::config())?;
             if laravel::foundation::host().is_some_and(|host| host.is_server() || host.is_worker()) {
                 Box::pin(crate::actions::apps::packages::check_node()).await?;
                 Box::pin(crate::actions::apps::host::discover()).await?;
@@ -96,14 +99,22 @@ pub fn configure() -> ApplicationBuilder {
             #[cfg(feature = "agent-runtime")]
             routing.routes(routes::mcp::routes);
 
-            if config.app.debug {
+            // The mailbox lists password reset links without a login.
+            if config.app.debug && deployment::is_development(config) {
                 routing.routes(routes::dev::routes);
             }
         })
-        .with_middleware(|middleware, _| {
+        .with_middleware(|middleware, config| {
+            let proxies = &config.section::<ProxyConfig>().trusted;
+            if !proxies.is_empty()
+                && let Err(error) = middleware.try_trust_proxies(proxies)
+            {
+                panic!("TRUSTED_PROXIES is invalid: {error}");
+            }
             middleware.prepend(crate::http::handlers::wasm_apps::isolate);
             middleware.remove::<TrimStrings>();
             middleware.remove::<ConvertEmptyStringsToNull>();
+            middleware.append(hide_disabled_modules);
             middleware.append(normalize_input);
             middleware.replace(EncryptCookies::except(["theme", "locale", "density"]));
             middleware.web(|web| {

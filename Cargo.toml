@@ -56,7 +56,12 @@ name = "app"
 [features]
 wasm-apps = ["compasify-apps/wasm-apps"]
 default = ["agent-runtime"]
-agent-runtime = ["dep:compasify-agent-runtime", "compasify-agents/agent-runtime", "compasify-openapi/agent-runtime"]
+agent-runtime = [
+    "dep:compasify-agent-runtime",
+    "dep:compasify-mcp",
+    "compasify-agents/agent-runtime",
+    "compasify-openapi/agent-runtime",
+]
 
 [dependencies]
 compasify-agents = { path = "crates/compasify-agents", default-features = false }
@@ -68,6 +73,7 @@ compasify-crm = { path = "crates/compasify-crm" }
 compasify-docs = { path = "crates/compasify-docs" }
 compasify-docs-export = { path = "crates/compasify-docs-export" }
 compasify-enterprise = { path = "crates/compasify-enterprise" }
+compasify-mcp = { path = "crates/compasify-mcp", optional = true }
 compasify-openapi = { path = "crates/compasify-openapi", default-features = false }
 compasify-richtext = { path = "crates/compasify-richtext" }
 compasify-work = { path = "crates/compasify-work" }

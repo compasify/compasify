@@ -7,10 +7,26 @@ use sha2::{Digest, Sha256};
 use crate::http::handlers::your_work;
 use crate::models::{Group, GroupMember, Organization, OrganizationInvitation, OrganizationMember, User};
 
-fn validate_invitation(
-    invitation: &OrganizationInvitation,
-    user: &User,
-) -> std::result::Result<(), (u16, &'static str)> {
+/// The usable invitation a guest opened before being sent to sign in. It lets them create an
+/// account while public registration is closed.
+pub async fn pending_for_guest(session: &Session) -> laravel::Result<Option<OrganizationInvitation>> {
+    let Some(intended) = session.get::<String>("url.intended") else {
+        return Ok(None);
+    };
+    let path = intended.split(['?', '#']).next().unwrap_or_default();
+    let Some(token) = path
+        .strip_suffix("/accept")
+        .and_then(|path| path.rsplit_once("/invitations/"))
+        .map(|(_, token)| token)
+    else {
+        return Ok(None);
+    };
+    let token_hash = hex::encode(Sha256::digest(token.as_bytes()));
+    let invitation = OrganizationInvitation::first_where(OrganizationInvitation::token_hash.eq(token_hash)).await?;
+    Ok(invitation.filter(|invitation| ensure_usable(invitation).is_ok()))
+}
+
+fn ensure_usable(invitation: &OrganizationInvitation) -> std::result::Result<(), (u16, &'static str)> {
     if invitation.revoked_at.is_some() {
         return Err((410, "This invitation has been revoked."));
     }
@@ -25,6 +41,14 @@ fn validate_invitation(
     {
         return Err((410, "This invitation link has reached its usage limit."));
     }
+    Ok(())
+}
+
+fn validate_invitation(
+    invitation: &OrganizationInvitation,
+    user: &User,
+) -> std::result::Result<(), (u16, &'static str)> {
+    ensure_usable(invitation)?;
     if let Some(target_email) = &invitation.email
         && target_email.to_lowercase() != user.email.to_lowercase()
     {

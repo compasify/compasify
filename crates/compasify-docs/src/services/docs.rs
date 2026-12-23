@@ -21,9 +21,9 @@ use crate::models::{
     PageSpacePolicy, PageTemplate, PageVersion, PageVersionReason, Project, ProjectPage, User,
 };
 use crate::services::docs_approval_content::keeps_content_elsewhere;
+use crate::services::docs_publishing::{self, MoveNeedsConfirmation};
 use crate::services::file_storage::{self, UploadPolicy, UploadRejection};
 use crate::services::page_search::project_ids_for_pages;
-use crate::services::docs_publishing::{self, MoveNeedsConfirmation};
 use crate::services::{docs_approvals, docs_notifications, docs_permissions, docs_spaces, tiptap};
 use crate::support::{lexorank, provenance};
 

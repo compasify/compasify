@@ -1,8 +1,17 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { FileText, FolderPlus, Layers } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { TipTapEditor } from '@/components/editor/TipTapEditor';
+import { DurationHint } from '@/components/issues/DurationHint';
 import { CreateDocForm } from '@/components/shell/CreateDocForm';
+import { IssueAiDraft, type SuggestedIssue } from '@/components/shell/IssueAiDraft';
+import {
+    clearCreateDraft,
+    createDraftKey,
+    readCreateDraft,
+    saveCreateDraft,
+    type UnsentIssue,
+} from '@/components/shell/createDraft';
 import { CustomFieldInput } from '@/components/issues/CustomFieldRenderer';
 import { type AppliedIssueTemplate, IssueTemplateSelector } from '@/components/issues/IssueTemplateSelector';
 import { Button } from '@/components/ui/button';
@@ -14,6 +23,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import type { IssueCreateDraft } from '@/layouts/AppShell';
+import { markdownToTipTap } from '@/lib/markdownAst';
 import { resolveIssueCreateProject } from '@/lib/issue-create-project';
 import { defaultIssueType, issueTypesForProject } from '@/lib/project-issue-types';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
@@ -27,6 +37,7 @@ interface CreateMetaResponse {
     priorities: PriorityDto[];
     users: UserSummary[];
     teams: TeamDto[];
+    aiEnabled?: boolean;
     epics: { id: number; project_id: number; key: string; summary: string }[];
     parentCandidates: { id: number; project_id: number; key: string; summary: string }[];
     securityLevels?: IssueSecurityLevelDto[];
@@ -34,6 +45,27 @@ interface CreateMetaResponse {
 }
 
 type CreateTab = 'issue' | 'doc' | 'project';
+
+function initialIssue(draft: IssueCreateDraft): UnsentIssue {
+    return {
+        projectId: draft.projectId ? String(draft.projectId) : '',
+        issueTypeId: draft.issue_type_id ? String(draft.issue_type_id) : '',
+        priorityId: draft.priority_id ? String(draft.priority_id) : '',
+        summary: draft.summary ?? '',
+        descriptionJson: draft.description_json ?? null,
+        assigneeId: draft.assignee_id ? String(draft.assignee_id) : 'unassigned',
+        teamId: 'none',
+        epicId: draft.epic_id ? String(draft.epic_id) : 'none',
+        parentId: draft.parent_id ? String(draft.parent_id) : 'none',
+        labelsText: '',
+        storyPoints: '',
+        originalEstimate: '',
+        startDate: draft.start_date ?? '',
+        dueDate: draft.due_date ?? '',
+        securityLevelId: 'none',
+        customFieldValues: {},
+    };
+}
 
 export function GlobalCreateModal({
     open,
@@ -45,7 +77,17 @@ export function GlobalCreateModal({
     draft: IssueCreateDraft;
 }) {
     const { t } = useTranslation();
-    const { canCreateProject } = usePage<SharedPageProps>().props;
+    const { auth, canCreateProject } = usePage<SharedPageProps>().props;
+    // A dialog opened with its own content (a subtask, a sprint, a calendar day) must not mix with the kept issue.
+    const [draftKey] = useState(() =>
+        auth.user && auth.activeOrganization && Object.keys(draft).every((k) => k === 'projectId')
+            ? createDraftKey(auth.user.id, auth.activeOrganization.id)
+            : null,
+    );
+    const [restored] = useState(() => (draftKey ? readCreateDraft(draftKey) : null));
+    const [showRestored, setShowRestored] = useState(restored !== null);
+    const [start] = useState<UnsentIssue>(() => ({ ...initialIssue(draft), ...restored }));
+    const created = useRef(false);
     const lockProject = draft.lockProject === true;
     const lockedProjectId = lockProject ? String(draft.projectId ?? '') : null;
     const canSwitchToProjectForm = canCreateProject && !lockProject;
@@ -69,27 +111,120 @@ export function GlobalCreateModal({
         avatar_color: '#0C66E4',
     });
 
-    const [issueProjectId, setIssueProjectId] = useState(draft.projectId ? String(draft.projectId) : '');
-    const [issueTypeId, setIssueTypeId] = useState(draft.issue_type_id ? String(draft.issue_type_id) : '');
-    const [priorityId, setPriorityId] = useState(draft.priority_id ? String(draft.priority_id) : '');
-    const [summary, setSummary] = useState(draft.summary ?? '');
-    const [descriptionJson, setDescriptionJson] = useState<Record<string, unknown> | null>(
-        draft.description_json ?? null,
-    );
-    const [assigneeId, setAssigneeId] = useState(draft.assignee_id ? String(draft.assignee_id) : 'unassigned');
-    const [teamId, setTeamId] = useState('none');
-    const [epicId, setEpicId] = useState(draft.epic_id ? String(draft.epic_id) : 'none');
-    const [parentId, setParentId] = useState(draft.parent_id ? String(draft.parent_id) : 'none');
-    const [labelsText, setLabelsText] = useState('');
-    const [storyPoints, setStoryPoints] = useState('');
-    const [originalEstimate, setOriginalEstimate] = useState('');
-    const [startDate, setStartDate] = useState(draft.start_date ?? '');
-    const [dueDate, setDueDate] = useState(draft.due_date ?? '');
-    const [securityLevelId, setSecurityLevelId] = useState('none');
-    const [customFieldValues, setCustomFieldValues] = useState<Record<string, unknown>>({});
+    const [issueProjectId, setIssueProjectId] = useState(start.projectId);
+    const [issueTypeId, setIssueTypeId] = useState(start.issueTypeId);
+    const [priorityId, setPriorityId] = useState(start.priorityId);
+    const [summary, setSummary] = useState(start.summary);
+    const [descriptionJson, setDescriptionJson] = useState(start.descriptionJson);
+    const [assigneeId, setAssigneeId] = useState(start.assigneeId);
+    const [teamId, setTeamId] = useState(start.teamId);
+    const [epicId, setEpicId] = useState(start.epicId);
+    const [parentId, setParentId] = useState(start.parentId);
+    const [labelsText, setLabelsText] = useState(start.labelsText);
+    const [storyPoints, setStoryPoints] = useState(start.storyPoints);
+    const [originalEstimate, setOriginalEstimate] = useState(start.originalEstimate);
+    const [startDate, setStartDate] = useState(start.startDate);
+    const [dueDate, setDueDate] = useState(start.dueDate);
+    const [securityLevelId, setSecurityLevelId] = useState(start.securityLevelId);
+    const [customFieldValues, setCustomFieldValues] = useState(start.customFieldValues);
     const [submittingIssue, setSubmittingIssue] = useState(false);
     const [issueError, setIssueError] = useState<string | null>(null);
+    const [estimateError, setEstimateError] = useState<string>();
     const [templateRevision, setTemplateRevision] = useState(0);
+
+    useEffect(() => {
+        if (!draftKey || created.current) return;
+        saveCreateDraft(draftKey, {
+            projectId: issueProjectId,
+            issueTypeId,
+            priorityId,
+            summary,
+            descriptionJson,
+            assigneeId,
+            teamId,
+            epicId,
+            parentId,
+            labelsText,
+            storyPoints,
+            originalEstimate,
+            startDate,
+            dueDate,
+            securityLevelId,
+            customFieldValues,
+        });
+    }, [
+        draftKey,
+        issueProjectId,
+        issueTypeId,
+        priorityId,
+        summary,
+        descriptionJson,
+        assigneeId,
+        teamId,
+        epicId,
+        parentId,
+        labelsText,
+        storyPoints,
+        originalEstimate,
+        startDate,
+        dueDate,
+        securityLevelId,
+        customFieldValues,
+    ]);
+
+    const discardDraft = () => {
+        const blank = initialIssue(draft);
+        setSummary('');
+        setDescriptionJson(null);
+        setTemplateRevision((revision) => revision + 1);
+        setAssigneeId(blank.assigneeId);
+        setTeamId(blank.teamId);
+        setEpicId(blank.epicId);
+        setParentId(blank.parentId);
+        setLabelsText('');
+        setStoryPoints('');
+        setOriginalEstimate('');
+        setEstimateError(undefined);
+        setStartDate('');
+        setDueDate('');
+        setSecurityLevelId(blank.securityLevelId);
+        setCustomFieldValues({});
+        setIssueError(null);
+        setShowRestored(false);
+    };
+
+    const handleAiDraft = (suggested: SuggestedIssue) => {
+        const before = { summary, descriptionJson, issueTypeId, priorityId, labelsText };
+        const restore = () => {
+            setSummary(before.summary);
+            setDescriptionJson(before.descriptionJson);
+            setIssueTypeId(before.issueTypeId);
+            setPriorityId(before.priorityId);
+            setLabelsText(before.labelsText);
+            setTemplateRevision((revision) => revision + 1);
+        };
+        setSummary(suggested.summary);
+        if (suggested.description_markdown) {
+            setDescriptionJson(markdownToTipTap(suggested.description_markdown) as unknown as Record<string, unknown>);
+            setTemplateRevision((revision) => revision + 1);
+        }
+        if (suggested.issue_type_id && projectIssueTypes.some((it) => it.id === suggested.issue_type_id)) {
+            setIssueTypeId(String(suggested.issue_type_id));
+        }
+        if (suggested.priority_id && meta?.priorities.some((p) => p.id === suggested.priority_id)) {
+            setPriorityId(String(suggested.priority_id));
+        }
+        if (suggested.labels.length > 0) {
+            setLabelsText((current) => {
+                const existing = current
+                    .split(',')
+                    .map((label) => label.trim())
+                    .filter(Boolean);
+                return Array.from(new Set([...existing, ...suggested.labels])).join(', ');
+            });
+        }
+        return restore;
+    };
 
     const handleApplyTemplate = (applied: AppliedIssueTemplate) => {
         if (applied.issue_type_id && projectIssueTypes.some((it) => it.id === applied.issue_type_id)) {
@@ -241,6 +376,7 @@ export function GlobalCreateModal({
         if (lockedProjectUnavailable || submittingIssue || !applicableCustomFields || !summary.trim()) return;
         setSubmittingIssue(true);
         setIssueError(null);
+        setEstimateError(undefined);
 
         const labels = labelsText
             .split(',')
@@ -279,6 +415,8 @@ export function GlobalCreateModal({
             } as never,
             {
                 onSuccess: () => {
+                    created.current = true;
+                    if (draftKey) clearCreateDraft(draftKey);
                     draft.onCreated?.();
                     setSummary('');
                     setDescriptionJson(null);
@@ -294,7 +432,10 @@ export function GlobalCreateModal({
                     onOpenChange(false);
                 },
                 onError: (errors) => {
-                    const first = Object.values(errors)[0];
+                    const { original_estimate: estimate, ...others } = errors;
+                    setEstimateError(estimate);
+                    const first = Object.values(others)[0];
+                    if (estimate && !first) return;
                     setIssueError(typeof first === 'string' ? first : t('ui.issueCreateFailed'));
                 },
                 onFinish: () => setSubmittingIssue(false),
@@ -367,6 +508,25 @@ export function GlobalCreateModal({
                             </div>
                         ) : (
                             <form onSubmit={submitIssue} className="space-y-3.5">
+                                {showRestored && (
+                                    <div
+                                        role="status"
+                                        data-testid="create-draft-restored"
+                                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)]"
+                                    >
+                                        <span>{t('globalCreate.draftRestored')}</span>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-7 text-xs"
+                                            onClick={discardDraft}
+                                            data-testid="create-draft-discard"
+                                        >
+                                            {t('globalCreate.discardDraft')}
+                                        </Button>
+                                    </div>
+                                )}
                                 {issueError && (
                                     <div className="rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]">
                                         {issueError}
@@ -425,6 +585,10 @@ export function GlobalCreateModal({
                                     </div>
                                 </div>
 
+                                {meta.aiEnabled && issueProjectId && (
+                                    <IssueAiDraft projectId={issueProjectId} onDraft={handleAiDraft} />
+                                )}
+
                                 <IssueTemplateSelector
                                     projectId={issueProjectId ? Number(issueProjectId) : null}
                                     issueTypeId={issueTypeId ? Number(issueTypeId) : null}
@@ -453,6 +617,9 @@ export function GlobalCreateModal({
                                         placeholder={t('issues.descriptionPlaceholder')}
                                         minHeight="100px"
                                         testId="create-issue-description"
+                                        aiEnabled={meta.aiEnabled ?? false}
+                                        aiProjectId={issueProjectId ? Number(issueProjectId) : undefined}
+                                        aiContextTitle={summary}
                                     />
                                 </div>
 
@@ -577,8 +744,18 @@ export function GlobalCreateModal({
                                         <Input
                                             id="gi-est"
                                             value={originalEstimate}
-                                            onChange={(e) => setOriginalEstimate(e.target.value)}
+                                            onChange={(e) => {
+                                                setOriginalEstimate(e.target.value);
+                                                setEstimateError(undefined);
+                                            }}
                                             placeholder="2h 30m"
+                                            aria-describedby="create-issue-estimate-hint"
+                                            aria-invalid={Boolean(estimateError)}
+                                        />
+                                        <DurationHint
+                                            id="create-issue-estimate-hint"
+                                            value={originalEstimate}
+                                            error={estimateError}
                                         />
                                     </div>
                                     <div className="space-y-1">

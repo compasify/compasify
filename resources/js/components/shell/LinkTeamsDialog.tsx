@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type { Project, ProjectTeamsResponse, TeamSummaryDto } from '@/types/org';
+import { getInitials } from '@/lib/utils';
 
 function LinkTeamsIllustration() {
     return (
@@ -355,7 +356,7 @@ export function LinkTeamsDialog({
                                                                     backgroundColor: team.avatar_color || '#0C66E4',
                                                                 }}
                                                             >
-                                                                {team.name.slice(0, 2).toUpperCase()}
+                                                                {getInitials(team.name)}
                                                             </span>
                                                             <span className="min-w-0">
                                                                 <span className="block truncate font-medium text-[var(--text-primary)]">

@@ -6,6 +6,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import type { ApproverChoices, ApproverPreviewDto, ApproverPreviewStep } from '@/types/approvals';
+import { getInitials } from '@/lib/utils';
 
 const MAX_REVIEWERS = 25;
 
@@ -84,7 +85,7 @@ export function ApproverPreview({
                                         <Avatar className="h-6 w-6">
                                             {user.avatar_url && <AvatarImage src={user.avatar_url} alt="" />}
                                             <AvatarFallback className="bg-[var(--accent-primary)] text-[10px] font-semibold text-white">
-                                                {user.name.slice(0, 2).toUpperCase()}
+                                                {getInitials(user.name)}
                                             </AvatarFallback>
                                         </Avatar>
                                         <span className="truncate text-[var(--text-primary)]">{user.name}</span>

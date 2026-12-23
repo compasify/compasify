@@ -14,7 +14,7 @@ use crate::actions::issues::create::{CreateIssueParams, create_user_issue_with_o
 use crate::actions::issues::update::{
     UpdateIssueParams, authorize_issue_edit, update_description_optimistic, update_issue_as_user,
 };
-use crate::actions::issues::worklog::parse_jira_duration;
+use crate::actions::issues::worklog::{invalid_duration_message, parse_entered_duration};
 use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
 use crate::http::handlers::{issue_checklists, issue_templates, table_views};
 use crate::models::{
@@ -577,6 +577,7 @@ pub async fn create_meta(Authenticated(mut user): Authenticated<User>) -> larave
         "customFields": custom_fields,
         "securityLevels": security_levels,
         "issueTemplates": templates,
+        "aiEnabled": crate::services::page_ai::is_ai_enabled_for_org(org.id).await.unwrap_or(false),
     })))
 }
 
@@ -1401,6 +1402,9 @@ async fn render_issue_relations(
     let ai_enabled = crate::services::page_ai::is_ai_enabled_for_org(issue.organization_id)
         .await
         .unwrap_or(false);
+    let max_upload_bytes = crate::services::file_storage::resolve_settings()
+        .await?
+        .max_upload_file_bytes;
 
     Ok(inertia::render(
         "Issues/Show",
@@ -1410,6 +1414,7 @@ async fn render_issue_relations(
             "checklistItems" => checklist_items,
             "isMuted" => is_muted,
             "aiEnabled" => ai_enabled,
+            "maxUploadBytes" => max_upload_bytes,
             "subtasks" => subtasks,
             "epicChildren" => epic_children,
             "comments" => comments,
@@ -1469,9 +1474,15 @@ pub async fn store(
         _ => None,
     };
 
-    let orig_minutes = form
-        .original_estimate_minutes
-        .or_else(|| form.original_estimate.as_deref().and_then(parse_jira_duration));
+    let entered_estimate = form.original_estimate.as_deref().map(str::trim).unwrap_or_default();
+    let orig_minutes = match form.original_estimate_minutes {
+        Some(minutes) => Some(minutes),
+        None if entered_estimate.is_empty() => None,
+        None => match parse_entered_duration(entered_estimate) {
+            Some(minutes) => Some(minutes),
+            None => invalid!(original_estimate => invalid_duration_message(&user.locale)),
+        },
+    };
 
     let issue = create_user_issue_with_options(
         CreateIssueParams {

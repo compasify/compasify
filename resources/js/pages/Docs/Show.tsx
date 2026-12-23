@@ -52,6 +52,7 @@ import { VersionHistoryTab, type RestoredVersion } from '@/components/docs/Versi
 import { applyAiRewrite } from '@/components/editor/EditorAssistControls';
 import { FreshnessBanner } from '@/components/docs/FreshnessBanner';
 import { MeetingNotesDialog } from '@/components/docs/MeetingNotesDialog';
+import { PageIssueDraftsDialog } from '@/components/docs/PageIssueDraftsDialog';
 import { DocsWhiteboard, type StickyNote } from '@/components/docs/DocsWhiteboard';
 import { SidePagePane } from '@/components/docs/SidePagePane';
 import { DocumentEditor, type DocumentEditorSelection } from '@/components/editor/DocumentEditor';
@@ -104,6 +105,7 @@ import {
     type TipTapDoc,
     type PublishDraft,
 } from '@/types/docs';
+import { shortcutLabel } from '@/lib/utils';
 
 const MarkdownSourceEditor = lazy(() => import('@/components/editor/MarkdownSourceEditor'));
 const DocsAiAssistantDrawer = lazy(() =>
@@ -319,6 +321,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const isEditing = isRichDoc ? editorMode !== 'viewing' : effectiveCanEdit;
 
     const [meetingOpen, setMeetingOpen] = useState(false);
+    const [issueDraftsOpen, setIssueDraftsOpen] = useState(false);
 
     // A second page read beside this one; the address keeps it across reloads.
     const [sidePane, setSidePane] = useState<{ pageId: number | null } | null>(() => {
@@ -1336,13 +1339,17 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     };
 
     // ---------- Issue conversion ----------
-    const handleIssueCreated = (result: ConvertedIssue) => {
+    const showNewIssue = (result: ConvertedIssue) => {
         setIssuePreviews((prev) => ({ ...prev, [result.issue_key]: result.issue }));
         setLinks((prev) =>
             prev.issues.some((issue) => issue.key === result.issue_key)
                 ? prev
                 : { ...prev, issues: [...prev.issues, result.issue] },
         );
+    };
+
+    const handleIssueCreated = (result: ConvertedIssue) => {
+        showNewIssue(result);
         const ed = editorRef.current;
         const sel = convertSelection;
         setConvertSelection(null);
@@ -1483,7 +1490,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             {
                 id: 'docs-toggle-focus',
                 label: t('commandPalette.docsToggleFocusMode'),
-                shortcut: '⌘⇧F',
+                shortcut: shortcutLabel('F', true),
                 icon: 'focus',
                 onSelect: () => setFocusMode((prev) => !prev),
             },
@@ -1707,6 +1714,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             project={docs.project ?? null}
             tree={tree}
             activePageId={page.id}
+            aiEnabled={Boolean(docs.aiEnabled)}
             canCreate={permissions.canCreate}
             canAdminSpace={permissions.canAdminSpace}
             onCreatePage={(parentId, opts) => void createPage({ parentId, ...opts })}
@@ -1791,6 +1799,11 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             onMeetingNotes={
                                 effectiveCanEdit && docs.aiEnabled && viewMode === 'rich'
                                     ? () => setMeetingOpen(true)
+                                    : undefined
+                            }
+                            onIssueDrafts={
+                                effectiveCanEdit && docs.aiEnabled && viewMode === 'rich'
+                                    ? () => setIssueDraftsOpen(true)
                                     : undefined
                             }
                             onToggleFullWidth={() => {
@@ -1914,7 +1927,9 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                                 : blocked.kind === 'denied'
                                                   ? t('docs.blocked.denied')
                                                   : blocked.kind === 'validation'
-                                                    ? t('docs.blocked.validation', { message: blocked.message ?? '' })
+                                                    ? t('docs.blocked.validation', {
+                                                          message: blocked.message ?? '',
+                                                      })
                                                     : t('docs.blocked.error')}
                                         </span>
                                         {(blocked.kind === 'validation' || blocked.kind === 'error') && (
@@ -2697,6 +2712,40 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                     setChangeRequestCount((c) => Math.max(0, c - 1));
                 }}
             />
+
+            {issueDraftsOpen && (
+                <PageIssueDraftsDialog
+                    onOpenChange={setIssueDraftsOpen}
+                    pageId={page.id}
+                    defaultProjectId={page.project_id ?? docs.project?.id ?? null}
+                    onCreated={(created) => {
+                        created.forEach(showNewIssue);
+                        const editor = editorRef.current;
+                        if (!editor) return;
+                        setEditorMode('editing');
+                        editor
+                            .chain()
+                            .focus('end')
+                            .insertContent([
+                                {
+                                    type: 'heading',
+                                    attrs: { level: 2 },
+                                    content: [{ type: 'text', text: t('docs.issueDrafts.heading') }],
+                                },
+                                ...created.map((result) => ({
+                                    type: 'paragraph',
+                                    content: [
+                                        {
+                                            type: 'issueEmbed',
+                                            attrs: { issue_id: result.issue_id, issue_key: result.issue_key },
+                                        },
+                                    ],
+                                })),
+                            ])
+                            .run();
+                    }}
+                />
+            )}
 
             {meetingOpen && (
                 <MeetingNotesDialog

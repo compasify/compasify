@@ -36,7 +36,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
-import { sendAppCommand, tenantPayload } from '@/lib/managedApps';
+import { isOneStepSyncApp, sendAppCommand, tenantPayload, turnOnSyncApp } from '@/lib/managedApps';
 import type {
     ManagedApp,
     PluginCategory,
@@ -107,7 +107,9 @@ export function CatalogAndAppsTab({
     const [managedEpoch, setManagedEpoch] = useState(0);
     const [managedBusy, setManagedBusy] = useState(false);
     const [managedError, setManagedError] = useState(false);
-    const [activeManagedAppId, setActiveManagedAppId] = useState<string | null>(null);
+    const [activeManagedAppId, setActiveManagedAppId] = useState<string | null>(() =>
+        new URLSearchParams(window.location.search).get('app'),
+    );
     const managedCatalog = useManagedAppCatalog(org, managedProjectScope, managedEpoch, true);
     const managedData = managedCatalog.data;
     const managedApps = managedData?.apps ?? [];
@@ -128,6 +130,21 @@ export function CatalogAndAppsTab({
         } catch {
             setManagedError(true);
         } finally {
+            setManagedBusy(false);
+        }
+    };
+
+    const turnOnManagedApp = async (app: string) => {
+        if (managedBusy) return;
+        setManagedBusy(true);
+        try {
+            await turnOnSyncApp(MANAGED_APPS_PATH, org, managedProjectScope, app);
+            setManagedError(false);
+        } catch {
+            setManagedError(true);
+        } finally {
+            setManagedEpoch((x) => x + 1);
+            onManagedAppsChanged?.();
             setManagedBusy(false);
         }
     };
@@ -1054,9 +1071,7 @@ export function CatalogAndAppsTab({
                             </DialogTitle>
                             <DialogDescription>
                                 {activeManagedApp?.sync
-                                    ? vi
-                                        ? 'Chọn phạm vi áp dụng, cài đặt, cấp quyền sync:read, chọn Có cho source_verified rồi bật để dùng trong Sync Wizard.'
-                                        : 'Choose scope, install, approve sync:read, set source_verified to Yes, then enable to use in Sync Wizard.'
+                                    ? t('integrations.marketplace.syncAppIntro')
                                     : vi
                                       ? 'Chọn phạm vi áp dụng (Tổ chức hoặc Dự án) để cài đặt và cấu hình ứng dụng.'
                                       : 'Choose organization or project scope to install and configure this app.'}
@@ -1102,7 +1117,33 @@ export function CatalogAndAppsTab({
                             </p>
                         )}
 
-                        {managedData && activeManagedApp && (
+                        {activeManagedApp && isOneStepSyncApp(activeManagedApp) && (
+                            <div className="space-y-3 rounded-md border border-[var(--accent-fg)]/25 bg-[var(--accent-soft)] p-4">
+                                <p className="text-sm text-[var(--text-primary)]">
+                                    {t('integrations.marketplace.turnOnSyncHint')}
+                                </p>
+                                <Button
+                                    type="button"
+                                    disabled={managedBusy}
+                                    onClick={() => void turnOnManagedApp(activeManagedApp.app)}
+                                >
+                                    {t('integrations.marketplace.turnOnSync', {
+                                        name: formatManagedAppName(activeManagedApp),
+                                    })}
+                                </Button>
+                            </div>
+                        )}
+
+                        {activeManagedApp?.sync && activeManagedApp.binding?.enabled && (
+                            <p className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[var(--success-bg)] px-3 py-2 text-xs text-[var(--success-fg)]">
+                                <span>{t('integrations.marketplace.syncIsOn')}</span>
+                                <a className="font-medium underline" href="/admin/integrations?tab=sync">
+                                    {t('integrations.marketplace.startImport')}
+                                </a>
+                            </p>
+                        )}
+
+                        {managedData && activeManagedApp && !isOneStepSyncApp(activeManagedApp) && (
                             <fieldset className="m-0 min-w-0 border-0 p-0" disabled={managedBusy}>
                                 <RegistrationCard
                                     key={[

@@ -7,6 +7,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
+import { DurationHint } from './DurationHint';
+
+function localToday(): string {
+    const now = new Date();
+    return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+}
 
 export function WorklogModal({
     issueId,
@@ -23,17 +29,21 @@ export function WorklogModal({
     const [timeSpent, setTimeSpent] = useState('1h');
     const [remainingEstimate, setRemainingEstimate] = useState('');
     const [description, setDescription] = useState('');
+    const [workDate, setWorkDate] = useState('');
     const [submitting, setSubmitting] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const [errors, setErrors] = useState<Record<string, string>>({});
 
     const submit = (e: React.FormEvent) => {
         e.preventDefault();
         setSubmitting(true);
-        setError(null);
+        setErrors({});
         router.post(
             `/issues/${issueId}/worklogs`,
             {
                 time_spent: timeSpent.trim(),
+                // Midday keeps the entry on the chosen day in nearby time zones.
+                started_at:
+                    workDate && workDate !== localToday() ? new Date(`${workDate}T12:00:00`).toISOString() : null,
                 remaining_estimate: remainingEstimate.trim() || null,
                 description: description.trim() || null,
             },
@@ -44,17 +54,18 @@ export function WorklogModal({
                     setTimeSpent('1h');
                     setRemainingEstimate('');
                     setDescription('');
+                    setWorkDate('');
                     onOpenChange(false);
                     onUpdated?.();
                 },
-                onError: (errors) => {
-                    const first = Object.values(errors)[0];
-                    setError(typeof first === 'string' ? first : t('ui.invalidWorklog'));
-                },
+                onError: setErrors,
                 onFinish: () => setSubmitting(false),
             },
         );
     };
+
+    const { time_spent: timeError, remaining_estimate: remainingError, ...otherErrors } = errors;
+    const formError = Object.values(otherErrors)[0];
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -66,9 +77,9 @@ export function WorklogModal({
                     </DialogTitle>
                 </DialogHeader>
                 <form onSubmit={submit} className="space-y-3.5">
-                    {error && (
+                    {formError && (
                         <div className="rounded-md bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]">
-                            {error}
+                            {formError}
                         </div>
                     )}
                     <div className="grid gap-3 sm:grid-cols-2">
@@ -77,19 +88,35 @@ export function WorklogModal({
                             <Input
                                 id="wl-spent"
                                 value={timeSpent}
-                                onChange={(e) => setTimeSpent(e.target.value)}
+                                onChange={(e) => {
+                                    setTimeSpent(e.target.value);
+                                    setErrors({});
+                                }}
                                 placeholder="2w 4d 6h 45m"
                                 data-testid="worklog-time-input"
+                                aria-describedby="worklog-time-hint"
+                                aria-invalid={Boolean(timeError)}
                                 required
                             />
+                            <DurationHint id="worklog-time-hint" value={timeSpent} error={timeError} />
                         </div>
                         <div className="space-y-1">
                             <Label htmlFor="wl-rem">{t('issues.remainingEstimateInputLabel')}</Label>
                             <Input
                                 id="wl-rem"
                                 value={remainingEstimate}
-                                onChange={(e) => setRemainingEstimate(e.target.value)}
+                                onChange={(e) => {
+                                    setRemainingEstimate(e.target.value);
+                                    setErrors({});
+                                }}
                                 placeholder="4h"
+                                aria-describedby="worklog-remaining-hint"
+                                aria-invalid={Boolean(remainingError)}
+                            />
+                            <DurationHint
+                                id="worklog-remaining-hint"
+                                value={remainingEstimate}
+                                error={remainingError}
                             />
                         </div>
                     </div>
@@ -121,6 +148,17 @@ export function WorklogModal({
                                 {t('issues.timeUnitMinutes')}
                             </li>
                         </ul>
+                    </div>
+                    <div className="space-y-1">
+                        <Label htmlFor="wl-date">{t('issues.workDateLabel')}</Label>
+                        <Input
+                            id="wl-date"
+                            type="date"
+                            max={localToday()}
+                            value={workDate || localToday()}
+                            onChange={(e) => setWorkDate(e.target.value)}
+                            data-testid="worklog-date-input"
+                        />
                     </div>
                     <div className="space-y-1">
                         <Label htmlFor="wl-desc">{t('issues.workDescriptionLabel')}</Label>

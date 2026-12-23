@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::actions::organizations::bootstrap::sync_active_organization;
 use crate::http::handlers::auth::{sessions, two_factor as two_factor_handler};
-use crate::http::handlers::your_work;
+use crate::http::handlers::{invitation_accepts, your_work};
 use crate::models::{
     DirectoryConfig, ExternalIdentity, OidcProvider, OrgRole, Organization, OrganizationDomain, OrganizationMember,
     SystemSetting, User, UserSession,
@@ -57,7 +57,11 @@ pub struct SsoDiscoverInput {
     pub identifier: String,
 }
 
-async fn render_login_page(org_slug: Option<&str>, prefill_email: Option<&str>) -> laravel::Result<Page> {
+async fn render_login_page(
+    session: &Session,
+    org_slug: Option<&str>,
+    prefill_email: Option<&str>,
+) -> laravel::Result<Page> {
     let cleaned_org = org_slug.map(str::trim).filter(|s| !s.is_empty());
     let cleaned_email = prefill_email
         .map(str::trim)
@@ -66,7 +70,8 @@ async fn render_login_page(org_slug: Option<&str>, prefill_email: Option<&str>) 
 
     let settings = SystemSetting::find(1).await?;
     let allow_password_login = settings.as_ref().map(|s| s.allow_password_login).unwrap_or(true);
-    let allow_public_registration = settings.as_ref().map(|s| s.allow_public_registration).unwrap_or(true);
+    let allow_public_registration = settings.as_ref().is_some_and(|s| s.allow_public_registration)
+        || invitation_accepts::pending_for_guest(session).await?.is_some();
     let login_welcome_message = settings.as_ref().and_then(|s| s.login_welcome_message.clone());
 
     if let Some(slug) = cleaned_org {
@@ -166,12 +171,16 @@ async fn render_login_page(org_slug: Option<&str>, prefill_email: Option<&str>) 
 }
 
 #[laravel::auth::page(login)]
-pub async fn show(Query(query): Query<LoginQuery>) -> laravel::Result<Page> {
-    render_login_page(query.org.as_deref(), query.email.as_deref()).await
+pub async fn show(session: Session, Query(query): Query<LoginQuery>) -> laravel::Result<Page> {
+    render_login_page(&session, query.org.as_deref(), query.email.as_deref()).await
 }
 
-pub async fn show_org(Params(slug): Params<String>, Query(query): Query<LoginQuery>) -> laravel::Result<Page> {
-    render_login_page(Some(&slug), query.email.as_deref()).await
+pub async fn show_org(
+    session: Session,
+    Params(slug): Params<String>,
+    Query(query): Query<LoginQuery>,
+) -> laravel::Result<Page> {
+    render_login_page(&session, Some(&slug), query.email.as_deref()).await
 }
 
 pub async fn sso_show() -> laravel::Result<Page> {

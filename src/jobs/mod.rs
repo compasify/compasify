@@ -4,9 +4,14 @@ pub use compasify_docs::jobs::{
     import_docs, index_page_embeddings, push_space_git_sync,
 };
 pub use compasify_enterprise::jobs::{
-    DeliverWebhook, ImportJiraArchive, PollMailIngestJob, SyncDirectoryJob, deliver_webhook, exchange_redmine,
-    import_jira_archive, poll_mail_ingest, scan_redmine, snapshot_cutover, sync_directory, sync_stream, sync_wizard,
+    DeliverWebhook, ImportConfluenceSpace, ImportJiraArchive, PollMailIngestJob, SyncDirectoryJob, deliver_webhook,
+    exchange_redmine, import_confluence_space, import_jira_archive, poll_mail_ingest, scan_redmine, snapshot_cutover,
+    sync_directory, sync_stream, sync_wizard,
 };
 pub use compasify_work::jobs::{
     ProcessBulkOperationJob, SendFilterSubscription, process_bulk_operation, send_filter_subscription,
 };
+
+mod retry_issue_notification_email;
+
+pub use retry_issue_notification_email::RetryIssueNotificationEmail;

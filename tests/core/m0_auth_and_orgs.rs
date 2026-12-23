@@ -1,5 +1,6 @@
 use app::models::{
-    Group, OrgRole, Organization, OrganizationInvitation, OrganizationMember, PersonalApiToken, Team, User,
+    Group, OrgRole, Organization, OrganizationInvitation, OrganizationMember, PersonalApiToken, SystemSetting, Team,
+    User,
 };
 use app::seeders;
 use laravel::auth::social::{self, Provider};
@@ -7,7 +8,7 @@ use laravel::auth::{ResetPasswordEmail, VerificationEmail};
 use laravel::db::{self, col};
 use laravel::http::client::Attachment;
 use laravel::mail;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::storage;
 use laravel::testing::prelude::*;
 
@@ -25,6 +26,11 @@ fn live_oauth_app() -> Application {
 async fn user_registration_sends_verification_without_creating_org(app: Application) -> laravel::Result<()> {
     let mail = mail::fake();
     create!(User::factory() { is_super_admin: true }).await?;
+    let mut settings = SystemSetting::current().await?;
+    update!(settings {
+        allow_public_registration: true,
+    })
+    .await?;
 
     let response = app
         .post("/register")
@@ -318,6 +324,11 @@ async fn database_sessions_can_be_revoked(app: Application) -> laravel::Result<(
 #[laravel::test(app = live_oauth_app)]
 async fn live_oauth_social_fake_signs_in_without_creating_org(app: Application) -> laravel::Result<()> {
     create!(User::factory() { is_super_admin: true }).await?;
+    let mut settings = SystemSetting::current().await?;
+    update!(settings {
+        allow_public_registration: true,
+    })
+    .await?;
     let social = social::fake().with(
         Provider::GOOGLE,
         social::User::fake("google-999")

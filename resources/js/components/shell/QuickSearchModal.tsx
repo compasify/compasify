@@ -50,6 +50,7 @@ import { useDensity } from '@/hooks/useDensity';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
 import { docsRequest } from '@/lib/docsApi';
+import { stripDiacritics, shortcutLabel } from '@/lib/utils';
 import type { SharedPageProps } from '@/types/auth';
 import type { Locale } from '@/types/auth';
 import { DOCS_COMMAND_ACTIONS_EVENT, type DocsCommandAction, type DocsCommandIconKey } from '@/types/docs';
@@ -83,6 +84,7 @@ interface QuickSearchIssue {
     id: number;
     key: string;
     summary: string;
+    redmine_number?: string | null;
     status_name: string;
     issue_type_slug?: string;
     issue_type_color?: string;
@@ -224,7 +226,7 @@ export function QuickSearchModal({
         router.patch('/profile/locale', { locale: next }, { preserveScroll: true, preserveState: true });
     };
 
-    const qLower = query.trim().toLowerCase();
+    const qLower = stripDiacritics(query.trim()).toLowerCase();
     const question = query.trim();
     const answer = ask && ask.question === question ? ask : null;
 
@@ -410,7 +412,9 @@ export function QuickSearchModal({
         ];
 
         if (!qLower) return items;
-        return items.filter((item) => item.label.toLowerCase().includes(qLower) || item.id.includes(qLower));
+        return items.filter(
+            (item) => stripDiacritics(item.label).toLowerCase().includes(qLower) || item.id.includes(qLower),
+        );
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [qLower, locale, onOpenCreate, onOpenShortcuts, t, canCreateProject]);
 
@@ -421,7 +425,9 @@ export function QuickSearchModal({
     const visibleDocsActions = useMemo(() => {
         const enabled = docsActions.filter((a) => !a.disabled);
         if (!qLower) return enabled;
-        return enabled.filter((a) => a.label.toLowerCase().includes(qLower) || a.id.toLowerCase().includes(qLower));
+        return enabled.filter(
+            (a) => stripDiacritics(a.label).toLowerCase().includes(qLower) || a.id.toLowerCase().includes(qLower),
+        );
     }, [docsActions, qLower]);
 
     const pages = results.pages ?? [];
@@ -471,6 +477,14 @@ export function QuickSearchModal({
                                         <span className="font-mono text-xs font-semibold text-[var(--accent-fg)]">
                                             {issue.key}
                                         </span>
+                                        {issue.redmine_number && (
+                                            <span
+                                                className="font-mono text-xs text-[var(--text-muted)]"
+                                                title={t('commandPalette.redmineNumber')}
+                                            >
+                                                #{issue.redmine_number}
+                                            </span>
+                                        )}
                                         <span className="flex-1 truncate font-medium text-[var(--text-primary)]">
                                             {issue.summary}
                                         </span>
@@ -575,7 +589,9 @@ export function QuickSearchModal({
                                         />
                                         <span className="font-medium text-[var(--text-primary)]">{p.name}</span>
                                         <span className="font-mono text-xs text-[var(--text-muted)]">{p.key}</span>
-                                        <CommandShortcut>{p.template}</CommandShortcut>
+                                        <CommandShortcut>
+                                            {p.template === 'kanban' ? t('projects.kanban') : t('projects.scrum')}
+                                        </CommandShortcut>
                                     </CommandItem>
                                 ))}
                             </CommandGroup>
@@ -697,7 +713,7 @@ export function QuickSearchModal({
                     </CommandList>
                     <div className="flex items-center justify-between border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2 text-[11px] text-[var(--text-muted)]">
                         <span>{t('commandPalette.hint')}</span>
-                        <span className="font-mono">⌘K /</span>
+                        <span className="font-mono">{shortcutLabel('K')}</span>
                     </div>
                 </Command>
             </DialogContent>

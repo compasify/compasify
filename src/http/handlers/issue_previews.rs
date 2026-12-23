@@ -1,6 +1,6 @@
 use laravel::auth::Access;
 use laravel::prelude::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{Issue, IssueKeyRedirect, IssuePolicy, OrganizationMember, Page, PagePolicy, User};
@@ -31,7 +31,7 @@ pub async fn show(
 
     let org = ensure_user_has_organization(&mut user).await?;
 
-    let mut issue =
+    let issue =
         if let Some(found) = Issue::first_where(Issue::organization_id.eq(org.id) & Issue::key.eq(&upper_key)).await? {
             found
         } else if let Some(redir) = IssueKeyRedirect::first_where(
@@ -89,18 +89,6 @@ pub async fn show(
 
     user.authorize(IssuePolicy::view, &issue).await?;
 
-    issue
-        .load((Issue::status, Issue::priority, Issue::issue_type, Issue::assignee))
-        .await?;
-
-    Ok(Json(json!({
-        "id": issue.id,
-        "key": issue.key,
-        "summary": issue.summary,
-        "status": *issue.status,
-        "priority": *issue.priority,
-        "issue_type": *issue.issue_type,
-        "assignee": issue.assignee.as_ref().map(User::to_summary),
-        "url": format!("/browse/{}", issue.key),
-    })))
+    let preview = docs::issue_preview(&user, issue).await?.or_abort(404)?;
+    Ok(Json(preview))
 }

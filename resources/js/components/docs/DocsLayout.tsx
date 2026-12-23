@@ -1,5 +1,6 @@
 import { usePage } from '@inertiajs/react';
 import { type ReactNode, useEffect, useState } from 'react';
+import { AiEnabledContext } from '@/components/editor/extensions/DocEditorContext';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
@@ -16,6 +17,7 @@ export function DocsLayout({
     project,
     tree,
     activePageId = null,
+    aiEnabled = true,
     canCreate,
     canAdminSpace = false,
     onCreatePage,
@@ -28,6 +30,7 @@ export function DocsLayout({
     project?: Project | null;
     tree: PageTreeItem[];
     activePageId?: number | null;
+    aiEnabled?: boolean;
     canCreate: boolean;
     canAdminSpace?: boolean;
     onCreatePage: (
@@ -88,7 +91,9 @@ export function DocsLayout({
                     onCreateSpace={onCreateSpace}
                 />
             </div>
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                <AiEnabledContext.Provider value={aiEnabled}>{children}</AiEnabledContext.Provider>
+            </div>
         </div>
     );
 

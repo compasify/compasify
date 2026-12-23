@@ -910,3 +910,117 @@ async fn no_default_features_rejects_agent_writes_while_preserving_reads_and_hum
 
     Ok(())
 }
+
+#[cfg(feature = "agent-runtime")]
+static RELAY_PORT: std::sync::LazyLock<u16> = std::sync::LazyLock::new(|| {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|listener| listener.local_addr())
+        .expect("a free port")
+        .port()
+});
+
+#[cfg(feature = "agent-runtime")]
+fn listening_app() -> Application {
+    app::testing::configure()
+        .with_env("SERVER_PORT", RELAY_PORT.to_string())
+        .create()
+}
+
+#[cfg(feature = "agent-runtime")]
+#[laravel::test(app = listening_app)]
+async fn a_personal_key_works_over_mcp_within_its_scopes_and_projects(app: Application) -> laravel::Result<()> {
+    let _env = EnvRestore::set(&[
+        ("COMPASIFY_MCP_HTTP_ENABLED", "1"),
+        ("COMPASIFY_MCP_LOOPBACK_HTTP", "1"),
+        ("COMPASIFY_MCP_ALLOWED_ORIGINS", "https://allowed.example"),
+    ])
+    .await;
+    let f = setup_fixture(&app).await?;
+    let server = tokio::spawn(app.clone().serve(("127.0.0.1", *RELAY_PORT)));
+    for _ in 0..100 {
+        if tokio::net::TcpStream::connect(("127.0.0.1", *RELAY_PORT)).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    let initialized: Value = app
+        .post("/mcp")
+        .token(&f.owner_token)
+        .header("host", "localhost")
+        .header("accept", "application/json, text/event-stream")
+        .header("content-type", "application/json")
+        .body(
+            json!({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": { "protocolVersion": "2025-11-25" }
+            })
+            .to_string(),
+        )
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(initialized["result"]["protocolVersion"], "2025-06-18");
+
+    let created = mcp_result_json(
+        &mcp_call(
+            &app,
+            &f.owner_token,
+            2,
+            "create_issue",
+            json!({ "project_id": f.project.id, "summary": "Sign-in fails" }),
+        )
+        .await,
+    );
+    let key = created["key"].as_str().expect("issue key").to_owned();
+    mcp_result_json(
+        &mcp_call(
+            &app,
+            &f.owner_token,
+            3,
+            "update_issue",
+            json!({ "key": key, "summary": "Sign-in fails after reset" }),
+        )
+        .await,
+    );
+    mcp_result_json(
+        &mcp_call(
+            &app,
+            &f.owner_token,
+            4,
+            "log_work",
+            json!({ "key": key, "time_spent": "1h 30m" }),
+        )
+        .await,
+    );
+    let read = mcp_result_json(&mcp_call(&app, &f.owner_token, 5, "issue", json!({ "key": key })).await);
+    assert_eq!(read["summary"], "Sign-in fails after reset");
+
+    let reader = create_human_token(&f.owner, "reader", vec!["read:issues"]).await?;
+    let refused = mcp_call(
+        &app,
+        &reader,
+        6,
+        "create_issue",
+        json!({ "project_id": f.project.id, "summary": "Not allowed" }),
+    )
+    .await;
+    assert_eq!(refused["error"]["message"], "Tool unavailable");
+
+    let raw = create_human_token(&f.owner, "one project", vec!["read", "write"]).await?;
+    let mut limited =
+        PersonalApiToken::first_where(PersonalApiToken::token_hash.eq(hex::encode(Sha256::digest(raw.as_bytes()))))
+            .await?
+            .unwrap();
+    update!(limited {
+        project_ids: Some(DbJson(vec![f.other_project.id]))
+    })
+    .await?;
+    let hidden = mcp_call(&app, &raw, 7, "issue", json!({ "key": key })).await;
+    assert_eq!(hidden["result"]["isError"], json!(true));
+    let agent_only = mcp_call(&app, &raw, 8, "agent_run_status", json!({ "run_id": 1 })).await;
+    assert_eq!(agent_only["error"]["message"], "Tool unavailable");
+
+    server.abort();
+    Ok(())
+}

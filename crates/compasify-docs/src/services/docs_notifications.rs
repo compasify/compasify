@@ -41,6 +41,40 @@ pub fn is_notifications_suppressed() -> bool {
         )
 }
 
+/// One notification in both languages of the app; each recipient gets the one for their locale.
+struct PageMessage {
+    event_type: &'static str,
+    en: PageText,
+    vi: PageText,
+}
+
+struct PageText {
+    label: &'static str,
+    title: String,
+    body: String,
+}
+
+impl PageMessage {
+    fn in_locale(&self, locale: &str) -> &PageText {
+        if locale.starts_with("vi") { &self.vi } else { &self.en }
+    }
+}
+
+fn text(label: &'static str, title: String, body: impl Into<String>) -> PageText {
+    PageText {
+        label,
+        title,
+        body: body.into(),
+    }
+}
+
+/// What someone wrote with the event, shortened; it is never translated.
+fn written(raw: Option<&str>, max: usize) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(max).collect())
+}
+
 pub async fn dispatch_page_mentions(
     page: &Page,
     actor: &User,
@@ -65,7 +99,20 @@ pub async fn dispatch_page_mentions(
     let project_id = page.project_id().await?;
     let url = page.url_for(project_id);
     let full_url = format!("{}{}", laravel::config().app.url.trim_end_matches('/'), url);
-    let title = format!("{} mentioned you in \"{}\"", actor.name, page.title);
+    let (name, page_title) = (&actor.name, &page.title);
+    let message = PageMessage {
+        event_type: "page_mentioned",
+        en: text(
+            "Mentioned you",
+            format!("{name} mentioned you in \"{page_title}\""),
+            excerpt,
+        ),
+        vi: text(
+            "Nhắc đến bạn",
+            format!("{name} đã nhắc đến bạn trong \"{page_title}\""),
+            excerpt,
+        ),
+    };
     let mut notified = Vec::new();
 
     for uid in targets {
@@ -93,10 +140,7 @@ pub async fn dispatch_page_mentions(
             page,
             Some(actor),
             &recipient,
-            "page_mentioned",
-            "Mentioned you",
-            &title,
-            excerpt,
+            &message,
             &url,
             &full_url,
             allow_in_app,
@@ -128,14 +172,21 @@ pub async fn dispatch_page_updated(page: &Page, actor: &User, skip_user_ids: &[u
     let project_id = page.project_id().await?;
     let url = page.url_for(project_id);
     let full_url = format!("{}{}", laravel::config().app.url.trim_end_matches('/'), url);
-    let title = format!("{} updated \"{}\"", actor.name, page.title);
-    let body: String = page
-        .content_stripped
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.chars().take(180).collect())
-        .unwrap_or_else(|| format!("{} updated this page.", actor.name));
+    let (name, page_title) = (&actor.name, &page.title);
+    let excerpt = written(page.content_stripped.as_deref(), 180);
+    let message = PageMessage {
+        event_type: "page_updated",
+        en: text(
+            "Page updated",
+            format!("{name} updated \"{page_title}\""),
+            excerpt.clone().unwrap_or_else(|| format!("{name} updated this page.")),
+        ),
+        vi: text(
+            "Trang được cập nhật",
+            format!("{name} đã cập nhật \"{page_title}\""),
+            excerpt.unwrap_or_else(|| format!("{name} đã cập nhật trang này.")),
+        ),
+    };
 
     for uid in targets {
         if !valid_members.contains(&uid) {
@@ -166,10 +217,7 @@ pub async fn dispatch_page_updated(page: &Page, actor: &User, skip_user_ids: &[u
             page,
             Some(actor),
             &recipient,
-            "page_updated",
-            "Page updated",
-            &title,
-            &body,
+            &message,
             &url,
             &full_url,
             allow_in_app,
@@ -201,15 +249,25 @@ pub async fn dispatch_page_published(
     let project_id = page.project_id().await?;
     let url = page.url_for(project_id);
     let full_url = format!("{}{}", laravel::config().app.url.trim_end_matches('/'), url);
-    let title = match version_name.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(name) => format!("{} updated \"{}\" ({})", actor.name, page.title, name),
-        None => format!("{} updated \"{}\"", actor.name, page.title),
+    let (name, page_title) = (&actor.name, &page.title);
+    let version = written(version_name, usize::MAX)
+        .map(|version| format!(" ({version})"))
+        .unwrap_or_default();
+    let note = written(version_note, 240);
+    let message = PageMessage {
+        event_type: "page_updated",
+        en: text(
+            "Page updated",
+            format!("{name} updated \"{page_title}\"{version}"),
+            note.clone()
+                .unwrap_or_else(|| format!("{name} published an update to \"{page_title}\".")),
+        ),
+        vi: text(
+            "Trang được cập nhật",
+            format!("{name} đã cập nhật \"{page_title}\"{version}"),
+            note.unwrap_or_else(|| format!("{name} đã phát hành bản cập nhật của \"{page_title}\".")),
+        ),
     };
-    let body: String = version_note
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.chars().take(240).collect())
-        .unwrap_or_else(|| format!("{} published an update to \"{}\".", actor.name, page.title));
 
     let mut notified = 0usize;
     for uid in targets {
@@ -237,10 +295,7 @@ pub async fn dispatch_page_published(
             page,
             Some(actor),
             &recipient,
-            "page_updated",
-            "Page updated",
-            &title,
-            &body,
+            &message,
             &url,
             &full_url,
             allow_in_app,
@@ -277,7 +332,16 @@ pub async fn dispatch_page_commented(
     let project_id = page.project_id().await?;
     let url = page.url_for(project_id);
     let full_url = format!("{}{}", laravel::config().app.url.trim_end_matches('/'), url);
-    let title = format!("{} commented on \"{}\"", actor.name, page.title);
+    let (name, page_title) = (&actor.name, &page.title);
+    let message = PageMessage {
+        event_type: "page_commented",
+        en: text("New comment", format!("{name} commented on \"{page_title}\""), excerpt),
+        vi: text(
+            "Bình luận mới",
+            format!("{name} đã bình luận về \"{page_title}\""),
+            excerpt,
+        ),
+    };
 
     for uid in targets {
         if !valid_members.contains(&uid) {
@@ -304,10 +368,7 @@ pub async fn dispatch_page_commented(
             page,
             Some(actor),
             &recipient,
-            "page_commented",
-            "New comment",
-            &title,
-            excerpt,
+            &message,
             &url,
             &full_url,
             allow_in_app,
@@ -326,17 +387,21 @@ pub async fn dispatch_page_approval_requested(
     note: Option<&str>,
 ) -> laravel::Result<()> {
     let targets: Vec<u64> = reviewer_ids.iter().copied().filter(|uid| *uid != actor.id).collect();
-    let title = format!("{} requested your approval on \"{}\"", actor.name, page.title);
-    let body = note
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.chars().take(180).collect::<String>())
-        .unwrap_or_else(|| format!("{} requested your review on this page.", actor.name));
-    let message = ApprovalMessage {
+    let (name, page_title) = (&actor.name, &page.title);
+    let note = written(note, 180);
+    let message = PageMessage {
         event_type: "page_approval_requested",
-        label: "Approval requested",
-        title: &title,
-        body: &body,
+        en: text(
+            "Approval requested",
+            format!("{name} requested your approval on \"{page_title}\""),
+            note.clone()
+                .unwrap_or_else(|| format!("{name} requested your review on this page.")),
+        ),
+        vi: text(
+            "Cần bạn duyệt",
+            format!("{name} gửi \"{page_title}\" cho bạn duyệt"),
+            note.unwrap_or_else(|| format!("{name} nhờ bạn duyệt trang này.")),
+        ),
     };
     send_approval_message(page, Some(actor), &targets, &message).await
 }
@@ -359,32 +424,44 @@ pub async fn dispatch_page_approval_decided(
     comment: Option<&str>,
 ) -> laravel::Result<()> {
     let targets: Vec<u64> = recipient_ids.iter().copied().filter(|uid| *uid != actor.id).collect();
-    let event_label = match outcome {
-        ApprovalOutcome::ChangesRequested | ApprovalOutcome::ChangesRequestedByAdmin => "Changes requested",
-        _ => "Page approved",
-    };
-    let title = match outcome {
-        ApprovalOutcome::Approved => format!("{} approved \"{}\"", actor.name, page.title),
-        ApprovalOutcome::ChangesRequested => format!("{} requested changes on \"{}\"", actor.name, page.title),
-        ApprovalOutcome::ApprovedByAdmin => {
-            format!("{} approved \"{}\" as a space administrator", actor.name, page.title)
-        }
-        ApprovalOutcome::ChangesRequestedByAdmin => format!(
-            "{} requested changes on \"{}\" as a space administrator",
-            actor.name, page.title
+    let (name, page_title) = (&actor.name, &page.title);
+    let (en_title, vi_title) = match outcome {
+        ApprovalOutcome::Approved => (
+            format!("{name} approved \"{page_title}\""),
+            format!("{name} đã duyệt \"{page_title}\""),
         ),
-        ApprovalOutcome::CompletedByReviewerRemoval => format!("\"{}\" is now approved", page.title),
+        ApprovalOutcome::ChangesRequested => (
+            format!("{name} requested changes on \"{page_title}\""),
+            format!("{name} yêu cầu chỉnh sửa \"{page_title}\""),
+        ),
+        ApprovalOutcome::ApprovedByAdmin => (
+            format!("{name} approved \"{page_title}\" as a space administrator"),
+            format!("{name} đã duyệt \"{page_title}\" với quyền quản trị không gian"),
+        ),
+        ApprovalOutcome::ChangesRequestedByAdmin => (
+            format!("{name} requested changes on \"{page_title}\" as a space administrator"),
+            format!("{name} yêu cầu chỉnh sửa \"{page_title}\" với quyền quản trị không gian"),
+        ),
+        ApprovalOutcome::CompletedByReviewerRemoval => (
+            format!("\"{page_title}\" is now approved"),
+            format!("\"{page_title}\" đã được duyệt"),
+        ),
     };
-    let body = comment
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.chars().take(180).collect::<String>())
-        .unwrap_or_else(|| title.clone());
-    let message = ApprovalMessage {
+    let (en_label, vi_label) = match outcome {
+        ApprovalOutcome::ChangesRequested | ApprovalOutcome::ChangesRequestedByAdmin => {
+            ("Changes requested", "Yêu cầu chỉnh sửa")
+        }
+        _ => ("Page approved", "Trang đã được duyệt"),
+    };
+    let comment = written(comment, 180);
+    let (en_body, vi_body) = (
+        comment.clone().unwrap_or_else(|| en_title.clone()),
+        comment.unwrap_or_else(|| vi_title.clone()),
+    );
+    let message = PageMessage {
         event_type: "page_approval_decided",
-        label: event_label,
-        title: &title,
-        body: &body,
+        en: text(en_label, en_title, en_body),
+        vi: text(vi_label, vi_title, vi_body),
     };
     send_approval_message(page, Some(actor), &targets, &message).await
 }
@@ -398,23 +475,31 @@ pub async fn dispatch_page_approval_handed_over(
     comment: Option<&str>,
     is_current: bool,
 ) -> laravel::Result<()> {
-    let note = comment
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.chars().take(180).collect::<String>());
-    let body = note.clone().unwrap_or_else(|| {
-        if is_current {
-            format!("{} asked you to review this page instead.", actor.name)
-        } else {
-            "You will be asked to review this page when its step starts.".to_owned()
-        }
-    });
-    let title = format!("{} handed you their review of \"{}\"", actor.name, page.title);
-    let message = ApprovalMessage {
+    let (name, page_title) = (&actor.name, &page.title);
+    let note = written(comment, 180);
+    let (en_body, vi_body) = if is_current {
+        (
+            format!("{name} asked you to review this page instead."),
+            format!("{name} nhờ bạn duyệt trang này thay."),
+        )
+    } else {
+        (
+            "You will be asked to review this page when its step starts.".to_owned(),
+            "Bạn sẽ được nhắc duyệt trang này khi đến bước của mình.".to_owned(),
+        )
+    };
+    let message = PageMessage {
         event_type: "page_approval_requested",
-        label: "Approval requested",
-        title: &title,
-        body: &body,
+        en: text(
+            "Approval requested",
+            format!("{name} handed you their review of \"{page_title}\""),
+            note.clone().unwrap_or(en_body),
+        ),
+        vi: text(
+            "Cần bạn duyệt",
+            format!("{name} bàn giao cho bạn việc duyệt \"{page_title}\""),
+            note.clone().unwrap_or(vi_body),
+        ),
     };
     send_approval_message(page, Some(actor), &[reviewer_id], &message).await?;
 
@@ -424,36 +509,38 @@ pub async fn dispatch_page_approval_handed_over(
     let Some(reviewer) = User::find(reviewer_id).await? else {
         return Ok(());
     };
-    let title = format!(
-        "{} handed their review of \"{}\" to {}",
-        actor.name, page.title, reviewer.name
+    let reviewer_name = &reviewer.name;
+    let en_title = format!("{name} handed their review of \"{page_title}\" to {reviewer_name}");
+    let vi_title = format!("{name} đã bàn giao việc duyệt \"{page_title}\" cho {reviewer_name}");
+    let (en_body, vi_body) = (
+        note.clone().unwrap_or_else(|| en_title.clone()),
+        note.unwrap_or_else(|| vi_title.clone()),
     );
-    let message = ApprovalMessage {
+    let message = PageMessage {
         event_type: "page_approval_handed_over",
-        label: "Review handed over",
-        title: &title,
-        body: note.as_deref().unwrap_or(&title),
+        en: text("Review handed over", en_title, en_body),
+        vi: text("Đã bàn giao việc duyệt", vi_title, vi_body),
     };
     send_approval_message(page, Some(actor), &[requester_id], &message).await
 }
 
 /// Reminds reviewers who have not answered that the page's approval is due within a day.
 pub async fn dispatch_page_approval_due_soon(page: &Page, reviewer_ids: &[u64]) -> laravel::Result<()> {
-    let title = format!("Your review of \"{}\" is due within 24 hours", page.title);
-    let message = ApprovalMessage {
+    let page_title = &page.title;
+    let message = PageMessage {
         event_type: "page_approval_due_soon",
-        label: "Approval due soon",
-        title: &title,
-        body: "Open the page to approve it, request changes, or hand the review over.",
+        en: text(
+            "Approval due soon",
+            format!("Your review of \"{page_title}\" is due within 24 hours"),
+            "Open the page to approve it, request changes, or hand the review over.",
+        ),
+        vi: text(
+            "Sắp đến hạn duyệt",
+            format!("Còn chưa đầy 24 giờ để bạn duyệt \"{page_title}\""),
+            "Mở trang để duyệt, yêu cầu chỉnh sửa hoặc bàn giao cho người khác.",
+        ),
     };
     send_approval_message(page, None, reviewer_ids, &message).await
-}
-
-struct ApprovalMessage<'a> {
-    event_type: &'a str,
-    label: &'a str,
-    title: &'a str,
-    body: &'a str,
 }
 
 /// Delivers to active members who can view the page, as each one's settings allow. A failed
@@ -462,7 +549,7 @@ async fn send_approval_message(
     page: &Page,
     actor: Option<&User>,
     recipient_ids: &[u64],
-    message: &ApprovalMessage<'_>,
+    message: &PageMessage,
 ) -> laravel::Result<()> {
     if is_notifications_suppressed() || page.is_deleted() || recipient_ids.is_empty() {
         return Ok(());
@@ -489,7 +576,7 @@ async fn send_approval_message_to(
     actor: Option<&User>,
     url: &str,
     full_url: &str,
-    message: &ApprovalMessage<'_>,
+    message: &PageMessage,
 ) -> laravel::Result<()> {
     let Some(recipient) = User::find(user_id).await? else {
         return Ok(());
@@ -505,10 +592,7 @@ async fn send_approval_message_to(
         page,
         actor,
         &recipient,
-        message.event_type,
-        message.label,
-        message.title,
-        message.body,
+        message,
         url,
         full_url,
         pref.channel_in_app,
@@ -543,20 +627,26 @@ pub async fn dispatch_page_verification_expired(page: &Page) -> laravel::Result<
     let project_id = page.project_id().await?;
     let url = page.url_for(project_id);
     let full_url = format!("{}{}", laravel::config().app.url.trim_end_matches('/'), url);
-    let title = format!("Verification expired for \"{}\"", page.title);
-    let body = format!(
-        "Verification for \"{}\" has expired and the page now needs review.",
-        page.title
-    );
+    let page_title = &page.title;
+    let message = PageMessage {
+        event_type: "page_verification_expired",
+        en: text(
+            "Verification expired",
+            format!("Verification expired for \"{page_title}\""),
+            format!("Verification for \"{page_title}\" has expired and the page now needs review."),
+        ),
+        vi: text(
+            "Hết hạn xác minh",
+            format!("\"{page_title}\" đã hết hạn xác minh"),
+            format!("Trang \"{page_title}\" đã hết hạn xác minh và cần được xem lại."),
+        ),
+    };
 
     deliver_notification(
         page,
         None,
         &recipient,
-        "page_verification_expired",
-        "Verification expired",
-        &title,
-        &body,
+        &message,
         &url,
         &full_url,
         allow_in_app,
@@ -581,15 +671,19 @@ async fn deliver_notification(
     page: &Page,
     actor: Option<&User>,
     recipient: &User,
-    event_type: &str,
-    event_label: &str,
-    title: &str,
-    body: &str,
+    message: &PageMessage,
     url: &str,
     full_url: &str,
     allow_in_app: bool,
     allow_instant_email: bool,
 ) -> laravel::Result<()> {
+    let is_vietnamese = recipient.locale.starts_with("vi");
+    let event_type = message.event_type;
+    let PageText {
+        label: event_label,
+        title,
+        body,
+    } = message.in_locale(&recipient.locale);
     if allow_in_app {
         let notification = create!(Notification {
             organization_id: page.organization_id,
@@ -623,13 +717,17 @@ async fn deliver_notification(
     }
 
     if allow_instant_email {
-        let actor_name = actor.map_or_else(|| "System".to_owned(), |a| a.name.clone());
+        let actor_name = actor.map_or_else(
+            || if is_vietnamese { "Hệ thống" } else { "System" }.to_owned(),
+            |a| a.name.clone(),
+        );
         let mail_item = PageNotificationMail {
             page_title: page.title.clone(),
             actor_name,
-            event_label: event_label.to_owned(),
+            event_label: (*event_label).to_owned(),
             body: body.to_owned(),
             page_url: full_url.to_owned(),
+            is_vietnamese,
         };
         mail::to(recipient).send(mail_item).await?;
         dev_mailbox::record(

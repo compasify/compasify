@@ -681,6 +681,22 @@ export function ProjectIntegrationsSection({
                                                 )}
                                                 <Button
                                                     type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    className="h-7 text-[11px]"
+                                                    title={t('enterpriseIntegrations.gitlab.linkHistoryHint')}
+                                                    onClick={() =>
+                                                        router.post(
+                                                            `/projects/${project.id}/gitlab/repo-mappings/${rm.id}/history`,
+                                                            {},
+                                                            { preserveScroll: true, onError: showInertiaError },
+                                                        )
+                                                    }
+                                                >
+                                                    {t('enterpriseIntegrations.gitlab.linkHistory')}
+                                                </Button>
+                                                <Button
+                                                    type="button"
                                                     size="icon"
                                                     variant="ghost"
                                                     className="h-7 w-7 text-[var(--danger-fg)]"

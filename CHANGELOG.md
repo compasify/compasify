@@ -1,0 +1,30 @@
+# Changelog
+
+## 0.1.0 (Unreleased)
+
+Read [docs/UPGRADE.md](docs/UPGRADE.md) before updating an existing installation.
+
+### Added
+
+- nginx sample, backup and restore scripts, and a [self-hosting guide](docs/self-hosting.md).
+- Custom CA certificate for the SMTP server in System Settings.
+- `TRUSTED_PROXIES`, so rate limits see the real client address behind a proxy.
+- Limit of 5 password reset requests a minute for each address.
+- CI builds the Docker image, starts the Compose stack, and runs the whole frontend test suite.
+
+### Changed
+
+- Docker Compose requires `APP_KEY`, `POSTGRES_PASSWORD` and `REVERB_APP_SECRET`, publishes ports on `127.0.0.1`, passes optional settings to the app containers, rotates logs, and runs the app as an unprivileged user.
+- The browser finds Reverb at the address of the page, so one image works on any host.
+- Public registration is closed on new installations.
+
+### Removed
+
+- The hourly sample `inspire` task.
+
+### Security
+
+- Outside the `local` and `testing` environments, the app refuses to start with the previously published `APP_KEY` or Reverb secret.
+- SMTP credentials are never sent over an unencrypted connection.
+- Webhooks with an empty secret are rejected.
+- `/_dev/mailbox` exists only in the `local` and `testing` environments with debug on.

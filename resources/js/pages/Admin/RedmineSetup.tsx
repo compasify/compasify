@@ -13,6 +13,7 @@ import { request } from '@/lib/sync';
 import type { SourceGrant } from '@/lib/syncApps';
 import RedmineConflicts from './RedmineConflicts';
 import RedmineImportPanel from './RedmineImportPanel';
+import { RedmineAccessHelp } from './RedmineImportRun';
 
 type Resource =
     | 'projects'
@@ -394,14 +395,6 @@ function ConnectionForm({
                             </SelectContent>
                         </Select>
                     </div>
-                    {!reauthenticateId && (
-                        <label className="space-y-1.5">
-                            <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                {t('redmine.relink')}
-                            </span>
-                            <Input name="relink" inputMode="numeric" pattern="[1-9][0-9]*" />
-                        </label>
-                    )}
                     <label className="space-y-1.5">
                         <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                             {t('redmine.url')}
@@ -505,6 +498,15 @@ function ConnectionForm({
                             aria-label={t('redmine.ca')}
                             spellCheck={false}
                         />
+                    </details>
+                )}
+                {!reauthenticateId && (
+                    <details>
+                        <summary className="cursor-pointer text-sm">{t('redmine.relinkTitle')}</summary>
+                        <label className="mt-2 block max-w-md space-y-1.5">
+                            <span className="block text-xs text-[var(--text-muted)]">{t('redmine.relink')}</span>
+                            <Input name="relink" inputMode="numeric" pattern="[1-9][0-9]*" />
+                        </label>
                     </details>
                 )}
                 <p className={muted}>{t('redmine.disclose')}</p>
@@ -1883,6 +1885,7 @@ export default function RedmineSetup({
                 {error && (
                     <p className="text-sm text-red-600" role="alert">
                         {error}
+                        {error === t('redmine.forbidden') && <RedmineAccessHelp />}
                     </p>
                 )}
                 {!source ? (
@@ -2075,6 +2078,7 @@ export default function RedmineSetup({
                                             <RedmineImportPanel
                                                 key={`import-${source.connection_id}`}
                                                 connectionId={source.connection_id}
+                                                baseUrl={source.base_url}
                                                 scannedTotal={activeScannedTotal}
                                                 scopeKey={activeProjectIds.join(',')}
                                                 streamCounts={streamCounts}

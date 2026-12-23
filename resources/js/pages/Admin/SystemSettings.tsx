@@ -77,7 +77,7 @@ const DEFAULT_ANNOUNCEMENT: SystemAnnouncementSettingsDto = {
 };
 
 const DEFAULT_ACCESS: SystemAccessSettingsDto = {
-    allow_public_registration: true,
+    allow_public_registration: false,
     allowed_signup_domains: [],
     allow_password_login: true,
     maintenance_mode: false,
@@ -94,6 +94,7 @@ const DEFAULT_MAIL: SystemMailSettingsDto = {
     mail_smtp_username: null,
     has_smtp_password: false,
     mail_smtp_encryption: 'starttls',
+    mail_smtp_custom_ca_pem: null,
     env_mail_driver: 'log',
     env_from_address: 'hello@example.com',
 };

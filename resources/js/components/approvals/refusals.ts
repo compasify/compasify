@@ -34,6 +34,11 @@ export const REFUSALS: Record<string, Refusal> = {
     'Choose active members of this organization; guests and agents cannot approve.': 'activeMembers',
     'Choose groups of this organization.': 'organizationGroups',
     'A step has at most 25 reviewers. Choose fewer people.': 'fewerPeople',
+    'This approval request is no longer open. Reload the page to see the current one.': 'noLongerOpen',
+    'There is no active approval request for this page.': 'noActiveRequest',
+    'The due date has already passed. Choose a later date.': 'dueDatePassed',
+    'The approval flow has no such step.': 'flowChanged',
+    'The approval flow already names who approves this step.': 'flowNamesApprover',
 };
 
 /** The same for refusals that name a step. */

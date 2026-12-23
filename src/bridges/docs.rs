@@ -14,7 +14,9 @@ use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
 use crate::actions::issues::create::{CreateIssueParams, create_user_issue, resolve_mentioned_targets};
-use crate::models::{AgentDelivery, Issue, IssueKeyRedirect, IssuePolicy, IssueType, Page, SignalEvent, User};
+use crate::models::{
+    AgentDelivery, Issue, IssueDevLink, IssueKeyRedirect, IssuePolicy, IssueType, Page, SignalEvent, User,
+};
 
 pub struct AppDocsHost;
 
@@ -68,7 +70,9 @@ pub async fn issue_preview_model(user: &User, mut issue: Issue) -> laravel::Resu
     issue
         .load((Issue::status, Issue::priority, Issue::issue_type, Issue::assignee))
         .await?;
+    let merge_requests = IssueDevLink::merge_requests(&[issue.id]).await?.remove(&issue.id);
     Ok(Some(json!({
+        "merge_requests": merge_requests.unwrap_or_default(),
         "id": issue.id,
         "key": issue.key,
         "summary": issue.summary,

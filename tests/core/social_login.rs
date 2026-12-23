@@ -46,6 +46,12 @@ fn parse_query_map(location: &str) -> HashMap<String, String> {
 }
 
 async fn configure_provider_as_super_admin(app: &Application, super_admin: &User, provider: &str, payload: Value) {
+    // First-time social sign-ins create accounts only while registration is open.
+    app.patch("/admin/system-settings")
+        .acting_as(super_admin)
+        .json(json!({ "allow_public_registration": true }))
+        .await
+        .assert_redirect_to("/admin/system-settings");
     app.patch(format!("/admin/system-settings/social-providers/{provider}"))
         .acting_as(super_admin)
         .json(payload)

@@ -105,13 +105,13 @@ docker compose -f docker-compose.dev.yml exec app cargo run -- migrate --force
 
 ### Option 3: Production / Self-Hosted Docker
 
-Build and run the full release stack (app, worker, reverb, scheduler, PostgreSQL, Redis):
+Set `APP_KEY`, `POSTGRES_PASSWORD`, `REVERB_APP_SECRET` and `APP_URL` in `.env`, then build and run the full release stack (app, worker, reverb, scheduler, PostgreSQL, Redis):
 
 ```bash
 docker compose up -d --build
 ```
 
-Configure `APP_KEY`, `APP_URL`, `POSTGRES_*`, and `REVERB_*` in `.env` before deploying.
+Compose refuses to start while a secret is missing, and publishes its ports on `127.0.0.1` only. See [docs/self-hosting.md](docs/self-hosting.md) for the full installation behind nginx with HTTPS, and for backup and restore. Read [docs/UPGRADE.md](docs/UPGRADE.md) before updating an existing installation.
 
 For strict MSPDI XML validation in Project → Timeline → Schedule exchange, set `PLANNING_MSPDI_XSD` in the app process environment to the absolute path of a trusted, standalone Microsoft Project SDK XSD. In Docker, mount the schema read-only and use its path inside the container. Restart the app after changing the schema. Standard XML exchange is available without this setting.
 

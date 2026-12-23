@@ -97,6 +97,29 @@ export interface ConfluencePagePreviewDto {
     cached?: boolean;
 }
 
+export type ConfluenceUpdateMode = 'skip' | 'unedited' | 'overwrite';
+
+export interface ConfluenceImportReportDto {
+    files_imported: number;
+    files_not_imported: number;
+    files: { page: string; file: string; reason: string; detail: string | null }[];
+    unsupported_macros: Record<string, number>;
+    restricted_pages: number;
+    page_issue_count: number;
+    pages: { page: string; reason: string; detail: string | null }[];
+    unmatched_people: string[];
+    unmatched_people_count: number;
+    comments_imported: number;
+    pages_created: number;
+    pages_updated: number;
+    pages_already_imported: number;
+    pages_kept: number;
+    is_limit_reached: boolean;
+    notes: string[];
+    /** False when names were left out because someone else ran the import. */
+    is_complete: boolean;
+}
+
 export interface ConfluenceImportBatchDto {
     id: number;
     organization_id: number;
@@ -106,6 +129,9 @@ export interface ConfluenceImportBatchDto {
     started_by: number;
     status: string;
     pages_imported: number;
+    total_pages?: number | null;
+    pages_promoted?: number;
+    report?: ConfluenceImportReportDto;
     error_message: string | null;
     created_at: string;
     updated_at: string;
@@ -120,13 +146,15 @@ export interface ImportedDocDraftDto {
     parent_external_id: string | null;
     title: string;
     source_url: string;
-    content_json: Record<string, unknown>;
-    content_html: string;
-    content_markdown: string;
-    content_stripped: string;
-    created_by: number;
+    is_restricted?: boolean;
+    /** The draft list leaves the content out; it is loaded when a draft is opened. */
+    content_json?: Record<string, unknown>;
+    content_html?: string;
+    content_markdown?: string;
+    content_stripped?: string;
+    created_by?: number;
     created_at: string;
-    updated_at: string;
+    updated_at?: string;
     promoted_page_id?: number | null;
     promoted_page_url?: string | null;
 }

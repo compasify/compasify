@@ -5,9 +5,12 @@ use laravel::db;
 use laravel::event::{Event, listener};
 use laravel::mail;
 use laravel::model::create;
-use laravel::time::Timestamp;
+use laravel::queue::Attempt;
+use laravel::time::{Timestamp, ToSpan};
 
+use super::notification_text::NotificationText;
 use crate::events::{IssueCommented, IssueCreated, IssueUpdated, UserNotificationCreated};
+use crate::jobs::RetryIssueNotificationEmail;
 use crate::mail::IssueNotificationMail;
 use crate::models::{
     GroupMember, Issue, IssuePolicy, IssueWatcher, Notification, NotificationChannel, NotificationEmailMode,
@@ -18,124 +21,121 @@ use crate::models::{
 use crate::services::dev_mailbox;
 
 #[listener(queued)]
-pub async fn handle_issue_created(event: Event<IssueCreated>) -> laravel::Result<()> {
-    dispatch_notifications(
+pub async fn handle_issue_created(event: Event<IssueCreated>, attempt: &Attempt) -> laravel::Result<()> {
+    let job_id = attempt.id().to_string();
+    let announced = notify_recipients(
+        &job_id,
         event.issue_id,
         event.actor_id,
         NotificationEventType::IssueCreated,
-        format!("{} created", event.issue_key),
-        event.summary.clone(),
+        &NotificationText::created(&event.issue_key, &event.summary),
         &event.mentioned_user_ids,
         &event.mentioned_team_ids,
     )
-    .await?;
+    .await;
 
     if !event.mentioned_user_ids.is_empty() || !event.mentioned_team_ids.is_empty() {
-        dispatch_notifications(
+        notify_recipients(
+            &job_id,
             event.issue_id,
             event.actor_id,
             NotificationEventType::UserMentioned,
-            format!("Mentioned in {}", event.issue_key),
-            event.summary.clone(),
+            &NotificationText::mentioned(&event.issue_key, &event.summary),
             &event.mentioned_user_ids,
             &event.mentioned_team_ids,
         )
         .await?;
     }
 
-    Ok(())
+    announced?;
+    forget_deliveries(&job_id).await
 }
 
 #[listener(queued)]
-pub async fn handle_issue_updated(event: Event<IssueUpdated>) -> laravel::Result<()> {
+pub async fn handle_issue_updated(event: Event<IssueUpdated>, attempt: &Attempt) -> laravel::Result<()> {
+    let job_id = attempt.id().to_string();
     let is_moved = event.updated_fields.iter().any(|f| f == "key");
     let is_worklog_logged = event.updated_fields.iter().any(|f| f == "worklog");
-    let fields = if event.updated_fields.is_empty() {
-        "issue".to_owned()
-    } else {
-        event.updated_fields.join(", ")
-    };
-
-    let (event_type, title, body) = if is_moved {
+    let (event_type, text) = if is_moved {
         (
             NotificationEventType::IssueMoved,
-            format!("{} moved", event.issue_key),
-            format!("Issue {} was moved.", event.issue_key),
+            NotificationText::moved(&event.issue_key),
         )
     } else if is_worklog_logged {
         (
             NotificationEventType::WorklogLogged,
-            format!("Work logged on {}", event.issue_key),
-            format!("Work was logged on {}.", event.issue_key),
-        )
-    } else if event.assignee_changed {
-        (
-            NotificationEventType::IssueAssigned,
-            format!("{} updated ({fields})", event.issue_key),
-            format!("Updated {fields} on {}.", event.issue_key),
+            NotificationText::work_logged(&event.issue_key),
         )
     } else {
+        let event_type = if event.assignee_changed {
+            NotificationEventType::IssueAssigned
+        } else {
+            NotificationEventType::IssueUpdated
+        };
         (
-            NotificationEventType::IssueUpdated,
-            format!("{} updated ({fields})", event.issue_key),
-            format!("Updated {fields} on {}.", event.issue_key),
+            event_type,
+            NotificationText::updated(&event.issue_key, &event.updated_fields),
         )
     };
 
-    dispatch_notifications(
+    let announced = notify_recipients(
+        &job_id,
         event.issue_id,
         event.actor_id,
         event_type,
-        title,
-        body,
+        &text,
         &event.mentioned_user_ids,
         &event.mentioned_team_ids,
     )
-    .await?;
+    .await;
 
     if !event.mentioned_user_ids.is_empty() || !event.mentioned_team_ids.is_empty() {
-        dispatch_notifications(
+        let is_comment = event.updated_fields.iter().any(|f| f == "comment");
+        notify_recipients(
+            &job_id,
             event.issue_id,
             event.actor_id,
             NotificationEventType::UserMentioned,
-            format!("Mentioned in {}", event.issue_key),
-            format!("You were mentioned in {} description.", event.issue_key),
+            &NotificationText::mentioned_in_edit(&event.issue_key, is_comment),
             &event.mentioned_user_ids,
             &event.mentioned_team_ids,
         )
         .await?;
     }
 
-    Ok(())
+    announced?;
+    forget_deliveries(&job_id).await
 }
 
 #[listener(queued)]
-pub async fn handle_issue_commented(event: Event<IssueCommented>) -> laravel::Result<()> {
-    dispatch_notifications(
+pub async fn handle_issue_commented(event: Event<IssueCommented>, attempt: &Attempt) -> laravel::Result<()> {
+    let job_id = attempt.id().to_string();
+    let announced = notify_recipients(
+        &job_id,
         event.issue_id,
         event.actor_id,
         NotificationEventType::IssueCommented,
-        format!("New comment on {}", event.issue_key),
-        event.excerpt.clone(),
+        &NotificationText::commented(&event.issue_key, &event.excerpt),
         &event.mentioned_user_ids,
         &event.mentioned_team_ids,
     )
-    .await?;
+    .await;
 
     if !event.mentioned_user_ids.is_empty() || !event.mentioned_team_ids.is_empty() {
-        dispatch_notifications(
+        notify_recipients(
+            &job_id,
             event.issue_id,
             event.actor_id,
             NotificationEventType::UserMentioned,
-            format!("Mentioned in {} comment", event.issue_key),
-            event.excerpt.clone(),
+            &NotificationText::mentioned_in_comment(&event.issue_key, &event.excerpt),
             &event.mentioned_user_ids,
             &event.mentioned_team_ids,
         )
         .await?;
     }
 
-    Ok(())
+    announced?;
+    forget_deliveries(&job_id).await
 }
 
 pub async fn dispatch_notifications(
@@ -147,16 +147,39 @@ pub async fn dispatch_notifications(
     mentioned_user_ids: &[u64],
     mentioned_team_ids: &[u64],
 ) -> laravel::Result<()> {
+    let job_id = laravel::str::random(32);
+    notify_recipients(
+        &job_id,
+        issue_id,
+        actor_id,
+        event_type,
+        &NotificationText::verbatim(title, body),
+        mentioned_user_ids,
+        mentioned_team_ids,
+    )
+    .await?;
+    forget_deliveries(&job_id).await
+}
+
+/// Tells everyone the notification scheme names. One recipient's failure never stops the others, and
+/// running the same job again skips everyone it already reached.
+#[allow(clippy::too_many_arguments)]
+async fn notify_recipients(
+    job_id: &str,
+    issue_id: u64,
+    actor_id: u64,
+    event_type: NotificationEventType,
+    text: &NotificationText,
+    mentioned_user_ids: &[u64],
+    mentioned_team_ids: &[u64],
+) -> laravel::Result<()> {
     let Some(issue) = Issue::find(issue_id).await? else {
         return Ok(());
     };
     let Some(project) = Project::find(issue.project_id).await? else {
         return Ok(());
     };
-    let actor_name = User::find(actor_id)
-        .await?
-        .map(|u| u.name)
-        .unwrap_or_else(|| "Teammate".to_owned());
+    let actor_name = User::find(actor_id).await?.map(|u| u.name);
 
     let scheme_id = if let Some(sid) = project.notification_scheme_id {
         Some(sid)
@@ -245,7 +268,7 @@ pub async fn dispatch_notifications(
             }
         }
     }
-    let email_subject = IssueNotificationMail::subject_for(&issue.key, &title, reply_to.is_some());
+    let email_subject = IssueNotificationMail::subject_for(&issue.key, text.in_locale("en").0, reply_to.is_some());
     let thread_subject: String = email_subject.chars().take(480).collect();
     let thread_subject = thread_subject.as_str();
     let outbound_message_id = if has_email_recipient {
@@ -269,12 +292,67 @@ pub async fn dispatch_notifications(
         None
     };
 
+    let announcement = Announcement {
+        job_id,
+        issue: &issue,
+        actor_id,
+        event_type,
+        url: &url,
+        text,
+        actor_name,
+        full_url,
+        message_id: outbound_message_id,
+        reply_to,
+    };
+
+    let mut first_error = None;
     for (uid, (in_app, email)) in recipient_channels {
         if !valid_members.contains(&uid) {
             continue;
         }
+        if let Err(err) = announcement.deliver(uid, in_app, email).await {
+            tracing::warn!(issue_id, recipient_id = uid, error = %err, "Issue notification was not delivered");
+            first_error.get_or_insert(err);
+        }
+    }
+
+    first_error.map_or(Ok(()), Err)
+}
+
+struct Announcement<'a> {
+    job_id: &'a str,
+    issue: &'a Issue,
+    actor_id: u64,
+    event_type: NotificationEventType,
+    url: &'a str,
+    text: &'a NotificationText,
+    actor_name: Option<String>,
+    full_url: String,
+    message_id: Option<String>,
+    reply_to: Option<String>,
+}
+
+impl Announcement<'_> {
+    fn mail_for(&self, recipient: &User) -> IssueNotificationMail {
+        let is_vietnamese = recipient.locale.starts_with("vi");
+        let (title, body) = self.text.in_locale(&recipient.locale);
+        let someone = if is_vietnamese { "Đồng nghiệp" } else { "Teammate" };
+        IssueNotificationMail {
+            issue_key: self.issue.key.clone(),
+            title: title.to_owned(),
+            actor_name: self.actor_name.clone().unwrap_or_else(|| someone.to_owned()),
+            body: body.to_owned(),
+            issue_url: self.full_url.clone(),
+            message_id: self.message_id.clone(),
+            reply_to: self.reply_to.clone(),
+            is_vietnamese,
+        }
+    }
+
+    async fn deliver(&self, uid: u64, in_app: bool, email: bool) -> laravel::Result<()> {
+        let issue = self.issue;
         if NotificationMute::is_issue_muted(uid, issue.id).await? {
-            continue;
+            return Ok(());
         }
         let pref = NotificationPreference::first_where(
             NotificationPreference::user_id.eq(uid) & NotificationPreference::organization_id.eq(issue.organization_id),
@@ -286,152 +364,246 @@ pub async fn dispatch_notifications(
                 .as_ref()
                 .is_none_or(|p| p.email_mode == NotificationEmailMode::Instant);
         if !allow_in_app && !allow_instant_email {
-            continue;
+            return Ok(());
         }
 
         let Some(recipient) = User::find(uid).await? else {
-            continue;
+            return Ok(());
         };
-        if IssuePolicy::view(&recipient, &issue).await? != Access::allow() {
-            continue;
+        if IssuePolicy::view(&recipient, issue).await? != Access::allow() {
+            return Ok(());
         }
 
+        let reached = self.reached_channels(uid).await?;
+        if reached.contains("deferred") {
+            return Ok(());
+        }
         let now_ts: Timestamp = laravel::now().into();
-        if let Some(deliver_after) = crate::services::work_hours::deferred_delivery_time(&recipient, now_ts) {
-            let _ = crate::services::work_hours::queue_deferred_notification(
+        if reached.is_empty()
+            && let Some(deliver_after) = crate::services::work_hours::deferred_delivery_time(&recipient, now_ts)
+        {
+            return self.defer(&recipient, deliver_after, allow_instant_email).await;
+        }
+
+        if allow_in_app && !reached.contains("in_app") {
+            self.notify_in_app(&recipient).await?;
+        }
+        if allow_instant_email && !reached.contains("email") {
+            self.send_email(&recipient).await?;
+        }
+        Ok(())
+    }
+
+    async fn defer(&self, recipient: &User, deliver_after: Timestamp, skipped_email: bool) -> laravel::Result<()> {
+        let issue = self.issue;
+        let (title, body) = self.text.in_locale(&recipient.locale);
+        db::transaction(async |_| {
+            crate::services::work_hours::queue_deferred_notification(
                 issue.organization_id,
-                uid,
+                recipient.id,
                 Some(issue.id),
-                event_type.as_str(),
-                &title,
-                Some(&body),
+                self.event_type.as_str(),
+                title,
+                Some(body),
                 deliver_after,
             )
+            .await?;
+            self.remember(recipient.id, "deferred").await
+        })
+        .await?;
+        if skipped_email {
+            record_email_audit(
+                issue,
+                recipient,
+                self.event_type.as_str(),
+                ProjectEmailAuditStatus::Deferred,
+                "Deferred until recipient's configured working hours.".to_owned(),
+            )
             .await;
-            if allow_instant_email {
-                let _ = create!(ProjectEmailAuditLog {
-                    organization_id: issue.organization_id,
-                    project_id: issue.project_id,
-                    issue_id: Some(issue.id),
-                    issue_key: Some(issue.key.as_str()),
-                    recipient_user_id: Some(recipient.id),
-                    recipient_name: recipient.name.as_str(),
-                    recipient_email: recipient.email.as_str(),
-                    event_type: event_type.as_str(),
-                    status: ProjectEmailAuditStatus::Deferred,
-                    details: "Deferred until recipient's configured working hours.",
-                    created_at: laravel::now(),
-                })
-                .await;
-            }
-            continue;
         }
+        Ok(())
+    }
 
-        if allow_in_app {
+    async fn notify_in_app(&self, recipient: &User) -> laravel::Result<()> {
+        let uid = recipient.id;
+        let (title, body) = self.text.in_locale(&recipient.locale);
+        let notif = db::transaction(async |_| {
             let notif = create!(Notification {
-                organization_id: issue.organization_id,
+                organization_id: self.issue.organization_id,
                 user_id: uid,
-                issue_id: Some(issue.id),
-                actor_id: Some(actor_id),
-                event_type: event_type.as_str(),
-                title: &title,
-                body: &body,
-                url: &url,
+                issue_id: Some(self.issue.id),
+                actor_id: Some(self.actor_id),
+                event_type: self.event_type.as_str(),
+                title,
+                body,
+                url: self.url,
                 created_at: laravel::now(),
             })
             .await?;
+            self.remember(uid, "in_app").await?;
+            Ok(notif)
+        })
+        .await?;
 
-            let unread_count = Notification::query()
-                .filter(Notification::user_id.eq(uid) & Notification::read_at.is_null())
-                .count()
-                .await?;
+        let unread_count = Notification::query()
+            .filter(Notification::user_id.eq(uid) & Notification::read_at.is_null())
+            .count()
+            .await?;
 
-            let _ = UserNotificationCreated {
-                user_id: uid,
-                notification_id: notif.id,
-                issue_id: Some(issue.id),
-                event_type: event_type.as_str().to_owned(),
-                title: title.clone(),
-                body: body.clone(),
-                url: url.clone(),
-                unread_count: unread_count as i64,
-            }
-            .dispatch()
-            .await;
+        let _ = UserNotificationCreated {
+            user_id: uid,
+            notification_id: notif.id,
+            issue_id: Some(self.issue.id),
+            event_type: self.event_type.as_str().to_owned(),
+            title: title.to_owned(),
+            body: body.to_owned(),
+            url: self.url.to_owned(),
+            unread_count: unread_count as i64,
         }
-
-        if allow_instant_email {
-            let mail_item = IssueNotificationMail {
-                issue_key: issue.key.clone(),
-                title: title.clone(),
-                actor_name: actor_name.clone(),
-                body: body.clone(),
-                issue_url: full_url.clone(),
-                message_id: outbound_message_id.clone(),
-                reply_to: reply_to.clone(),
-            };
-            let sent = match mail::to(&recipient).send(mail_item).await {
-                Ok(sent) => {
-                    let _ = create!(ProjectEmailAuditLog {
-                        organization_id: issue.organization_id,
-                        project_id: issue.project_id,
-                        issue_id: Some(issue.id),
-                        issue_key: Some(issue.key.as_str()),
-                        recipient_user_id: Some(recipient.id),
-                        recipient_name: recipient.name.as_str(),
-                        recipient_email: recipient.email.as_str(),
-                        event_type: event_type.as_str(),
-                        status: ProjectEmailAuditStatus::Sent,
-                        details: format!("Delivered notification email: {email_subject}"),
-                        created_at: laravel::now(),
-                    })
-                    .await;
-                    sent
-                }
-                Err(err) => {
-                    let err_msg = format!("Email delivery failed: {err}");
-                    let _ = create!(ProjectEmailAuditLog {
-                        organization_id: issue.organization_id,
-                        project_id: issue.project_id,
-                        issue_id: Some(issue.id),
-                        issue_key: Some(issue.key.as_str()),
-                        recipient_user_id: Some(recipient.id),
-                        recipient_name: recipient.name.as_str(),
-                        recipient_email: recipient.email.as_str(),
-                        event_type: event_type.as_str(),
-                        status: ProjectEmailAuditStatus::Actionable,
-                        details: err_msg,
-                        created_at: laravel::now(),
-                    })
-                    .await;
-                    return Err(err.into());
-                }
-            };
-            if let Some(provider_mid) = sent.id().map(str::trim).filter(|s| !s.is_empty()) {
-                let norm_mid = provider_mid.trim_start_matches('<').trim_end_matches('>').to_owned();
-                let oid = issue.organization_id as i64;
-                let iid = issue.id as i64;
-                let now: Timestamp = laravel::now().into();
-                let _ = db::query!(
-                    "INSERT INTO email_message_threads (organization_id, issue_id, message_id, subject, sender_email, created_at)
-                     VALUES ({oid}, {iid}, {norm_mid}, {thread_subject}, NULL, {now})
-                     ON CONFLICT (organization_id, message_id) DO NOTHING"
-                )
-                .insert()
-                .await;
-            }
-            dev_mailbox::record(
-                &recipient.email,
-                email_subject.clone(),
-                "issue_notification",
-                Some(full_url.clone()),
-                None,
-                body.clone(),
-            );
-        }
+        .dispatch()
+        .await;
+        Ok(())
     }
 
+    /// Hands a failed email to its own job, so retrying it never repeats what others already received.
+    async fn send_email(&self, recipient: &User) -> laravel::Result<()> {
+        let event_type = self.event_type.as_str();
+        let mail = self.mail_for(recipient);
+        if let Err(err) = send_issue_email(self.issue, recipient, event_type, mail.clone()).await {
+            tracing::warn!(
+                issue_id = self.issue.id,
+                recipient_id = recipient.id,
+                error = %err,
+                "Issue notification email failed and will be retried"
+            );
+            RetryIssueNotificationEmail::new(self.issue.id, recipient.id, event_type, &mail)
+                .dispatch()
+                .delay(1.minutes())
+                .await?;
+        }
+        self.remember(recipient.id, "email").await
+    }
+
+    async fn reached_channels(&self, uid: u64) -> laravel::Result<HashSet<String>> {
+        let (job_id, event_type, uid) = (self.job_id, self.event_type.as_str(), uid as i64);
+        let rows = db::query!(
+            "SELECT channel FROM issue_notification_deliveries
+             WHERE job_id = {job_id} AND event_type = {event_type} AND user_id = {uid}"
+        )
+        .select_as::<DeliveredChannelRow>()
+        .await?;
+        Ok(rows.into_iter().map(|row| row.channel).collect())
+    }
+
+    async fn remember(&self, uid: u64, channel: &str) -> laravel::Result<()> {
+        let (job_id, event_type, uid) = (self.job_id, self.event_type.as_str(), uid as i64);
+        db::query!(
+            "INSERT INTO issue_notification_deliveries (job_id, event_type, user_id, channel)
+             VALUES ({job_id}, {event_type}, {uid}, {channel})
+             ON CONFLICT DO NOTHING"
+        )
+        .statement()
+        .await?;
+        Ok(())
+    }
+}
+
+#[derive(db::FromRow)]
+struct DeliveredChannelRow {
+    channel: String,
+}
+
+/// A finished job never runs again, so its delivery records can go, along with any an abandoned job left.
+async fn forget_deliveries(job_id: &str) -> laravel::Result<()> {
+    db::query!(
+        "DELETE FROM issue_notification_deliveries
+         WHERE job_id = {job_id} OR created_at < clock_timestamp() - interval '30 days'"
+    )
+    .statement()
+    .await?;
     Ok(())
+}
+
+/// Sends one notification email and records the outcome in the project's email log.
+pub async fn send_issue_email(
+    issue: &Issue,
+    recipient: &User,
+    event_type: &str,
+    mail_item: IssueNotificationMail,
+) -> laravel::Result<()> {
+    let email_subject =
+        IssueNotificationMail::subject_for(&mail_item.issue_key, &mail_item.title, mail_item.reply_to.is_some());
+    let (issue_url, body) = (mail_item.issue_url.clone(), mail_item.body.clone());
+
+    let sent = match mail::to(recipient).send(mail_item).await {
+        Ok(sent) => sent,
+        Err(err) => {
+            record_email_audit(
+                issue,
+                recipient,
+                event_type,
+                ProjectEmailAuditStatus::Actionable,
+                format!("Email delivery failed: {err}"),
+            )
+            .await;
+            return Err(err);
+        }
+    };
+    record_email_audit(
+        issue,
+        recipient,
+        event_type,
+        ProjectEmailAuditStatus::Sent,
+        format!("Delivered notification email: {email_subject}"),
+    )
+    .await;
+
+    if let Some(provider_mid) = sent.id().map(str::trim).filter(|s| !s.is_empty()) {
+        let norm_mid = provider_mid.trim_start_matches('<').trim_end_matches('>').to_owned();
+        let thread_subject: String = email_subject.chars().take(480).collect();
+        let oid = issue.organization_id as i64;
+        let iid = issue.id as i64;
+        let now: Timestamp = laravel::now().into();
+        let _ = db::query!(
+            "INSERT INTO email_message_threads (organization_id, issue_id, message_id, subject, sender_email, created_at)
+             VALUES ({oid}, {iid}, {norm_mid}, {thread_subject}, NULL, {now})
+             ON CONFLICT (organization_id, message_id) DO NOTHING"
+        )
+        .insert()
+        .await;
+    }
+    dev_mailbox::record(
+        &recipient.email,
+        email_subject,
+        "issue_notification",
+        Some(issue_url),
+        None,
+        body,
+    );
+    Ok(())
+}
+
+async fn record_email_audit(
+    issue: &Issue,
+    recipient: &User,
+    event_type: &str,
+    status: ProjectEmailAuditStatus,
+    details: String,
+) {
+    let _ = create!(ProjectEmailAuditLog {
+        organization_id: issue.organization_id,
+        project_id: issue.project_id,
+        issue_id: Some(issue.id),
+        issue_key: Some(issue.key.as_str()),
+        recipient_user_id: Some(recipient.id),
+        recipient_name: recipient.name.as_str(),
+        recipient_email: recipient.email.as_str(),
+        event_type,
+        status,
+        details,
+        created_at: laravel::now(),
+    })
+    .await;
 }
 
 async fn resolve_rule_recipients(

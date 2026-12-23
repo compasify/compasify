@@ -96,7 +96,7 @@ fn sometimes_to_option<T>(val: Sometimes<T>) -> Option<T> {
     }
 }
 
-fn map_ai_error(err: PageAiError) -> laravel::Result<Response> {
+pub fn map_ai_error(err: PageAiError) -> laravel::Result<Response> {
     match err {
         PageAiError::Disabled(msg) => {
             Ok((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "message": msg }))).into_response())

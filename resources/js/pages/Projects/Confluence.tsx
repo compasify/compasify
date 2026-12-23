@@ -13,6 +13,7 @@ import {
     FileUp,
     FolderOpen,
     Loader2,
+    Lock,
     Plus,
     RefreshCw,
     Search,
@@ -21,6 +22,12 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import {
+    type ConfluenceImportTarget,
+    ConfluenceTargetFields,
+    ConfluenceUpdateModeSelect,
+} from '@/components/confluence/ConfluenceImportOptions';
+import { ConfluenceImportStatus, isImportRunning } from '@/components/confluence/ConfluenceImportStatus';
 import { PageImportModal } from '@/components/docs/PageImportModal';
 import { TipTapRenderer } from '@/components/editor/TipTapEditor';
 import { EmptyState } from '@/components/empty/EmptyState';
@@ -46,6 +53,7 @@ import type {
     ConfluenceImportBatchDto,
     ConfluenceInstanceDto,
     ConfluenceSpaceMappingDto,
+    ConfluenceUpdateMode,
     ImportedDocDraftDto,
     IssueConfluenceLinkDto,
     WikiPageSummaryDto,
@@ -71,7 +79,7 @@ export default function ProjectConfluence({
     confluenceInstances = [],
     spaceMappings = [],
     linkedPages = [],
-    importBatches = [],
+    importBatches: loadedBatches = [],
     drafts = [],
 }: {
     project: Project;
@@ -83,6 +91,17 @@ export default function ProjectConfluence({
     drafts?: ImportedDocDraftDto[];
 }) {
     const { t } = useTranslation();
+
+    // Polling updates single batches between page reloads
+    const [polledBatches, setPolledBatches] = useState<Record<number, ConfluenceImportBatchDto>>({});
+    const importBatches = useMemo(
+        () =>
+            loadedBatches.map((batch) => {
+                const polled = polledBatches[batch.id];
+                return polled && polled.updated_at > batch.updated_at ? polled : batch;
+            }),
+        [loadedBatches, polledBatches],
+    );
 
     const [activeSection, setActiveSection] = useState<ConfluenceSectionTab>('drafts');
     const [selectedInstanceId, setSelectedInstanceId] = useState<string>(
@@ -114,7 +133,9 @@ export default function ProjectConfluence({
     const [archiveImportOpen, setArchiveImportOpen] = useState(false);
     const [importInstanceId, setImportInstanceId] = useState(selectedInstanceId);
     const [importSpaceKey, setImportSpaceKey] = useState(spaceMappings[0]?.space_key ?? '');
-    const [importLimit, setImportLimit] = useState<string>('500');
+    const [importLimit, setImportLimit] = useState<string>('all');
+    const [updateMode, setUpdateMode] = useState<ConfluenceUpdateMode>('skip');
+    const [importTarget, setImportTarget] = useState<ConfluenceImportTarget>({ spaceId: null, parentPageId: null });
     const [autoPromote, setAutoPromote] = useState<boolean>(true);
     const [importing, setImporting] = useState(false);
     const [importError, setImportError] = useState<string | null>(null);
@@ -128,6 +149,7 @@ export default function ProjectConfluence({
 
     // Draft viewer dialog
     const [activeDraft, setActiveDraft] = useState<ImportedDocDraftDto | null>(null);
+    const [loadingDraftId, setLoadingDraftId] = useState<number | null>(null);
     const [copiedMd, setCopiedMd] = useState(false);
 
     // Promote states
@@ -211,6 +233,26 @@ export default function ProjectConfluence({
         [visibleDrafts],
     );
 
+    const refreshImports = useCallback(() => router.reload({ only: ['importBatches', 'drafts'] }), []);
+    const applyBatch = useCallback(
+        (batch: ConfluenceImportBatchDto) => setPolledBatches((prev) => ({ ...prev, [batch.id]: batch })),
+        [],
+    );
+
+    const openDraft = async (draft: ImportedDocDraftDto) => {
+        setLoadingDraftId(draft.id);
+        const res = await docsRequest<{ draft: ImportedDocDraftDto }>(
+            'GET',
+            `/projects/${project.id}/confluence/drafts/${draft.id}`,
+        );
+        setLoadingDraftId(null);
+        if (res.ok && res.data) {
+            setActiveDraft({ ...draft, ...res.data.draft });
+        } else {
+            toast.error(res.message ?? t('errors.serverErrorTitle'));
+        }
+    };
+
     const toggleCollapse = (externalPageId: string) => {
         setCollapsedIds((prev) => {
             const next = new Set(prev);
@@ -282,8 +324,11 @@ export default function ProjectConfluence({
             {
                 confluence_instance_id: Number(importInstanceId),
                 space_key: importSpaceKey.trim(),
-                limit: Number(importLimit) || 500,
+                limit: importLimit === 'all' ? null : Number(importLimit),
                 auto_promote: autoPromote,
+                update_mode: updateMode,
+                target_space_id: importTarget.spaceId,
+                target_parent_page_id: importTarget.parentPageId,
             },
             {
                 preserveScroll: true,
@@ -291,6 +336,8 @@ export default function ProjectConfluence({
                 onSuccess: () => {
                     setImportOpen(false);
                     setActiveSection('drafts');
+                    // The newest import comes first; show its progress right away
+                    setSelectedBatchId('newest');
                 },
                 onError: (errors) => {
                     setImportError(showInertiaError(errors));
@@ -320,20 +367,21 @@ export default function ProjectConfluence({
 
     const promoteBatch = async (batch: ConfluenceImportBatchDto) => {
         setPromotingBatchId(batch.id);
-        const res = await docsRequest<{ pages: { id: number; title: string; url: string }[] }>(
-            'POST',
-            `/projects/${project.id}/confluence/batches/${batch.id}/promote`,
-            {},
-        );
+        const res = await docsRequest<{
+            batch: ConfluenceImportBatchDto;
+            pages: { id: number; title: string; url: string }[];
+        }>('POST', `/projects/${project.id}/confluence/batches/${batch.id}/promote`, { update_mode: updateMode });
         setPromotingBatchId(null);
-        if (res.ok && res.data) {
+        if (res.ok && res.data && res.data.batch.status !== 'completed') {
+            refreshImports();
+        } else if (res.ok && res.data) {
             toast.success(t('docs.confluence.batchPromoted', { count: res.data.pages.length }), {
                 action: {
                     label: t('docs.confluence.openDocs'),
                     onClick: () => router.visit(`/projects/${project.id}/docs`),
                 },
             });
-            router.reload({ only: ['drafts'] });
+            refreshImports();
         } else {
             toast.error(res.message ?? t('errors.serverErrorTitle'));
         }
@@ -399,7 +447,7 @@ export default function ProjectConfluence({
 
                         <button
                             type="button"
-                            onClick={() => setActiveDraft(draft)}
+                            onClick={() => void openDraft(draft)}
                             className="min-w-0 truncate text-left font-medium text-[var(--text-primary)] hover:text-[var(--accent-fg)] hover:underline cursor-pointer"
                         >
                             {draft.title}
@@ -411,6 +459,16 @@ export default function ProjectConfluence({
                             </span>
                         )}
 
+                        {draft.is_restricted && (
+                            <Badge
+                                variant="outline"
+                                className="shrink-0 gap-1 text-[10px]"
+                                title={t('enterpriseIntegrations.confluence.restrictedHint')}
+                            >
+                                <Lock className="h-3 w-3" />
+                                <span>{t('enterpriseIntegrations.confluence.restrictedBadge')}</span>
+                            </Badge>
+                        )}
                         {draft.promoted_page_url ? (
                             <Badge variant="success" className="shrink-0 gap-1 text-[10px]">
                                 <CheckCircle2 className="h-3 w-3" />
@@ -429,7 +487,8 @@ export default function ProjectConfluence({
                             size="sm"
                             variant="ghost"
                             className="h-7 px-2 text-xs"
-                            onClick={() => setActiveDraft(draft)}
+                            disabled={loadingDraftId === draft.id}
+                            onClick={() => void openDraft(draft)}
                             data-testid={`view-draft-btn-${draft.id}`}
                         >
                             {t('enterpriseIntegrations.confluence.viewDraft')}
@@ -580,7 +639,7 @@ export default function ProjectConfluence({
                 {/* Tab 1: Imports & Page Tree */}
                 {activeSection === 'drafts' && (
                     <div className="space-y-4">
-                        {confluenceInstances.length === 0 && drafts.length === 0 ? (
+                        {confluenceInstances.length === 0 && drafts.length === 0 && importBatches.length === 0 ? (
                             <EmptyState
                                 variant="generic"
                                 title={t('enterpriseIntegrations.confluence.noInstancesTitle')}
@@ -601,7 +660,7 @@ export default function ProjectConfluence({
                                     ) : undefined
                                 }
                             />
-                        ) : drafts.length === 0 ? (
+                        ) : drafts.length === 0 && importBatches.length === 0 ? (
                             <EmptyState
                                 variant="generic"
                                 title={t('enterpriseIntegrations.confluence.importedDraftsTitle')}
@@ -703,13 +762,24 @@ export default function ProjectConfluence({
                                             </Button>
                                         )}
 
+                                        {selectedBatch && promotedCount > 0 && (
+                                            <ConfluenceUpdateModeSelect
+                                                value={updateMode}
+                                                onChange={setUpdateMode}
+                                                className="h-8 w-64 max-w-full text-xs"
+                                            />
+                                        )}
                                         {selectedBatch && (
                                             <Button
                                                 type="button"
                                                 size="sm"
                                                 variant="outline"
                                                 className="h-8 gap-1.5 text-xs"
-                                                disabled={promotingBatchId === selectedBatch.id}
+                                                disabled={
+                                                    promotingBatchId === selectedBatch.id ||
+                                                    isImportRunning(selectedBatch) ||
+                                                    selectedBatch.pages_imported === 0
+                                                }
                                                 onClick={() => void promoteBatch(selectedBatch)}
                                                 data-testid={`promote-batch-btn-${selectedBatch.id}`}
                                             >
@@ -723,6 +793,17 @@ export default function ProjectConfluence({
                                         )}
                                     </div>
                                 </div>
+
+                                {selectedBatch && (
+                                    <ConfluenceImportStatus
+                                        key={selectedBatch.id}
+                                        projectId={project.id}
+                                        batch={selectedBatch}
+                                        canAdminister={canAdminister}
+                                        onChange={applyBatch}
+                                        onFinished={refreshImports}
+                                    />
+                                )}
 
                                 {/* Page Tree */}
                                 {filteredTree.length === 0 ? (
@@ -1226,7 +1307,7 @@ export default function ProjectConfluence({
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="500">
+                                    <SelectItem value="all">
                                         {t('enterpriseIntegrations.confluence.maxPagesAll')}
                                     </SelectItem>
                                     <SelectItem value="250">
@@ -1256,6 +1337,24 @@ export default function ProjectConfluence({
                                 </span>
                             </span>
                         </label>
+
+                        {autoPromote && (
+                            <>
+                                <ConfluenceTargetFields
+                                    projectId={project.id}
+                                    value={importTarget}
+                                    onChange={setImportTarget}
+                                />
+                                <div className="space-y-1">
+                                    <Label>{t('enterpriseIntegrations.confluence.updateModeLabel')}</Label>
+                                    <ConfluenceUpdateModeSelect value={updateMode} onChange={setUpdateMode} />
+                                </div>
+                            </>
+                        )}
+
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                            {t('enterpriseIntegrations.confluence.accessHint')}
+                        </p>
 
                         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                             <Button type="button" variant="outline" onClick={() => setImportOpen(false)}>
@@ -1325,7 +1424,7 @@ export default function ProjectConfluence({
                             <TabsContent value="tiptap">
                                 <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] p-4">
                                     <TipTapRenderer
-                                        doc={activeDraft.content_json}
+                                        doc={activeDraft.content_json ?? null}
                                         fallbackText={activeDraft.content_stripped}
                                     />
                                 </div>
@@ -1336,7 +1435,7 @@ export default function ProjectConfluence({
                                         type="button"
                                         size="sm"
                                         variant="outline"
-                                        onClick={() => void copyMarkdown(activeDraft.content_markdown)}
+                                        onClick={() => void copyMarkdown(activeDraft.content_markdown ?? '')}
                                     >
                                         {copiedMd ? (
                                             <Check className="mr-1.5 h-3.5 w-3.5 text-[var(--status-done-fg)]" />

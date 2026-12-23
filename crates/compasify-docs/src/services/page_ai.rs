@@ -1129,22 +1129,39 @@ fn parse_f64_vec(arr: &[Value]) -> Result<Vec<f64>, String> {
     Ok(vec)
 }
 
+/// A picture sent along with a prompt, already base64-encoded.
+#[derive(Clone, Copy, Debug)]
+pub struct PromptImage<'a> {
+    pub media_type: &'a str,
+    pub base64: &'a str,
+}
+
 pub async fn chat_complete(
     config: &AiProviderConfig,
     system_prompt: &str,
     user_prompt: &str,
 ) -> Result<String, String> {
+    chat_complete_with_image(config, system_prompt, user_prompt, None).await
+}
+
+pub async fn chat_complete_with_image(
+    config: &AiProviderConfig,
+    system_prompt: &str,
+    user_prompt: &str,
+    image: Option<PromptImage<'_>>,
+) -> Result<String, String> {
     if config.chat_model.as_deref().map(str::trim).is_none_or(str::is_empty) {
         return Err("No chat model configured.".to_owned());
     }
     let resolved = ResolvedAiEndpoint::from_saved(config).map_err(|err| err.to_string())?;
-    chat_complete_endpoint(&resolved, system_prompt, user_prompt).await
+    chat_complete_endpoint(&resolved, system_prompt, user_prompt, image).await
 }
 
 async fn chat_complete_endpoint(
     config: &ResolvedAiEndpoint,
     system_prompt: &str,
     user_prompt: &str,
+    image: Option<PromptImage<'_>>,
 ) -> Result<String, String> {
     let Some(model) = config.chat_model.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
         return Err("No chat model configured.".to_owned());
@@ -1155,13 +1172,23 @@ async fn chat_complete_endpoint(
     match config.provider {
         AiProviderKind::Anthropic => {
             let endpoint = format!("{base}/messages");
+            let content = match image {
+                Some(image) => json!([
+                    {
+                        "type": "image",
+                        "source": { "type": "base64", "media_type": image.media_type, "data": image.base64 }
+                    },
+                    { "type": "text", "text": user_prompt }
+                ]),
+                None => json!(user_prompt),
+            };
+            // Recent Claude models refuse requests that set a temperature.
             let payload = json!({
                 "model": model,
-                "max_tokens": 1200,
-                "temperature": 0.1,
+                "max_tokens": 4096,
                 "system": system_prompt,
                 "messages": [
-                    { "role": "user", "content": user_prompt }
+                    { "role": "user", "content": content }
                 ]
             });
             let resp = send_provider_json(config, ProviderHttpMethod::Post, &endpoint, headers, Some(&payload)).await?;
@@ -1176,13 +1203,17 @@ async fn chat_complete_endpoint(
         }
         AiProviderKind::Ollama if !base.ends_with("/v1") => {
             let endpoint = format!("{base}/api/chat");
+            let mut user_message = json!({ "role": "user", "content": user_prompt });
+            if let Some(image) = image {
+                user_message["images"] = json!([image.base64]);
+            }
             let payload = json!({
                 "model": model,
                 "stream": false,
                 "options": { "temperature": 0.1 },
                 "messages": [
                     { "role": "system", "content": system_prompt },
-                    { "role": "user", "content": user_prompt }
+                    user_message
                 ]
             });
             let resp = send_provider_json(config, ProviderHttpMethod::Post, &endpoint, headers, Some(&payload)).await?;
@@ -1197,12 +1228,22 @@ async fn chat_complete_endpoint(
         }
         _ => {
             let endpoint = format!("{base}/chat/completions");
+            let content = match image {
+                Some(image) => json!([
+                    { "type": "text", "text": user_prompt },
+                    {
+                        "type": "image_url",
+                        "image_url": { "url": format!("data:{};base64,{}", image.media_type, image.base64) }
+                    }
+                ]),
+                None => json!(user_prompt),
+            };
             let payload = json!({
                 "model": model,
                 "temperature": 0.1,
                 "messages": [
                     { "role": "system", "content": system_prompt },
-                    { "role": "user", "content": user_prompt }
+                    { "role": "user", "content": content }
                 ]
             });
             let resp = send_provider_json(config, ProviderHttpMethod::Post, &endpoint, headers, Some(&payload)).await?;
@@ -1239,6 +1280,7 @@ async fn test_connection_endpoint(config: &ResolvedAiEndpoint) -> AiConnectionTe
         config,
         "You are a connection health check. Reply with OK.",
         "Reply with OK.",
+        None,
     )
     .await;
 

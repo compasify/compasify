@@ -1226,13 +1226,14 @@ export function DocumentEditor({
                   const toolbarItems = (
                       <>
                           {/* Group 1: AI / Voice */}
-                          <EditorAiMenu
-                              editor={editor}
-                              aiEnabled={aiEnabled}
-                              spaceId={spaceId}
-                              contextTitle={pageTitle}
-                              suggestAs={currentUser}
-                          />
+                          {aiEnabled && (
+                              <EditorAiMenu
+                                  editor={editor}
+                                  spaceId={spaceId}
+                                  contextTitle={pageTitle}
+                                  suggestAs={currentUser}
+                              />
+                          )}
                           <EditorVoiceButton editor={editor} />
 
                           <Separator orientation="vertical" className="mx-1 h-4" />

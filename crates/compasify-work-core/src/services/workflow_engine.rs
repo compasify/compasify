@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 mod handoff;
 pub use handoff::HandoffContract;
@@ -159,6 +160,191 @@ fn map_laravel_validation_err(
         };
     }
     TransitionError::Internal(err)
+}
+
+/// Answers which transitions a user may run on many issues, loading each workflow, permission and
+/// condition fact once. Conditions that depend on an issue are still checked for that issue.
+pub struct TransitionResolver<'a> {
+    user: &'a User,
+    transitions: HashMap<(u64, u64), Arc<Vec<LoadedTransition>>>,
+    permissions: HashMap<PermissionScope, bool>,
+    facts: ConditionFacts,
+}
+
+/// Everything about an issue that can change whether one user may transition it.
+#[derive(PartialEq, Eq, Hash)]
+struct PermissionScope {
+    project_id: u64,
+    security_level_id: Option<u64>,
+    is_reporter: bool,
+    is_assignee: bool,
+    is_deleted: bool,
+}
+
+struct LoadedTransition {
+    transition: WorkflowTransition,
+    fields: Vec<TransitionFieldConfig>,
+    requires_comment: bool,
+    handoff: Option<HandoffContract>,
+}
+
+/// Condition lookups that give the same answer for every issue in one request.
+#[derive(Default)]
+struct ConditionFacts {
+    group_ids: Option<HashSet<u64>>,
+    project_roles: HashMap<(u64, u64), bool>,
+    jql_matches: HashMap<(u64, String), HashSet<u64>>,
+}
+
+impl<'a> TransitionResolver<'a> {
+    pub fn new(user: &'a User) -> Self {
+        Self {
+            user,
+            transitions: HashMap::new(),
+            permissions: HashMap::new(),
+            facts: ConditionFacts::default(),
+        }
+    }
+
+    pub async fn available(
+        &mut self,
+        project: &Project,
+        issue: &Issue,
+    ) -> laravel::Result<Vec<AvailableTransitionDto>> {
+        let loaded = self.load_transitions(project, issue.issue_type_id).await?;
+        let mut can_transition = None;
+        let mut results = Vec::new();
+
+        for item in loaded.iter() {
+            let t = &item.transition;
+            let matches_source = match t.from_status_id {
+                Some(from_id) => from_id == issue.status_id,
+                None => t.to_status_id != issue.status_id,
+            };
+            if !matches_source {
+                continue;
+            }
+
+            let allowed_by_permission = match can_transition {
+                Some(known) => known,
+                None => {
+                    let known = self.can_transition(issue).await?;
+                    can_transition = Some(known);
+                    known
+                }
+            };
+            let denial_reason = if !allowed_by_permission {
+                Some("You do not have permission to transition issues in this project.".to_owned())
+            } else {
+                WorkflowEngine::evaluate_conditions(self.user, project, issue, &t.conditions, &mut self.facts).await?
+            };
+
+            results.push(AvailableTransitionDto {
+                handoff: item.handoff.clone(),
+                id: t.id,
+                workflow_id: t.workflow_id,
+                name: t.name.clone(),
+                description: t.description.clone(),
+                from_status_id: t.from_status_id,
+                to_status_id: t.to_status_id,
+                to_status: (*t.to_status).clone(),
+                allowed: denial_reason.is_none(),
+                denial_reason,
+                transition_fields: item.fields.clone(),
+                field_screen_id: t.field_screen_id,
+                requires_comment: item.requires_comment,
+                requires_screen: !item.fields.is_empty() || item.requires_comment || item.handoff.is_some(),
+            });
+        }
+
+        Ok(results)
+    }
+
+    async fn can_transition(&mut self, issue: &Issue) -> laravel::Result<bool> {
+        let scope = PermissionScope {
+            project_id: issue.project_id,
+            security_level_id: issue.security_level_id,
+            is_reporter: issue.reporter_id == self.user.id,
+            is_assignee: issue.assignee_id == Some(self.user.id),
+            is_deleted: issue.is_deleted(),
+        };
+        if let Some(&known) = self.permissions.get(&scope) {
+            return Ok(known);
+        }
+        let allowed = self.user.can(IssuePolicy::transition, issue).await?;
+        self.permissions.insert(scope, allowed);
+        Ok(allowed)
+    }
+
+    async fn load_transitions(
+        &mut self,
+        project: &Project,
+        issue_type_id: u64,
+    ) -> laravel::Result<Arc<Vec<LoadedTransition>>> {
+        let key = (project.id, issue_type_id);
+        if let Some(loaded) = self.transitions.get(&key) {
+            return Ok(Arc::clone(loaded));
+        }
+
+        let mut loaded = Vec::new();
+        if let Some(workflow) = WorkflowEngine::resolve_workflow(project, issue_type_id).await? {
+            let transitions = WorkflowTransition::query()
+                .filter(WorkflowTransition::workflow_id.eq(workflow.id))
+                .with(WorkflowTransition::to_status)
+                .order_by(WorkflowTransition::id)
+                .get()
+                .await?;
+            for t in transitions {
+                let mut fields = parse_transition_fields(&t.transition_fields);
+                if let Some(screen_id) = t.field_screen_id {
+                    let screen_entries = CustomFieldService::load_screen_entries(screen_id).await?;
+                    for se in screen_entries {
+                        if let Some(existing) = fields.iter_mut().find(|f| f.field == se.field) {
+                            if se.required {
+                                existing.required = true;
+                            }
+                            if existing.label.is_none() {
+                                existing.label = se.label;
+                            }
+                        } else {
+                            fields.push(TransitionFieldConfig {
+                                field: se.field,
+                                required: se.required,
+                                label: se.label,
+                            });
+                        }
+                    }
+                }
+                let (validator_fields, requires_comment) = parse_validator_requirements(&t.validators);
+                for vf in validator_fields {
+                    if !fields.iter().any(|f| f.field == vf) {
+                        fields.push(TransitionFieldConfig {
+                            field: vf,
+                            required: true,
+                            label: None,
+                        });
+                    } else if let Some(existing) = fields.iter_mut().find(|f| f.field == vf) {
+                        existing.required = true;
+                    }
+                }
+
+                let Ok(handoff) = HandoffContract::parse(&t.validators) else {
+                    // Invalid stored rules disable this edge, not the entire board.
+                    continue;
+                };
+                loaded.push(LoadedTransition {
+                    transition: t,
+                    fields,
+                    requires_comment,
+                    handoff,
+                });
+            }
+        }
+
+        let loaded = Arc::new(loaded);
+        self.transitions.insert(key, Arc::clone(&loaded));
+        Ok(loaded)
+    }
 }
 
 pub struct WorkflowEngine;
@@ -361,93 +547,7 @@ impl WorkflowEngine {
         project: &Project,
         issue: &Issue,
     ) -> laravel::Result<Vec<AvailableTransitionDto>> {
-        let Some(workflow) = Self::resolve_workflow(project, issue.issue_type_id).await? else {
-            return Ok(Vec::new());
-        };
-
-        let transitions = WorkflowTransition::query()
-            .filter(WorkflowTransition::workflow_id.eq(workflow.id))
-            .with(WorkflowTransition::to_status)
-            .order_by(WorkflowTransition::id)
-            .get()
-            .await?;
-
-        let can_transition_perm = user.can(IssuePolicy::transition, issue).await?;
-
-        let mut results = Vec::new();
-        for t in transitions {
-            let matches_source = match t.from_status_id {
-                Some(from_id) => from_id == issue.status_id,
-                None => t.to_status_id != issue.status_id,
-            };
-            if !matches_source {
-                continue;
-            }
-
-            let denial_reason = if !can_transition_perm {
-                Some("You do not have permission to transition issues in this project.".to_owned())
-            } else {
-                Self::evaluate_conditions(user, project, issue, &t.conditions).await?
-            };
-
-            let mut fields = parse_transition_fields(&t.transition_fields);
-            if let Some(screen_id) = t.field_screen_id {
-                let screen_entries = CustomFieldService::load_screen_entries(screen_id).await?;
-                for se in screen_entries {
-                    if let Some(existing) = fields.iter_mut().find(|f| f.field == se.field) {
-                        if se.required {
-                            existing.required = true;
-                        }
-                        if existing.label.is_none() {
-                            existing.label = se.label;
-                        }
-                    } else {
-                        fields.push(TransitionFieldConfig {
-                            field: se.field,
-                            required: se.required,
-                            label: se.label,
-                        });
-                    }
-                }
-            }
-            let (validator_fields, requires_comment) = parse_validator_requirements(&t.validators);
-            for vf in validator_fields {
-                if !fields.iter().any(|f| f.field == vf) {
-                    fields.push(TransitionFieldConfig {
-                        field: vf,
-                        required: true,
-                        label: None,
-                    });
-                } else if let Some(existing) = fields.iter_mut().find(|f| f.field == vf) {
-                    existing.required = true;
-                }
-            }
-
-            let Ok(handoff) = HandoffContract::parse(&t.validators) else {
-                // Invalid stored rules disable this edge, not the entire board.
-                continue;
-            };
-            let requires_screen = !fields.is_empty() || requires_comment || handoff.is_some();
-
-            results.push(AvailableTransitionDto {
-                handoff,
-                id: t.id,
-                workflow_id: t.workflow_id,
-                name: t.name,
-                description: t.description,
-                from_status_id: t.from_status_id,
-                to_status_id: t.to_status_id,
-                to_status: (*t.to_status).clone(),
-                allowed: denial_reason.is_none(),
-                denial_reason,
-                transition_fields: fields,
-                field_screen_id: t.field_screen_id,
-                requires_comment,
-                requires_screen,
-            });
-        }
-
-        Ok(results)
+        TransitionResolver::new(user).available(project, issue).await
     }
 
     pub async fn execute_transition(
@@ -746,7 +846,15 @@ impl WorkflowEngine {
             ));
         }
 
-        if let Some(reason) = Self::evaluate_conditions(actor, &project, &issue, &transition.conditions).await? {
+        if let Some(reason) = Self::evaluate_conditions(
+            actor,
+            &project,
+            &issue,
+            &transition.conditions,
+            &mut ConditionFacts::default(),
+        )
+        .await?
+        {
             return Err(TransitionError::Forbidden(reason));
         }
 
@@ -1384,6 +1492,7 @@ impl WorkflowEngine {
         project: &Project,
         issue: &Issue,
         conditions: &Value,
+        facts: &mut ConditionFacts,
     ) -> laravel::Result<Option<String>> {
         let Some(arr) = conditions.as_array() else {
             return Ok(None);
@@ -1392,12 +1501,17 @@ impl WorkflowEngine {
             return Ok(None);
         }
 
-        let user_group_ids: HashSet<u64> = GroupMember::query()
-            .filter(GroupMember::user_id.eq(user.id))
-            .pluck(GroupMember::group_id)
-            .await?
-            .into_iter()
-            .collect();
+        if facts.group_ids.is_none() {
+            facts.group_ids = Some(
+                GroupMember::query()
+                    .filter(GroupMember::user_id.eq(user.id))
+                    .pluck(GroupMember::group_id)
+                    .await?
+                    .into_iter()
+                    .collect(),
+            );
+        }
+        let user_group_ids = facts.group_ids.clone().unwrap_or_default();
 
         for cond in arr {
             let cond_type = cond.get("type").and_then(Value::as_str).unwrap_or_default();
@@ -1426,30 +1540,38 @@ impl WorkflowEngine {
                     let Some(role_id) = cond.get("project_role_id").and_then(Value::as_u64) else {
                         return Ok(Some("Required project role is not configured.".to_owned()));
                     };
-                    let direct = ProjectRoleAssignment::query()
-                        .filter(
-                            ProjectRoleAssignment::project_id.eq(project.id)
-                                & ProjectRoleAssignment::project_role_id.eq(role_id)
-                                & ProjectRoleAssignment::subject_type.eq(SubjectType::User)
-                                & ProjectRoleAssignment::subject_id.eq(user.id),
-                        )
-                        .exists()
-                        .await?;
-                    let via_group = if direct || user_group_ids.is_empty() {
-                        false
-                    } else {
-                        let gids: Vec<u64> = user_group_ids.iter().copied().collect();
-                        ProjectRoleAssignment::query()
-                            .filter(
-                                ProjectRoleAssignment::project_id.eq(project.id)
-                                    & ProjectRoleAssignment::project_role_id.eq(role_id)
-                                    & ProjectRoleAssignment::subject_type.eq(SubjectType::Group)
-                                    & ProjectRoleAssignment::subject_id.is_in(gids),
-                            )
-                            .exists()
-                            .await?
+                    let role_key = (project.id, role_id);
+                    let holds_role = match facts.project_roles.get(&role_key) {
+                        Some(&known) => known,
+                        None => {
+                            let direct = ProjectRoleAssignment::query()
+                                .filter(
+                                    ProjectRoleAssignment::project_id.eq(project.id)
+                                        & ProjectRoleAssignment::project_role_id.eq(role_id)
+                                        & ProjectRoleAssignment::subject_type.eq(SubjectType::User)
+                                        & ProjectRoleAssignment::subject_id.eq(user.id),
+                                )
+                                .exists()
+                                .await?;
+                            let via_group = if direct || user_group_ids.is_empty() {
+                                false
+                            } else {
+                                let gids: Vec<u64> = user_group_ids.iter().copied().collect();
+                                ProjectRoleAssignment::query()
+                                    .filter(
+                                        ProjectRoleAssignment::project_id.eq(project.id)
+                                            & ProjectRoleAssignment::project_role_id.eq(role_id)
+                                            & ProjectRoleAssignment::subject_type.eq(SubjectType::Group)
+                                            & ProjectRoleAssignment::subject_id.is_in(gids),
+                                    )
+                                    .exists()
+                                    .await?
+                            };
+                            facts.project_roles.insert(role_key, direct || via_group);
+                            direct || via_group
+                        }
                     };
-                    if !direct && !via_group {
+                    if !holds_role {
                         return Ok(Some(
                             "You do not hold the required project role for this transition.".to_owned(),
                         ));
@@ -1469,19 +1591,27 @@ impl WorkflowEngine {
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                     {
-                        let matched = crate::services::jql_executor::JqlExecutor::search_ids(
-                            user,
-                            project.organization_id,
-                            Some(&[project.id]),
-                            expr,
-                            500,
-                            0,
-                            false,
-                        )
-                        .await
-                        .map(|(ids, _)| ids)
-                        .unwrap_or_default();
-                        if !matched.contains(&issue.id) {
+                        let jql_key = (project.id, expr.to_owned());
+                        if !facts.jql_matches.contains_key(&jql_key) {
+                            let matched = crate::services::jql_executor::JqlExecutor::search_ids(
+                                user,
+                                project.organization_id,
+                                Some(&[project.id]),
+                                expr,
+                                500,
+                                0,
+                                false,
+                            )
+                            .await
+                            .map(|(ids, _)| ids)
+                            .unwrap_or_default();
+                            facts.jql_matches.insert(jql_key.clone(), matched.into_iter().collect());
+                        }
+                        let is_match = facts
+                            .jql_matches
+                            .get(&jql_key)
+                            .is_some_and(|matched| matched.contains(&issue.id));
+                        if !is_match {
                             return Ok(Some(
                                 "This issue does not satisfy the transition JQL condition.".to_owned(),
                             ));

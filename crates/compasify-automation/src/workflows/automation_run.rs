@@ -2547,6 +2547,7 @@ async fn execute_send_email(
                 issue_url: issue_url.clone(),
                 message_id: None,
                 reply_to: None,
+                is_vietnamese: actor.locale.starts_with("vi"),
             })
             .await?;
 

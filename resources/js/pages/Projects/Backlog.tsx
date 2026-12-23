@@ -80,6 +80,7 @@ import type {
 } from '@/types/board';
 import type { ConfluenceInstanceDto, ConfluenceSpaceMappingDto } from '@/types/enterprise-integrations';
 import type { Project } from '@/types/org';
+import { getInitials } from '@/lib/utils';
 
 function EpicDropRow({
     id,
@@ -309,7 +310,7 @@ function BacklogIssueRow({
                             <Avatar className="h-4 w-4">
                                 {issue.assignee.avatar_url && <AvatarImage src={issue.assignee.avatar_url} />}
                                 <AvatarFallback className="text-[8px]">
-                                    {issue.assignee.name.slice(0, 2).toUpperCase()}
+                                    {getInitials(issue.assignee.name)}
                                 </AvatarFallback>
                             </Avatar>
                         )}

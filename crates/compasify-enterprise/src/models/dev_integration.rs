@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use laravel::auth::{Access, policy};
 use laravel::crypt::Encrypted;
 use laravel::db::{self, col};
@@ -78,7 +80,36 @@ pub struct IssueDevLink {
     pub dev_integration: BelongsTo<DevIntegration>,
 }
 
+/// A pull or merge request as shown next to an issue.
+#[derive(Clone, Debug, Serialize)]
+pub struct MergeRequestSummary {
+    pub title: String,
+    pub url: String,
+    pub status: String,
+}
+
 impl IssueDevLink {
+    /// The merge requests of each issue, newest first. The caller has checked that the issues may be seen.
+    pub async fn merge_requests(issue_ids: &[u64]) -> laravel::Result<HashMap<u64, Vec<MergeRequestSummary>>> {
+        let mut by_issue: HashMap<u64, Vec<MergeRequestSummary>> = HashMap::new();
+        if issue_ids.is_empty() {
+            return Ok(by_issue);
+        }
+        for link in Self::query()
+            .filter(Self::issue_id.is_in(issue_ids) & Self::kind.eq(DevLinkKind::PullRequest))
+            .order_by(Self::occurred_at.desc())
+            .get()
+            .await?
+        {
+            by_issue.entry(link.issue_id).or_default().push(MergeRequestSummary {
+                title: link.title,
+                url: link.url,
+                status: link.status,
+            });
+        }
+        Ok(by_issue)
+    }
+
     pub fn verified_source_association() -> db::Condition {
         let matching_commit = |sha_column| {
             db::exists(

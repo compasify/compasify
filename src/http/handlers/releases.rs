@@ -12,8 +12,8 @@ use serde_json::json;
 
 use super::components::ProjectPerson;
 use crate::models::{
-    ConfluenceInstance, ConfluenceSpaceMapping, Issue, IssueType, OrganizationMember, Project, ProjectPolicy,
-    StatusCategory, User, Version, VersionStatus,
+    ConfluenceInstance, ConfluenceSpaceMapping, Issue, IssueDevLink, IssueType, MergeRequestSummary,
+    OrganizationMember, Project, ProjectPolicy, StatusCategory, User, Version, VersionStatus,
 };
 use crate::services::enterprise_integrations::{
     ConfluenceService, confluence_instance_to_dto, confluence_space_mapping_to_dto,
@@ -54,6 +54,7 @@ pub struct ReleaseIssueItem {
     pub status_category: StatusCategory,
     pub priority_name: String,
     assignee: Option<ProjectPerson>,
+    pub merge_requests: Vec<MergeRequestSummary>,
 }
 
 #[derive(db::FromRow)]
@@ -244,6 +245,9 @@ pub async fn show(
         IssueSecurityService::filter_visible_issues(&user, project.organization_id, raw_issues).await?
     };
 
+    let shown_ids: Vec<u64> = issues.iter().map(|issue| issue.id).collect();
+    let merge_requests = IssueDevLink::merge_requests(&shown_ids).await?;
+
     let mut to_do_count = 0_usize;
     let mut in_progress_count = 0_usize;
     let mut done_count = 0_usize;
@@ -263,6 +267,7 @@ pub async fn show(
             status_category: iss.status.category,
             priority_name: iss.priority.name.clone(),
             assignee: iss.assignee.as_ref().map(ProjectPerson::from),
+            merge_requests: merge_requests.get(&iss.id).cloned().unwrap_or_default(),
         };
         groups_map
             .entry(iss.issue_type_id)
@@ -290,6 +295,7 @@ pub async fn show(
             status_category: iss.status.category,
             priority_name: iss.priority.name.clone(),
             assignee: iss.assignee.as_ref().map(ProjectPerson::from),
+            merge_requests: merge_requests.get(&iss.id).cloned().unwrap_or_default(),
         })
         .collect();
 

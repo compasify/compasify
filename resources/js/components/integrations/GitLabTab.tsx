@@ -10,11 +10,13 @@ import {
     Play,
     Plus,
     Trash2,
+    Users,
     XCircle,
 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { EmptyState } from '@/components/empty/EmptyState';
+import { GitLabUserLinksDialog } from '@/components/integrations/GitLabUserLinksDialog';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -78,6 +80,7 @@ export function GitLabTab({
     >({});
     const [deleteTarget, setDeleteTarget] = useState<GitLabInstanceDto | null>(null);
     const [formError, setFormError] = useState<string | null>(null);
+    const [linkTarget, setLinkTarget] = useState<GitLabInstanceDto | null>(null);
 
     const openCreate = () => {
         setEditing(null);
@@ -362,6 +365,16 @@ export function GitLabTab({
                                             <Button
                                                 type="button"
                                                 size="sm"
+                                                variant="outline"
+                                                onClick={() => setLinkTarget(inst)}
+                                                data-testid={`gitlab-user-links-btn-${inst.id}`}
+                                            >
+                                                <Users className="mr-1 h-3.5 w-3.5" />
+                                                {t('enterpriseIntegrations.gitlab.userLinks')}
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                size="sm"
                                                 variant="ghost"
                                                 aria-label={t('common.edit')}
                                                 onClick={() => openEdit(inst)}
@@ -462,6 +475,10 @@ export function GitLabTab({
                         );
                     })}
                 </div>
+            )}
+
+            {linkTarget && (
+                <GitLabUserLinksDialog key={linkTarget.id} instance={linkTarget} onClose={() => setLinkTarget(null)} />
             )}
 
             <Dialog open={formOpen} onOpenChange={setFormOpen}>

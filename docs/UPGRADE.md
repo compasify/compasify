@@ -1,3 +1,21 @@
+# Upgrade: Self-hosted Docker Compose
+
+Take a backup first; see [self-hosting.md](self-hosting.md#backup-and-restore).
+
+1. **Secrets are required.** Compose no longer supplies `APP_KEY`, `POSTGRES_PASSWORD` or `REVERB_APP_SECRET`, and outside `local` and `testing` the app refuses to start with the `APP_KEY` and Reverb secret that used to be the defaults. PostgreSQL keeps its password in the data volume, so set `POSTGRES_PASSWORD` to the current one, or change it with `ALTER ROLE` first. If you ran on the default `APP_KEY`, everyone is signed out after the change, and saved SMTP, LDAP, OIDC and integration credentials have to be entered again.
+2. **Containers no longer run as root.** Give the existing storage volume to the new user once, after building the image:
+
+   ```bash
+   docker compose build app
+   docker compose run --rm --no-deps --user root app chown -R compasify:compasify /app/storage
+   ```
+
+3. **Ports are published on `127.0.0.1` only.** Put nginx in front, or set `BIND_ADDRESS` if a proxy on another machine connects to them.
+4. **Browsers reach Reverb at the address of the page.** Compose ignores `VITE_REVERB_HOST`, `VITE_REVERB_PORT` and `VITE_REVERB_SCHEME`. Forward `/app/` to Reverb as in [the nginx sample](../deploy/nginx.conf.example), or set `REVERB_PUBLIC_HOST`, `REVERB_PUBLIC_PORT` and `REVERB_PUBLIC_SCHEME` before building.
+5. **`APP_ENV` is always `production`** in `docker-compose.yml`, and the app containers now receive every variable in `.env`.
+6. **SMTP sign-in needs STARTTLS or TLS.** Sending fails if a username is saved with encryption set to None.
+7. Public registration keeps its current setting. Only new installations start with it closed.
+
 # Upgrade: Development and Deployments
 
 Apply migration `2026_12_13_000013_create_dev_commit_associations` before running the new backend.

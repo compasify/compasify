@@ -22,8 +22,8 @@ use crate::http::handlers::pages::{
 use crate::http::middleware::api_rate_limit::{McpDenial, McpOperationClass};
 use crate::models::{
     AgentAccount, AgentRun, Issue, Page, PageAccess, PageApprovalStatus, PageChangeRequestPolicy, PageComment,
-    PageCommentPolicy, PageContentType, PagePolicy, PageSpacePolicy, PageVerificationStatus, PageVersion, Project,
-    ProjectPolicy, User, space_requires_change_requests,
+    PageCommentPolicy, PageContentType, PagePolicy, PageSpacePolicy, PageVerificationStatus, PageVersion,
+    PersonalApiToken, Project, ProjectPolicy, User, space_requires_change_requests,
 };
 use crate::services::docs::{self, NewSpacePage};
 use crate::services::docs_collab::{self, SectionPatchError};
@@ -33,6 +33,74 @@ use crate::services::{
     docs_permissions, docs_spaces, tiptap,
 };
 use crate::support::provenance::{self, ActorType};
+
+/// What a person's own AI assistant may do. Agent-run and lease tools stay with sponsored agents.
+const PERSONAL_TOOLS: &[(&str, &str)] = &[
+    ("identity", "read:user"),
+    ("projects", "read:projects"),
+    ("project_workflows", "read:projects"),
+    ("search", "read:issues"),
+    ("work_queue", "read:issues"),
+    ("issue", "read:issues"),
+    ("subtasks", "read:issues"),
+    ("transitions", "read:issues"),
+    ("issue_comments", "read:comments"),
+    ("issue_dev_links", "read:issues"),
+    ("create_issue", "write:issues"),
+    ("create_subtask", "write:issues"),
+    ("update_issue", "write:issues"),
+    ("transition_issue", "write:issues"),
+    ("comment_issue", "write:comments"),
+    ("log_work", "write:issues"),
+    ("docs_search", "read:docs"),
+    ("docs_tree", "read:docs"),
+    ("docs_read", "read:docs"),
+    ("docs_comments", "read:docs"),
+    ("docs_versions", "read:docs"),
+    ("docs_diff", "read:docs"),
+    ("docs_create", "write:docs"),
+    ("docs_update_section", "write:docs"),
+    ("docs_comment", "write:docs"),
+    ("docs_propose_change_request", "write:docs"),
+];
+
+fn personal_scope(tool: &str) -> Option<&'static str> {
+    PERSONAL_TOOLS
+        .iter()
+        .find(|(name, _)| *name == tool)
+        .map(|(_, scope)| *scope)
+}
+
+fn personal_tools(scopes: &[String]) -> Vec<Value> {
+    let Value::Array(mut tools) = compasify_mcp::tools() else {
+        return Vec::new();
+    };
+    tools.retain(|tool| {
+        tool["name"]
+            .as_str()
+            .and_then(personal_scope)
+            .is_some_and(|scope| PersonalApiToken::scope_satisfied(scopes, scope))
+    });
+    for tool in &mut tools {
+        if let Some(properties) = tool["inputSchema"]["properties"].as_object_mut() {
+            properties.retain(|name, _| !matches!(name.as_str(), "dry_run" | "agent_run_id" | "correlation_id"));
+        }
+    }
+    tools
+}
+
+/// Forwards to this server's own REST API with the caller's token, so scopes, project limits,
+/// policies, workflows and idempotency are decided in one place.
+async fn call_as_person(token: &str, name: &str, arguments: Value) -> Result<Value, &'static str> {
+    let origin = format!("http://127.0.0.1:{}", laravel::config().server.port);
+    compasify_mcp::Server::new(&origin, token.to_owned())?
+        .call(name, arguments)
+        .await
+}
+
+pub(crate) fn is_enabled() -> bool {
+    env_flag("COMPASIFY_MCP_HTTP_ENABLED")
+}
 
 pub(crate) const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
@@ -72,10 +140,10 @@ impl Envelope {
 
     fn writes(&self) -> bool {
         self.method == "tools/call"
-            && self.params["name"]
-                .as_str()
-                .and_then(Kind::parse)
-                .is_none_or(Kind::writes)
+            && self.params["name"].as_str().is_none_or(|name| match Kind::parse(name) {
+                Some(kind) => kind.writes(),
+                None => personal_scope(name).is_none_or(|scope| scope.starts_with("write:")),
+            })
     }
 }
 
@@ -106,7 +174,7 @@ fn accepts(header: &str, media: &str) -> bool {
 }
 
 fn check_channel(request: &Request) -> laravel::Result<()> {
-    laravel::abort_unless(env_flag("COMPASIFY_MCP_HTTP_ENABLED"), 404)?;
+    laravel::abort_unless(is_enabled(), 404)?;
     let loopback = env_flag("COMPASIFY_MCP_LOOPBACK_HTTP")
         && request.ip().is_loopback()
         && matches!(request.host().as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]");
@@ -177,7 +245,8 @@ pub(crate) async fn prepare(mut request: Request, next: Next) -> laravel::Result
     let version = request.header("mcp-protocol-version");
     laravel::abort_unless(
         if envelope.method == "initialize" {
-            version.is_none_or(|v| v == PROTOCOL_VERSION) && envelope.params["protocolVersion"] == PROTOCOL_VERSION
+            // A client that knows a newer revision offers it here and accepts the one we answer with.
+            envelope.params["protocolVersion"].is_string()
         } else {
             version == Some(PROTOCOL_VERSION)
         },
@@ -196,7 +265,11 @@ pub(crate) async fn no_stream(request: Request) -> laravel::Result<Response> {
 }
 
 pub(crate) async fn handle(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
-    let who = principal(&user, &request)?;
+    let who = if user.is_agent() {
+        Some(principal(&user, &request)?)
+    } else {
+        None
+    };
     let scope = request.extension::<TokenScopeContext>().or_abort(403)?;
     let envelope = request.extension::<Envelope>().or_abort(400)?;
     let Some(id) = &envelope.id else {
@@ -224,7 +297,11 @@ pub(crate) async fn handle(Authenticated(user): Authenticated<User>, request: Re
             {
                 return Ok(Json(json_error(id.clone(), -32602, "Invalid listing arguments")).into_response());
             }
-            json!({"tools":mcp::tools(Some(&scope.scopes),false)})
+            let tools = match who {
+                Some(_) => mcp::tools(Some(&scope.scopes), false),
+                None => personal_tools(&scope.scopes),
+            };
+            json!({ "tools": tools })
         }
         "tools/call" => {
             if !envelope.params.as_object().is_some_and(|params| {
@@ -234,6 +311,27 @@ pub(crate) async fn handle(Authenticated(user): Authenticated<User>, request: Re
             }) {
                 return Ok(Json(json_error(id.clone(), -32602, "Invalid call arguments")).into_response());
             }
+            let Some(who) = who else {
+                let name = envelope.params["name"].as_str().unwrap_or_default();
+                if personal_scope(name).is_none_or(|needed| !PersonalApiToken::scope_satisfied(&scope.scopes, needed)) {
+                    let mut response = Json(json_error(id.clone(), -32602, "Tool unavailable")).into_response();
+                    response.extensions_mut().insert(McpDenial(403));
+                    return Ok(response);
+                }
+                let arguments = envelope.params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                let (failed, text) = match call_as_person(request.bearer_token().or_abort(401)?, name, arguments).await
+                {
+                    Ok(data) => (false, data.to_string()),
+                    Err(message) => (true, message.to_owned()),
+                };
+                return Ok(Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": { "isError": failed, "content": [{ "type": "text", "text": text }] }
+                }))
+                .into_response()
+                .with_header("cache-control", "private, no-store"));
+            };
             let Some(kind) = envelope.params["name"].as_str().and_then(Kind::parse) else {
                 return Ok(Json(json_error(id.clone(), -32602, "Tool unavailable")).into_response());
             };
@@ -527,6 +625,13 @@ async fn dispatch(user: &User, who: agent_runs::Principal, digest: &str, call: C
             }
             from_version.load(PageVersion::author).await?;
             to_version.load(PageVersion::author).await?;
+            for version in [&mut from_version, &mut to_version] {
+                version.content_json = crate::http::handlers::page_synced_blocks::redact_synced_blocks_for_viewer(
+                    user,
+                    &version.content_json,
+                )
+                .await?;
+            }
             let from_doc = tiptap::agent_document(&from_version.content_json);
             let to_doc = tiptap::agent_document(&to_version.content_json);
             let diff = docs_diff::diff_documents(&from_version.title, &from_doc, &to_version.title, &to_doc);

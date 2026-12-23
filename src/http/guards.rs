@@ -414,14 +414,16 @@ pub async fn require_oauth_scope(mut request: Request, next: Next, scope: &'stat
                 return Err(laravel::abort(401));
             }
 
-            if !record.allows_scope(scope) {
+            let personal_mcp = is_personal_mcp(&request, &token);
+            if !personal_mcp && !record.allows_scope(scope) {
                 return Err(laravel::abort_with(
                     403,
                     format!("Insufficient API token scope; requires '{scope}'."),
                 ));
             }
 
-            if let Some(route) = request.current_route()
+            if !personal_mcp
+                && let Some(route) = request.current_route()
                 && let Some(route_scope) = required_scope_for_route(request.method(), route.uri())
                 && !record.allows_scope(route_scope)
             {
@@ -481,6 +483,14 @@ pub async fn require_oauth_scope(mut request: Request, next: Next, scope: &'stat
     }
 
     Ok(next.run(request).await)
+}
+
+/// A person's token opens the MCP endpoint whatever its scopes: every tool call is forwarded to
+/// the REST route behind it, which checks the scope that route needs. Agents still need `work:runs`.
+fn is_personal_mcp(request: &Request, token: &str) -> bool {
+    !token.starts_with("jca_")
+        && !token.starts_with("jco_")
+        && request.current_route().is_some_and(|route| route.uri() == "/mcp")
 }
 
 fn agent_route_allowed(request: &Request) -> bool {
@@ -648,7 +658,8 @@ impl RequestGuard for ApiTokens {
             }
         }
 
-        if let Some(route) = request.current_route()
+        if !is_personal_mcp(request, token)
+            && let Some(route) = request.current_route()
             && let Some(required_scope) = required_scope_for_route(request.method(), route.uri())
             && !record.allows_scope(required_scope)
         {

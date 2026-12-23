@@ -26,6 +26,10 @@ pub fn configure() -> ApplicationBuilder {
             ("MICROSOFT_CLIENT_ID", ""),
             ("MICROSOFT_CLIENT_SECRET", ""),
             ("OTEL_SDK_DISABLED", "true"),
+            (
+                "OPTIONAL_MODULES",
+                "crm,discovery,financials,goals,governance,health,resources,service-desk",
+            ),
             ("QUEUE_CONNECTION", "sync"),
             ("SEARCH_ENGINE", "database"),
             ("SESSION_DRIVER", "memory"),

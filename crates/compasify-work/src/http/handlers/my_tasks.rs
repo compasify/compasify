@@ -13,7 +13,10 @@ use crate::models::{
 };
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::permissions::{PermissionContext, PermissionService};
-use crate::services::workflow_engine::{AvailableTransitionDto, WorkflowEngine};
+use crate::services::workflow_engine::{AvailableTransitionDto, TransitionResolver};
+
+/// The most tasks one page lists; the page tells people how many it left out.
+const TASK_LIMIT: usize = 300;
 
 #[laravel::query]
 pub struct MyTasksQuery {
@@ -125,6 +128,14 @@ fn compute_due_bucket(due_date: Option<Date>, today: Date) -> DueDateBucket {
     }
 }
 
+fn group_key(group_by: &str, issue: &Issue, today: Date) -> &'static str {
+    if group_by == "status" {
+        status_category_key(issue.status.category)
+    } else {
+        compute_due_bucket(issue.due_date, today).as_key()
+    }
+}
+
 fn status_category_key(cat: StatusCategory) -> &'static str {
     match cat {
         StatusCategory::ToDo => "to_do",
@@ -190,7 +201,7 @@ pub async fn index(
         browsable_by_org.insert(org.id, browsable);
     }
 
-    let mut tasks: Vec<MyTaskIssueDto> = Vec::new();
+    let mut candidates: Vec<(&Organization, &Project, Issue)> = Vec::new();
     let mut target_org_ids: Vec<u64> = Vec::new();
 
     for org in &orgs {
@@ -250,53 +261,11 @@ pub async fn index(
                 continue;
             }
 
-            let perm_ctx = PermissionContext {
-                reporter_id: Some(iss.reporter_id),
-                assignee_id: iss.assignee_id,
-            };
-            let can_edit =
-                PermissionService::can_project_with_context(&user, proj, ProjectPermission::EditIssues, perm_ctx)
-                    .await?;
-            let can_transition =
-                PermissionService::can_project_with_context(&user, proj, ProjectPermission::TransitionIssues, perm_ctx)
-                    .await?;
-            let available_transitions = if can_transition {
-                WorkflowEngine::available_transitions(&user, proj, &iss).await?
-            } else {
-                Vec::new()
-            };
-
-            let due_bucket = compute_due_bucket(iss.due_date, today);
-            let status_category = iss.status.category;
-
-            tasks.push(MyTaskIssueDto {
-                id: iss.id,
-                organization_id: org.id,
-                organization_name: org.name.clone(),
-                project_id: proj.id,
-                project_key: proj.key.clone(),
-                project_name: proj.name.clone(),
-                project_avatar_color: proj.avatar_color.clone(),
-                key: iss.key,
-                summary: iss.summary,
-                issue_type: (*iss.issue_type).clone(),
-                status: (*iss.status).clone(),
-                priority: (*iss.priority).clone(),
-                assignee: iss.assignee.as_ref().map(User::to_summary),
-                start_date: iss.start_date,
-                due_date: iss.due_date,
-                story_points: iss.story_points,
-                due_bucket,
-                status_category,
-                can_edit,
-                can_transition,
-                labels: iss.labels.to_vec(),
-                available_transitions,
-            });
+            candidates.push((org, proj, iss));
         }
     }
 
-    tasks.sort_by(|a, b| {
+    candidates.sort_by(|(_, _, a), (_, _, b)| {
         match (a.due_date, b.due_date) {
             (Some(da), Some(db)) => da.cmp(&db),
             (Some(_), None) => std::cmp::Ordering::Less,
@@ -307,6 +276,83 @@ pub async fn index(
         .then_with(|| a.id.cmp(&b.id))
     });
 
+    let total_count = candidates.len();
+    let mut group_counts: HashMap<&'static str, usize> = HashMap::new();
+    for (_, _, iss) in &candidates {
+        *group_counts.entry(group_key(group_by, iss, today)).or_default() += 1;
+    }
+    if total_count > TASK_LIMIT {
+        // Finished work gives way first, so open tasks stay listed as far as they fit...
+        let (mut kept, done): (Vec<_>, Vec<_>) = candidates
+            .into_iter()
+            .partition(|(_, _, iss)| iss.status.category != StatusCategory::Done);
+        kept.extend(done);
+        kept.truncate(TASK_LIMIT);
+        candidates = kept;
+    }
+
+    let mut resolver = TransitionResolver::new(&user);
+    let mut permissions: HashMap<(u64, bool), (bool, bool)> = HashMap::new();
+    let mut tasks: Vec<MyTaskIssueDto> = Vec::with_capacity(candidates.len());
+    for (org, proj, iss) in candidates {
+        // Every task here is assigned to this user, so only the project and the reporter matter...
+        let permission_key = (proj.id, iss.reporter_id == user.id);
+        let (can_edit, can_transition) = match permissions.get(&permission_key) {
+            Some(&known) => known,
+            None => {
+                let context = PermissionContext {
+                    reporter_id: Some(iss.reporter_id),
+                    assignee_id: iss.assignee_id,
+                };
+                let can_edit =
+                    PermissionService::can_project_with_context(&user, proj, ProjectPermission::EditIssues, context)
+                        .await?;
+                let can_transition = PermissionService::can_project_with_context(
+                    &user,
+                    proj,
+                    ProjectPermission::TransitionIssues,
+                    context,
+                )
+                .await?;
+                permissions.insert(permission_key, (can_edit, can_transition));
+                (can_edit, can_transition)
+            }
+        };
+        let available_transitions = if can_transition {
+            resolver.available(proj, &iss).await?
+        } else {
+            Vec::new()
+        };
+
+        let due_bucket = compute_due_bucket(iss.due_date, today);
+        let status_category = iss.status.category;
+
+        tasks.push(MyTaskIssueDto {
+            id: iss.id,
+            organization_id: org.id,
+            organization_name: org.name.clone(),
+            project_id: proj.id,
+            project_key: proj.key.clone(),
+            project_name: proj.name.clone(),
+            project_avatar_color: proj.avatar_color.clone(),
+            key: iss.key,
+            summary: iss.summary,
+            issue_type: (*iss.issue_type).clone(),
+            status: (*iss.status).clone(),
+            priority: (*iss.priority).clone(),
+            assignee: iss.assignee.as_ref().map(User::to_summary),
+            start_date: iss.start_date,
+            due_date: iss.due_date,
+            story_points: iss.story_points,
+            due_bucket,
+            status_category,
+            can_edit,
+            can_transition,
+            labels: iss.labels.to_vec(),
+            available_transitions,
+        });
+    }
+
     let groups: Vec<MyTaskGroupSummaryDto> = if group_by == "status" {
         let cats = [StatusCategory::ToDo, StatusCategory::InProgress, StatusCategory::Done];
         cats.into_iter()
@@ -315,7 +361,7 @@ pub async fn index(
                 MyTaskGroupSummaryDto {
                     key: status_category_key(cat).to_owned(),
                     label: status_category_label(cat).to_owned(),
-                    count: items.len(),
+                    count: group_counts.get(status_category_key(cat)).copied().unwrap_or_default(),
                     items,
                 }
             })
@@ -335,7 +381,7 @@ pub async fn index(
                 MyTaskGroupSummaryDto {
                     key: bucket.as_key().to_owned(),
                     label: bucket.label().to_owned(),
-                    count: items.len(),
+                    count: group_counts.get(bucket.as_key()).copied().unwrap_or_default(),
                     items,
                 }
             })
@@ -405,6 +451,7 @@ pub async fn index(
             "orgUsers": org_users,
             "groups": groups,
             "tasks": tasks,
+            "totalCount": total_count,
             "today": today,
         }))
         .into_response());
@@ -426,6 +473,7 @@ pub async fn index(
             "orgUsers" => org_users,
             "groups" => groups,
             "tasks" => tasks,
+            "totalCount" => total_count,
             "today" => today,
         },
     )

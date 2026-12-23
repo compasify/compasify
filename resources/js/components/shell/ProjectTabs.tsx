@@ -60,6 +60,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { isModuleEnabled } from '@/lib/modules';
 import { buildJsonHeaders } from '@/lib/http';
 import { initialSharedFilters, sharedFilters } from '@/lib/views/sharedFilters';
 import { resolvePinnedView, withoutPin } from '@/lib/views/preferenceWrites';
@@ -395,7 +396,7 @@ export function ProjectTabs({
     const canAdminister = projectContext?.canAdminister ?? false;
     const contributingTeams = projectContext?.contributingTeams ?? [];
 
-    const visibleTabs = resolveProjectTabs(project, t);
+    const visibleTabs = resolveProjectTabs(project, t).filter((tab) => isModuleEnabled(props.enabledModules, tab.key));
     const tabQuery = useTabQuery();
     const boardFilters = useBoardFilterSnapshot();
     const { preferences, save: savePreferences, saving: savingPreferences } = useProjectPreferences(project.id);
@@ -694,7 +695,9 @@ export function ProjectTabs({
     // Tab views mutation helpers
     const [viewPickerOpen, setViewPickerOpen] = useState(false);
     const [previewKey, setPreviewKey] = useState<ProjectViewKey>();
-    const availableViews = ALL_PROJECT_VIEWS.filter((view) => !visibleTabs.some((tab) => tab.key === view.key));
+    const availableViews = ALL_PROJECT_VIEWS.filter(
+        (view) => isModuleEnabled(props.enabledModules, view.key) && !visibleTabs.some((tab) => tab.key === view.key),
+    );
     const preview =
         ALL_PROJECT_VIEWS.find((view) => view.key === previewKey) ?? availableViews[0] ?? ALL_PROJECT_VIEWS[0];
     const previewEnabled = visibleTabs.some((tab) => tab.key === preview.key);

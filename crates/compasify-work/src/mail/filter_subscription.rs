@@ -12,11 +12,10 @@ pub struct FilterSubscriptionIssueRow {
 }
 
 #[derive(Clone, Mailable)]
-#[mail(
-    subject = "[Compasify] Filter Subscription: {filter_name} ({total_count} issues)",
-    view = "mail.filter-subscription"
-)]
+#[mail(subject = "{subject}", view = "mail.filter-subscription")]
 pub struct FilterSubscriptionMail {
+    pub subject: String,
+    pub is_vietnamese: bool,
     pub filter_name: String,
     pub jql: String,
     pub total_count: u64,

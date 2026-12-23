@@ -65,6 +65,7 @@ import {
     type WeekSpanSegment,
 } from '@/lib/views/calendarUtils';
 import type { CalendarIssueDto, CalendarReleaseDto, CalendarViewMode, ProjectCalendarPageProps } from '@/types/views';
+import { getInitials } from '@/lib/utils';
 
 function extractErrorMessage(body: unknown, fallback: string): string {
     if (body && typeof body === 'object') {
@@ -265,7 +266,7 @@ function DraggableCalendarIssueBar({
                         <AvatarImage src={issue.assignee.avatar_url} alt={issue.assignee.name} />
                     )}
                     <AvatarFallback className="bg-[var(--accent-primary)] text-[8px] text-white">
-                        {issue.assignee.name.slice(0, 2).toUpperCase()}
+                        {getInitials(issue.assignee.name)}
                     </AvatarFallback>
                 </Avatar>
             )}

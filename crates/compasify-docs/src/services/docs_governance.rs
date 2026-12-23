@@ -385,6 +385,7 @@ pub async fn run_retention_policies() -> laravel::Result<RetentionRunSummary> {
             }
         }
 
+        // Imported pages keep the dates of the system they came from, so their age here starts on arrival.
         if let Some(draft_days) = policy.draft_retention_days
             && draft_days > 0
         {
@@ -396,9 +397,16 @@ pub async fn run_retention_policies() -> laravel::Result<RetentionRunSummary> {
                    AND p.space_id = {sid}
                    AND p.deleted_at IS NULL
                    AND p.approval_status = 'draft'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM approval_requests ar
+                       WHERE ar.entity_type = 'page' AND ar.entity_id = p.id AND ar.status = 'approved'
+                   )
                    AND p.verified_at IS NULL
                    AND p.verification_status <> 'verified'
                    AND p.updated_at <= {cutoff}
+                   AND (p.external_source IS NULL
+                        OR COALESCE((SELECT MIN(v.created_at) FROM page_versions v WHERE v.page_id = p.id),
+                                    p.updated_at) <= {cutoff})
                    AND ({home_id}::bigint IS NULL OR p.id <> {home_id}::bigint)
                    AND NOT EXISTS (
                        WITH RECURSIVE desc_tree AS (
@@ -418,6 +426,11 @@ pub async fn run_retention_policies() -> laravel::Result<RetentionRunSummary> {
                           OR dt.verified_at IS NOT NULL
                           OR dt.verification_status = 'verified'
                           OR dt.updated_at > {cutoff}
+                          OR EXISTS (
+                              SELECT 1 FROM pages imported
+                              WHERE imported.id = dt.id AND imported.external_source IS NOT NULL
+                                AND (SELECT MIN(v.created_at) FROM page_versions v WHERE v.page_id = dt.id) > {cutoff}
+                          )
                           OR ({home_id}::bigint IS NOT NULL AND dt.id = {home_id}::bigint)
                    )
                  ORDER BY p.id ASC"
@@ -445,6 +458,9 @@ pub async fn run_retention_policies() -> laravel::Result<RetentionRunSummary> {
                    AND p.archived_at IS NULL
                    AND p.verification_status <> 'verified'
                    AND p.updated_at <= {cutoff}
+                   AND (p.external_source IS NULL
+                        OR COALESCE((SELECT MIN(v.created_at) FROM page_versions v WHERE v.page_id = p.id),
+                                    p.updated_at) <= {cutoff})
                    AND ({home_id}::bigint IS NULL OR p.id <> {home_id}::bigint)
                    AND NOT EXISTS (
                        WITH RECURSIVE desc_tree AS (
@@ -464,6 +480,11 @@ pub async fn run_retention_policies() -> laravel::Result<RetentionRunSummary> {
                           OR dt.verified_at IS NOT NULL
                           OR dt.verification_status = 'verified'
                           OR dt.updated_at > {cutoff}
+                          OR EXISTS (
+                              SELECT 1 FROM pages imported
+                              WHERE imported.id = dt.id AND imported.external_source IS NOT NULL
+                                AND (SELECT MIN(v.created_at) FROM page_versions v WHERE v.page_id = dt.id) > {cutoff}
+                          )
                           OR ({home_id}::bigint IS NOT NULL AND dt.id = {home_id}::bigint)
                    )
                  ORDER BY p.id ASC"

@@ -13,6 +13,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import type { UserSummary } from '@/types/auth';
 import type { DocIssuePreview, DocStats, LinkedPage, PageDto, PageLabelDto, PageProperties } from '@/types/docs';
+import { getInitials } from '@/lib/utils';
 
 type CustomEntry = { id: string; key: string; value: string };
 
@@ -370,7 +371,7 @@ export function DocumentInfoTab({
                                 <Avatar className="h-6 w-6">
                                     {u.avatar_url && <AvatarImage src={u.avatar_url} alt={u.name} />}
                                     <AvatarFallback className="bg-[var(--accent-primary)] text-[10px] font-semibold text-white">
-                                        {u.name.slice(0, 2).toUpperCase()}
+                                        {getInitials(u.name)}
                                     </AvatarFallback>
                                 </Avatar>
                                 <span className="truncate text-[var(--text-primary)]">{u.name}</span>

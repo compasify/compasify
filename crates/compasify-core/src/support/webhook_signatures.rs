@@ -4,6 +4,9 @@ use sha2::Sha256;
 type HmacSha256 = Hmac<Sha256>;
 
 pub fn verify_github_signature(secret: &str, body: &[u8], header_sig: Option<&str>) -> bool {
+    if secret.trim().is_empty() {
+        return false;
+    }
     let Some(sig) = header_sig else {
         return false;
     };
@@ -21,6 +24,9 @@ pub fn verify_github_signature(secret: &str, body: &[u8], header_sig: Option<&st
 }
 
 pub fn verify_gitlab_token(secret: &str, header_token: Option<&str>) -> bool {
+    if secret.trim().is_empty() {
+        return false;
+    }
     let Some(token) = header_token else {
         return false;
     };

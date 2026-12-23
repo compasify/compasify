@@ -4,7 +4,9 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::http::guards::{ApiTokens, require_oauth_scope};
-use crate::http::handlers::{api_v1, approval_inbox, automation_webhooks, openapi, page_ai, project_memories, space_approval_flow};
+use crate::http::handlers::{
+    api_v1, approval_inbox, automation_webhooks, openapi, page_ai, project_memories, space_approval_flow,
+};
 use crate::http::middleware::{
     attach_api_provenance, attach_authenticated_provenance, attach_correlation, block_guest_workspace_routes,
     enforce_api_rate_limit, enforce_idempotency, limit_bearer_denials,

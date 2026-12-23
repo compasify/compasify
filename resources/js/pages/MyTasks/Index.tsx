@@ -25,6 +25,7 @@ type MyTasksIndexPageProps = MyTasksPageProps & {
     priorities?: PriorityDto[];
     teams?: TeamDto[];
     orgUsers?: OrgScopedUserSummary[];
+    totalCount?: number;
 };
 
 function extractErrorMessage(body: unknown, fallback: string): string {
@@ -56,6 +57,7 @@ export default function MyTasksIndex({
     teams = [],
     orgUsers = [],
     tasks: initialTasks,
+    totalCount = initialTasks.length,
     today,
 }: MyTasksIndexPageProps) {
     const { t } = useTranslation();
@@ -507,6 +509,16 @@ export default function MyTasksIndex({
                 </div>
 
                 {/* Task Groups */}
+                {totalCount > initialTasks.length && (
+                    <p
+                        role="status"
+                        className="rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-secondary)]"
+                        data-testid="my-tasks-truncated-notice"
+                    >
+                        {t('views.myTasks.showingSome', { shown: initialTasks.length, total: totalCount })}
+                    </p>
+                )}
+
                 {groupedSections.length === 0 ? (
                     <EmptyState
                         variant="generic"

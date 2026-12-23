@@ -1,9 +1,12 @@
 use laravel::time::Timestamp;
 use laravel::{abort_unless, db, prelude::*};
-use sync_redmine::{Failure, SourceRow, Window};
+use sync_redmine::{Client, DateWalk, Failure, SourceRow, Window};
 
 use super::{Actor, Connection, Permit, active_ids, fail, lock, vault};
 use crate::jobs::scan_redmine::ScanRedmine;
+
+/// Leaves room to finish the window or detail in progress before the job times out.
+const LISTING_BUDGET: std::time::Duration = std::time::Duration::from_secs(120);
 
 #[derive(db::FromRow)]
 struct Due {
@@ -22,6 +25,7 @@ impl Due {
 }
 
 pub async fn dispatch_due() -> laravel::Result<()> {
+    super::runs::resume_interrupted().await?;
     let due = db::query!(
         "SELECT d.connection_id,c.organization_id,c.created_by FROM sync_redmine_connections d
          JOIN sync_connections c ON c.id=d.connection_id JOIN users u ON u.id=c.created_by
@@ -155,6 +159,7 @@ impl Worker {
             active_ids(id).await
         })
         .await?;
+        let started = std::time::Instant::now();
         let mut remaining = 50;
         for &project in &projects {
             let (client, watermark, staged) = db::transaction(async |_| {
@@ -185,11 +190,11 @@ impl Worker {
                     previous: if self.full { None } else { watermark },
                     upper: self.upper,
                 };
-                let rows = match client.issues(project, window).await {
-                    Ok(rows) => rows,
+                match self.listing(&client, project, window, started).await? {
+                    Ok(true) => {}
+                    Ok(false) => return Ok(Ok(false)),
                     Err(error) => return Ok(Err(error)),
-                };
-                self.summaries(project, rows).await?;
+                }
             }
             // Durable per-ID pending work survives a mid-page crash. The cursor
             // for child resources advances only after the entire inventory is read.
@@ -205,7 +210,7 @@ impl Worker {
                     return Ok(Ok(false));
                 }
                 remaining -= 1;
-                let row = match client.detail(project, source, self.upper).await {
+                let row = match client.detail(project, source).await {
                     Ok(detail) => detail,
                     Err(error) => return Ok(Err(error)),
                 };
@@ -248,12 +253,70 @@ impl Worker {
         Ok(Ok(true))
     }
 
-    async fn summaries(&self, project: i64, rows: Vec<SourceRow>) -> laravel::Result<()> {
+    /// Reads the issue list, in date windows when it is too large for one read.
+    /// Returns `false` when time ran out and the next job has to continue.
+    async fn listing(
+        &self,
+        client: &Client,
+        project: i64,
+        window: Window,
+        started: std::time::Instant,
+    ) -> laravel::Result<std::result::Result<bool, Failure>> {
         let id = self.id;
+        let upper = self.upper;
+        let saved = db::query!(
+            "SELECT listing_walk FROM sync_redmine_projects WHERE connection_id={id} AND project_id={project}
+             AND listing_upper={upper} AND listing_walk IS NOT NULL"
+        )
+        .scalar::<serde_json::Value>()
+        .await?
+        .and_then(|value| serde_json::from_value::<DateWalk>(value).ok());
+        let mut reset = saved.is_none();
+        let mut walk = match saved {
+            Some(walk) => walk,
+            None => match client.issues(project, window).await {
+                Ok(rows) => {
+                    self.summaries(project, rows, true, None).await?;
+                    return Ok(Ok(true));
+                }
+                Err(Failure::Limit) => match Client::issue_walk(window) {
+                    Ok(walk) => walk,
+                    Err(error) => return Ok(Err(error)),
+                },
+                Err(error) => return Ok(Err(error)),
+            },
+        };
+        loop {
+            if started.elapsed() > LISTING_BUDGET {
+                return Ok(Ok(false));
+            }
+            let rows = match client.issues_within(project, window, &walk).await {
+                Ok(rows) => rows,
+                Err(Failure::Limit) if walk.shrink() => continue,
+                Err(error) => return Ok(Err(error)),
+            };
+            let more = walk.advance();
+            self.summaries(project, rows, reset, more.then_some(&walk)).await?;
+            reset = false;
+            if !more {
+                return Ok(Ok(true));
+            }
+        }
+    }
+
+    async fn summaries(
+        &self,
+        project: i64,
+        rows: Vec<SourceRow>,
+        reset: bool,
+        next: Option<&DateWalk>,
+    ) -> laravel::Result<()> {
+        let id = self.id;
+        let next = next.map(|walk| serde_json::json!(walk).to_string());
         db::transaction(async |_| {
             let conn = self.check().await?;
             let cipher = vault()?;
-            if self.full {
+            if self.full && reset {
                 // Absence cannot tell deletion apart from lost access. Retain encrypted
                 // evidence, but never expose counts or retry details of absent IDs.
                 db::query!("UPDATE sync_redmine_inventory SET verified=false,pending_detail=false
@@ -276,7 +339,8 @@ impl Worker {
             self.check().await?;
             let upper=self.upper;
             // Local resume marker, not an externally visible watermark.
-            db::query!("UPDATE sync_redmine_projects SET scanned_upper={upper}
+            db::query!("UPDATE sync_redmine_projects SET listing_walk={next}::text::jsonb,listing_upper={upper},
+                scanned_upper=CASE WHEN {next}::text IS NULL THEN {upper}::timestamptz ELSE scanned_upper END
                 WHERE connection_id={id} AND project_id={project}").update().await?;
             Ok(())
         }).await
@@ -292,10 +356,13 @@ impl Worker {
             let body = vault()?
                 .encrypt_json(&row.body, aad.as_bytes())
                 .map_err(|_| laravel::abort(503))?;
+            // An issue edited after the listing simply brings its newer state. The
+            // watermark stays at the listing's bound, so the next scan sees it again.
             let n = db::query!(
-                "UPDATE sync_redmine_inventory SET detail_cipher={body},detail_updated_at={updated},pending_detail=false
+                "UPDATE sync_redmine_inventory SET detail_cipher={body},detail_updated_at={updated},
+                   source_updated_at={updated},pending_detail=false
                  WHERE connection_id={id} AND project_id={project} AND source_id={source}
-                   AND source_updated_at={updated} AND verified AND pending_detail"
+                   AND source_updated_at<={updated} AND verified AND pending_detail"
             )
             .update()
             .await?;

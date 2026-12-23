@@ -4,6 +4,12 @@ import type { LinkedPage } from './docs';
 import type { CustomFieldDto, IssueSecurityLevelDto, ScreenFieldEntryDto } from './search';
 import type { Project, TeamDto } from './org';
 
+export interface MergeRequestSummary {
+    title: string;
+    url: string;
+    status: string;
+}
+
 export type LinkedDocDto = LinkedPage;
 
 export type StatusCategory = 'to_do' | 'in_progress' | 'done';

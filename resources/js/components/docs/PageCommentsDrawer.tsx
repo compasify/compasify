@@ -26,6 +26,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation } from '@/i18n';
 import { docsRequest } from '@/lib/docsApi';
 import type { PageCommentDto, TipTapDoc } from '@/types/docs';
+import { getInitials } from '@/lib/utils';
 
 const QUICK_REACTIONS = ['👍', '🎉', '❤️', '👀', '🚀', '😄'];
 
@@ -128,7 +129,7 @@ function CommentItem({
                     <AvatarImage src={comment.author.avatar_url} alt={comment.author.name} />
                 )}
                 <AvatarFallback className="bg-[var(--accent-primary)] text-[10px] font-semibold text-white">
-                    {(comment.author?.name ?? '?').slice(0, 2).toUpperCase()}
+                    {getInitials(comment.author?.name ?? '?')}
                 </AvatarFallback>
             </Avatar>
             <div className="min-w-0 flex-1">

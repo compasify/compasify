@@ -3,7 +3,6 @@ import {
     ArrowRight,
     CheckCircle2,
     ChevronDown,
-    ExternalLink,
     FileText,
     FolderInput,
     FolderPlus,
@@ -26,6 +25,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { request } from '@/lib/sync';
+import { ImportRunCard, LegacyLinksNotice, RedmineAccessHelp, useImportRuns, type ImportRun } from './RedmineImportRun';
 
 type StatusCategory = 'to_do' | 'in_progress' | 'done';
 type TextFormatting = 'markdown' | 'textile' | 'plain_text';
@@ -79,6 +79,8 @@ type ImportPreview = {
     comments_available: number;
     relations_available: number;
     attachments_available?: number;
+    private_issues?: number;
+    private_notes?: number;
 };
 
 type ReformatResult = {
@@ -86,25 +88,6 @@ type ReformatResult = {
     descriptions_updated: number;
     descriptions_skipped_edited: number;
     comments_updated: number;
-};
-
-type ExtrasResult = {
-    wiki_pages_imported: number;
-    time_entries_imported: number;
-    attachments_imported: number;
-    attachments_failed?: number;
-    descriptions_updated?: number;
-    descriptions_skipped_edited?: number;
-    comments_updated?: number;
-};
-
-type ImportResult = {
-    created: number;
-    skipped: number;
-    comments_imported: number;
-    links_imported: number;
-    warnings: string[];
-    target_projects: { id: number; key: string; name: string; url: string }[];
 };
 
 type MapState = Record<string, string>;
@@ -178,12 +161,14 @@ function suggestProjectKey(name: string): string {
 
 export default function RedmineImportPanel({
     connectionId,
+    baseUrl,
     scannedTotal,
     scopeKey = '',
     streamCounts,
     onImported,
 }: {
     connectionId: number;
+    baseUrl?: string | null;
     scannedTotal: number;
     scopeKey?: string;
     streamCounts?: Record<string, { issues: number; details: number }>;
@@ -205,8 +190,27 @@ export default function RedmineImportPanel({
     const formatTouchedRef = useRef(false);
     const [reformatting, setReformatting] = useState(false);
     const [reformatResult, setReformatResult] = useState<ReformatResult | null>(null);
-    const [importingExtras, setImportingExtras] = useState(false);
-    const [extrasResult, setExtrasResult] = useState<ExtrasResult | null>(null);
+    const [startingExtras, setStartingExtras] = useState(false);
+    const [accessDenied, setAccessDenied] = useState(false);
+    const { runs, active, accept, resume } = useImportRuns(connectionId, (view) => {
+        if (view.run.state === 'complete') {
+            toast.success(
+                view.run.kind === 'issues'
+                    ? t('redmine.import.importedToast', {
+                          created: view.counters.created ?? 0,
+                          skipped: view.counters.skipped ?? 0,
+                      })
+                    : t('redmine.import.formatting.extrasToast', {
+                          attachments: view.counters.attachments_imported ?? 0,
+                          wikis: view.counters.wiki_pages_imported ?? 0,
+                          worklogs: view.counters.time_entries_imported ?? 0,
+                      }),
+            );
+        }
+        void loadOptions();
+        onImported?.();
+    });
+    const extrasActive = active && runs.extras !== null && ['queued', 'running'].includes(runs.extras.run.state);
 
     const [showNewProject, setShowNewProject] = useState(false);
     const [creatingForSource, setCreatingForSource] = useState<NamedId | null>(null);
@@ -231,7 +235,6 @@ export default function RedmineImportPanel({
     const [creatingStatus, setCreatingStatus] = useState(false);
 
     const [preview, setPreview] = useState<ImportPreview>();
-    const [result, setResult] = useState<ImportResult>();
     const [stepError, setStepError] = useState('');
     const resultRef = useRef<HTMLDivElement>(null);
 
@@ -249,6 +252,7 @@ export default function RedmineImportPanel({
         setPreview(undefined);
         try {
             const data = await request<ImportOptions>(`redmine/${connectionId}/import/options`);
+            setAccessDenied(false);
             if (!formatTouchedRef.current && data.suggested.text_formatting) {
                 setTextFormatting(data.suggested.text_formatting);
             }
@@ -315,6 +319,7 @@ export default function RedmineImportPanel({
                 return next;
             });
         } catch (code) {
+            setAccessDenied(code === 403);
             setError(code === 403 ? t('redmine.import.errors.loadForbidden') : t('redmine.import.errors.loadFailed'));
         } finally {
             setLoading(false);
@@ -324,7 +329,6 @@ export default function RedmineImportPanel({
     useEffect(() => {
         formatTouchedRef.current = false;
         setReformatResult(null);
-        setExtrasResult(null);
     }, [connectionId]);
 
     useEffect(() => {
@@ -339,7 +343,9 @@ export default function RedmineImportPanel({
     const selectedAttachments = selectedSourceProjects.reduce((sum, p) => sum + (p.attachments ?? 0), 0);
     const selectedProjectsMapped =
         selectedSourceProjects.length > 0 && selectedSourceProjects.every((p) => Number(projectMap[String(p.id)]) > 0);
-    const anyBusy = submitting || reformatting || importingExtras;
+    const importingExtras = startingExtras || extrasActive;
+    const anyBusy = submitting || reformatting || startingExtras || active;
+    const projectNames = Object.fromEntries((options?.source.projects ?? []).map((p) => [p.id, p.name]));
     const allSelectableChecked =
         selectableProjects.length > 0 && selectedSourceProjects.length === selectableProjects.length;
     const someSelectableChecked =
@@ -617,34 +623,29 @@ export default function RedmineImportPanel({
 
     async function handleImportExtras() {
         if (!selectedProjectsMapped || anyBusy) return;
-        setImportingExtras(true);
+        setStartingExtras(true);
         setError('');
+        setAccessDenied(false);
         setStepError('');
-        setExtrasResult(null);
         try {
-            const data = await request<ExtrasResult>(`redmine/${connectionId}/import/extras`, {
+            const data = await request<ImportRun>(`redmine/${connectionId}/import/extras`, {
                 mapping: mappingPayload(),
             });
-            setExtrasResult(data);
-            toast.success(
-                t('redmine.import.formatting.extrasToast', {
-                    attachments: data.attachments_imported,
-                    wikis: data.wiki_pages_imported,
-                    worklogs: data.time_entries_imported,
-                }),
-            );
-            onImported?.();
+            accept(data);
         } catch (code) {
+            setAccessDenied(code === 403);
             const message =
-                code === 403
-                    ? t('redmine.import.errors.extrasForbidden')
-                    : code === 408 || code === 503 || code === 504
-                      ? t('redmine.import.errors.applyTimeout')
-                      : t('redmine.import.errors.extrasFailed');
+                code === 409
+                    ? t('redmine.import.errors.alreadyRunning')
+                    : code === 403
+                      ? t('redmine.import.errors.extrasForbidden')
+                      : code === 408 || code === 503 || code === 504
+                        ? t('redmine.import.errors.applyTimeout')
+                        : t('redmine.import.errors.extrasFailed');
             setError(message);
             toast.error(message);
         } finally {
-            setImportingExtras(false);
+            setStartingExtras(false);
         }
     }
 
@@ -652,14 +653,15 @@ export default function RedmineImportPanel({
         if (!isMappingComplete || submitting) return;
         setSubmitting(true);
         setError('');
+        setAccessDenied(false);
         setStepError('');
-        setResult(undefined);
         try {
             const data = await request<ImportPreview>(`redmine/${connectionId}/import/preview`, {
                 mapping: mappingPayload(),
             });
             setPreview(data);
         } catch (code) {
+            setAccessDenied(code === 403);
             const message =
                 code === 403
                     ? t('redmine.import.errors.previewForbidden')
@@ -678,26 +680,20 @@ export default function RedmineImportPanel({
         if (!preview || !isMappingComplete || submitting) return;
         setSubmitting(true);
         setError('');
+        setAccessDenied(false);
         setStepError('');
         try {
-            const data = await request<ImportResult>(`redmine/${connectionId}/import/apply`, {
+            const data = await request<ImportRun>(`redmine/${connectionId}/import/apply`, {
                 mapping: mappingPayload(),
                 seal: preview.seal,
             });
-            setResult(data);
             setPreview(undefined);
-            toast.success(
-                t('redmine.import.importedToast', {
-                    created: data.created,
-                    skipped: data.skipped,
-                }),
-            );
+            accept(data);
             requestAnimationFrame(() => {
                 resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             });
-            void loadOptions();
-            onImported?.();
         } catch (code) {
+            setAccessDenied(code === 403);
             const message =
                 code === 409
                     ? t('redmine.import.errors.applyStale')
@@ -781,80 +777,31 @@ export default function RedmineImportPanel({
                         className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-xs text-[var(--danger-fg)]"
                     >
                         <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-                        <span>{error}</span>
+                        <span>
+                            {error}
+                            {accessDenied && <RedmineAccessHelp />}
+                        </span>
                     </p>
                 )}
 
-                {result && (
-                    <div
-                        ref={resultRef}
-                        className="space-y-3 rounded-lg border border-[var(--status-done-fg)]/25 bg-[var(--status-done-bg)] p-4 text-[var(--status-done-fg)]"
-                    >
-                        <div className="flex items-center gap-2 text-sm font-semibold">
-                            <CheckCircle2 className="size-4 shrink-0" />
-                            <span>{t('redmine.import.resultTitle')}</span>
-                        </div>
-                        <div className="flex flex-wrap gap-3 text-xs">
-                            <span>
-                                {t('redmine.import.createdLabel')}: <strong>{result.created}</strong>
-                            </span>
-                            <span>
-                                {t('redmine.import.skippedLabel')}: <strong>{result.skipped}</strong>
-                            </span>
-                            <span>
-                                {t('redmine.import.commentsLabel')}: <strong>{result.comments_imported}</strong>
-                            </span>
-                            <span>
-                                {t('redmine.import.linksLabel')}: <strong>{result.links_imported}</strong>
-                            </span>
-                        </div>
-                        {result.target_projects.length > 0 && (
-                            <div className="flex flex-wrap gap-2 pt-1">
-                                {result.target_projects.map((p) => (
-                                    <Button key={p.id} asChild size="sm" variant="outline">
-                                        <a href={p.url}>
-                                            <span>
-                                                {t('redmine.import.openProject')} {p.key} · {p.name}
-                                            </span>
-                                            <ExternalLink className="size-3.5" />
-                                        </a>
-                                    </Button>
-                                ))}
-                                {selectedProjectsMapped && (
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        disabled={anyBusy}
-                                        onClick={() => void handleImportExtras()}
-                                    >
-                                        {importingExtras ? (
-                                            <Loader2 className="size-3.5 animate-spin" />
-                                        ) : (
-                                            <Paperclip className="size-3.5" />
-                                        )}
-                                        <span>
-                                            {importingExtras
-                                                ? t('redmine.import.formatting.importingExtrasButton')
-                                                : t('redmine.import.formatting.importExtrasButton')}
-                                        </span>
-                                    </Button>
-                                )}
-                            </div>
-                        )}
-                        {result.warnings.length > 0 && (
-                            <details className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5 text-[var(--text-secondary)]">
-                                <summary className="cursor-pointer font-medium">
-                                    {t('redmine.import.workflowNotices')} ({result.warnings.length})
-                                </summary>
-                                <ul className="mt-2 list-disc space-y-1 pl-4">
-                                    {result.warnings.map((w, i) => (
-                                        <li key={i}>{w}</li>
-                                    ))}
-                                </ul>
-                            </details>
-                        )}
-                    </div>
+                <div ref={resultRef} className="space-y-3">
+                    {(['issues', 'extras'] as const).map((kind) => {
+                        const view = runs[kind];
+                        return (
+                            view && (
+                                <ImportRunCard
+                                    key={`${kind}-${view.run.id}`}
+                                    view={view}
+                                    projectNames={projectNames}
+                                    onResume={() => resume(view)}
+                                />
+                            )
+                        );
+                    })}
+                </div>
+
+                {options && options.source.already_imported > 0 && (
+                    <LegacyLinksNotice connectionId={connectionId} baseUrl={baseUrl} />
                 )}
 
                 {options && options.source.total_issues > 0 && (
@@ -1464,7 +1411,6 @@ export default function RedmineImportPanel({
                                         setTextFormatting(val as TextFormatting);
                                         setPreview(undefined);
                                         setReformatResult(null);
-                                        setExtrasResult(null);
                                     }}
                                 >
                                     <SelectTrigger
@@ -1558,28 +1504,6 @@ export default function RedmineImportPanel({
                                             </span>
                                         </p>
                                     )}
-                                    {extrasResult && (
-                                        <p
-                                            className="flex items-start gap-2 rounded-md border border-[var(--status-done-fg)]/25 bg-[var(--status-done-bg)] px-3 py-2 text-[11px] text-[var(--status-done-fg)]"
-                                            data-testid="redmine-extras-result"
-                                        >
-                                            <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
-                                            <span>
-                                                {t('redmine.import.formatting.extrasSummary', {
-                                                    attachments: extrasResult.attachments_imported,
-                                                    wikis: extrasResult.wiki_pages_imported,
-                                                    worklogs: extrasResult.time_entries_imported,
-                                                    descriptions: extrasResult.descriptions_updated ?? 0,
-                                                    comments: extrasResult.comments_updated ?? 0,
-                                                })}
-                                                {(extrasResult.attachments_failed ?? 0) > 0
-                                                    ? ` ${t('redmine.import.formatting.extrasFailedAttachments', {
-                                                          count: extrasResult.attachments_failed ?? 0,
-                                                      })}`
-                                                    : ''}
-                                            </span>
-                                        </p>
-                                    )}
                                 </div>
                             )}
                         </div>
@@ -1638,6 +1562,20 @@ export default function RedmineImportPanel({
                                                 count: preview.relations_available,
                                             })}
                                         </Badge>
+                                        {(preview.private_issues ?? 0) > 0 && (
+                                            <Badge variant="warning">
+                                                {t('redmine.import.previewPrivateIssuesBadge', {
+                                                    count: preview.private_issues ?? 0,
+                                                })}
+                                            </Badge>
+                                        )}
+                                        {(preview.private_notes ?? 0) > 0 && (
+                                            <Badge variant="warning">
+                                                {t('redmine.import.previewPrivateNotesBadge', {
+                                                    count: preview.private_notes ?? 0,
+                                                })}
+                                            </Badge>
+                                        )}
                                         {(preview.attachments_available ?? 0) > 0 && (
                                             <Badge variant="outline">
                                                 {t('redmine.import.previewAttachmentsBadge', {

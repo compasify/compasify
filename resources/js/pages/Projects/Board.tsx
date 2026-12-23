@@ -124,6 +124,7 @@ function BoardView({
     activeSprint,
     futureSprints,
     issues,
+    matchingIssueCount = issues.length,
     querySwimlanes,
     activeQuickFilterIds,
     searchQuery,
@@ -146,6 +147,7 @@ function BoardView({
     activeSprint: SprintDto | null;
     futureSprints: SprintDto[];
     issues: BoardIssueDto[];
+    matchingIssueCount?: number;
     querySwimlanes: { name: string; issue_ids: number[] }[];
     activeQuickFilterIds: number[];
     searchQuery: string;
@@ -725,6 +727,16 @@ function BoardView({
                         />
                     )}
 
+                    {matchingIssueCount > issues.length && (
+                        <p
+                            role="status"
+                            className="rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-secondary)]"
+                            data-testid="board-truncated-notice"
+                        >
+                            {t('agile.board.showingSome', { shown: issues.length, total: matchingIssueCount })}
+                        </p>
+                    )}
+
                     {filtering && visibleCount === 0 && (
                         <p className="text-xs text-[var(--text-muted)]" data-testid="board-filter-summary">
                             {t('agile.board.noMatches')}
@@ -877,7 +889,14 @@ function BoardView({
                     onSelectIssue={setSelectedIssue}
                     onRefresh={() =>
                         router.reload({
-                            only: ['issues', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats', 'statusTotals'],
+                            only: [
+                                'issues',
+                                'matchingIssueCount',
+                                'querySwimlanes',
+                                'activeSprintCounts',
+                                'statusTimeStats',
+                                'statusTotals',
+                            ],
                         })
                     }
                 />
@@ -922,7 +941,7 @@ function BoardView({
                             />
                         </div>
                         <div className="space-y-1">
-                            <Label>Type</Label>
+                            <Label>{t('agile.board.boardType')}</Label>
                             <Select
                                 value={newBoardType}
                                 onValueChange={(v) => setNewBoardType(v as 'kanban' | 'scrum')}
@@ -931,13 +950,13 @@ function BoardView({
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="kanban">Kanban</SelectItem>
-                                    <SelectItem value="scrum">Scrum</SelectItem>
+                                    <SelectItem value="kanban">{t('projects.kanban')}</SelectItem>
+                                    <SelectItem value="scrum">{t('projects.scrum')}</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>
                         <div className="space-y-1">
-                            <Label>JQL (optional)</Label>
+                            <Label>{t('agile.board.boardFilterJql')}</Label>
                             <Input
                                 value={newBoardJql}
                                 onChange={(e) => setNewBoardJql(e.target.value)}

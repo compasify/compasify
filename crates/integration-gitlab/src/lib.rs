@@ -14,7 +14,10 @@ pub use ci_alerts::{
 pub use client::{GitLabClient, encode_gitlab_id};
 pub use env::GitLabEnvDefaults;
 pub use plugin::{GITLAB_PLUGIN_ID, GitLabPlugin};
-pub use smart_commits::{SmartCommitCommand, extract_issue_keys, parse_duration_sequence, parse_smart_commits};
+pub use smart_commits::{
+    SmartCommitCommand, extract_branch_issue_keys, extract_issue_keys, extract_numeric_references,
+    merge_request_delivered_keys, parse_duration_sequence, parse_smart_commits,
+};
 pub use types::{
     CreateGitLabIssueInput, GitLabAuthMode, GitLabConnectionReport, GitLabDeployment, GitLabEnvironment, GitLabGroup,
     GitLabIssueDto, GitLabIssueNote, GitLabMergeRequestDetail, GitLabOAuthTokenResponse, GitLabPipelineDetail,

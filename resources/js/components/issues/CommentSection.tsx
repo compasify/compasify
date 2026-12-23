@@ -9,8 +9,13 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
 import type { CommentDto } from '@/types/issue';
+import { getInitials } from '@/lib/utils';
 
 const EMOJI_CHOICES = ['👍', '❤️', '🚀', '🎉', '👀', '✅'];
+
+function isSubmitShortcut(event: React.KeyboardEvent): boolean {
+    return event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing;
+}
 
 export function CommentSection({
     issueId,
@@ -19,7 +24,7 @@ export function CommentSection({
     showComposer = true,
     hideEmpty = false,
     openComposerNonce = 0,
-    aiEnabled = true,
+    aiEnabled = false,
     aiProjectId,
     aiContextTitle,
     onUpdated,
@@ -49,6 +54,7 @@ export function CommentSection({
 
     const [editingId, setEditingId] = useState<number | null>(null);
     const [editJson, setEditJson] = useState<Record<string, unknown> | null>(null);
+    const [submittingEdit, setSubmittingEdit] = useState(false);
     const [highlightedHash, setHighlightedHash] = useState('');
 
     const { rootComments, repliesByParent } = useMemo(() => {
@@ -83,9 +89,8 @@ export function CommentSection({
         return () => window.clearTimeout(timer);
     }, [openComposerNonce, canComment, showComposer]);
 
-    const submitComment = (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!draftJson) return;
+    const submitCommentDraft = () => {
+        if (!draftJson || submitting) return;
         setSubmitting(true);
         router.post(`/issues/${issueId}/comments`, { body_json: draftJson, is_internal: draftInternal } as never, {
             preserveState: true,
@@ -101,7 +106,7 @@ export function CommentSection({
     };
 
     const submitReply = (parentId: number) => {
-        if (!replyJson) return;
+        if (!replyJson || submittingReply) return;
         setSubmittingReply(true);
         router.post(
             `/issues/${issueId}/comments`,
@@ -128,7 +133,8 @@ export function CommentSection({
     };
 
     const submitEdit = (commentId: number) => {
-        if (!editJson) return;
+        if (!editJson || submittingEdit) return;
+        setSubmittingEdit(true);
         router.patch(`/issues/${issueId}/comments/${commentId}`, { body_json: editJson } as never, {
             preserveState: true,
             preserveScroll: true,
@@ -137,6 +143,7 @@ export function CommentSection({
                 setEditJson(null);
                 onUpdated?.();
             },
+            onFinish: () => setSubmittingEdit(false),
         });
     };
 
@@ -171,9 +178,17 @@ export function CommentSection({
                         </button>
                     ) : (
                         <form
-                            onSubmit={submitComment}
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                submitCommentDraft();
+                            }}
                             data-inline-editing="true"
                             onKeyDown={(e) => {
+                                if (isSubmitShortcut(e)) {
+                                    e.preventDefault();
+                                    submitCommentDraft();
+                                    return;
+                                }
                                 if (
                                     e.key === 'Escape' &&
                                     !document.querySelector(
@@ -225,6 +240,7 @@ export function CommentSection({
                                         size="sm"
                                         disabled={submitting || !draftJson}
                                         data-testid="submit-comment-btn"
+                                        title={t('issues.submitCommentShortcut')}
                                     >
                                         {submitting ? t('common.saving') : t('issues.postComment')}
                                     </Button>
@@ -270,7 +286,7 @@ export function CommentSection({
                                             <AvatarImage src={item.author.avatar_url} alt={item.author.name} />
                                         )}
                                         <AvatarFallback className="text-[11px] font-semibold">
-                                            {item.author.name.slice(0, 2).toUpperCase()}
+                                            {getInitials(item.author.name)}
                                         </AvatarFallback>
                                     </Avatar>
 
@@ -414,6 +430,11 @@ export function CommentSection({
                                                 className="space-y-2"
                                                 data-inline-editing="true"
                                                 onKeyDown={(e) => {
+                                                    if (isSubmitShortcut(e)) {
+                                                        e.preventDefault();
+                                                        submitEdit(item.id);
+                                                        return;
+                                                    }
                                                     if (
                                                         e.key === 'Escape' &&
                                                         !document.querySelector(
@@ -444,7 +465,12 @@ export function CommentSection({
                                                     >
                                                         {t('common.cancel')}
                                                     </Button>
-                                                    <Button type="button" size="sm" onClick={() => submitEdit(item.id)}>
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        disabled={submittingEdit}
+                                                        onClick={() => submitEdit(item.id)}
+                                                    >
                                                         {t('common.save')}
                                                     </Button>
                                                 </div>
@@ -488,6 +514,11 @@ export function CommentSection({
                                             <div
                                                 data-inline-editing="true"
                                                 onKeyDown={(e) => {
+                                                    if (isSubmitShortcut(e)) {
+                                                        e.preventDefault();
+                                                        submitReply(comment.id);
+                                                        return;
+                                                    }
                                                     if (
                                                         e.key === 'Escape' &&
                                                         !document.querySelector(

@@ -73,17 +73,33 @@ pub async fn create_invitation(params: CreateInvitationParams<'_>) -> laravel::R
             .map(|s| s.effective_app_name())
             .unwrap_or_else(|| "Compasify".to_owned());
 
+        // The invited person may have no account yet, so the mail uses the inviter's language.
+        let is_vietnamese = inviter.locale.starts_with("vi");
+        let subject = if is_vietnamese {
+            format!("Lời mời tham gia {} trên {app_name}", org.name)
+        } else {
+            format!("You're invited to join {} on {app_name}", org.name)
+        };
+        let role = match (is_vietnamese, params.role) {
+            (true, OrgRole::Owner) => "chủ sở hữu",
+            (true, OrgRole::Admin) => "quản trị viên",
+            (true, OrgRole::Member) => "thành viên",
+            (true, OrgRole::Guest) => "khách",
+            (false, role) => role.as_str(),
+        };
         let mailable = OrganizationInviteMail {
+            subject: subject.clone(),
+            is_vietnamese,
             app_name: app_name.clone(),
             organization_name: org.name.clone(),
             inviter_name: inviter.name.clone(),
-            role: params.role.as_str().to_owned(),
+            role: role.to_owned(),
             accept_url: accept_url.clone(),
         };
 
         dev_mailbox::record(
             email,
-            format!("You're invited to join {} on {app_name}", org.name),
+            subject,
             "organization_invite",
             Some(accept_url.clone()),
             Some(raw_token.clone()),

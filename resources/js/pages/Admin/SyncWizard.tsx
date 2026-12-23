@@ -349,7 +349,20 @@ export default function SyncWizard() {
                                 <Info className="mt-0.5 size-4 shrink-0" />
                             )}
                             <p>
-                                {failed ? t('syncWizard.failure') : t('syncWizard.noLiveConnectorsPrefix')}
+                                {failed ? (
+                                    t('syncWizard.failure')
+                                ) : (
+                                    <>
+                                        {t('syncWizard.noLiveConnectors')}{' '}
+                                        <a
+                                            className="font-medium underline"
+                                            href="/admin/integrations?tab=marketplace&app=sync-redmine"
+                                        >
+                                            {t('syncWizard.turnOnRedmine')}
+                                        </a>{' '}
+                                        {t('syncWizard.orAnotherSource')}
+                                    </>
+                                )}{' '}
                                 <a
                                     className="inline-flex items-center gap-1 font-medium underline"
                                     href="/admin/integrations?tab=marketplace"

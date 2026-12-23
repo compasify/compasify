@@ -27,6 +27,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { type TranslationKey, useTranslation } from '@/i18n';
 import { docsRequest } from '@/lib/docsApi';
 import type { StatusCategory } from '@/types/issue';
+import { getInitials } from '@/lib/utils';
 
 export type JqlIssuesViewMode = 'table' | 'board';
 
@@ -511,7 +512,7 @@ export function JqlIssuesBlockCard({
                                                             />
                                                         )}
                                                         <AvatarFallback className="text-[9px]">
-                                                            {issue.assignee.name.slice(0, 2).toUpperCase()}
+                                                            {getInitials(issue.assignee.name)}
                                                         </AvatarFallback>
                                                     </Avatar>
                                                 )}
@@ -623,7 +624,7 @@ export function JqlIssuesBlockCard({
                                                                         />
                                                                     )}
                                                                     <AvatarFallback className="text-[9px]">
-                                                                        {issue.assignee.name.slice(0, 2).toUpperCase()}
+                                                                        {getInitials(issue.assignee.name)}
                                                                     </AvatarFallback>
                                                                 </Avatar>
                                                                 <span className="max-w-[10rem] truncate">

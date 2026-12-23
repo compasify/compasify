@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NamedId {
     pub id: i64,
     pub name: String,
@@ -19,6 +19,23 @@ pub struct StagedJournal {
     pub notes: String,
     pub private_notes: bool,
     pub created_on: Option<String>,
+    pub details: Vec<StagedDetail>,
+}
+
+/// One attribute change recorded by a journal. Redmine sends raw source values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StagedDetail {
+    pub property: String,
+    pub name: String,
+    pub old_value: Option<String>,
+    pub new_value: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StagedCustomField {
+    pub id: i64,
+    pub name: String,
+    pub values: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,9 +53,11 @@ pub struct StagedAttachment {
     pub filesize: Option<u64>,
     pub content_type: Option<String>,
     pub content_url: Option<String>,
+    pub author: Option<NamedId>,
+    pub created_on: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct StagedIssue {
     pub id: i64,
     pub project_id: i64,
@@ -55,6 +74,13 @@ pub struct StagedIssue {
     pub due_date: Option<String>,
     pub estimated_hours: Option<f64>,
     pub done_ratio: Option<i32>,
+    pub is_private: bool,
+    pub created_on: Option<String>,
+    pub updated_on: Option<String>,
+    pub closed_on: Option<String>,
+    pub fixed_version: Option<NamedId>,
+    pub category: Option<NamedId>,
+    pub custom_fields: Vec<StagedCustomField>,
     pub has_detail: bool,
     pub journals: Vec<StagedJournal>,
     pub relations: Vec<StagedRelation>,
@@ -115,6 +141,52 @@ fn opt_non_empty_str(value: Option<&Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn scalar_text(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::String(text) => Some(text.trim().to_owned()).filter(|t| !t.is_empty()),
+        other @ (Value::Bool(_) | Value::Number(_)) => Some(other.to_string()),
+        _ => None,
+    }
+}
+
+fn parse_details(journal: &Value) -> Vec<StagedDetail> {
+    let Some(items) = journal.get("details").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|detail| {
+            Some(StagedDetail {
+                property: opt_non_empty_str(detail.get("property"))?,
+                name: scalar_text(detail.get("name"))?,
+                old_value: scalar_text(detail.get("old_value")),
+                new_value: scalar_text(detail.get("new_value")),
+            })
+        })
+        .collect()
+}
+
+fn parse_custom_fields(body: &Value) -> Vec<StagedCustomField> {
+    let Some(items) = body.get("custom_fields").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|field| {
+            let named = opt_named_ref(Some(field))?;
+            let values: Vec<String> = match field.get("value") {
+                Some(Value::Array(many)) => many.iter().filter_map(|v| scalar_text(Some(v))).collect(),
+                single => scalar_text(single).into_iter().collect(),
+            };
+            (!values.is_empty()).then_some(StagedCustomField {
+                id: named.id,
+                name: named.name,
+                values,
+            })
+        })
+        .collect()
+}
+
 pub fn parse_staged_issue(body: &Value, fallback_project_id: i64, has_detail: bool) -> Result<StagedIssue, String> {
     let id = body
         .get("id")
@@ -161,7 +233,8 @@ pub fn parse_staged_issue(body: &Value, fallback_project_id: i64, has_detail: bo
                 continue;
             };
             let notes = j.get("notes").and_then(Value::as_str).map(str::trim).unwrap_or("");
-            if notes.is_empty() {
+            let details = parse_details(j);
+            if notes.is_empty() && details.is_empty() {
                 continue;
             }
             let private_notes = j.get("private_notes").and_then(Value::as_bool).unwrap_or(false);
@@ -171,6 +244,7 @@ pub fn parse_staged_issue(body: &Value, fallback_project_id: i64, has_detail: bo
                 notes: notes.to_owned(),
                 private_notes,
                 created_on: opt_non_empty_str(j.get("created_on")),
+                details,
             });
         }
     }
@@ -204,7 +278,7 @@ pub fn parse_staged_issue(body: &Value, fallback_project_id: i64, has_detail: bo
 
     let mut attachments = Vec::new();
     if let Some(items) = body.get("attachments").and_then(Value::as_array) {
-        for att in items.iter().take(200) {
+        for att in items {
             let Some(aid) = att.get("id").and_then(Value::as_i64).filter(|n| *n > 0) else {
                 continue;
             };
@@ -220,6 +294,8 @@ pub fn parse_staged_issue(body: &Value, fallback_project_id: i64, has_detail: bo
                 filesize,
                 content_type,
                 content_url,
+                author: opt_named_ref(att.get("author")),
+                created_on: opt_non_empty_str(att.get("created_on")),
             });
         }
     }
@@ -240,6 +316,13 @@ pub fn parse_staged_issue(body: &Value, fallback_project_id: i64, has_detail: bo
         due_date,
         estimated_hours,
         done_ratio,
+        is_private: body.get("is_private").and_then(Value::as_bool).unwrap_or(false),
+        created_on: opt_non_empty_str(body.get("created_on")),
+        updated_on: opt_non_empty_str(body.get("updated_on")),
+        closed_on: opt_non_empty_str(body.get("closed_on")),
+        fixed_version: opt_named_ref(body.get("fixed_version")),
+        category: opt_named_ref(body.get("category")),
+        custom_fields: parse_custom_fields(body),
         has_detail,
         journals,
         relations,
@@ -353,5 +436,42 @@ mod tests {
         assert_eq!(catalog.statuses.len(), 1);
         assert_eq!(catalog.priorities.len(), 1);
         assert_eq!(catalog.users.len(), 2);
+    }
+
+    #[test]
+    fn parses_dates_privacy_planning_custom_fields_and_attribute_changes() {
+        let raw = json!({
+            "id": 7,
+            "project": { "id": 1 },
+            "is_private": true,
+            "created_on": "2020-01-02T03:04:05Z",
+            "updated_on": "2021-01-02T03:04:05Z",
+            "closed_on": "2021-01-01T00:00:00Z",
+            "fixed_version": { "id": 4, "name": "2.0" },
+            "category": { "id": 5, "name": "Backend" },
+            "custom_fields": [
+                { "id": 1, "name": "Customer", "value": "ACME" },
+                { "id": 2, "name": "Areas", "multiple": true, "value": ["A", "", "B"] },
+                { "id": 3, "name": "Empty", "value": "" }
+            ],
+            "journals": [
+                { "id": 20, "notes": "", "created_on": "2020-02-01T00:00:00Z", "details": [
+                    { "property": "attr", "name": "status_id", "old_value": "1", "new_value": "5" },
+                    { "property": "cf", "name": "1", "old_value": null, "new_value": "ACME" }
+                ]}
+            ],
+            "attachments": (1..=250).map(|id| json!({"id": id, "filename": "a.txt"})).collect::<Vec<_>>()
+        });
+        let issue = parse_staged_issue(&raw, 1, true).expect("parse issue");
+        assert!(issue.is_private);
+        assert_eq!(issue.created_on.as_deref(), Some("2020-01-02T03:04:05Z"));
+        assert_eq!(issue.closed_on.as_deref(), Some("2021-01-01T00:00:00Z"));
+        assert_eq!(issue.fixed_version.unwrap().name, "2.0");
+        assert_eq!(issue.category.unwrap().name, "Backend");
+        assert_eq!(issue.custom_fields.len(), 2);
+        assert_eq!(issue.custom_fields[1].values, ["A", "B"]);
+        assert_eq!(issue.journals[0].details.len(), 2);
+        assert_eq!(issue.journals[0].details[1].old_value, None);
+        assert_eq!(issue.attachments.len(), 250);
     }
 }

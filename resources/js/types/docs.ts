@@ -6,7 +6,7 @@ import type {
     ApprovalStepDto,
 } from './approvals';
 import type { UserSummary } from './auth';
-import type { IssueTypeDto, PriorityDto, StatusDto } from './issue';
+import type { IssueTypeDto, MergeRequestSummary, PriorityDto, StatusDto } from './issue';
 import type { Project } from './org';
 
 export type PageScope = 'workspace' | 'project';
@@ -245,6 +245,7 @@ export interface DocIssuePreviewFull {
     issue_type: IssueTypeDto;
     assignee: UserSummary | null;
     url: string;
+    merge_requests?: MergeRequestSummary[];
     restricted: false;
 }
 

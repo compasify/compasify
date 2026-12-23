@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::events::IssueUpdated;
 use crate::models::{
-    DevIntegration, DevLinkKind, Issue, IssueKeyRedirect, IssuePolicy, OrgRole, OrganizationMember, Status,
+    DevIntegration, DevLinkKind, Issue, IssueKeyRedirect, IssuePolicy, OrgRole, OrganizationMember, Project, Status,
     StatusCategory, User,
 };
 use crate::services::workflow_engine::{TransitionInput, WorkflowEngine};
@@ -86,7 +86,7 @@ struct ParsedDevEvent {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum SmartTransitionTarget {
+pub(super) enum SmartTransitionTarget {
     InProgress,
     InReview,
     Done,
@@ -592,6 +592,16 @@ async fn apply_parsed_events(
                 }
             }
         }
+        if (keys.is_empty() || ev.kind == DevLinkKind::PullRequest)
+            && matches!(ev.kind, DevLinkKind::Branch | DevLinkKind::PullRequest)
+            && let Some(branch) = ev.branch_name.as_deref()
+        {
+            for k in integration_gitlab::extract_branch_issue_keys(branch) {
+                if !keys.contains(&k) {
+                    keys.push(k);
+                }
+            }
+        }
         if ev.kind == DevLinkKind::CiRun {
             if let Some(issue) = record_ci_run(integration, &ev, &keys).await? {
                 summary.links_upserted += 1;
@@ -800,7 +810,7 @@ async fn resolve_issue_by_key(org_id: u64, key: &str) -> laravel::Result<Option<
     Ok(None)
 }
 
-enum SmartOutcome {
+pub(super) enum SmartOutcome {
     Applied,
     Failed,
     Skipped,
@@ -812,49 +822,117 @@ async fn try_smart_transition(
     target: SmartTransitionTarget,
     author_email: Option<&str>,
 ) -> laravel::Result<SmartOutcome> {
-    let statuses = Status::query()
+    let Some(actor) = resolve_smart_transition_actor(org_id, issue, author_email).await? else {
+        return Ok(SmartOutcome::Skipped);
+    };
+    transition_as(org_id, issue, target, &actor).await
+}
+
+fn has_target_name(status: &Status, target: SmartTransitionTarget) -> bool {
+    let names: &[&str] = match target {
+        SmartTransitionTarget::InReview => &["in review", "in-review", "review", "code review", "đang duyệt"],
+        SmartTransitionTarget::InProgress => &["in progress", "in-progress", "đang làm", "đang thực hiện"],
+        SmartTransitionTarget::Done => &["done", "closed", "resolved", "hoàn thành", "đã xong", "đã đóng"],
+    };
+    let name = status.name.trim().to_lowercase();
+    names.iter().any(|known| status.slug == *known || name == *known)
+}
+
+/// A merge never means the work was cancelled, even though such statuses share the Done category.
+fn is_abandoned(status: &Status) -> bool {
+    let name = status.name.to_lowercase();
+    [
+        "cancel",
+        "reject",
+        "won't",
+        "wont",
+        "duplicate",
+        "invalid",
+        "hủy",
+        "huỷ",
+        "từ chối",
+        "trùng",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
+}
+
+/// Prefers a status the issue can reach in its own workflow over a same-named status elsewhere in the organization.
+async fn smart_target_status(
+    org_id: u64,
+    issue: &Issue,
+    target: SmartTransitionTarget,
+    actor: &User,
+) -> laravel::Result<Option<Status>> {
+    let reachable: Vec<Status> = match Project::find(issue.project_id).await? {
+        Some(project) => WorkflowEngine::available_transitions(actor, &project, issue)
+            .await?
+            .into_iter()
+            .filter(|transition| transition.allowed)
+            .map(|transition| transition.to_status)
+            .collect(),
+        None => Vec::new(),
+    };
+    let all = Status::query()
         .filter(Status::organization_id.eq(org_id))
         .order_by(Status::id)
         .get()
         .await?;
-
-    let target_status = match target {
-        SmartTransitionTarget::InReview => statuses
-            .iter()
-            .find(|s| {
-                s.slug == "in-review"
-                    || s.name.eq_ignore_ascii_case("In Review")
-                    || s.name.eq_ignore_ascii_case("Review")
-            })
-            .or_else(|| statuses.iter().find(|s| s.category == StatusCategory::InProgress))
-            .cloned(),
-        SmartTransitionTarget::InProgress => statuses
-            .iter()
-            .find(|s| s.slug == "in-progress" || s.name.eq_ignore_ascii_case("In Progress"))
-            .or_else(|| statuses.iter().find(|s| s.category == StatusCategory::InProgress))
-            .cloned(),
-        SmartTransitionTarget::Done => statuses
-            .iter()
-            .find(|s| s.slug == "done" || s.name.eq_ignore_ascii_case("Done"))
-            .or_else(|| statuses.iter().find(|s| s.category == StatusCategory::Done))
-            .cloned(),
+    let category = match target {
+        SmartTransitionTarget::InReview | SmartTransitionTarget::InProgress => StatusCategory::InProgress,
+        SmartTransitionTarget::Done => StatusCategory::Done,
     };
+    let in_category = |status: &&Status| status.category == category && !is_abandoned(status);
+    Ok(reachable
+        .iter()
+        .find(|status| has_target_name(status, target))
+        .or_else(|| all.iter().find(|status| has_target_name(status, target)))
+        .or_else(|| reachable.iter().find(in_category))
+        .or_else(|| all.iter().find(in_category))
+        .cloned())
+}
 
-    let Some(target_status) = target_status else {
+/// Moves an issue when its merge request opens or merges. `actor` is the linked member when known; otherwise the
+/// project's opt-in stands and an administrator allowed to transition the issue performs it.
+pub(super) async fn transition_for_merge_request(
+    issue: &Issue,
+    target: SmartTransitionTarget,
+    actor: Option<&User>,
+) -> laravel::Result<SmartOutcome> {
+    let current = Status::find(issue.status_id).await?;
+    if current
+        .as_ref()
+        .is_some_and(|status| status.category == StatusCategory::Done)
+    {
+        return Ok(SmartOutcome::Skipped);
+    }
+    let actor = match actor {
+        Some(actor) if actor.can(IssuePolicy::transition, issue).await? => actor.clone(),
+        Some(_) => return Ok(SmartOutcome::Skipped),
+        None => match resolve_smart_transition_actor(issue.organization_id, issue, None).await? {
+            Some(actor) => actor,
+            None => return Ok(SmartOutcome::Skipped),
+        },
+    };
+    transition_as(issue.organization_id, issue, target, &actor).await
+}
+
+async fn transition_as(
+    org_id: u64,
+    issue: &Issue,
+    target: SmartTransitionTarget,
+    actor: &User,
+) -> laravel::Result<SmartOutcome> {
+    let Some(target_status) = smart_target_status(org_id, issue, target, actor).await? else {
         return Ok(SmartOutcome::Skipped);
     };
     if target_status.id == issue.status_id {
         return Ok(SmartOutcome::Skipped);
     }
 
-    let actor = resolve_smart_transition_actor(org_id, issue, author_email).await?;
-    let Some(actor) = actor else {
-        return Ok(SmartOutcome::Skipped);
-    };
-
     let res = WorkflowEngine::execute_internal_transition(
         issue.clone(),
-        &actor,
+        actor,
         TransitionInput {
             to_status_id: Some(target_status.id),
             ..Default::default()

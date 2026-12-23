@@ -39,6 +39,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useTranslation } from '@/i18n';
 import { docsUpload, isUntitled } from '@/lib/docsApi';
 import type { PageAssetDto, PageBannerStatus, PageCoverWidth, PageTitleAlign, PageWidthMode } from '@/types/docs';
+import { getInitials } from '@/lib/utils';
 
 const MAX_COVER_BYTES = 10 * 1024 * 1024;
 
@@ -832,7 +833,7 @@ export function PageBannerTitle({
                                 <Avatar className="h-5 w-5">
                                     {owner.avatar_url && <AvatarImage src={owner.avatar_url} alt={owner.name} />}
                                     <AvatarFallback className="bg-[var(--accent-primary)] text-[9px] font-semibold text-white">
-                                        {owner.name.slice(0, 2).toUpperCase()}
+                                        {getInitials(owner.name)}
                                     </AvatarFallback>
                                 </Avatar>
                                 <span className="font-medium">{owner.name}</span>

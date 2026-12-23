@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
+import { serverMessage } from '@/i18n/server-messages';
 import { resolveSupportHref } from '@/lib/branding';
 import type { SharedPageProps } from '@/types/auth';
 
@@ -27,15 +28,15 @@ export function AuthLayout({ children, wide = false }: { children: ReactNode; wi
 
     useEffect(() => {
         if (flashToast) {
-            toast.success(flashToast);
+            toast.success(serverMessage(flashToast, locale));
         }
-    }, [flashToast]);
+    }, [flashToast, locale]);
 
     useEffect(() => {
         if (status && status !== flashToast) {
-            toast.info(status);
+            toast.info(serverMessage(status, locale));
         }
-    }, [status, flashToast]);
+    }, [status, flashToast, locale]);
 
     const hasFooterContent =
         Boolean(branding?.termsUrl) || Boolean(branding?.privacyUrl) || Boolean(supportHref) || showPoweredBy;

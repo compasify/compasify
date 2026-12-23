@@ -13,7 +13,7 @@ import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { Link, router } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Plus } from 'lucide-react';
-import { type CSSProperties, Fragment, useMemo, useState } from 'react';
+import { type CSSProperties, Fragment, useCallback, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -899,12 +899,21 @@ export function KanbanBoard({
         };
     };
 
-    const cardActions: IssueCardActions = {
-        metadata,
-        permissions,
-        currentUserId,
-        onAction: handleCardAction,
-    };
+    // Cards are memoized, so what they receive must stay the same object while its content does.
+    const cardHandlers = useRef({ onAction: handleCardAction, onSelect: onSelectIssue });
+    cardHandlers.current = { onAction: handleCardAction, onSelect: onSelectIssue };
+    const selectCard = useCallback((issue: BoardIssueDto) => cardHandlers.current.onSelect(issue), []);
+    const cardActions = useMemo<IssueCardActions>(
+        () => ({
+            metadata,
+            permissions,
+            currentUserId,
+            onAction: (issue, action) => cardHandlers.current.onAction(issue, action),
+        }),
+        [metadata, permissions, currentUserId],
+    );
+    const layoutKey = JSON.stringify(cardLayout);
+    const stableCardLayout = useMemo<typeof cardLayout>(() => JSON.parse(layoutKey), [layoutKey]);
 
     const canDrag = permissions.canEdit || permissions.canTransition;
     const allLanesCollapsed = grouped && swimlanes.every((l) => collapsedLanes[l.id]);
@@ -1016,14 +1025,14 @@ export function KanbanBoard({
                                                 sortableIdPrefix={isMultiLane ? lane.id : undefined}
                                                 issues={lane.issues.filter((i) => col.status_ids.includes(i.status_id))}
                                                 totalColumnCount={columnTotals.get(col.id) ?? 0}
-                                                cardLayout={cardLayout}
+                                                cardLayout={stableCardLayout}
                                                 scrollMode={scrollMode}
                                                 canDrag={
                                                     canDrag && !rankPreview && !pendingMove && !submittingTransition
                                                 }
                                                 collapsed={collapsedColumns.includes(col.name)}
                                                 detached={grouped}
-                                                onSelectIssue={onSelectIssue}
+                                                onSelectIssue={selectCard}
                                                 cardActions={cardActions}
                                                 create={createConfigFor(lane)}
                                             />

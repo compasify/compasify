@@ -985,8 +985,20 @@ pub async fn versions_show(
     docs_approval_content::ensure_version_readable(&user, &page, &page_version).await?;
     page_version.load(PageVersion::author).await?;
     let mut payload = version_summary(&page_version);
-    payload["content_json"] = page_version.content_json.clone();
-    payload["content_html"] = json!(page_version.content_html);
+    let content =
+        crate::http::handlers::page_synced_blocks::redact_synced_blocks_for_viewer(&user, &page_version.content_json)
+            .await?;
+    payload["content_html"] = if content == page_version.content_json {
+        json!(page_version.content_html)
+    } else {
+        json!(tiptap::to_clean_html(
+            "",
+            &content,
+            true,
+            &std::collections::HashMap::new()
+        ))
+    };
+    payload["content_json"] = content;
     Ok(Json(payload))
 }
 
@@ -1329,6 +1341,11 @@ pub async fn versions_diff(
     from_version.load(PageVersion::author).await?;
     to_version.load(PageVersion::author).await?;
 
+    for version in [&mut from_version, &mut to_version] {
+        version.content_json =
+            crate::http::handlers::page_synced_blocks::redact_synced_blocks_for_viewer(&user, &version.content_json)
+                .await?;
+    }
     let (from_doc, to_doc) = if user.is_agent() {
         (
             tiptap::agent_document(&from_version.content_json),

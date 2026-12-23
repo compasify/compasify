@@ -97,6 +97,7 @@ export function extractIssueDetailData(payload: unknown): IssueDetailData | null
         linkedDocs: props.linkedDocs ?? [],
         checklistItems: props.checklistItems,
         aiEnabled: Boolean(props.aiEnabled),
+        maxUploadBytes: props.maxUploadBytes,
     };
 }
 

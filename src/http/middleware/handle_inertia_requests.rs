@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::actions::organizations::bootstrap::find_user_active_organization;
+use crate::config::modules::ModulesConfig;
 use crate::config::services::{OAuthConfig, SocialPolicyConfig};
 use crate::models::{
     Board, BoardColumn, Issue, Notification, OrgRole, Organization, OrganizationInvitation, OrganizationMember,
@@ -404,6 +405,7 @@ impl inertia::Middleware for HandleInertiaRequests {
 
         Ok(props! {
             "appName" => app_name,
+            "enabledModules" => &config.section::<ModulesConfig>().enabled,
             "guidesUrl" => guides_url,
             "systemBranding" => system_branding,
             "systemAnnouncement" => system_announcement,

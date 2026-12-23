@@ -14,6 +14,7 @@ import {
     type PageLinkPreviewResult,
     parseInternalDocPageId,
 } from '@/lib/docsPreviewCache';
+import { getInitials } from '@/lib/utils';
 
 const HOVER_INTENT_DELAY_MS = 250;
 const HOVER_CLOSE_DELAY_MS = 160;
@@ -130,9 +131,7 @@ export function PagePreviewCardContent({
                                 {page.owner.avatar_url && (
                                     <AvatarImage src={page.owner.avatar_url} alt={page.owner.name} />
                                 )}
-                                <AvatarFallback className="text-[8px]">
-                                    {page.owner.name.slice(0, 2).toUpperCase()}
-                                </AvatarFallback>
+                                <AvatarFallback className="text-[8px]">{getInitials(page.owner.name)}</AvatarFallback>
                             </Avatar>
                             <span className="truncate">{page.owner.name}</span>
                         </>

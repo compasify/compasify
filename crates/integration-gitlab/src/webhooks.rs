@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ci_alerts::normalize_ci_attempt_status;
-use crate::smart_commits::{SmartCommitCommand, extract_issue_keys, parse_smart_commits};
+use crate::smart_commits::{SmartCommitCommand, extract_branch_issue_keys, extract_issue_keys, parse_smart_commits};
 use crate::types::GitLabPipelineJob;
 
 /// Verifies the `X-Gitlab-Token` webhook secret header using constant-time comparison.
@@ -307,7 +307,9 @@ pub fn normalize_gitlab_webhook(headers: &[(String, String)], body: &[u8]) -> Sd
         if let Some(ref desc) = description {
             push_keys_from(desc);
         }
-        push_keys_from(&source_branch);
+        for key in extract_branch_issue_keys(&source_branch) {
+            push_keys_from(&key);
+        }
 
         GitLabWebhookKind::MergeRequest {
             id,

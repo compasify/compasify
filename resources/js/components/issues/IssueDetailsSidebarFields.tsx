@@ -1350,22 +1350,24 @@ export function IssueDetailsSidebarFields({
 
                 return {
                     content: populated ? (
-                        <button
-                            type="button"
-                            disabled={!permissions.canEdit}
-                            onClick={() => permissions.canEdit && setEditingField('story_points')}
-                            className={`w-full text-left ${permissions.canEdit ? 'cursor-pointer' : 'cursor-default'}`}
-                        >
+                        <div>
                             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)]">
                                 <span>{t('issues.storyPoints')}</span>
                                 <SidebarFieldHint text={t('issues.storyPointsTooltip')} />
                             </span>
-                            <span className="mt-0.5 block">
-                                <Badge variant="outline" className="font-mono text-[11px] font-semibold">
-                                    {issue.story_points}
-                                </Badge>
-                            </span>
-                        </button>
+                            <button
+                                type="button"
+                                disabled={!permissions.canEdit}
+                                onClick={() => permissions.canEdit && setEditingField('story_points')}
+                                className={`block w-full text-left ${permissions.canEdit ? 'cursor-pointer' : 'cursor-default'}`}
+                            >
+                                <span className="mt-0.5 block">
+                                    <Badge variant="outline" className="font-mono text-[11px] font-semibold">
+                                        {issue.story_points}
+                                    </Badge>
+                                </span>
+                            </button>
+                        </div>
                     ) : (
                         <button
                             type="button"
@@ -1674,21 +1676,23 @@ export function IssueDetailsSidebarFields({
                 return {
                     elementId: 'issue-security-level-section',
                     content: activeLevel ? (
-                        <button
-                            type="button"
-                            disabled={!permissions.canEdit}
-                            onClick={() => permissions.canEdit && setEditingField('security_level')}
-                            className={`w-full text-left ${permissions.canEdit ? 'cursor-pointer' : 'cursor-default'}`}
-                        >
+                        <div>
                             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)]">
                                 <span>{t('search.admin.securityLevel')}</span>
                                 <SidebarFieldHint text={t('issues.securityLevelTooltip')} />
                             </span>
-                            <span className="mt-0.5 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
-                                <Lock className="size-3.5 shrink-0 text-[var(--text-muted)]" />
-                                <span>{activeLevel.name}</span>
-                            </span>
-                        </button>
+                            <button
+                                type="button"
+                                disabled={!permissions.canEdit}
+                                onClick={() => permissions.canEdit && setEditingField('security_level')}
+                                className={`block w-full text-left ${permissions.canEdit ? 'cursor-pointer' : 'cursor-default'}`}
+                            >
+                                <span className="mt-0.5 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+                                    <Lock className="size-3.5 shrink-0 text-[var(--text-muted)]" />
+                                    <span>{activeLevel.name}</span>
+                                </span>
+                            </button>
+                        </div>
                     ) : (
                         <button
                             type="button"

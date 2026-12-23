@@ -228,6 +228,58 @@ async fn repeated_equal_count_shifts_and_equal_timestamps_are_reconciled_before_
 }
 
 #[tokio::test]
+async fn too_many_issues_are_read_in_date_windows_including_a_day_above_the_limit() {
+    let total = |count: u64| {
+        let rows: Vec<Value> = Vec::new();
+        Reply::Json(json!({"issues": rows, "offset": 0, "limit": 100, "total_count": count}))
+    };
+    let window = Window {
+        previous: None,
+        upper: upper(),
+    };
+    let (client, server) = mock(vec![total(10_001), total(10_001), page(&[1, 2], 0), page(&[3, 9], 2)]).await;
+    assert!(matches!(client.issues(7, window).await, Err(Failure::Limit)));
+    let mut walk = Client::issue_walk(window).unwrap();
+    assert!(matches!(
+        client.issues_within(7, window, &walk).await,
+        Err(Failure::Limit)
+    ));
+    assert!(walk.shrink());
+    // The second pass finds the server gone, which only proves the first pass was accepted.
+    assert!(client.issues_within(7, window, &walk).await.is_err());
+    let requests = server.await.unwrap();
+    assert!(!requests[0].contains("updated_on="));
+    let filter = |request: &str| {
+        Url::parse(&format!("http://fixture.invalid{request}"))
+            .unwrap()
+            .query_pairs()
+            .find(|(key, _)| key == "updated_on")
+            .map(|(_, value)| value.into_owned())
+    };
+    assert_eq!(filter(&requests[1]).as_deref(), Some("><1970-01-01|2026-12-14"));
+    let half = filter(&requests[2]).unwrap();
+    assert!(half.starts_with("><1970-01-01|") && half != "><1970-01-01|2026-12-14");
+}
+
+#[tokio::test]
+async fn wiki_and_time_entry_failures_are_reported_instead_of_returned_as_empty() {
+    let (client, server) = mock(vec![
+        Reply::Status("403 Denied", "".into()),
+        Reply::Status("404 Missing", "".into()),
+        Reply::Json(json!({"wiki_pages": [
+            {"title": "Home"}, {"title": "a/b"}, {"title": "Child", "parent": {"title": "Home"}}
+        ]})),
+    ])
+    .await;
+    assert_eq!(client.time_entries(7, None).await.unwrap_err(), Failure::Denied);
+    assert_eq!(client.wiki_index(7).await.unwrap_err(), Failure::Missing);
+    let index = client.wiki_index(7).await.unwrap();
+    assert_eq!(index.unsupported, 1);
+    assert_eq!(index.pages[1].parent_title.as_deref(), Some("Home"));
+    assert_eq!(server.await.unwrap().len(), 3);
+}
+
+#[tokio::test]
 async fn honors_retry_after_retries_transient_failures_but_never_retries_denial() {
     let (mut client, server) = mock(vec![
         Reply::Stall,

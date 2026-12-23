@@ -124,6 +124,11 @@ pub async fn show(Authenticated(user): Authenticated<User>, session: Session) ->
         })
         .collect();
     let can_disconnect_social = user.password.is_some() || connected_social_accounts.len() > 1;
+    #[cfg(feature = "agent-runtime")]
+    let mcp_url = crate::http::handlers::mcp::is_enabled()
+        .then(|| format!("{}/mcp", laravel::config().app.url.trim_end_matches('/')));
+    #[cfg(not(feature = "agent-runtime"))]
+    let mcp_url: Option<String> = None;
 
     Ok(inertia::render(
         "Profile/Settings",
@@ -138,6 +143,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, session: Session) ->
             "availableTokenScopes" => scopes,
             "connectedSocialAccounts" => connected_social_accounts,
             "canDisconnectSocial" => can_disconnect_social,
+            "mcpUrl" => mcp_url,
         },
     ))
 }

@@ -1,7 +1,8 @@
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
     DefaultAssignee, Group, GroupMember, OrgRole, OrganizationInvitation, OrganizationMember, PermissionScheme,
-    PersonalApiToken, Project, ProjectPermission, ProjectPolicy, ProjectRole, ProjectTemplate, Team, User,
+    PersonalApiToken, Project, ProjectPermission, ProjectPolicy, ProjectRole, ProjectTemplate, SystemSetting, Team,
+    User,
 };
 use app::services::permissions::{PermissionContext, PermissionService};
 use laravel::auth::social::{self, Provider};
@@ -631,6 +632,11 @@ async fn microsoft_oauth_and_security_checks_work(app: Application) -> laravel::
 #[laravel::test(app = live_oauth_app)]
 async fn live_microsoft_oauth_social_fake_works(app: Application) -> laravel::Result<()> {
     User::factory().super_admin().create().await?;
+    let mut settings = SystemSetting::current().await?;
+    update!(settings {
+        allow_public_registration: true,
+    })
+    .await?;
     let social = social::fake().with(
         Provider::MICROSOFT,
         social::User::fake("ms-live-777")

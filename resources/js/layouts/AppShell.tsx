@@ -11,6 +11,7 @@ import { useDensity } from '@/hooks/useDensity';
 import { useJiraShortcuts } from '@/hooks/useJiraShortcuts';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
+import { serverMessage } from '@/i18n/server-messages';
 import { flushOfflineQueue } from '@/lib/offlineQueue';
 import type { SharedPageProps } from '@/types/auth';
 import type { Project } from '@/types/org';
@@ -63,7 +64,7 @@ export function AppShell({
 }) {
     useTheme();
     useDensity();
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const page = usePage<SharedPageProps>();
     const flashToast = typeof page.flash?.toast === 'string' ? page.flash.toast : null;
     const status = typeof page.props.status === 'string' ? page.props.status : null;
@@ -92,15 +93,15 @@ export function AppShell({
 
     useEffect(() => {
         if (flashToast) {
-            toast.success(flashToast);
+            toast.success(serverMessage(flashToast, locale));
         }
-    }, [flashToast]);
+    }, [flashToast, locale]);
 
     useEffect(() => {
         if (status && status !== flashToast) {
-            toast.info(status);
+            toast.info(serverMessage(status, locale));
         }
-    }, [status, flashToast]);
+    }, [status, flashToast, locale]);
 
     useEffect(() => {
         const syncOffline = () => {

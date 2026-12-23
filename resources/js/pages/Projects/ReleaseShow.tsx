@@ -3,6 +3,7 @@ import { ArrowLeft, BookOpen, Check, Copy, FileText, Pencil, Save, Sparkles } fr
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { IssueTypeIcon, StatusBadge } from '@/components/icons/JiraIcons';
+import { MergeRequestBadge } from '@/components/issues/MergeRequestBadge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -14,7 +15,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { UserSummary } from '@/types/auth';
-import type { IssueTypeDto, StatusCategory, VersionDto } from '@/types/issue';
+import type { IssueTypeDto, MergeRequestSummary, StatusCategory, VersionDto } from '@/types/issue';
 import type { ConfluenceInstanceDto, ConfluenceSpaceMappingDto } from '@/types/enterprise-integrations';
 import type { Project } from '@/types/org';
 
@@ -26,6 +27,7 @@ interface ReleaseIssueItem {
     status_category: StatusCategory;
     priority_name: string;
     assignee: Pick<UserSummary, 'id' | 'name'> | null;
+    merge_requests: MergeRequestSummary[];
 }
 
 interface ReleaseNoteGroup {
@@ -429,6 +431,7 @@ export default function ReleaseShow({
                                         <th className="px-4 py-2.5">{t('ui.colKey')}</th>
                                         <th className="px-4 py-2.5">{t('globalCreate.summaryLabel')}</th>
                                         <th className="px-4 py-2.5">{t('issues.status')}</th>
+                                        <th className="px-4 py-2.5">{t('issues.mergeRequests')}</th>
                                         <th className="px-4 py-2.5">{t('issues.assignee')}</th>
                                     </tr>
                                 </thead>
@@ -450,6 +453,21 @@ export default function ReleaseShow({
                                                     category={iss.status_category}
                                                     className="text-[10px]"
                                                 />
+                                            </td>
+                                            <td className="px-4 py-2.5">
+                                                <span className="flex flex-wrap gap-1">
+                                                    {iss.merge_requests.map((request) => (
+                                                        <a
+                                                            key={request.url}
+                                                            href={request.url}
+                                                            target="_blank"
+                                                            rel="noreferrer"
+                                                            aria-label={request.title}
+                                                        >
+                                                            <MergeRequestBadge request={request} />
+                                                        </a>
+                                                    ))}
+                                                </span>
                                             </td>
                                             <td className="px-4 py-2.5 text-xs text-[var(--text-muted)]">
                                                 {iss.assignee?.name ?? t('globalCreate.unassigned')}

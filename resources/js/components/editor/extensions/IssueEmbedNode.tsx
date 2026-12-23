@@ -4,6 +4,7 @@ import { mergeAttributes, Node, type NodeViewProps, NodeViewWrapper, ReactNodeVi
 import { Lock } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { IssueTypeIcon } from '@/components/icons/JiraIcons';
+import { MergeRequestBadge } from '@/components/issues/MergeRequestBadge';
 import { useTranslation } from '@/i18n';
 import type { DocIssuePreview } from '@/types/docs';
 import { useDocEditorContext } from './DocEditorContext';
@@ -113,6 +114,7 @@ export function IssueEmbedCard({ issueKey, preview }: { issueKey: string; previe
             <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[var(--text-secondary)]">
                 {preview.status?.name}
             </span>
+            {preview.merge_requests?.[0] && <MergeRequestBadge request={preview.merge_requests[0]} />}
             {preview.priority && (
                 <span className="text-[10px] font-medium" style={{ color: preview.priority.color }}>
                     {preview.priority.name}

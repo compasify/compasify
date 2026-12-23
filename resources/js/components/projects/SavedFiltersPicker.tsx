@@ -133,7 +133,7 @@ export function SavedFiltersPicker({ currentJql, onApplyJql }: SavedFiltersPicke
                     className="h-8 shrink-0 gap-1.5 whitespace-nowrap text-xs"
                 >
                     <Bookmark className="h-3.5 w-3.5" />
-                    <span>{t('search.filters.title')}</span>
+                    <span>{t('agile.board.savedFilters')}</span>
                 </Button>
             </PopoverTrigger>
             <PopoverContent align="start" className="w-80 p-0">

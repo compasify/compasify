@@ -1,27 +1,87 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import { ArrowRight, Building2, CheckSquare, FolderPlus, Shield, Target, Users } from 'lucide-react';
 import { EmptyState } from '@/components/empty/EmptyState';
-import { ProjectAvatar } from '@/components/icons/JiraIcons';
+import { IssueTypeIcon, PriorityIcon, ProjectAvatar, StatusBadge } from '@/components/icons/JiraIcons';
 import { OnboardingChecklist } from '@/components/onboarding/OnboardingChecklist';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { formatShortDate } from '@/components/boards/boardView';
 import { useTranslation } from '@/i18n';
+import { isModuleEnabled } from '@/lib/modules';
 import { AppShell } from '@/layouts/AppShell';
 import type { SharedPageProps } from '@/types/auth';
+import type { IssueTypeDto, PriorityDto, StatusDto } from '@/types/issue';
 import type { Organization, Project, TeamSummaryDto } from '@/types/org';
+import { getInitials } from '@/lib/utils';
+
+interface WorkItemDto {
+    id: number;
+    key: string;
+    summary: string;
+    issue_type: IssueTypeDto;
+    status: StatusDto;
+    priority: PriorityDto;
+    due_date: string | null;
+    is_overdue: boolean;
+    updated_at: string;
+}
+
+function WorkItemRow({ item }: { item: WorkItemDto }) {
+    const { t, locale } = useTranslation();
+    return (
+        <Link
+            href={`/browse/${item.key}`}
+            data-testid={`work-item-${item.key}`}
+            className="-mx-2 flex items-center gap-2 rounded-md px-2 py-2 text-sm hover:bg-[var(--bg-surface)]"
+        >
+            <IssueTypeIcon
+                slug={item.issue_type.slug}
+                icon={item.issue_type.icon}
+                color={item.issue_type.color}
+                size={16}
+            />
+            <span className="shrink-0 font-mono text-xs text-[var(--text-muted)]">{item.key}</span>
+            <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{item.summary}</span>
+                {item.due_date && (
+                    <span
+                        className={`block truncate text-xs ${
+                            item.is_overdue ? 'font-semibold text-[var(--danger-fg)]' : 'text-[var(--text-muted)]'
+                        }`}
+                    >
+                        {item.is_overdue && `${t('yourWork.overdue')} · `}
+                        {t('yourWork.dueOn', { date: formatShortDate(item.due_date, locale) })}
+                    </span>
+                )}
+            </span>
+            <span className="hidden shrink-0 sm:inline-flex">
+                <StatusBadge name={item.status.name} category={item.status.category} />
+            </span>
+            <span className="inline-flex shrink-0" role="img" aria-label={item.priority.name}>
+                <PriorityIcon slug={item.priority.slug} color={item.priority.color} size={16} />
+            </span>
+        </Link>
+    );
+}
 
 export default function YourWorkIndex({
     organization,
     recentProjects,
     teams,
+    assignedIssues,
+    assignedTotal,
+    recentIssues,
 }: {
     organization: Organization;
     recentProjects: Project[];
     teams: TeamSummaryDto[];
+    assignedIssues: WorkItemDto[];
+    assignedTotal: number;
+    recentIssues: WorkItemDto[];
 }) {
     const { t } = useTranslation();
-    const { auth, canCreateProject, onboarding } = usePage<SharedPageProps>().props;
+    const { auth, canCreateProject, enabledModules, onboarding } = usePage<SharedPageProps>().props;
     const user = auth.user;
 
     return (
@@ -46,6 +106,41 @@ export default function YourWorkIndex({
                 </div>
 
                 <OnboardingChecklist onboarding={onboarding} />
+
+                <div className="grid gap-6 lg:grid-cols-2">
+                    <Card data-testid="your-work-assigned">
+                        <CardHeader className="flex-row items-center justify-between space-y-0">
+                            <CardTitle className="text-base">{t('yourWork.assignedToMe')}</CardTitle>
+                            <Link
+                                href={`/my-tasks?org_id=${organization.id}`}
+                                className="text-xs font-medium text-[var(--accent-fg)] hover:underline"
+                            >
+                                {t('yourWork.viewAllTasks', { count: assignedTotal })}
+                            </Link>
+                        </CardHeader>
+                        <CardContent>
+                            {assignedIssues.length === 0 ? (
+                                <p className="py-4 text-sm text-[var(--text-muted)]">{t('yourWork.assignedEmpty')}</p>
+                            ) : (
+                                assignedIssues.map((item) => <WorkItemRow key={item.id} item={item} />)
+                            )}
+                        </CardContent>
+                    </Card>
+
+                    <Card data-testid="your-work-recent">
+                        <CardHeader>
+                            <CardTitle className="text-base">{t('yourWork.recentlyUpdated')}</CardTitle>
+                            <CardDescription className="text-xs">{t('yourWork.recentlyUpdatedHint')}</CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                            {recentIssues.length === 0 ? (
+                                <p className="py-4 text-sm text-[var(--text-muted)]">{t('yourWork.recentEmpty')}</p>
+                            ) : (
+                                recentIssues.map((item) => <WorkItemRow key={item.id} item={item} />)
+                            )}
+                        </CardContent>
+                    </Card>
+                </div>
 
                 <section className="space-y-3">
                     <div className="flex items-center justify-between">
@@ -82,8 +177,11 @@ export default function YourWorkIndex({
                                             />
                                             <div className="min-w-0 flex-1">
                                                 <CardTitle className="truncate text-sm">{project.name}</CardTitle>
-                                                <CardDescription className="text-xs font-mono uppercase">
-                                                    {project.key} · {project.template}
+                                                <CardDescription className="text-xs">
+                                                    <span className="font-mono uppercase">{project.key}</span> ·{' '}
+                                                    {project.template === 'kanban'
+                                                        ? t('projects.kanban')
+                                                        : t('projects.scrum')}
                                                 </CardDescription>
                                             </div>
                                         </CardHeader>
@@ -126,7 +224,7 @@ export default function YourWorkIndex({
                                                     className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold text-white"
                                                     style={{ backgroundColor: team.avatar_color }}
                                                 >
-                                                    {team.name.slice(0, 2).toUpperCase()}
+                                                    {getInitials(team.name)}
                                                 </span>
                                                 <div>
                                                     <p className="text-sm font-medium">{team.name}</p>
@@ -157,12 +255,14 @@ export default function YourWorkIndex({
                                     <span>{t('views.myTasks.title')}</span>
                                 </Link>
                             </Button>
-                            <Button asChild variant="outline" className="w-full justify-start">
-                                <Link href="/goals" data-testid="quick-link-goals">
-                                    <Target className="h-4 w-4" />
-                                    <span>{t('views.goals.title')}</span>
-                                </Link>
-                            </Button>
+                            {isModuleEnabled(enabledModules, '/goals') && (
+                                <Button asChild variant="outline" className="w-full justify-start">
+                                    <Link href="/goals" data-testid="quick-link-goals">
+                                        <Target className="h-4 w-4" />
+                                        <span>{t('views.goals.title')}</span>
+                                    </Link>
+                                </Button>
+                            )}
                             <Button asChild variant="outline" className="w-full justify-start">
                                 <Link href="/organizations/settings">
                                     <Building2 className="h-4 w-4" />

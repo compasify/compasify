@@ -687,7 +687,7 @@ export function ChildIssuesTable({
                         href={`/browse/${child.key}`}
                         onClick={(event) => onSelectChild(event, child)}
                         title={child.summary}
-                        className="block max-w-[260px] truncate text-[var(--text-primary)] hover:text-[var(--accent-fg)] sm:max-w-[340px]"
+                        className="block max-w-[260px] truncate text-[var(--text-primary)] hover:text-[var(--accent-fg)] 2xl:max-w-[340px]"
                     >
                         {child.summary}
                     </Link>

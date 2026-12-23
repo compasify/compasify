@@ -4,7 +4,9 @@ use laravel::time::Timestamp;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::json;
 
-use crate::actions::issues::worklog::{LogWorkOptions, delete_worklog, log_work_with_options, parse_jira_duration};
+use crate::actions::issues::worklog::{
+    LogWorkOptions, delete_worklog, invalid_duration_message, log_work_with_options, parse_entered_duration,
+};
 use crate::models::{Issue, IssuePolicy, User, Worklog, WorklogPolicy};
 
 #[laravel::input]
@@ -38,15 +40,22 @@ pub async fn store(
     let minutes = form
         .time_spent_minutes
         .filter(|&m| m > 0)
-        .or_else(|| form.time_spent.as_deref().and_then(parse_jira_duration));
+        .or_else(|| form.time_spent.as_deref().and_then(parse_entered_duration))
+        .filter(|&m| m > 0);
 
     let Some(minutes) = minutes else {
-        invalid!(time_spent => "Enter a valid duration such as '1d 2h 30m' or '45m'.");
+        invalid!(time_spent => invalid_duration_message(&user.locale));
     };
 
-    let remaining = form
-        .remaining_estimate_minutes
-        .or_else(|| form.remaining_estimate.as_deref().and_then(parse_jira_duration));
+    let entered_remaining = form.remaining_estimate.as_deref().map(str::trim).unwrap_or_default();
+    let remaining = match form.remaining_estimate_minutes {
+        Some(minutes) => Some(minutes),
+        None if entered_remaining.is_empty() => None,
+        None => match parse_entered_duration(entered_remaining) {
+            Some(minutes) => Some(minutes),
+            None => invalid!(remaining_estimate => invalid_duration_message(&user.locale)),
+        },
+    };
 
     let started_at: Timestamp = form.started_at.unwrap_or_else(|| laravel::now().into());
     let opts = LogWorkOptions {

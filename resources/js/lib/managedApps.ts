@@ -24,6 +24,50 @@ export function tenantPayload(data: AppCatalog, a: ManagedApp, change: Record<st
     };
 }
 
+/** A read-only import source whose only setting is the administrator's confirmation of the server. */
+export function isOneStepSyncApp(a: ManagedApp) {
+    const release = a.current ?? a.offered;
+    return Boolean(
+        a.sync &&
+        release?.ready &&
+        !a.inherited &&
+        !a.blocked &&
+        !a.required &&
+        !a.binding?.enabled &&
+        release.secrets.length === 0 &&
+        release.grants.join() === 'sync:read' &&
+        release.config.map((field) => field.key).join() === 'source_verified',
+    );
+}
+
+/** Installs, confirms and enables such a source; every step still passes the server's own checks. */
+export async function turnOnSyncApp(path: string, org: number, project: number | null, app: string) {
+    const url = `${path}?organization_id=${org}${project === null ? '' : `&project_id=${project}`}`;
+    for (let step = 0; step < 4; step += 1) {
+        const response = await fetch(url, { headers: buildJsonHeaders(), cache: 'no-store', redirect: 'error' });
+        if (!response.ok) throw new Error('catalog');
+        const data: AppCatalog = await response.json();
+        const current = data.apps.find((a) => a.app === app);
+        if (current?.binding?.enabled) return;
+        if (!current || !isOneStepSyncApp(current)) throw new Error('app-state');
+        const change = !current.binding
+            ? { action: 'install', restore: null }
+            : current.complete
+              ? { action: 'enable' }
+              : {
+                    action: 'configure',
+                    settings: {
+                        config: { source_verified: true },
+                        secrets: {},
+                        grants: ['sync:read'],
+                        activate_required: false,
+                    },
+                };
+        await sendAppCommand(path, tenantPayload(data, current, change));
+    }
+    throw new Error('app-state');
+}
+
 export function regionClaim({ id, revision, records }: AppRegion) {
     return { id, revision, records };
 }

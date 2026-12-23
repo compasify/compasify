@@ -12,9 +12,11 @@ import type { SharedPageProps } from '@/types/auth';
 export default function Register({
     registrationOpen = true,
     allowedSignupDomains = [],
+    invitedEmail = null,
 }: {
     registrationOpen?: boolean;
     allowedSignupDomains?: string[];
+    invitedEmail?: string | null;
 }) {
     const { t, locale } = useTranslation();
     const page = usePage<SharedPageProps>();
@@ -22,7 +24,7 @@ export default function Register({
     const supportHref = resolveSupportHref(branding);
     const form = useForm({
         name: '',
-        email: '',
+        email: invitedEmail ?? '',
         password: '',
         password_confirmation: '',
         locale,
@@ -74,7 +76,7 @@ export default function Register({
                 <p className="text-sm text-[var(--text-muted)]">{t('auth.registerSubtitle')}</p>
             </div>
 
-            {allowedSignupDomains.length > 0 && (
+            {!invitedEmail && allowedSignupDomains.length > 0 && (
                 <div
                     data-testid="allowed-signup-domains-hint"
                     className="mb-4 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-secondary)]"
@@ -104,6 +106,7 @@ export default function Register({
                         type="email"
                         autoComplete="username"
                         value={form.data.email}
+                        readOnly={Boolean(invitedEmail)}
                         onChange={(e) => form.setData('email', e.target.value)}
                         required
                     />

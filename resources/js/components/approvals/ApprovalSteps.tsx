@@ -7,6 +7,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { useTranslation } from '@/i18n';
 import type { ApprovalOutcome, ApprovalReviewerDto, ApprovalStepDto } from '@/types/approvals';
+import { getInitials } from '@/lib/utils';
 
 /** The most reviewers the server takes in one step. */
 
@@ -133,7 +134,7 @@ export function ApprovalSteps({
                                             <AvatarImage src={row.user.avatar_url} alt={nameOf(row)} />
                                         )}
                                         <AvatarFallback className="bg-[var(--accent-primary)] text-[10px] font-semibold text-white">
-                                            {nameOf(row).slice(0, 2).toUpperCase()}
+                                            {getInitials(nameOf(row))}
                                         </AvatarFallback>
                                     </Avatar>
                                     <div className="min-w-0 flex-1">

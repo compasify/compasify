@@ -2,6 +2,19 @@
 {% import "laravel::mail.components" as mail %}
 
 {% block content %}
+{% if is_vietnamese %}
+    <h1>Tham gia {{ organization_name }} trên {{ app_name }}</h1>
+    <p>
+        <strong>{{ inviter_name }}</strong> mời bạn làm việc cùng
+        <strong>{{ organization_name }}</strong> với vai trò <strong>{{ role }}</strong>.
+    </p>
+
+    {{ mail.button("Nhận lời mời", accept_url) }}
+
+    <p>
+        Nếu bạn không chờ lời mời này, bạn có thể bỏ qua email.
+    </p>
+{% else %}
     <h1>Join {{ organization_name }} on {{ app_name }}</h1>
     <p>
         <strong>{{ inviter_name }}</strong> invited you to collaborate in
@@ -13,4 +26,5 @@
     <p>
         If you weren't expecting this invitation, you can safely ignore this email.
     </p>
+{% endif %}
 {% endblock %}

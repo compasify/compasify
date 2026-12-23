@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{OrganizationMember, Project, Team, User};
 use crate::services::issue_security::IssueSecurityService;
-use crate::services::page_search::{PageSearchHit, PageSearchService};
+use crate::services::page_search::{PageSearchHit, PageSearchService, escape_like, fold_vietnamese_ascii};
 use crate::services::permissions::PermissionService;
 
 #[laravel::query]
@@ -49,6 +49,8 @@ pub struct QuickSearchIssueItem {
     pub key: String,
     pub summary: String,
     pub status_name: String,
+    /// The issue's number in Redmine, present when that number is what matched.
+    pub redmine_number: Option<String>,
     pub url: String,
 }
 
@@ -58,6 +60,11 @@ struct IssueSearchRow {
     key: String,
     summary: String,
     status_name: String,
+}
+
+#[derive(db::FromRow)]
+struct RedmineOriginRow {
+    issue_id: i64,
 }
 
 pub type QuickSearchPageItem = PageSearchHit;
@@ -95,11 +102,14 @@ pub async fn index(
         }));
     }
 
+    let folded_term = fold(&term);
+    let matches = |value: &str| term.is_empty() || fold(value).contains(&folded_term);
+
     let browsable = PermissionService::browsable_projects(&user, org.id).await?;
     let issues = search_issues(&user, org.id, &browsable, &term).await?;
     let projects: Vec<QuickSearchProjectItem> = browsable
         .into_iter()
-        .filter(|p| term.is_empty() || p.name.to_lowercase().contains(&term) || p.key.to_lowercase().contains(&term))
+        .filter(|p| matches(&p.name) || matches(&p.key))
         .take(8)
         .map(|p| {
             let avatar_url = p.avatar_url();
@@ -122,7 +132,7 @@ pub async fn index(
         .await?;
     let teams: Vec<QuickSearchTeamItem> = all_teams
         .into_iter()
-        .filter(|t| term.is_empty() || t.name.to_lowercase().contains(&term) || t.handle.to_lowercase().contains(&term))
+        .filter(|t| matches(&t.name) || matches(&t.handle))
         .take(6)
         .map(|t| QuickSearchTeamItem {
             url: format!("/teams/{}", t.id),
@@ -141,7 +151,7 @@ pub async fn index(
     let people: Vec<QuickSearchPersonItem> = org_members
         .into_iter()
         .map(|m| m.user)
-        .filter(|u| term.is_empty() || u.name.to_lowercase().contains(&term) || u.email.to_lowercase().contains(&term))
+        .filter(|u| matches(&u.name) || matches(&u.email))
         .take(6)
         .map(|u| QuickSearchPersonItem {
             avatar_url: u.avatar_url(),
@@ -164,6 +174,40 @@ pub async fn index(
     }))
 }
 
+fn fold(value: &str) -> String {
+    fold_vietnamese_ascii(value).to_lowercase()
+}
+
+/// Reads `1234` or `#1234` as an issue number.
+fn issue_number(term: &str) -> Option<i64> {
+    let digits = term.strip_prefix('#').unwrap_or(term);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|&number| number > 0)
+}
+
+async fn issues_with_redmine_number(organization_id: u64, number: i64) -> laravel::Result<Vec<i64>> {
+    let org = organization_id as i64;
+    let source = number.to_string();
+    let rows = db::query!(
+        "SELECT o.issue_id FROM sync_issue_origins o
+         JOIN sync_connections c ON c.id = o.connection_id
+         WHERE c.organization_id = {org} AND c.provider = 'redmine' AND o.source_id = {source}
+         ORDER BY o.issue_id"
+    )
+    .select_as::<RedmineOriginRow>()
+    .await?;
+    Ok(rows.into_iter().map(|row| row.issue_id).collect())
+}
+
+fn numbered_params(first: usize, count: usize) -> String {
+    (first..first + count)
+        .map(|i| format!("${i}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 async fn search_issues(
     user: &User,
     organization_id: u64,
@@ -173,11 +217,20 @@ async fn search_issues(
     if projects.is_empty() {
         return Ok(Vec::new());
     }
-    let project_params = (4..4 + projects.len())
-        .map(|i| format!("${i}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut next_param = 4 + projects.len();
+    let number = issue_number(term);
+    let redmine_ids = match number {
+        Some(number) => issues_with_redmine_number(organization_id, number).await?,
+        None => Vec::new(),
+    };
+
+    let project_params = numbered_params(5, projects.len());
+    let mut next_param = 5 + projects.len();
+    let from_redmine = if redmine_ids.is_empty() {
+        "i.id = 0".to_owned()
+    } else {
+        format!("i.id IN ({})", numbered_params(next_param, redmine_ids.len()))
+    };
+    next_param += redmine_ids.len();
     let (security_sql, security_binds) =
         IssueSecurityService::sql_filter_for_user(user.id, organization_id, projects, &mut next_param).await?;
     let sql = format!(
@@ -185,18 +238,23 @@ async fn search_issues(
          FROM issues i JOIN statuses s ON s.id = i.status_id
          WHERE i.organization_id = $1 AND i.project_id IN ({project_params})
            AND i.archived_at IS NULL AND i.deleted_at IS NULL AND {security_sql}
-           AND (i.key ILIKE $2 OR i.summary ILIKE $2)
-         ORDER BY (lower(i.key) = $3) DESC, i.updated_at DESC, i.id DESC LIMIT 8"
+           AND ({from_redmine} OR i.issue_number = $4 OR i.key ILIKE $2
+                OR compasify_search_fold(i.summary) LIKE compasify_search_fold($2))
+         ORDER BY (lower(i.key) = $3) DESC, ({from_redmine}) DESC, (i.issue_number = $4) IS TRUE DESC,
+                  (i.summary ILIKE $2) DESC, i.updated_at DESC, i.id DESC LIMIT 8"
     );
-    let escaped = term.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
     let conn = db::default_connection()?;
     let mut query = conn
         .query(AssertSqlSafe(sql))
         .bind(organization_id as i64)
-        .bind(format!("%{escaped}%"))
-        .bind(term.to_owned());
+        .bind(format!("%{}%", escape_like(term)))
+        .bind(term.to_owned())
+        .bind(number);
     for project in projects {
         query = query.bind(project.id as i64);
+    }
+    for &id in &redmine_ids {
+        query = query.bind(id);
     }
     for binding in security_binds {
         query = query.bind(binding);
@@ -206,6 +264,9 @@ async fn search_issues(
         .into_iter()
         .map(|row| QuickSearchIssueItem {
             url: format!("/browse/{}", row.key),
+            redmine_number: number
+                .filter(|_| redmine_ids.contains(&row.id))
+                .map(|number| number.to_string()),
             id: row.id as u64,
             key: row.key,
             summary: row.summary,

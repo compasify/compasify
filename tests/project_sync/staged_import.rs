@@ -1516,3 +1516,284 @@ async fn staged_import_formats_markup_reformats_safely_and_relinks_attachments()
     listener.abort();
     res
 }
+
+#[laravel::test]
+async fn staged_import_keeps_history_planning_data_and_privacy_and_never_duplicates_on_rerun() -> laravel::Result<()> {
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", socket.local_addr().unwrap());
+    let app = app::testing::configure()
+        .with_env("APP_KEY", "0123456789abcdef0123456789abcdef")
+        .with_env("REDMINE_HTTP_ORIGINS", format!(" {url} , "))
+        .with_env("REDMINE_PRIVATE_ORIGINS", format!(" {url} , "))
+        .create();
+    let listener = tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = socket.accept().await else {
+                break;
+            };
+            let mut headers = vec![];
+            while !headers.ends_with(b"\r\n\r\n") {
+                headers.push(stream.read_u8().await.unwrap());
+            }
+            let request = String::from_utf8(headers).unwrap();
+            let path = request.split_whitespace().nth(1).unwrap().split('?').next().unwrap();
+            let base = |id: i64, project: i64| {
+                json!({
+                    "id": id, "project": {"id": project, "name": "Core"}, "tracker": {"id": 1, "name": "Bug"},
+                    "status": {"id": 5, "name": "Closed"}, "priority": {"id": 4, "name": "High"},
+                    "author": {"id": 12, "name": "Former Colleague"}, "subject": format!("Issue {id}"),
+                    "created_on": "2020-01-02T03:04:05Z", "updated_on": "2021-06-07T08:09:10Z",
+                    "closed_on": "2021-05-01T00:00:00Z", "relations": [], "attachments": [], "journals": []
+                })
+            };
+            let note = |id: i64, private: bool, notes: &str| {
+                json!({
+                    "id": id, "user": {"id": 12, "name": "Former Colleague"}, "notes": notes,
+                    "private_notes": private, "created_on": "2020-03-04T05:06:07Z", "details": []
+                })
+            };
+            let mut open = base(701, 77);
+            open["done_ratio"] = json!(40);
+            open["fixed_version"] = json!({"id": 3, "name": "2.0"});
+            open["category"] = json!({"id": 6, "name": "Backend"});
+            open["custom_fields"] = json!([{"id": 8, "name": "Customer", "value": "ACME"}]);
+            open["journals"] = json!([
+                note(1, false, "Done"),
+                note(2, false, "Done"),
+                note(3, true, "Hidden from others"),
+                {"id": 4, "user": {"id": 12, "name": "Former Colleague"}, "notes": "", "private_notes": false,
+                 "created_on": "2020-04-05T06:07:08Z", "details": [
+                    {"property": "attr", "name": "status_id", "old_value": "1", "new_value": "5"}]}
+            ]);
+            let mut secret = base(702, 78);
+            secret["is_private"] = json!(true);
+            let mut status = "200 OK";
+            let body = match path {
+                "/users/current.json" => json!({"user": {"id": 1}}),
+                "/projects.json" => json!({"total_count": 2, "limit": 100, "offset": 0, "projects": [
+                    {"id": 77, "name": "Core", "is_public": true},
+                    {"id": 78, "name": "Core child", "is_public": true, "parent": {"id": 77, "name": "Core"}}
+                ]}),
+                "/trackers.json" => json!({"trackers": []}),
+                "/issue_statuses.json" => json!({"issue_statuses": []}),
+                "/issues.json" => {
+                    let rows = if request.contains("project_id=78") {
+                        vec![secret]
+                    } else {
+                        vec![open]
+                    };
+                    json!({"total_count": rows.len(), "limit": 100, "offset": 0, "issues": rows})
+                }
+                "/issues/701.json" => json!({"issue": open}),
+                "/issues/702.json" => json!({"issue": secret}),
+                "/custom_fields.json" => {
+                    status = "403 Forbidden";
+                    json!({})
+                }
+                "/projects/77/versions.json" => json!({"versions": [
+                    {"id": 3, "project": {"id": 77}, "name": "2.0", "status": "closed", "due_date": "2021-05-31"}
+                ]}),
+                other => panic!("unexpected path {other}"),
+            }
+            .to_string();
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+
+    let res = app
+        .scope(async || {
+            let owner = User::factory().create().await?;
+            let org = create_organization_with_defaults(&owner, "History Org", None).await?;
+            let actor = Actor {
+                user: owner.id as i64,
+                org: org.id as i64,
+            };
+            let installation = grant(actor, "redmine", None).await?;
+            let post = async |path: String, body: Value| -> Value {
+                app.post(path).acting_as(&owner).json(body).await.assert_ok().json()
+            };
+            let connected = post(
+                "/admin/sync/redmine/connections".into(),
+                json!({"installation": installation, "base_url": url, "auth_type": "api_key",
+                       "password": "history-key", "acknowledge_http": true}),
+            )
+            .await;
+            let conn_id = connected["connection_id"].as_i64().unwrap();
+            let prefix = format!("/admin/sync/redmine/{conn_id}");
+            post(
+                format!("{prefix}/approve"),
+                json!({"project_ids": [77, 78], "scheduled": false}),
+            )
+            .await;
+            post(format!("{prefix}/scan"), json!({})).await;
+            let opts: Value = app
+                .get(format!("{prefix}/import/options"))
+                .acting_as(&owner)
+                .await
+                .assert_ok()
+                .json();
+            let core = post(
+                format!("{prefix}/import/project"),
+                json!({"key": "CORE", "name": "Core", "template": "scrum"}),
+            )
+            .await["id"]
+                .as_i64()
+                .unwrap();
+            let child = post(
+                format!("{prefix}/import/project"),
+                json!({"key": "KID", "name": "Core child", "template": "scrum"}),
+            )
+            .await["id"]
+                .as_i64()
+                .unwrap();
+            let done = opts["targets"]["statuses"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|status| status["category"] == "done")
+                .unwrap()["id"]
+                .as_i64()
+                .unwrap();
+            let mapping = json!({
+                "projects": {"77": core, "78": child},
+                "trackers": {"1": opts["targets"]["issue_types"][0]["id"]},
+                "statuses": {"5": done},
+                "priorities": {"4": opts["targets"]["priorities"][0]["id"]},
+                "users": {}
+            });
+            let import = async || -> Value {
+                let preview = post(format!("{prefix}/import/preview"), json!({"mapping": mapping})).await;
+                assert_eq!(preview["private_issues"], 1);
+                assert_eq!(preview["private_notes"], 1);
+                post(
+                    format!("{prefix}/import/apply"),
+                    json!({"mapping": mapping, "seal": preview["seal"]}),
+                )
+                .await
+            };
+
+            let applied = import().await;
+            assert_eq!(applied["run"]["state"], "complete", "{applied}");
+            assert_eq!(applied["created"], 2);
+            // Two journals with the same text are two comments.
+            assert_eq!(applied["comments_imported"], 2);
+            assert_eq!(applied["counters"]["changes_imported"], 1);
+            assert_eq!(applied["counters"]["private_notes_skipped"], 1);
+            assert_eq!(applied["counters"]["private_issues_restricted"], 1);
+            assert_eq!(applied["counters"]["field_definitions_unavailable"], 1);
+            assert!(applied["counters"].get("status_fallbacks").is_none(), "{applied}");
+
+            let local = async |source: &str| -> laravel::Result<i64> {
+                Ok(db::query!(
+                    "SELECT issue_id FROM sync_issue_origins WHERE connection_id={conn_id} AND source_id={source}"
+                )
+                .scalar::<i64>()
+                .await?
+                .unwrap())
+            };
+            let open = local("701").await?;
+            let secret = local("702").await?;
+            assert_eq!(
+                db::query!(
+                    "SELECT created_at='2020-01-02T03:04:05Z' AND updated_at='2021-06-07T08:09:10Z'
+                        AND resolved_at='2021-05-01T00:00:00Z' AND status_id={done}
+                        AND percent_complete_mode::text='manual' AND manual_percent_complete=40
+                        AND security_level_id IS NULL AND custom_fields::text LIKE '%ACME%'
+                     FROM issues WHERE id={open}"
+                )
+                .scalar::<bool>()
+                .await?,
+                Some(true)
+            );
+            assert_eq!(
+                db::query!("SELECT count(*) FROM comments WHERE issue_id={open} AND created_at='2020-03-04T05:06:07Z'")
+                    .scalar::<i64>()
+                    .await?,
+                Some(2)
+            );
+            assert_eq!(
+                db::query!(
+                    "SELECT count(*) FROM issue_activities WHERE issue_id={open} AND action='updated'
+                     AND field_name='status_id' AND created_at='2020-04-05T06:07:08Z'"
+                )
+                .scalar::<i64>()
+                .await?,
+                Some(1)
+            );
+            assert_eq!(
+                db::query!(
+                    "SELECT count(*) FROM issue_fix_versions f JOIN versions v ON v.id=f.version_id
+                     JOIN issue_components c ON c.issue_id=f.issue_id JOIN components p ON p.id=c.component_id
+                     WHERE f.issue_id={open} AND v.name='2.0' AND v.status='released' AND p.name='Backend'"
+                )
+                .scalar::<i64>()
+                .await?,
+                Some(1)
+            );
+            assert_eq!(
+                db::query!("SELECT parent_project_id FROM projects WHERE id={child}")
+                    .scalar::<Option<i64>>()
+                    .await?
+                    .flatten(),
+                Some(core)
+            );
+
+            // The private issue sits in a level of its project's scheme that lists explicit members.
+            let members = db::query!(
+                "SELECT string_agg(DISTINCT m.member_type,',' ORDER BY m.member_type) FROM issues i
+                 JOIN projects p ON p.id=i.project_id
+                 JOIN issue_security_levels l ON l.id=i.security_level_id
+                   AND l.issue_security_scheme_id=p.issue_security_scheme_id
+                 JOIN issue_security_level_members m ON m.issue_security_level_id=l.id WHERE i.id={secret}"
+            )
+            .scalar::<Option<String>>()
+            .await?
+            .flatten()
+            .unwrap();
+            assert!(
+                members.contains("assignee") && members.contains("reporter"),
+                "{members}"
+            );
+
+            // Earlier imports kept no source ids. Their comments are recognised by text, once each.
+            db::query!("DELETE FROM sync_graph_content WHERE connection_id={conn_id}")
+                .delete()
+                .await?;
+            for _ in 0..2 {
+                let again = import().await;
+                assert_eq!(again["created"], 0);
+                assert_eq!(again["skipped"], 2);
+                assert_eq!(again["comments_imported"], 0);
+            }
+            assert_eq!(
+                db::query!("SELECT count(*) FROM comments WHERE issue_id={open}")
+                    .scalar::<i64>()
+                    .await?,
+                Some(2)
+            );
+
+            // An interrupted run continues from its saved step instead of starting again.
+            let run = db::query!(
+                "UPDATE sync_redmine_import_runs SET state='failed',error_code='stalled',phase='content',position=0
+                 WHERE id=(SELECT max(id) FROM sync_redmine_import_runs WHERE connection_id={conn_id}) RETURNING id"
+            )
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+            let resumed = post(format!("{prefix}/import/run/{run}/resume"), json!({})).await;
+            assert_eq!(resumed["issues"]["run"]["state"], "complete", "{resumed}");
+            app.post(format!("{prefix}/import/run/{run}/resume"))
+                .acting_as(&owner)
+                .json(json!({}))
+                .await
+                .assert_status(409);
+            Ok(())
+        })
+        .await;
+    listener.abort();
+    res
+}

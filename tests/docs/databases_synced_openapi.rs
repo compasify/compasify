@@ -694,6 +694,55 @@ async fn synced_blocks_propagate_across_pages_redact_restricted_readers_and_bloc
     assert!(viewer_api_dump.contains("[Restricted Block]"));
     assert!(!viewer_api_dump.contains("Confidential Source Clause"));
 
+    // Saved versions of Page B hide the block from the same reader
+    let mut versions = app::models::PageVersion::query()
+        .filter(app::models::PageVersion::page_id.eq(page_b_id))
+        .get()
+        .await?;
+    assert!(!versions.is_empty());
+    for version in &mut versions {
+        laravel::model::update!(version {
+            content_json: json!({
+                "type": "doc",
+                "content": [{
+                    "type": "syncedBlock",
+                    "attrs": { "sync_group_id": sync_group_id },
+                    "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Confidential Source Clause v0" }] }]
+                }]
+            }),
+            content_html: "<p>Confidential Source Clause v0</p>",
+        })
+        .await?;
+    }
+    let as_owner: Value = app
+        .get(format!("/docs/{page_b_id}/versions/{}", versions[0].id))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert!(
+        as_owner["content_json"].to_string().contains("Clause v0"),
+        "a version stays as it was saved"
+    );
+    for version in &versions {
+        let web: Value = app
+            .get(format!("/docs/{page_b_id}/versions/{}", version.id))
+            .acting_as(&f.viewer)
+            .header("accept", "application/json")
+            .await
+            .assert_ok()
+            .json();
+        let api: Value = app
+            .get(format!("/api/v1/docs/{page_b_id}/versions/{}", version.id))
+            .token(&f.viewer_token)
+            .await
+            .assert_ok()
+            .json();
+        assert!(!web.to_string().contains("Confidential Source Clause"));
+        assert!(!api.to_string().contains("Confidential Source Clause"));
+    }
+
     // Public link on Page B ALWAYS redacts syncedBlock (even if source page were public!)
     let pub_link: Value = app
         .post(format!("/docs/{page_b_id}/public-links"))
@@ -1439,7 +1488,9 @@ async fn synced_block_export_zip_headings_stats_redaction_and_openapi_depth_bomb
 }
 
 #[laravel::test]
-async fn whiteboards_keep_bounded_notes_and_other_property_edits_leave_them_alone(app: Application) -> laravel::Result<()> {
+async fn whiteboards_keep_bounded_notes_and_other_property_edits_leave_them_alone(
+    app: Application,
+) -> laravel::Result<()> {
     let f = fixture(&app).await?;
     let board = create_page(
         &app,

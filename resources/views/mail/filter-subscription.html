@@ -4,7 +4,7 @@
 {% block content %}
     <h1>{{ filter_name }}</h1>
     <p>
-        Scheduled JQL subscription report: <strong>{{ total_count }}</strong> matching issue(s).
+        {% if is_vietnamese %}Báo cáo định kỳ theo bộ lọc: <strong>{{ total_count }}</strong> issue phù hợp.{% else %}Scheduled JQL subscription report: <strong>{{ total_count }}</strong> matching issue(s).{% endif %}
     </p>
     <p><code>{{ jql }}</code></p>
 
@@ -13,11 +13,11 @@
             <table>
                 <thead>
                     <tr>
-                        <th align="left">Key</th>
-                        <th align="left">Summary</th>
-                        <th align="left">Status</th>
-                        <th align="left">Priority</th>
-                        <th align="left">Assignee</th>
+                        <th align="left">{{ "Mã" if is_vietnamese else "Key" }}</th>
+                        <th align="left">{{ "Tiêu đề" if is_vietnamese else "Summary" }}</th>
+                        <th align="left">{{ "Trạng thái" if is_vietnamese else "Status" }}</th>
+                        <th align="left">{{ "Ưu tiên" if is_vietnamese else "Priority" }}</th>
+                        <th align="left">{{ "Người thực hiện" if is_vietnamese else "Assignee" }}</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -34,8 +34,8 @@
             </table>
         {% endcall %}
     {% else %}
-        <p>No matching issues at this time.</p>
+        <p>{% if is_vietnamese %}Hiện không có issue nào phù hợp.{% else %}No matching issues at this time.{% endif %}</p>
     {% endif %}
 
-    {{ mail.button("Open in Issue Navigator", filter_url) }}
+    {{ mail.button("Mở danh sách issue" if is_vietnamese else "Open in Issue Navigator", filter_url) }}
 {% endblock %}

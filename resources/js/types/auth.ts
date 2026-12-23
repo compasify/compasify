@@ -163,6 +163,8 @@ export interface SystemAnnouncementProps {
 
 export interface SharedPageProps {
     appName: string;
+    /** Optional modules this installation turned on; see `OPTIONAL_MODULES`. */
+    enabledModules?: string[];
     guidesUrl?: string;
     systemBranding?: SystemBrandingProps;
     systemAnnouncement?: SystemAnnouncementProps;

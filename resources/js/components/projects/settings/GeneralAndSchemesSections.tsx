@@ -1,4 +1,4 @@
-import { Link, router, useForm } from '@inertiajs/react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { Check, Copy, ExternalLink, FileCheck2, Lock, Settings, Shield, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -11,6 +11,8 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
+import type { SharedPageProps } from '@/types/auth';
+import { isModuleEnabled } from '@/lib/modules';
 import type { UserSummary } from '@/types/auth';
 import type { WorkflowSchemeDto } from '@/types/board';
 import type {
@@ -385,6 +387,7 @@ export function SchemesSettingsSection({
     canManageSchemes: boolean;
 }) {
     const { t } = useTranslation();
+    const { enabledModules } = usePage<SharedPageProps>().props;
 
     const initial = {
         permission_scheme_id: String(project.permission_scheme_id),
@@ -419,73 +422,77 @@ export function SchemesSettingsSection({
     return (
         <div className="space-y-6">
             {/* Applied Space Policies / Governance Bundles (Jira Policies section) */}
-            <Card data-testid="project-policies-card">
-                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4">
-                    <div className="space-y-1">
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <FileCheck2 className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('projects.policies.title')}</span>
-                        </CardTitle>
-                        <CardDescription>{t('projects.policies.subtitle')}</CardDescription>
-                    </div>
-                    {canManageSchemes && (
-                        <Button variant="outline" size="sm" asChild>
-                            <Link href="/admin/governance-bundles" className="gap-1.5">
-                                <span>{t('projects.policies.manageLink')}</span>
-                                <ExternalLink className="size-3.5" />
-                            </Link>
-                        </Button>
-                    )}
-                </CardHeader>
-                <CardContent>
-                    {governanceBundles.length === 0 ? (
-                        <div className="rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-6 text-center">
-                            <p className="text-sm font-medium text-[var(--text-primary)]">
-                                {t('projects.policies.emptyTitle')}
-                            </p>
-                            <p className="mt-1 text-xs text-[var(--text-muted)]">{t('projects.policies.emptyDesc')}</p>
+            {isModuleEnabled(enabledModules, '/admin/governance-bundles') && (
+                <Card data-testid="project-policies-card">
+                    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4">
+                        <div className="space-y-1">
+                            <CardTitle className="flex items-center gap-2 text-base">
+                                <FileCheck2 className="size-4 text-[var(--accent-fg)]" />
+                                <span>{t('projects.policies.title')}</span>
+                            </CardTitle>
+                            <CardDescription>{t('projects.policies.subtitle')}</CardDescription>
                         </div>
-                    ) : (
-                        <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)]">
-                            {governanceBundles.map((bundle) => (
-                                <div
-                                    key={bundle.id}
-                                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                                >
-                                    <div className="min-w-0 space-y-0.5">
-                                        <div className="flex items-center gap-2">
-                                            <span className="text-sm font-medium text-[var(--text-primary)]">
-                                                {bundle.name}
-                                            </span>
-                                            <Badge variant="outline" className="font-mono text-[10px]">
-                                                v{bundle.version}
-                                            </Badge>
-                                            {bundle.last_sync_status && (
-                                                <Badge
-                                                    variant={
-                                                        bundle.last_sync_status === 'synced' ? 'success' : 'outline'
-                                                    }
-                                                    className="capitalize text-[10px]"
-                                                >
-                                                    {bundle.last_sync_status}
+                        {canManageSchemes && (
+                            <Button variant="outline" size="sm" asChild>
+                                <Link href="/admin/governance-bundles" className="gap-1.5">
+                                    <span>{t('projects.policies.manageLink')}</span>
+                                    <ExternalLink className="size-3.5" />
+                                </Link>
+                            </Button>
+                        )}
+                    </CardHeader>
+                    <CardContent>
+                        {governanceBundles.length === 0 ? (
+                            <div className="rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-6 text-center">
+                                <p className="text-sm font-medium text-[var(--text-primary)]">
+                                    {t('projects.policies.emptyTitle')}
+                                </p>
+                                <p className="mt-1 text-xs text-[var(--text-muted)]">
+                                    {t('projects.policies.emptyDesc')}
+                                </p>
+                            </div>
+                        ) : (
+                            <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)]">
+                                {governanceBundles.map((bundle) => (
+                                    <div
+                                        key={bundle.id}
+                                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                                    >
+                                        <div className="min-w-0 space-y-0.5">
+                                            <div className="flex items-center gap-2">
+                                                <span className="text-sm font-medium text-[var(--text-primary)]">
+                                                    {bundle.name}
+                                                </span>
+                                                <Badge variant="outline" className="font-mono text-[10px]">
+                                                    v{bundle.version}
                                                 </Badge>
+                                                {bundle.last_sync_status && (
+                                                    <Badge
+                                                        variant={
+                                                            bundle.last_sync_status === 'synced' ? 'success' : 'outline'
+                                                        }
+                                                        className="capitalize text-[10px]"
+                                                    >
+                                                        {bundle.last_sync_status}
+                                                    </Badge>
+                                                )}
+                                            </div>
+                                            {bundle.description && (
+                                                <p className="text-xs text-[var(--text-muted)]">{bundle.description}</p>
                                             )}
                                         </div>
-                                        {bundle.description && (
-                                            <p className="text-xs text-[var(--text-muted)]">{bundle.description}</p>
+                                        {bundle.last_synced_at && (
+                                            <span className="text-[11px] text-[var(--text-muted)]">
+                                                {new Date(bundle.last_synced_at).toLocaleDateString()}
+                                            </span>
                                         )}
                                     </div>
-                                    {bundle.last_synced_at && (
-                                        <span className="text-[11px] text-[var(--text-muted)]">
-                                            {new Date(bundle.last_synced_at).toLocaleDateString()}
-                                        </span>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </CardContent>
-            </Card>
+                                ))}
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+            )}
 
             {/* Organization Schemes Bindings */}
             <form onSubmit={submit} className="space-y-6">

@@ -1,4 +1,4 @@
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import {
     Activity,
     BarChart3,
@@ -41,6 +41,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
+import { isModuleEnabled } from '@/lib/modules';
+import type { SharedPageProps } from '@/types/auth';
 import type { Project, ProjectCustomFilterDto, ProjectFeatureFlags } from '@/types/org';
 
 interface FeatureViewOption {
@@ -203,6 +205,8 @@ const FEATURE_VIEW_OPTIONS: FeatureViewOption[] = [
 
 export function FeaturesSettingsSection({ project, canAdminister }: { project: Project; canAdminister: boolean }) {
     const { t } = useTranslation();
+    const { enabledModules } = usePage<SharedPageProps>().props;
+    const viewOptions = FEATURE_VIEW_OPTIONS.filter(({ key }) => isModuleEnabled(enabledModules, key));
     const [busyKey, setBusyKey] = useState<string | null>(null);
 
     const enabledViews = Array.isArray(project.enabled_views)
@@ -373,7 +377,7 @@ export function FeaturesSettingsSection({ project, canAdminister }: { project: P
                         </div>
                     </div>
 
-                    {FEATURE_VIEW_OPTIONS.filter((o) => o.group === 'planning').map(renderViewRow)}
+                    {viewOptions.filter((o) => o.group === 'planning').map(renderViewRow)}
                 </CardContent>
             </Card>
 
@@ -384,7 +388,7 @@ export function FeaturesSettingsSection({ project, canAdminister }: { project: P
                     <CardDescription>{t('projects.features.deliverySubtitle')}</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-3 md:grid-cols-2">
-                    {FEATURE_VIEW_OPTIONS.filter((o) => o.group === 'delivery').map(renderViewRow)}
+                    {viewOptions.filter((o) => o.group === 'delivery').map(renderViewRow)}
                 </CardContent>
             </Card>
 
@@ -419,7 +423,7 @@ export function FeaturesSettingsSection({ project, canAdminister }: { project: P
                             aria-label={t('projects.features.standupsTitle')}
                         />
                     </div>
-                    {FEATURE_VIEW_OPTIONS.filter((o) => o.group === 'more').map(renderViewRow)}
+                    {viewOptions.filter((o) => o.group === 'more').map(renderViewRow)}
                 </CardContent>
             </Card>
         </div>

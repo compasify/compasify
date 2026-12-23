@@ -1063,6 +1063,8 @@ mod tests {
             filesize: Some(128),
             content_type: Some("image/jpeg".to_owned()),
             content_url: Some(url.to_owned()),
+            author: None,
+            created_on: None,
         }
     }
 
@@ -1132,34 +1134,9 @@ mod tests {
     #[test]
     fn detects_textile_vs_markdown() {
         let make = |desc: &str| StagedIssue {
-            id: 1,
-            project_id: 1,
-            project_name: None,
-            tracker: sync_redmine::staged::NamedId {
-                id: 1,
-                name: "Bug".into(),
-            },
-            status: sync_redmine::staged::NamedId {
-                id: 1,
-                name: "New".into(),
-            },
-            priority: sync_redmine::staged::NamedId {
-                id: 1,
-                name: "Normal".into(),
-            },
-            author: None,
-            assigned_to: None,
-            parent_id: None,
-            subject: "S".into(),
             description: Some(desc.into()),
-            start_date: None,
-            due_date: None,
-            estimated_hours: None,
-            done_ratio: None,
             has_detail: true,
-            journals: vec![],
-            relations: vec![],
-            attachments: vec![],
+            ..Default::default()
         };
         assert_eq!(
             detect_text_formatting(&[make("h1. Title\n\n!shot.png!\n<pre>x</pre>")]),

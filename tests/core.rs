@@ -2,6 +2,10 @@
 mod api;
 #[path = "core/capacity_portfolio.rs"]
 mod capacity_portfolio;
+#[path = "core/daily_issue_work.rs"]
+mod daily_issue_work;
+#[path = "core/deployment_safety.rs"]
+mod deployment_safety;
 #[path = "core/issue_sprint_membership.rs"]
 mod issue_sprint_membership;
 #[path = "core/m0_auth_and_orgs.rs"]

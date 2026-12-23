@@ -113,13 +113,7 @@ pub async fn store(
         .await?;
 
         IssueWatcher::watch(issue.id, user.id).await?;
-        for &uid in &mentioned_user_ids {
-            if let Some(candidate) = User::find(uid).await?
-                && IssuePolicy::view(&candidate, &issue).await? == Access::allow()
-            {
-                IssueWatcher::watch(issue.id, uid).await?;
-            }
-        }
+        watch_mentioned_users(&issue, &mentioned_user_ids).await?;
 
         if !form.is_internal {
             create!(IssueActivity {
@@ -207,6 +201,11 @@ async fn perform_update(
     user.authorize(CommentPolicy::update, &comment).await?;
 
     let (next_json, next_text) = normalize_comment_body(body_json, body_text)?;
+    let (mentioned_user_ids, mentioned_team_ids) = if comment.is_internal {
+        (Vec::new(), Vec::new())
+    } else {
+        newly_mentioned_targets(issue.organization_id, &comment.body_json, &next_json).await?
+    };
     let now = laravel::now();
     update!(comment {
         body_json: next_json,
@@ -214,6 +213,7 @@ async fn perform_update(
         edited_at: Some(now),
     })
     .await?;
+    watch_mentioned_users(&issue, &mentioned_user_ids).await?;
 
     let _ = broadcast::event(IssueUpdated {
         issue_id: issue.id,
@@ -224,8 +224,8 @@ async fn perform_update(
         updated_fields: vec!["comment".into()],
         description_version: issue.description_version,
         assignee_changed: false,
-        mentioned_user_ids: Vec::new(),
-        mentioned_team_ids: Vec::new(),
+        mentioned_user_ids,
+        mentioned_team_ids,
         automation_depth: 0,
     })
     .to_others()
@@ -236,6 +236,32 @@ async fn perform_update(
     }
 
     Ok(Redirect::back().into_response())
+}
+
+/// The people and teams an edit adds; anyone already mentioned was told when the comment was first posted.
+async fn newly_mentioned_targets(
+    organization_id: u64,
+    before: &Value,
+    after: &Value,
+) -> laravel::Result<(Vec<u64>, Vec<u64>)> {
+    let (known_users, known_teams) =
+        resolve_mentioned_targets(organization_id, &tiptap::extract_mentions(before)).await?;
+    let (mut user_ids, mut team_ids) =
+        resolve_mentioned_targets(organization_id, &tiptap::extract_mentions(after)).await?;
+    user_ids.retain(|id| !known_users.contains(id));
+    team_ids.retain(|id| !known_teams.contains(id));
+    Ok((user_ids, team_ids))
+}
+
+async fn watch_mentioned_users(issue: &Issue, user_ids: &[u64]) -> laravel::Result<()> {
+    for &uid in user_ids {
+        if let Some(candidate) = User::find(uid).await?
+            && IssuePolicy::view(&candidate, issue).await? == Access::allow()
+        {
+            IssueWatcher::watch(issue.id, uid).await?;
+        }
+    }
+    Ok(())
 }
 
 pub async fn destroy(

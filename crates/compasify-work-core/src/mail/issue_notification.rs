@@ -10,6 +10,7 @@ pub struct IssueNotificationMail {
     pub issue_url: String,
     pub message_id: Option<String>,
     pub reply_to: Option<String>,
+    pub is_vietnamese: bool,
 }
 
 impl IssueNotificationMail {
@@ -34,6 +35,7 @@ impl Mailable for IssueNotificationMail {
                     actor_name => &self.actor_name,
                     body => &self.body,
                     issue_url => &self.issue_url,
+                    is_vietnamese => self.is_vietnamese,
                 },
             ));
 

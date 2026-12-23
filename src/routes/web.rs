@@ -6,18 +6,18 @@ use laravel::time::ToSpan;
 use crate::http::handlers::{
     admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_org_domains, admin_overview,
     admin_user_suspensions, agent_accounts, agent_runtime_settings, ai_ubiquity, api_tokens, app_extensions,
-    approval_inbox, approval_previews, approval_reviewers, approvals, audit_logs, auth, automation_rules, backlog, board_columns,
-    board_settings, boards, bulk_issues, calendar_sync, checklist_templates, collaboration_sync, comment_reactions,
-    components, crm, custom_fields, cycle_cadences, dashboard_gadgets, dashboards, dev_integrations, discovery,
-    editor_uploads, enterprise_compliance, enterprise_integrations, field_screens, filter_subscriptions, financials,
-    goal_key_results, goal_links, goals, governance_bundles, groups, guest_sandbox, health_pulse, hierarchy_levels,
-    importer, invitation_accepts, invitations, issue_archives, issue_attachments, issue_checklists, issue_clones,
-    issue_commands, issue_comments, issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator,
-    issue_placements, issue_previews, issue_security_schemes, issue_templates, issue_transitions, issue_votes,
-    issue_watchers, issue_web_links, issue_worklogs, issues, itsm_portal, jira_sync, jql_autocomplete, managed_apps,
-    mentions, my_tasks, notification_preferences, notification_schemes, notifications, oauth_server,
-    onboarding_checklists, option_bundles, organization_logos, organization_switches, organizations, page_ai,
-    page_analytics, page_approval_reviewers, page_approvals, page_assets, page_change_requests, page_collab,
+    approval_inbox, approval_previews, approval_reviewers, approvals, audit_logs, auth, automation_rules, backlog,
+    board_columns, board_settings, boards, bulk_issues, calendar_sync, checklist_templates, collaboration_sync,
+    comment_reactions, components, crm, custom_fields, cycle_cadences, dashboard_gadgets, dashboards, dev_integrations,
+    discovery, editor_uploads, enterprise_compliance, enterprise_integrations, field_screens, filter_subscriptions,
+    financials, goal_key_results, goal_links, goals, governance_bundles, groups, guest_sandbox, health_pulse,
+    hierarchy_levels, importer, invitation_accepts, invitations, issue_archives, issue_attachments, issue_checklists,
+    issue_clones, issue_commands, issue_comments, issue_descriptions, issue_drafts, issue_flags, issue_links,
+    issue_moves, issue_navigator, issue_placements, issue_previews, issue_security_schemes, issue_templates,
+    issue_transitions, issue_votes, issue_watchers, issue_web_links, issue_worklogs, issues, itsm_portal, jira_sync,
+    jql_autocomplete, managed_apps, mentions, my_tasks, notification_preferences, notification_schemes, notifications,
+    oauth_server, onboarding_checklists, option_bundles, organization_logos, organization_switches, organizations,
+    page_ai, page_analytics, page_approval_reviewers, page_approvals, page_assets, page_change_requests, page_collab,
     page_comments, page_databases, page_exports, page_freshness, page_imports, page_issue_links, page_labels,
     page_macros, page_openapi, page_public_links, page_spaces, page_synced_blocks, page_template_content, page_tree,
     page_versions, page_watchers, pages, permission_schemes, planning, pmo_governance, profile, profile_locales,
@@ -127,7 +127,9 @@ pub fn routes(route: &mut Router) {
         route.post("/register", auth::register::store);
 
         route.get("/forgot-password", auth::passwords::show_forgot);
-        route.post("/forgot-password", auth::passwords::send_reset_link);
+        route
+            .post("/forgot-password", auth::passwords::send_reset_link)
+            .middleware(Throttle::per_minute(5).bucket("forgot-password"));
         route.get("/reset-password/{token}", auth::passwords::show_reset);
         route.post("/reset-password", auth::passwords::reset);
 
@@ -796,6 +798,18 @@ pub fn routes(route: &mut Router) {
             // Workspace Semantic AI, AI Studio Guardrails, Agent Fleet v2, Whiteboards & PWA Offline Sync
             route.post("/ai/semantic/index", ai_ubiquity::index_semantic_entity);
             route.post("/ai/semantic/search", ai_ubiquity::semantic_search);
+            route
+                .post("/projects/{project}/ai/issue-draft", issue_drafts::store)
+                .middleware((
+                    Throttle::per_minute(10).bucket("ai-issue-draft"),
+                    Timeout::after(90.seconds()),
+                ));
+            route
+                .post("/issues/{issue}/ai/doc-draft", issue_drafts::doc_from_issue)
+                .middleware((
+                    Throttle::per_minute(10).bucket("ai-issue-draft"),
+                    Timeout::after(90.seconds()),
+                ));
             route.post("/projects/{project}/ai/duplicates", ai_ubiquity::detect_duplicates);
             route.put("/projects/{project}/ai/budget", ai_ubiquity::upsert_ai_budget);
             route.post("/projects/{project}/ai/evaluate", ai_ubiquity::evaluate_ai_step);
@@ -1152,6 +1166,11 @@ pub fn routes(route: &mut Router) {
             route
                 .post("/admin/sync/redmine/{id}/import/extras", redmine_sync::import_extras)
                 .middleware(Timeout::after(5.minutes()));
+            route.get("/admin/sync/redmine/{id}/import/run", redmine_sync::import_run);
+            route.post(
+                "/admin/sync/redmine/{id}/import/run/{run}/resume",
+                redmine_sync::import_resume,
+            );
             route
                 .post(
                     "/admin/sync/redmine/{id}/import/reformat",
@@ -1212,6 +1231,14 @@ pub fn routes(route: &mut Router) {
             route.post(
                 "/admin/gitlab-instances/{gitlab_instance}/test-connection",
                 enterprise_integrations::test_gitlab_instance,
+            );
+            route.get(
+                "/admin/gitlab-instances/{gitlab_instance}/user-links",
+                enterprise_integrations::list_gitlab_user_links,
+            );
+            route.put(
+                "/admin/gitlab-instances/{gitlab_instance}/user-links",
+                enterprise_integrations::update_gitlab_user_links,
             );
             route.get(
                 "/admin/gitlab-instances/{gitlab_instance}/groups",
@@ -1283,6 +1310,27 @@ pub fn routes(route: &mut Router) {
                 enterprise_integrations::project_confluence,
             );
             route.get(
+                "/projects/{project}/confluence/imports/{batch_id}",
+                enterprise_integrations::show_confluence_import,
+            );
+            route.post(
+                "/projects/{project}/confluence/imports/{batch_id}/resume",
+                enterprise_integrations::resume_confluence_import,
+            );
+            route.get(
+                "/projects/{project}/confluence/drafts/{imported_doc_draft}",
+                enterprise_integrations::show_confluence_draft,
+            );
+            // Bookmarks to the old Confluence keep working once its address points here.
+            route.get(
+                "/display/{space_key}/{title}",
+                compasify_enterprise::bridges::docs_confluence::redirect_confluence_display,
+            );
+            route.get(
+                "/pages/viewpage.action",
+                compasify_enterprise::bridges::docs_confluence::redirect_confluence_view_page,
+            );
+            route.get(
                 "/projects/{project}/confluence/imports/{batch_id}/assets/{filename}",
                 enterprise_integrations::confluence_import_asset,
             );
@@ -1333,6 +1381,10 @@ pub fn routes(route: &mut Router) {
             route.post(
                 "/projects/{project}/gitlab/repo-mappings/{mapping}/webhook",
                 enterprise_integrations::register_gitlab_repo_webhook,
+            );
+            route.post(
+                "/projects/{project}/gitlab/repo-mappings/{mapping}/history",
+                enterprise_integrations::sync_gitlab_repo_history,
             );
             route.delete(
                 "/projects/{project}/gitlab/repo-mappings/{mapping}/webhook",
@@ -1480,11 +1532,27 @@ pub fn routes(route: &mut Router) {
             Throttle::per_minute(30).bucket("ai-rewrite"),
             Timeout::after(90.seconds()),
         ));
-        route.post("/docs/ai/ask", page_ai::ask);
-        route.post("/docs/ai/deflect", page_ai::kb_deflection);
-        route.post("/docs/{page}/ai/summarize", page_ai::summarize);
-        route.post("/docs/{page}/ai/summarize-diff", page_ai::summarize_diff);
-        route.post("/docs/{page}/ai/context-pack", page_ai::context_pack);
+        route
+            .post("/docs/ai/ask", page_ai::ask)
+            .middleware((Throttle::per_minute(30).bucket("ai-docs"), Timeout::after(90.seconds())));
+        route
+            .post("/docs/ai/deflect", page_ai::kb_deflection)
+            .middleware((Throttle::per_minute(30).bucket("ai-docs"), Timeout::after(90.seconds())));
+        route
+            .post("/docs/{page}/ai/summarize", page_ai::summarize)
+            .middleware((Throttle::per_minute(30).bucket("ai-docs"), Timeout::after(90.seconds())));
+        route
+            .post("/docs/{page}/ai/issue-drafts", issue_drafts::from_page)
+            .middleware((
+                Throttle::per_minute(10).bucket("ai-issue-draft"),
+                Timeout::after(90.seconds()),
+            ));
+        route
+            .post("/docs/{page}/ai/summarize-diff", page_ai::summarize_diff)
+            .middleware((Throttle::per_minute(30).bucket("ai-docs"), Timeout::after(90.seconds())));
+        route
+            .post("/docs/{page}/ai/context-pack", page_ai::context_pack)
+            .middleware((Throttle::per_minute(30).bucket("ai-docs"), Timeout::after(90.seconds())));
         route.get("/docs/{page}", pages::show);
         route.patch("/docs/{page}", pages::update_meta);
         route.delete("/docs/{page}", pages::destroy);

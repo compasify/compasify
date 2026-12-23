@@ -103,6 +103,23 @@ pub struct ConfluenceImportBatch {
     #[default]
     pub storage_disk: String,
     pub error_message: Option<String>,
+    pub total_pages: Option<i32>,
+    #[default]
+    #[serde(skip)]
+    pub next_start: i64,
+    #[default]
+    pub pages_promoted: i32,
+    #[default]
+    #[serde(skip)]
+    pub options_json: Value,
+    /// Names pages and people, some of them restricted, so handlers decide who sees it.
+    #[default]
+    #[serde(skip)]
+    pub report_json: Value,
+    #[serde(skip)]
+    pub lease_until: Option<Timestamp>,
+    pub started_at: Option<Timestamp>,
+    pub finished_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -132,6 +149,18 @@ pub struct ImportedDocDraft {
     pub content_html: String,
     pub content_markdown: String,
     pub content_stripped: String,
+    #[default]
+    #[serde(skip)]
+    pub attachments_json: Value,
+    #[default]
+    #[serde(skip)]
+    pub metadata_json: Value,
+    /// Confluence limited who may view this page, so only the person who imported it sees the draft.
+    #[default]
+    pub is_restricted: bool,
+    pub page_id: Option<u64>,
+    #[default]
+    pub promotion_status: String,
     pub created_by: u64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -144,6 +173,36 @@ pub struct ImportedDocDraft {
     pub batch: BelongsTo<ConfluenceImportBatch>,
     #[belongs_to(foreign_key = "created_by")]
     pub creator: BelongsTo<User>,
+}
+
+impl ImportedDocDraft {
+    pub fn is_visible_to(&self, user_id: u64) -> bool {
+        !self.is_restricted || self.created_by == user_id
+    }
+}
+
+/// Links a Docs page to the Confluence page it was imported from.
+#[model]
+pub struct ConfluencePageSource {
+    pub id: u64,
+    pub organization_id: u64,
+    pub page_id: u64,
+    pub confluence_instance_id: Option<u64>,
+    #[default]
+    pub space_key: String,
+    pub external_page_id: String,
+    pub title: String,
+    #[default]
+    pub fingerprint: String,
+    /// Content version the last import left behind; a higher one means someone edited the page here.
+    #[default]
+    pub imported_content_version: i32,
+    #[default]
+    pub assets_json: Value,
+    #[default]
+    pub comments_json: Value,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[model(table = "gitlab_instances")]
@@ -631,10 +690,16 @@ pub struct ImportedDocDraftPolicy;
 #[policy]
 impl ImportedDocDraftPolicy {
     pub async fn view(user: &User, draft: &ImportedDocDraft) -> laravel::Result<Access> {
+        if !draft.is_visible_to(user.id) {
+            return Ok(Access::deny_as_not_found());
+        }
         authorize_project_permission(user, draft.project_id, ProjectPermission::BrowseProjects).await
     }
 
     pub async fn manage(user: &User, draft: &ImportedDocDraft) -> laravel::Result<Access> {
+        if !draft.is_visible_to(user.id) {
+            return Ok(Access::deny_as_not_found());
+        }
         authorize_project_permission(user, draft.project_id, ProjectPermission::AdministerProjects).await
     }
 }

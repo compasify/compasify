@@ -13,7 +13,6 @@ use crate::services::jql_executor::JqlExecutor;
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
-    schedule.command("inspire").hourly();
     schedule
         .call(crate::actions::sync::exchange::dispatch_due)
         .name("process-rehearsal-sync-intents")

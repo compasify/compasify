@@ -417,6 +417,7 @@ export function IssueSlideOver({
                                         setDescriptionDraft((current) => ({ ...current, document }))
                                     }
                                     minHeight="96px"
+                                    aiEnabled={false}
                                 />
                                 {conflict && (
                                     <ConcurrencyBanner

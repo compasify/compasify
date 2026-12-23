@@ -12,6 +12,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import type { Organization, TeamSummaryDto } from '@/types/org';
+import { getInitials } from '@/lib/utils';
 
 export default function TeamsIndex({ organization, teams }: { organization: Organization; teams: TeamSummaryDto[] }) {
     const { t } = useTranslation();
@@ -116,7 +117,7 @@ export default function TeamsIndex({ organization, teams }: { organization: Orga
                                             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white"
                                             style={{ backgroundColor: team.avatar_color }}
                                         >
-                                            {team.name.slice(0, 2).toUpperCase()}
+                                            {getInitials(team.name)}
                                         </span>
                                         <div className="min-w-0 flex-1">
                                             <CardTitle className="truncate text-base">{team.name}</CardTitle>

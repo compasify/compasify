@@ -73,6 +73,21 @@ type FilterMetadata = Pick<BoardMetadata, 'users' | 'issueTypes' | 'statuses' | 
 };
 type Scope = 'board' | 'table' | 'backlog' | 'calendar' | 'summary' | 'timeline';
 
+const DEFAULT_QUICK_FILTERS = {
+    only_my_issues: { name: 'Only My Issues', label: 'agile.board.quickOnlyMine' },
+    recently_updated: { name: 'Recently Updated', label: 'agile.board.quickRecentlyUpdated' },
+    blocked: { name: 'Blocked', label: 'agile.board.quickBlocked' },
+} as const;
+
+/** Every new board gets these filters under an English name; a renamed one keeps the name people gave it. */
+function quickFilterLabel(
+    filter: { name: string; filter_spec: Record<string, unknown> },
+    t: ReturnType<typeof useTranslation>['t'],
+): string {
+    const preset = DEFAULT_QUICK_FILTERS[filter.filter_spec.preset as keyof typeof DEFAULT_QUICK_FILTERS];
+    return preset?.name === filter.name ? t(preset.label) : filter.name;
+}
+
 export function BoardToolbar({
     projectId,
     scope = 'board',
@@ -355,7 +370,7 @@ export function BoardToolbar({
                                 }`}
                             >
                                 {active && <Check className="h-3.5 w-3.5" />}
-                                {qf.name}
+                                {quickFilterLabel(qf, t)}
                             </button>
                         );
                     })}

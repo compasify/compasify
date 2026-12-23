@@ -11,7 +11,7 @@ import {
     PauseCircle,
     UserRound,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
 import { ScopedLabelBadge } from '@/components/issues/ScopedLabelBadge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -38,7 +38,7 @@ export interface IssueCardActions {
     onAction: (issue: BoardIssueDto, action: CardAction) => void;
 }
 
-export function IssueCard({
+export const IssueCard = memo(function IssueCard({
     issue,
     layout,
     sortableId,
@@ -524,4 +524,4 @@ export function IssueCard({
             </div>
         </div>
     );
-}
+});

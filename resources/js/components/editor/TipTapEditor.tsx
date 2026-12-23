@@ -65,11 +65,12 @@ import {
     useRef,
     useState,
 } from 'react';
+import { toast } from 'sonner';
+import { uploadFile } from '@/components/issues/uploadFile';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { type TranslationKey, useTranslation } from '@/i18n';
 import { extractHeadings } from '@/lib/docsApi';
-import { buildUploadHeaders } from '@/lib/http';
 import { rememberCommandId, searchCommands, splitRecent } from '@/lib/slashSearch';
 import { isSafeCssColor, isSafeUrl, isValidIsoDate, normalizeDocContent } from '@/lib/markdownAst';
 import { EditorAiMenu, EditorVoiceButton } from './EditorAssistControls';
@@ -78,7 +79,7 @@ import { BlockDragHandleExtension } from './extensions/BlockDragHandleExtension'
 import { normalizeTone } from './extensions/CalloutNode';
 import { CodeBlockEnhancedCard } from './extensions/CodeBlockEnhancedNode';
 import { DateInlinePill } from './extensions/DateInlineNode';
-import { useDocEditorContext } from './extensions/DocEditorContext';
+import { AiEnabledContext, useDocEditorContext } from './extensions/DocEditorContext';
 import {
     ContentByLabelCard,
     type ContentByLabelScope,
@@ -637,18 +638,8 @@ export async function resolveSmartLink(url: string): Promise<SmartLinkMetadataDt
     }
 }
 
-async function uploadEditorImage(file: File): Promise<string | null> {
-    const formData = new FormData();
-    formData.append('image', file);
-    const res = await fetch('/uploads/editor-images', {
-        method: 'POST',
-        headers: buildUploadHeaders(),
-        body: formData,
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { url?: string };
-    return data.url ?? null;
-}
+// The server caps editor images at this size, whatever the attachment limit is.
+const MAX_EDITOR_IMAGE_BYTES = 5 * 1024 * 1024;
 
 export function TipTapEditor({
     value,
@@ -657,7 +648,7 @@ export function TipTapEditor({
     minHeight = '140px',
     testId,
     enableAi = true,
-    aiEnabled = true,
+    aiEnabled: aiEnabledHere,
     aiProjectId,
     aiContextTitle,
     aiLabel,
@@ -677,12 +668,33 @@ export function TipTapEditor({
     enableVoice?: boolean;
     enableBlockMenu?: boolean;
 }) {
+    const isAiSetUp = useContext(AiEnabledContext);
+    const aiEnabled = aiEnabledHere ?? isAiSetUp;
     const { t } = useTranslation();
     const tRef = useRef(t);
     tRef.current = t;
     const effectivePlaceholder = placeholder ?? t('issues.descriptionPlaceholder');
     const fileInputRef = useRef<HTMLInputElement>(null);
     const editorRef = useRef<Editor | null>(null);
+
+    const insertImages = async (files: File[]) => {
+        for (const file of files) {
+            const result = await uploadFile({
+                url: '/uploads/editor-images',
+                field: 'image',
+                file,
+                maxBytes: MAX_EDITOR_IMAGE_BYTES,
+                t: tRef.current,
+            });
+            if (!result.ok || typeof result.data.url !== 'string') {
+                const reason = result.ok ? tRef.current('issues.uploadError') : result.reason;
+                toast.error(tRef.current('issues.uploadFailed', { name: file.name, reason }));
+                continue;
+            }
+            const target = editorRef.current;
+            if (target && !target.isDestroyed) target.chain().focus().setImage({ src: result.data.url }).run();
+        }
+    };
 
     const editor = useEditor({
         extensions: [
@@ -748,22 +760,11 @@ export function TipTapEditor({
                 style: `min-height: ${minHeight}`,
             },
             handlePaste: (_view, event) => {
-                const items = event.clipboardData?.items;
-                if (items) {
-                    for (const item of Array.from(items)) {
-                        if (item.type.startsWith('image/')) {
-                            const file = item.getAsFile();
-                            if (file) {
-                                event.preventDefault();
-                                void uploadEditorImage(file).then((url) => {
-                                    if (url && editorRef.current) {
-                                        editorRef.current.chain().focus().setImage({ src: url }).run();
-                                    }
-                                });
-                                return true;
-                            }
-                        }
-                    }
+                const images = Array.from(event.clipboardData?.files ?? []).filter((f) => f.type.startsWith('image/'));
+                if (images.length > 0) {
+                    event.preventDefault();
+                    void insertImages(images);
+                    return true;
                 }
                 const pastedText = event.clipboardData?.getData('text/plain')?.trim() ?? '';
                 if (pastedText && isSmartLinkCandidate(pastedText)) {
@@ -797,16 +798,10 @@ export function TipTapEditor({
                 return false;
             },
             handleDrop: (_view, event) => {
-                const files = event.dataTransfer?.files;
-                if (!files || files.length === 0) return false;
-                const imageFile = Array.from(files).find((f) => f.type.startsWith('image/'));
-                if (!imageFile) return false;
+                const images = Array.from(event.dataTransfer?.files ?? []).filter((f) => f.type.startsWith('image/'));
+                if (images.length === 0) return false;
                 event.preventDefault();
-                void uploadEditorImage(imageFile).then((url) => {
-                    if (url && editorRef.current) {
-                        editorRef.current.chain().focus().setImage({ src: url }).run();
-                    }
-                });
+                void insertImages(images);
                 return true;
             },
         },
@@ -829,11 +824,8 @@ export function TipTapEditor({
     const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file) return;
-        const url = await uploadEditorImage(file);
-        if (url) {
-            editor.chain().focus().setImage({ src: url }).run();
-        }
         e.target.value = '';
+        await insertImages([file]);
     };
 
     const toolbarBtn = (active: boolean, title: string, onClick: () => void, icon: React.ReactNode) => (
@@ -855,7 +847,7 @@ export function TipTapEditor({
             className="rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] focus-within:border-[var(--accent-primary)] focus-within:ring-1 focus-within:ring-[var(--accent-primary)]"
         >
             <div className="flex flex-wrap items-center gap-0.5 rounded-t-[calc(0.375rem-1px)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1">
-                {enableAi && (
+                {enableAi && aiEnabled && (
                     <>
                         <EditorAiMenu
                             editor={editor}

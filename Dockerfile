@@ -4,9 +4,10 @@ WORKDIR /app
 
 ARG VITE_APP_NAME=Compasify
 ARG VITE_REVERB_APP_KEY=compasify-key
-ARG VITE_REVERB_HOST=localhost
-ARG VITE_REVERB_PORT=8080
-ARG VITE_REVERB_SCHEME=http
+# Left empty, browsers reach Reverb at the address of the page they loaded.
+ARG VITE_REVERB_HOST=
+ARG VITE_REVERB_PORT=
+ARG VITE_REVERB_SCHEME=
 
 ENV VITE_APP_NAME=${VITE_APP_NAME} \
     VITE_REVERB_APP_KEY=${VITE_REVERB_APP_KEY} \
@@ -87,7 +88,8 @@ RUN --network=none --mount=type=secret,id=compasify-publisher-key \
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates libssl3 curl && \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/* && \
+    useradd --uid 10001 --create-home --shell /usr/sbin/nologin compasify
 
 WORKDIR /app
 
@@ -96,7 +98,8 @@ COPY --from=signer /packaging/bundled-apps/ /app/bundled-apps/
 COPY --from=builder /app/public /app/public
 COPY resources/views /app/resources/views
 
-RUN mkdir -p /app/storage/app /app/storage/logs
+# A new named volume copies this ownership, so the unprivileged user can write to it.
+RUN mkdir -p /app/storage/app /app/storage/logs && chown -R compasify:compasify /app/storage
 
 ENV APP_ENV=production \
     APP_DEBUG=false \
@@ -104,5 +107,7 @@ ENV APP_ENV=production \
     SERVER_PORT=8000
 
 EXPOSE 8000 8080
+
+USER compasify
 
 CMD ["compasify"]

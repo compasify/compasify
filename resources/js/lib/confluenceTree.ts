@@ -23,7 +23,8 @@ export function buildConfluenceDraftTree(drafts: ImportedDocDraftDto[]): Conflue
     // Prefer the latest draft if the same external_page_id appears more than once in the set
     const byExternalId = new Map<string, ImportedDocDraftDto>();
     for (const draft of drafts) {
-        byExternalId.set(draft.external_page_id, draft);
+        const known = byExternalId.get(draft.external_page_id);
+        if (!known || known.id < draft.id) byExternalId.set(draft.external_page_id, draft);
     }
 
     const childrenByParent = new Map<string, ImportedDocDraftDto[]>();

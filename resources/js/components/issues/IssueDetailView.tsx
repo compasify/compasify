@@ -91,7 +91,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
-import { buildJsonHeaders } from '@/lib/http';
+import { buildJsonHeaders, extractApiError } from '@/lib/http';
 import {
     buildSidebarCardsStorageKey,
     loadSidebarCardOrder,
@@ -114,6 +114,7 @@ import type {
     IssueWebLinkDto,
     WorklogDto,
 } from '@/types/issue';
+import { IssueDocDraft } from './IssueDocDraft';
 import type { LinkedDocDto } from '@/types/issue';
 import type { IssueDevLinkDto } from '@/types/automation';
 import type { UiSlotPayload } from '@/types/integrations';
@@ -296,6 +297,7 @@ export interface IssueDetailData {
     linkedDocs?: LinkedDocDto[];
     checklistItems?: ChecklistItemDto[];
     aiEnabled?: boolean;
+    maxUploadBytes?: number;
 }
 
 const INITIAL_VISIBLE_CHILDREN = 5;
@@ -340,6 +342,7 @@ export function IssueDetailView({
     linkedDocs = [],
     checklistItems,
     aiEnabled = false,
+    maxUploadBytes,
     layout = 'page',
     initialAction = null,
     headerControls,
@@ -550,7 +553,12 @@ export function IssueDetailView({
                 setEditingDescription(false);
                 if (onMutated) onMutated(false);
                 else router.reload({ only: ['issue', 'activities'] });
+                return;
             }
+            const reason = extractApiError(await res.json().catch(() => null), t('issues.descriptionSaveFailed'));
+            toast.error(res.status === 422 ? reason : t('issues.descriptionSaveFailed'));
+        } catch {
+            toast.error(t('issues.descriptionSaveFailed'));
         } finally {
             setSavingDesc(false);
         }
@@ -2314,6 +2322,7 @@ export function IssueDetailView({
                                 attachments={attachments}
                                 canEdit={permissions.canEdit}
                                 canLink={permissions.canLink}
+                                maxUploadBytes={maxUploadBytes}
                                 defaultAdding={attachmentAddRequest.mode}
                                 defaultAddingNonce={attachmentAddRequest.nonce}
                                 onWebLinkAdded={() => revealSection('links')}
@@ -3055,6 +3064,11 @@ export function IssueDetailView({
                                                                                 ))}
                                                                             </ul>
                                                                         ))}
+                                                                    {linkedDocsExpanded &&
+                                                                        aiEnabled &&
+                                                                        permissions.canEdit && (
+                                                                            <IssueDocDraft issue={issue} />
+                                                                        )}
                                                                 </CardContent>
                                                             </Card>
                                                         )}

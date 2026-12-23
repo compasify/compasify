@@ -5,7 +5,7 @@ use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
-use crate::http::handlers::your_work;
+use crate::http::handlers::{invitation_accepts, your_work};
 use crate::models::{SystemSetting, User};
 use crate::services::dev_mailbox;
 
@@ -23,12 +23,13 @@ pub struct RegisterInput {
     pub locale: Option<String>,
 }
 
-pub async fn show() -> laravel::Result<Response> {
+pub async fn show(session: Session) -> laravel::Result<Response> {
     if !User::query().exists().await? {
         return Ok(Redirect::to("/setup").into_response());
     }
     let settings = SystemSetting::find(1).await?;
-    let registration_open = settings.as_ref().map(|s| s.allow_public_registration).unwrap_or(true);
+    let invitation = invitation_accepts::pending_for_guest(&session).await?;
+    let registration_open = invitation.is_some() || settings.as_ref().is_some_and(|s| s.allow_public_registration);
     let allowed_domains: Vec<String> = settings
         .as_ref()
         .map(|s| s.allowed_signup_domains.0.clone())
@@ -39,6 +40,7 @@ pub async fn show() -> laravel::Result<Response> {
         props! {
             "registrationOpen" => registration_open,
             "allowedSignupDomains" => allowed_domains,
+            "invitedEmail" => invitation.and_then(|invitation| invitation.email),
         },
     )
     .into_response())
@@ -46,6 +48,7 @@ pub async fn show() -> laravel::Result<Response> {
 
 pub async fn store(
     auth: Auth<User>,
+    session: Session,
     verification: EmailVerification<User>,
     Valid(input): Valid<RegisterInput>,
 ) -> laravel::Result<Redirect> {
@@ -54,16 +57,23 @@ pub async fn store(
     }
 
     let settings = SystemSetting::find(1).await?;
-    if let Some(ref s) = settings {
-        if !s.allow_public_registration {
-            laravel::abort!(
-                403,
-                "Public registration is disabled by your administrator. Please use an invitation link."
-            );
+    let invitation = invitation_accepts::pending_for_guest(&session).await?;
+    if invitation.is_none() && !settings.as_ref().is_some_and(|s| s.allow_public_registration) {
+        laravel::abort!(
+            403,
+            "Public registration is disabled by your administrator. Please use an invitation link."
+        );
+    }
+    let invited_email = invitation.and_then(|invitation| invitation.email);
+    if let Some(invited) = &invited_email {
+        if !invited.eq_ignore_ascii_case(&input.email) {
+            invalid!(email => "Use the email address this invitation was sent to.");
         }
-        if !s.is_signup_email_allowed(&input.email) {
-            invalid!(email => "Registration is restricted to approved email domains.");
-        }
+    } else if settings
+        .as_ref()
+        .is_some_and(|s| !s.is_signup_email_allowed(&input.email))
+    {
+        invalid!(email => "Registration is restricted to approved email domains.");
     }
 
     let default_locale = settings
@@ -118,5 +128,5 @@ pub async fn store(
         );
     }
 
-    Ok(redirect!(your_work::index))
+    Ok(Redirect::intended(your_work::index, ()))
 }

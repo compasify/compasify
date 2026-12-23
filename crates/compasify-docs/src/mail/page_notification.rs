@@ -8,6 +8,7 @@ pub struct PageNotificationMail {
     pub event_label: String,
     pub body: String,
     pub page_url: String,
+    pub is_vietnamese: bool,
 }
 
 impl Mailable for PageNotificationMail {
@@ -22,6 +23,7 @@ impl Mailable for PageNotificationMail {
                     event_label => &self.event_label,
                     body => &self.body,
                     page_url => &self.page_url,
+                    is_vietnamese => self.is_vietnamese,
                 },
             )))
     }

@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 import type { SharedPageProps } from '@/types/auth';
@@ -21,6 +22,7 @@ export interface SystemMailSettingsDto {
     mail_smtp_username: string | null;
     has_smtp_password: boolean;
     mail_smtp_encryption: 'starttls' | 'tls' | 'none';
+    mail_smtp_custom_ca_pem: string | null;
     env_mail_driver: string;
     env_from_address: string;
 }
@@ -44,6 +46,7 @@ export function MailSystemSettings({ mail }: { mail: SystemMailSettingsDto }) {
     const [smtpEncryption, setSmtpEncryption] = useState<'starttls' | 'tls' | 'none'>(
         mail.mail_smtp_encryption || 'starttls',
     );
+    const [smtpCustomCa, setSmtpCustomCa] = useState(mail.mail_smtp_custom_ca_pem ?? '');
 
     const [testRecipient, setTestRecipient] = useState(adminEmail);
     const [sendingTest, setSendingTest] = useState(false);
@@ -58,6 +61,7 @@ export function MailSystemSettings({ mail }: { mail: SystemMailSettingsDto }) {
         setSmtpPort(String(mail.mail_smtp_port || 587));
         setSmtpUsername(mail.mail_smtp_username ?? '');
         setSmtpEncryption(mail.mail_smtp_encryption || 'starttls');
+        setSmtpCustomCa(mail.mail_smtp_custom_ca_pem ?? '');
     }, [mail]);
 
     const parsedPort = Number.parseInt(smtpPort, 10);
@@ -72,7 +76,8 @@ export function MailSystemSettings({ mail }: { mail: SystemMailSettingsDto }) {
         smtpUsername !== (mail.mail_smtp_username ?? '') ||
         smtpPassword.trim() !== '' ||
         clearSmtpPassword ||
-        smtpEncryption !== (mail.mail_smtp_encryption || 'starttls');
+        smtpEncryption !== (mail.mail_smtp_encryption || 'starttls') ||
+        smtpCustomCa !== (mail.mail_smtp_custom_ca_pem ?? '');
 
     function resetForm() {
         setDriver(mail.mail_driver || 'env');
@@ -86,6 +91,7 @@ export function MailSystemSettings({ mail }: { mail: SystemMailSettingsDto }) {
         setSmtpPassword('');
         setClearSmtpPassword(false);
         setSmtpEncryption(mail.mail_smtp_encryption || 'starttls');
+        setSmtpCustomCa(mail.mail_smtp_custom_ca_pem ?? '');
         setErrors({});
     }
 
@@ -112,6 +118,7 @@ export function MailSystemSettings({ mail }: { mail: SystemMailSettingsDto }) {
             payload.mail_smtp_port = Number.isFinite(parsedPort) ? parsedPort : 587;
             payload.mail_smtp_username = smtpUsername.trim() || null;
             payload.mail_smtp_encryption = smtpEncryption;
+            payload.mail_smtp_custom_ca_pem = smtpCustomCa.trim() || null;
             if (clearSmtpPassword) {
                 payload.clear_mail_smtp_password = true;
             } else if (smtpPassword.trim() !== '') {
@@ -363,6 +370,16 @@ export function MailSystemSettings({ mail }: { mail: SystemMailSettingsDto }) {
                                             <option value="tls">TLS / SMTPS (465)</option>
                                             <option value="none">None (25 / local)</option>
                                         </select>
+                                        {smtpEncryption === 'none' && (
+                                            <p className="text-xs text-[var(--text-muted)]">
+                                                {t('systemSettings.mail.smtpNoneHint')}
+                                            </p>
+                                        )}
+                                        {errors.mail_smtp_encryption && (
+                                            <p className="text-xs text-[var(--danger-fg)]">
+                                                {errors.mail_smtp_encryption}
+                                            </p>
+                                        )}
                                     </div>
                                     <div className="space-y-1.5">
                                         <Label htmlFor="smtp-username">
@@ -404,6 +421,31 @@ export function MailSystemSettings({ mail }: { mail: SystemMailSettingsDto }) {
                                         />
                                     </div>
                                 </div>
+
+                                {smtpEncryption !== 'none' && (
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="smtp-custom-ca">
+                                            {t('systemSettings.mail.smtpCustomCaLabel')}
+                                        </Label>
+                                        <Textarea
+                                            id="smtp-custom-ca"
+                                            rows={4}
+                                            value={smtpCustomCa}
+                                            onChange={(e) => setSmtpCustomCa(e.target.value)}
+                                            placeholder="-----BEGIN CERTIFICATE-----"
+                                            className="font-mono text-xs"
+                                            spellCheck={false}
+                                        />
+                                        <p className="text-xs text-[var(--text-muted)]">
+                                            {t('systemSettings.mail.smtpCustomCaHint')}
+                                        </p>
+                                        {errors.mail_smtp_custom_ca_pem && (
+                                            <p className="text-xs text-[var(--danger-fg)]">
+                                                {errors.mail_smtp_custom_ca_pem}
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
 
                                 {mail.has_smtp_password && (
                                     <div className="flex items-center gap-2">

@@ -14,6 +14,7 @@ import {
     X,
 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import type { ProofingAnnotation } from '@/components/proofing/ProofingLightbox';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -22,6 +23,7 @@ import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
+import { uploadFile } from './uploadFile';
 import type { AttachmentDto } from '@/types/issue';
 
 const ProofingLightbox = lazy(() =>
@@ -50,6 +52,7 @@ export function AttachmentLightbox({
     attachments,
     canEdit,
     canLink = false,
+    maxUploadBytes,
     defaultAdding = null,
     defaultAddingNonce = 0,
     onUpdated,
@@ -59,12 +62,14 @@ export function AttachmentLightbox({
     attachments: AttachmentDto[];
     canEdit: boolean;
     canLink?: boolean;
+    maxUploadBytes?: number;
     defaultAdding?: 'file' | 'link' | null;
     defaultAddingNonce?: number;
     onUpdated?: () => void;
     onWebLinkAdded?: () => void;
 }) {
     const { t } = useTranslation();
+    const rootRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
     const [uploading, setUploading] = useState(false);
     const [isDragging, setIsDragging] = useState(false);
@@ -109,47 +114,63 @@ export function AttachmentLightbox({
         };
     }, [active, proofingMode]);
 
-    const uploadFiles = (files: FileList | File[]) => {
+    const uploadFiles = async (files: FileList | File[]) => {
         const list = Array.from(files);
         if (list.length === 0) return;
         setUploading(true);
         setPanelOpen(false);
-        const uploadNext = (idx: number) => {
-            const file = list[idx];
-            if (!file) {
-                setUploading(false);
-                onUpdated?.();
-                return;
-            }
-            router.post(
-                `/issues/${issueId}/attachments`,
-                { file },
-                {
-                    forceFormData: true,
-                    preserveState: true,
-                    preserveScroll: true,
-                    onSuccess: () => uploadNext(idx + 1),
-                    onError: () => setUploading(false),
-                },
-            );
-        };
-        uploadNext(0);
+        let uploaded = 0;
+        for (const file of list) {
+            const result = await uploadFile({
+                url: `/issues/${issueId}/attachments`,
+                field: 'file',
+                file,
+                maxBytes: maxUploadBytes,
+                t,
+            });
+            if (result.ok) uploaded += 1;
+            else toast.error(t('issues.uploadFailed', { name: file.name, reason: result.reason }));
+        }
+        setUploading(false);
+        if (uploaded === 0) return;
+        if (onUpdated) onUpdated();
+        else router.reload({ only: ['attachments', 'activities'] });
     };
+
+    const uploadRef = useRef(uploadFiles);
+    uploadRef.current = uploadFiles;
+
+    useEffect(() => {
+        if (!canEdit) return;
+        const handlePaste = (event: ClipboardEvent) => {
+            const files = event.clipboardData?.files;
+            // Copying cells or text can also carry a picture of it; that paste belongs to the focused field.
+            if (event.defaultPrevented || !files?.length || event.clipboardData?.getData('text/plain')) return;
+            const dialogs = document.querySelectorAll('[role="dialog"][data-state="open"]');
+            const topDialog = dialogs[dialogs.length - 1];
+            if (topDialog && !topDialog.contains(rootRef.current)) return;
+            event.preventDefault();
+            void uploadRef.current(files);
+        };
+        document.addEventListener('paste', handlePaste);
+        return () => document.removeEventListener('paste', handlePaste);
+    }, [canEdit]);
 
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         if (e.target.files && e.target.files.length > 0) {
-            uploadFiles(e.target.files);
+            void uploadFiles(e.target.files);
         }
         e.target.value = '';
     };
 
     const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
         e.preventDefault();
+        e.stopPropagation();
         setIsDragging(false);
         if (!canEdit) return;
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
             setExpanded(true);
-            uploadFiles(e.dataTransfer.files);
+            void uploadFiles(e.dataTransfer.files);
         }
     };
 
@@ -193,6 +214,7 @@ export function AttachmentLightbox({
     return (
         <TooltipProvider>
             <div
+                ref={rootRef}
                 className={`space-y-2.5 rounded-md transition-colors ${
                     isDragging
                         ? 'bg-[var(--accent-subtle)]/40 ring-2 ring-dashed ring-[var(--accent-primary)] p-2 -m-2'

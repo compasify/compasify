@@ -5,6 +5,7 @@ mod handle_inertia_requests;
 mod idempotency;
 mod input_normalization;
 pub mod maintenance_mode;
+mod optional_modules;
 
 use laravel::http::{Next, middleware};
 use laravel::prelude::*;
@@ -15,6 +16,7 @@ pub use compasify_docs::http::middleware::block_guest_workspace_routes;
 pub use handle_inertia_requests::HandleInertiaRequests;
 pub use idempotency::enforce_idempotency;
 pub use input_normalization::normalize_input;
+pub use optional_modules::hide_disabled_modules;
 
 #[middleware]
 pub async fn example_middleware(request: Request, next: Next) -> Response {

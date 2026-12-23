@@ -15,6 +15,7 @@ import { LocaleToggle } from './LocaleToggle';
 import { NotificationBell } from './NotificationBell';
 import { OrgSwitcher } from './OrgSwitcher';
 import { ThemeToggle } from './ThemeToggle';
+import { shortcutLabel } from '@/lib/utils';
 
 export function TopNav({
     project,
@@ -151,7 +152,7 @@ export function TopNav({
                         <span className="hidden truncate sm:inline">{t('nav.searchPlaceholder')}</span>
                     </span>
                     <kbd className="hidden rounded border border-[var(--border-default)] bg-[var(--bg-elevated)] px-1 py-0.5 text-[10px] font-mono xl:inline">
-                        ⌘K
+                        {shortcutLabel('K')}
                     </kbd>
                 </button>
                 <Button

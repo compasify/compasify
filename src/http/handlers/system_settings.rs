@@ -113,6 +113,8 @@ pub struct UpdateSystemSettingsInput {
     pub clear_mail_smtp_password: Sometimes<bool>,
     #[validate(max_length(16))]
     pub mail_smtp_encryption: Sometimes<String>,
+    #[validate(max_length(65535))]
+    pub mail_smtp_custom_ca_pem: Sometimes<Option<String>>,
 }
 
 impl UpdateSystemSettingsInput {
@@ -167,6 +169,7 @@ impl UpdateSystemSettingsInput {
             || matches!(&self.mail_smtp_password, Sometimes::Present(_))
             || matches!(&self.clear_mail_smtp_password, Sometimes::Present(_))
             || matches!(&self.mail_smtp_encryption, Sometimes::Present(_))
+            || matches!(&self.mail_smtp_custom_ca_pem, Sometimes::Present(_))
     }
 }
 
@@ -228,6 +231,26 @@ fn is_valid_email_like(raw: &str) -> bool {
         return false;
     };
     !local.is_empty() && !domain.is_empty() && domain.contains('.') && !raw.chars().any(char::is_whitespace)
+}
+
+/// Checks the settings as they will be after the update, before any of them is saved.
+fn reject_unencrypted_smtp_sign_in(input: &UpdateSystemSettingsInput, settings: &SystemSetting) -> laravel::Result<()> {
+    let encryption = match &input.mail_smtp_encryption {
+        Sometimes::Present(value) => value.as_str(),
+        _ => settings.mail_smtp_encryption.as_str(),
+    };
+    let username = match &input.mail_smtp_username {
+        Sometimes::Present(value) => value.as_deref(),
+        _ => settings.mail_smtp_username.as_deref(),
+    };
+    let changed = matches!(&input.mail_smtp_encryption, Sometimes::Present(_))
+        || matches!(&input.mail_smtp_username, Sometimes::Present(_));
+
+    if changed && encryption.trim().eq_ignore_ascii_case("none") && username.is_some_and(|name| !name.trim().is_empty())
+    {
+        invalid!(mail_smtp_encryption => "SMTP sign-in needs an encrypted connection. Choose STARTTLS or TLS, or remove the username.");
+    }
+    Ok(())
 }
 
 pub async fn show(
@@ -330,6 +353,7 @@ pub async fn show(
                 "mail_smtp_username": settings.mail_smtp_username,
                 "has_smtp_password": settings.mail_smtp_password_encrypted.is_some(),
                 "mail_smtp_encryption": settings.mail_smtp_encryption,
+                "mail_smtp_custom_ca_pem": settings.mail_smtp_custom_ca_pem,
                 "env_mail_driver": env_mail_driver,
                 "env_from_address": env_from_address,
             }),
@@ -362,6 +386,13 @@ pub async fn update(
         laravel::abort_unless(!input.has_non_development_fields(), 422)?;
         development::configure(&user, allow).await?;
         return Ok(Redirect::to("/admin/system-settings"));
+    }
+
+    reject_unencrypted_smtp_sign_in(&input, &settings)?;
+    if let Sometimes::Present(Some(pem)) = &input.mail_smtp_custom_ca_pem
+        && system_mail::smtp_root_store(Some(pem)).is_err()
+    {
+        invalid!(mail_smtp_custom_ca_pem => "Enter a valid CA certificate in PEM format.");
     }
 
     if let Sometimes::Present(allow) = input.allow_self_service_organizations {
@@ -694,6 +725,13 @@ pub async fn update(
         };
         update!(settings {
             mail_smtp_encryption: enc,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(pem) = input.mail_smtp_custom_ca_pem {
+        let cleaned = pem.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        update!(settings {
+            mail_smtp_custom_ca_pem: cleaned,
         })
         .await?;
     }

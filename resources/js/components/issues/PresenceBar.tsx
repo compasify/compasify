@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import type { PresenceMember } from '@/types/issue';
+import { getInitials } from '@/lib/utils';
 
 export function PresenceBar({ issueId }: { issueId: number }) {
     const { t } = useTranslation();
@@ -42,7 +43,7 @@ export function PresenceBar({ issueId }: { issueId: number }) {
                         >
                             {member.avatar_url && <AvatarImage src={member.avatar_url} alt={member.name} />}
                             <AvatarFallback className="text-[10px] font-semibold bg-[var(--accent-primary)] text-white">
-                                {member.name.slice(0, 2).toUpperCase()}
+                                {getInitials(member.name)}
                             </AvatarFallback>
                         </Avatar>
                     ))}

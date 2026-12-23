@@ -1,5 +1,9 @@
 #[path = "integrations/automation_run_replay.rs"]
 mod automation_run_replay;
+#[path = "integrations/confluence_space_import.rs"]
+mod confluence_space_import;
+#[path = "integrations/gitlab_merge_requests.rs"]
+mod gitlab_merge_requests;
 #[path = "integrations/m4_automation.rs"]
 mod m4_automation;
 #[path = "integrations/m4_dev_panel_and_smart_transitions.rs"]

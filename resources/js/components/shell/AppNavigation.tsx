@@ -37,6 +37,7 @@ import { useWaitingApprovals } from '@/components/approvals/useWaitingApprovals'
 import { ProjectAvatar } from '@/components/icons/JiraIcons';
 import { PluginIcon } from '@/components/integrations/PluginUiSlotRenderer';
 import { useTranslation } from '@/i18n';
+import { isModuleEnabled } from '@/lib/modules';
 import type { SharedPageProps } from '@/types/auth';
 import type { Project } from '@/types/org';
 
@@ -47,6 +48,7 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
     const { t } = useTranslation();
     const { url, props } = usePage<SharedPageProps>();
     const [path] = url.split('?');
+    const isAvailable = ({ href }: { href: string }) => isModuleEnabled(props.enabledModules, href);
     const organization = props.auth?.activeOrganization ?? null;
     const isGuest = props.auth?.isGuest === true;
     const waiting = useWaitingApprovals(isGuest ? null : (organization?.id ?? null));
@@ -100,7 +102,7 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
     return (
         <nav aria-label={t('nav.menu')} className="space-y-3 py-2">
             <div>
-                {links.map(({ href, icon: Icon, label, count = 0 }) => (
+                {links.filter(isAvailable).map(({ href, icon: Icon, label, count = 0 }) => (
                     <Link
                         key={href}
                         href={href}
@@ -134,7 +136,7 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
                     <ChevronRight className="ml-auto size-4 shrink-0 group-open:rotate-90" />
                 </summary>
                 <div className="mt-0.5 space-y-0.5">
-                    {workspaceOpsLinks.map(({ href, icon: Icon, label }) => (
+                    {workspaceOpsLinks.filter(isAvailable).map(({ href, icon: Icon, label }) => (
                         <Link
                             key={href}
                             href={href}
@@ -224,7 +226,7 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
                             {t('projects.sidebar.settings')}
                         </Link>
                     </div>
-                    {tools.map(({ href, icon: Icon, label }) => (
+                    {tools.filter(isAvailable).map(({ href, icon: Icon, label }) => (
                         <Link
                             key={href}
                             href={href}

@@ -15,12 +15,15 @@ use laravel::validation::{Sometimes, ValidRequest, invalid};
 use serde_json::{Value, json};
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
+use crate::bridges::confluence_import;
+use crate::bridges::confluence_report::{ImportOptions, ImportReport, UpdateMode};
+use crate::bridges::docs_confluence::resolve_import_target;
 use crate::config::services::{confluence_env_defaults, gitlab_env_defaults};
 use crate::models::{
     AlertIncident, ChatConnection, ChatProjectChannel, ChatUserLink, CiAlertReceiver, ConfluenceImportBatch,
     ConfluenceInstance, ConfluenceSpaceMapping, DevDeployment, DevPipeline, GitLabInstance, GitLabRepoMapping,
-    ImportedDocDraft, Issue, IssueConfluenceLink, IssuePolicy, MailIngestConfig, OrganizationPolicy, Project,
-    ProjectPolicy, User,
+    ImportedDocDraft, Issue, IssueConfluenceLink, IssuePolicy, MailIngestConfig, OrganizationMember,
+    OrganizationPolicy, Project, ProjectPolicy, User,
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::enterprise_integrations::{
@@ -411,6 +414,139 @@ pub struct UpdateGitLabInstanceInput {
     pub ssrf_allowlist: Sometimes<Vec<String>>,
     pub is_active: Sometimes<bool>,
     pub use_env_defaults: Option<bool>,
+}
+
+#[laravel::input]
+pub struct GitLabUserLinkInput {
+    pub member_email: String,
+    pub gitlab_username: Option<String>,
+    pub commit_email: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateGitLabUserLinksInput {
+    #[serde(default)]
+    pub links: Vec<GitLabUserLinkInput>,
+}
+
+async fn gitlab_user_links_payload(instance: &GitLabInstance) -> laravel::Result<Value> {
+    let instance_id = instance.id as i64;
+    let rows = laravel::db::query!(
+        "SELECT member_user.email AS member_email, member_user.name AS member_name,
+                link.gitlab_username, link.commit_email
+         FROM gitlab_user_links link JOIN users member_user ON member_user.id = link.user_id
+         WHERE link.gitlab_instance_id = {instance_id}
+         ORDER BY member_user.name, link.id"
+    )
+    .select()
+    .await?;
+    let links = rows
+        .iter()
+        .map(|row| {
+            Ok(json!({
+                "member_email": row.try_get::<String>("member_email")?,
+                "member_name": row.try_get::<String>("member_name")?,
+                "gitlab_username": row.try_get::<Option<String>>("gitlab_username")?,
+                "commit_email": row.try_get::<Option<String>>("commit_email")?,
+            }))
+        })
+        .collect::<laravel::Result<Vec<Value>>>()?;
+    Ok(json!({ "links": links }))
+}
+
+pub async fn list_gitlab_user_links(
+    Authenticated(mut user): Authenticated<User>,
+    Params(instance_id): Params<u64>,
+) -> laravel::Result<Response> {
+    let instance = GitLabInstance::find(instance_id).await?.or_abort(404)?;
+    let org = ensure_user_has_organization(&mut user).await?;
+    user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
+    if instance.organization_id != org.id {
+        return Err(laravel::abort(404));
+    }
+    Ok(Json(gitlab_user_links_payload(&instance).await?).into_response())
+}
+
+pub async fn update_gitlab_user_links(
+    Authenticated(mut user): Authenticated<User>,
+    Params(instance_id): Params<u64>,
+    input: ValidRequest<UpdateGitLabUserLinksInput>,
+) -> laravel::Result<Response> {
+    let instance = GitLabInstance::find(instance_id).await?.or_abort(404)?;
+    let org = ensure_user_has_organization(&mut user).await?;
+    user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
+    if instance.organization_id != org.id {
+        return Err(laravel::abort(404));
+    }
+    let (form, _request) = input.into_parts();
+    let mut links = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for link in form.links {
+        let username = opt_trimmed(link.gitlab_username.as_deref()).map(|name| name.trim_start_matches('@').to_owned());
+        let commit_email = opt_trimmed(link.commit_email.as_deref());
+        let member_email = link.member_email.trim().to_ascii_lowercase();
+        if username.is_none() && commit_email.is_none() {
+            invalid!(links => format!("Enter a GitLab username or commit email for {member_email}."));
+        }
+        for (kind, identity) in [("username", &username), ("email", &commit_email)] {
+            if let Some(identity) = identity
+                && !seen.insert((kind, identity.to_lowercase()))
+            {
+                invalid!(links => format!("{identity} is linked more than once."));
+            }
+        }
+        let member = User::first_where(User::email.eq(&member_email)).await?;
+        let is_member = match &member {
+            Some(member) => {
+                OrganizationMember::query()
+                    .filter(OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(member.id))
+                    .exists()
+                    .await?
+            }
+            None => false,
+        };
+        let Some(member) = member.filter(|_| is_member) else {
+            invalid!(links => format!("{member_email} is not a member of this organization."));
+        };
+        links.push((member.id as i64, username, commit_email));
+    }
+
+    let org_id = org.id as i64;
+    let instance_id = instance.id as i64;
+    laravel::db::transaction(async |tx| {
+        laravel::db::query!(
+            tx,
+            "DELETE FROM gitlab_user_links WHERE gitlab_instance_id = {instance_id}"
+        )
+        .delete()
+        .await?;
+        for (member_id, username, commit_email) in &links {
+            laravel::db::query!(
+                tx,
+                "INSERT INTO gitlab_user_links
+                    (organization_id, gitlab_instance_id, user_id, gitlab_username, commit_email)
+                 VALUES ({org_id}, {instance_id}, {member_id}, {username}, {commit_email})"
+            )
+            .insert()
+            .await?;
+        }
+        Ok(())
+    })
+    .await?;
+    AuditLogger::record(
+        org.id,
+        Some(user.id),
+        "integrations",
+        "gitlab_instance.user_links_updated",
+        Some("gitlab_instance"),
+        Some(instance.id),
+        format!("Updated GitLab member links for '{}'", instance.name),
+        json!({ "count": links.len() }),
+        None,
+    )
+    .await?;
+    Ok(Json(gitlab_user_links_payload(&instance).await?).into_response())
 }
 
 #[laravel::query]
@@ -1653,8 +1789,12 @@ pub struct ImportConfluencePagesInput {
     pub confluence_instance_id: u64,
     #[validate(required, max_length(64))]
     pub space_key: String,
+    /// How many pages to read; left out means the whole space.
     pub limit: Option<usize>,
     pub auto_promote: Option<bool>,
+    pub update_mode: Option<String>,
+    pub target_space_id: Option<u64>,
+    pub target_parent_page_id: Option<u64>,
 }
 
 #[laravel::input]
@@ -1664,6 +1804,102 @@ pub struct ImportConfluenceArchiveInput {
     pub file: UploadedFile,
     #[validate(max_length(64))]
     pub space_key: Option<String>,
+}
+
+#[derive(laravel::db::FromRow)]
+struct ConfluenceDraftRow {
+    id: i64,
+    batch_id: i64,
+    external_page_id: String,
+    parent_external_id: Option<String>,
+    title: String,
+    source_url: String,
+    is_restricted: bool,
+    promoted_page_id: Option<i64>,
+    created_at: Timestamp,
+}
+
+/// Lists drafts without their content, newest import first. Restricted drafts show only to the
+/// person who imported them.
+async fn visible_confluence_drafts(user: &User, project: &Project) -> laravel::Result<Vec<Value>> {
+    let project_id = project.id as i64;
+    let user_id = user.id as i64;
+    let rows = laravel::db::query!(
+        "SELECT d.id, d.batch_id, d.external_page_id, d.parent_external_id, d.title, d.source_url, d.is_restricted,
+                COALESCE(
+                    (SELECT p.id FROM pages p WHERE p.id = d.page_id AND p.deleted_at IS NULL),
+                    (SELECT p.id FROM pages p
+                     JOIN project_pages pp ON pp.page_id = p.id AND pp.project_id = d.project_id
+                     WHERE p.external_source = 'confluence' AND p.external_id = d.external_page_id
+                       AND p.deleted_at IS NULL
+                     ORDER BY p.id LIMIT 1)
+                ) AS promoted_page_id,
+                d.created_at
+         FROM imported_doc_drafts d
+         WHERE d.project_id = {project_id} AND (NOT d.is_restricted OR d.created_by = {user_id})
+         ORDER BY d.batch_id DESC, d.id ASC
+         LIMIT 5000"
+    )
+    .select_as::<ConfluenceDraftRow>()
+    .await?;
+
+    let page_ids: Vec<u64> = rows
+        .iter()
+        .filter_map(|row| row.promoted_page_id.map(|id| id as u64))
+        .collect();
+    let mut urls: HashMap<u64, String> = HashMap::new();
+    if !page_ids.is_empty() {
+        let in_project: std::collections::HashSet<u64> = crate::models::ProjectPage::query()
+            .filter(
+                crate::models::ProjectPage::project_id.eq(project.id)
+                    & crate::models::ProjectPage::page_id.is_in(&page_ids),
+            )
+            .pluck(crate::models::ProjectPage::page_id)
+            .await?
+            .into_iter()
+            .collect();
+        for page in crate::models::Page::query()
+            .filter(crate::models::Page::id.is_in(&page_ids))
+            .get()
+            .await?
+        {
+            let scope = in_project.contains(&page.id).then_some(project.id);
+            urls.insert(page.id, page.url_for(scope));
+        }
+    }
+
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let url = row.promoted_page_id.and_then(|id| urls.get(&(id as u64)));
+            json!({
+                "id": row.id,
+                "project_id": project.id,
+                "batch_id": row.batch_id,
+                "external_page_id": row.external_page_id,
+                "parent_external_id": row.parent_external_id,
+                "title": row.title,
+                "source_url": row.source_url,
+                "is_restricted": row.is_restricted,
+                "created_at": row.created_at,
+                "promoted_page_id": row.promoted_page_id,
+                "promoted_page_url": url,
+            })
+        })
+        .collect())
+}
+
+/// A batch with its progress and report, trimmed to what `viewer` may know.
+fn confluence_batch_to_dto(batch: &ConfluenceImportBatch, viewer: &User) -> Value {
+    let is_importer = batch.started_by == viewer.id;
+    let mut value = serde_json::to_value(batch).unwrap_or_else(|_| json!({}));
+    if let Some(fields) = value.as_object_mut() {
+        fields.insert(
+            "report".to_owned(),
+            ImportReport::from_value(&batch.report_json).for_viewer(is_importer),
+        );
+    }
+    value
 }
 
 pub async fn project_confluence(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Page> {
@@ -1688,54 +1924,11 @@ pub async fn project_confluence(Authenticated(user): Authenticated<User>, projec
         .limit(20)
         .get()
         .await?;
-    let drafts_raw = ImportedDocDraft::query()
-        .filter(ImportedDocDraft::project_id.eq(project.id))
-        .order_by(ImportedDocDraft::id.asc())
-        .limit(1000)
-        .get()
-        .await?;
-
-    let draft_external_ids: Vec<String> = drafts_raw
+    let import_batches: Vec<Value> = import_batches
         .iter()
-        .map(|d| d.external_page_id.clone())
-        .collect::<std::collections::HashSet<_>>()
-        .into_iter()
+        .map(|batch| confluence_batch_to_dto(batch, &user))
         .collect();
-    let promoted_by_external: HashMap<String, (u64, String)> = if draft_external_ids.is_empty() {
-        HashMap::new()
-    } else {
-        crate::models::Page::query()
-            .filter(
-                crate::models::Page::organization_id.eq(project.organization_id)
-                    & crate::models::Page::external_source.eq("confluence")
-                    & crate::models::Page::external_id.is_in(draft_external_ids)
-                    & crate::models::Page::deleted_at.is_null(),
-            )
-            .get()
-            .await?
-            .into_iter()
-            .filter_map(|pg| {
-                let ext = pg.external_id.clone()?;
-                let url = pg.url_for(Some(project.id));
-                Some((ext, (pg.id, url)))
-            })
-            .collect()
-    };
-    let drafts: Vec<Value> = drafts_raw
-        .into_iter()
-        .map(|d| {
-            let promoted = promoted_by_external.get(&d.external_page_id);
-            let mut v = serde_json::to_value(&d).unwrap_or_else(|_| json!({}));
-            if let Some(obj) = v.as_object_mut() {
-                obj.insert("promoted_page_id".to_owned(), json!(promoted.map(|(id, _)| *id)));
-                obj.insert(
-                    "promoted_page_url".to_owned(),
-                    json!(promoted.map(|(_, url)| url.as_str())),
-                );
-            }
-            v
-        })
-        .collect();
+    let drafts = visible_confluence_drafts(&user, &project).await?;
 
     let raw_project_issues = Issue::query().filter(Issue::project_id.eq(project.id)).get().await?;
     let project_issues =
@@ -1937,41 +2130,117 @@ pub async fn import_confluence_pages(
     .or_abort(404)?;
 
     let space_key = form.space_key.trim();
-    let limit = form.limit.unwrap_or(500).clamp(1, 500);
-    let (batch, drafts) = match ConfluenceService::import_space_pages(&user, &project, &inst, space_key, limit).await {
-        Ok(res) => res,
-        Err(err) => {
-            let msg = friendly_confluence_space_error(space_key, &inst.name, &err);
-            invalid!(space_key => msg);
-        }
+    let Some(update_mode) = UpdateMode::parse(form.update_mode.as_deref()) else {
+        invalid!(update_mode => "Choose how to handle pages that are already imported.");
     };
-
-    let promoted_pages = if form.auto_promote == Some(true) && !drafts.is_empty() {
-        crate::bridges::docs_confluence::promote_confluence_batch(&user, &project, &drafts).await?
-    } else {
-        Vec::new()
+    if form.auto_promote == Some(true) {
+        resolve_import_target(&user, &project, form.target_space_id, form.target_parent_page_id).await?;
+    }
+    if let Err(err) = confluence_import::check_space(&inst, space_key).await {
+        let msg = friendly_confluence_space_error(space_key, &inst.name, &err);
+        invalid!(space_key => msg);
+    }
+    let options = ImportOptions {
+        limit: form.limit.filter(|limit| *limit > 0),
+        auto_promote: form.auto_promote.unwrap_or(false),
+        update_mode,
+        target_space_id: form.target_space_id,
+        target_parent_page_id: form.target_parent_page_id,
+        promoted_by: None,
+        vietnamese: user.locale.starts_with("vi"),
+        is_fetched: false,
     };
+    let batch = confluence_import::start_space_import(&user, &project, &inst, space_key, options).await?;
 
     if wants_pure_json(&request) {
+        let drafts = ImportedDocDraft::query()
+            .filter(ImportedDocDraft::batch_id.eq(batch.id))
+            .order_by(ImportedDocDraft::id.asc())
+            .limit(100)
+            .get()
+            .await?;
         return Ok(Created(json!({
-            "batch": batch,
+            "batch": confluence_batch_to_dto(&batch, &user),
             "drafts": drafts,
-            "promoted_count": promoted_pages.len(),
+            "promoted_count": batch.pages_promoted,
         }))
         .into_response());
     }
-    let toast_msg = if !promoted_pages.is_empty() {
-        format!(
-            "Imported {} Confluence page(s) and added {} to project Docs (batch #{}).",
-            drafts.len(),
-            promoted_pages.len(),
-            batch.id
-        )
-    } else {
-        format!("Imported {} Confluence page(s) (batch #{}).", drafts.len(), batch.id)
-    };
-    inertia::flash("toast", toast_msg)?;
+    inertia::flash("toast", format!("Importing Confluence space '{space_key}'."))?;
     Ok(Redirect::back().into_response())
+}
+
+/// Reports how far an import has come. The page asks for this while the import runs.
+pub async fn show_confluence_import(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    Params((_project_param, batch_id)): Params<(String, u64)>,
+) -> laravel::Result<Response> {
+    user.authorize(ProjectPolicy::browse, &project).await?;
+    let batch = find_confluence_batch(&project, batch_id).await?;
+    Ok(Json(json!({ "batch": confluence_batch_to_dto(&batch, &user) })).into_response())
+}
+
+/// Continues an import that failed or stopped, from the last saved page.
+pub async fn resume_confluence_import(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    Params((_project_param, batch_id)): Params<(String, u64)>,
+) -> laravel::Result<Response> {
+    user.authorize(ProjectPolicy::administer, &project).await?;
+    let batch = find_confluence_batch(&project, batch_id).await?;
+    if batch.confluence_instance_id.is_none() && !confluence_import::is_fetched(&batch) {
+        return Err(laravel::abort_with(
+            422,
+            "An archive import cannot be continued. Upload the archive again.",
+        ));
+    }
+    if !confluence_import::resume(batch.id).await? {
+        return Err(laravel::abort_with(
+            409,
+            "This import is still running or already finished.",
+        ));
+    }
+    let batch = find_confluence_batch(&project, batch_id).await?;
+    Ok(Json(json!({ "batch": confluence_batch_to_dto(&batch, &user) })).into_response())
+}
+
+/// The content of one draft; the list leaves it out to stay small.
+pub async fn show_confluence_draft(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    imported_doc_draft: ImportedDocDraft,
+) -> laravel::Result<Response> {
+    user.authorize(ProjectPolicy::browse, &project).await?;
+    if imported_doc_draft.project_id != project.id || !imported_doc_draft.is_visible_to(user.id) {
+        return Err(laravel::abort(404));
+    }
+    Ok(Json(json!({ "draft": imported_doc_draft })).into_response())
+}
+
+async fn find_confluence_batch(project: &Project, batch_id: u64) -> laravel::Result<ConfluenceImportBatch> {
+    ConfluenceImportBatch::first_where(
+        ConfluenceImportBatch::id.eq(batch_id) & ConfluenceImportBatch::project_id.eq(project.id),
+    )
+    .await?
+    .or_abort(404)
+}
+
+/// Staged files follow the access of the draft they belong to. A file no draft lists yet is visible
+/// only to the person running the import.
+async fn may_view_staged_file(user: &User, batch: &ConfluenceImportBatch, filename: &str) -> laravel::Result<bool> {
+    let batch_id = batch.id as i64;
+    let user_id = user.id as i64;
+    let needle = json!([{ "staged": filename }]);
+    let is_visible = laravel::db::query!(
+        "SELECT NOT d.is_restricted OR d.created_by = {user_id}
+         FROM imported_doc_drafts d
+         WHERE d.batch_id = {batch_id} AND d.attachments_json @> {needle}::jsonb
+         LIMIT 1"
+    )
+    .scalar::<bool>()
+    .await?;
+    Ok(is_visible.unwrap_or(batch.started_by == user.id))
 }
 
 pub async fn import_confluence_archive(
@@ -1994,7 +2263,11 @@ pub async fn import_confluence_archive(
         ConfluenceService::import_space_archive(&user, &project, &bytes, form.space_key.as_deref()).await?;
 
     if wants_pure_json(&request) {
-        return Ok(Created(json!({ "batch": batch, "drafts": drafts })).into_response());
+        return Ok(Created(json!({
+            "batch": confluence_batch_to_dto(&batch, &user),
+            "drafts": drafts,
+        }))
+        .into_response());
     }
     inertia::flash(
         "toast",
@@ -2025,11 +2298,10 @@ pub async fn confluence_import_asset(
         return Err(laravel::abort(404));
     }
 
-    let batch = ConfluenceImportBatch::first_where(
-        ConfluenceImportBatch::id.eq(batch_id) & ConfluenceImportBatch::project_id.eq(project.id),
-    )
-    .await?
-    .or_abort(404)?;
+    let batch = find_confluence_batch(&project, batch_id).await?;
+    if !may_view_staged_file(&user, &batch, &filename).await? {
+        return Err(laravel::abort(404));
+    }
 
     let disk_name = if batch.storage_disk.trim().is_empty() {
         "local"
@@ -2256,17 +2528,27 @@ pub async fn store_gitlab_repo_mapping(
     .await?;
 
     let _ = GitLabService::ensure_dev_integration_for_mapping(&inst, &mut mapping).await?;
-    if form.register_webhook == Some(true) {
-        GitLabService::register_mapping_webhook(&mut inst, &mut mapping).await?;
+    // The mapping is already saved, so a GitLab failure is reported for a retry instead of failing the request.
+    let mut problem = None;
+    if form.register_webhook == Some(true)
+        && let Err(err) = GitLabService::register_mapping_webhook(&mut inst, &mut mapping).await
+    {
+        problem = Some(format!("webhook not registered: {err}"));
+    }
+    if problem.is_none()
+        && let Err(err) = GitLabService::import_mapping_history(&mut inst, &mut mapping).await
+    {
+        problem = Some(format!("existing branches and merge requests not linked: {err}"));
     }
 
     let dto = gitlab_repo_mapping_to_dto(&mapping, Some(&inst.name));
     if wants_pure_json(&request) {
         return Ok(Created(dto).into_response());
     }
+    let mapped = format!("Mapped GitLab repo '{}'", mapping.path_with_namespace);
     inertia::flash(
         "toast",
-        format!("Mapped GitLab repo '{}'.", mapping.path_with_namespace),
+        problem.map_or_else(|| format!("{mapped}."), |reason| format!("{mapped}, but {reason}")),
     )?;
     Ok(Redirect::back().into_response())
 }
@@ -2326,11 +2608,45 @@ pub async fn destroy_gitlab_repo_mapping(
     )
     .await?
     .or_abort(404)?;
+    let mut mapping = mapping;
+    if mapping.remote_webhook_id.is_some()
+        && let Some(mut inst) = GitLabInstance::find(mapping.gitlab_instance_id).await?
+        && let Err(error) = GitLabService::remove_mapping_webhook(&mut inst, &mut mapping).await
+    {
+        tracing::warn!(mapping_id = mapping.id, %error, "Could not remove the GitLab webhook of a deleted mapping");
+    }
     mapping.delete().await?;
     if wants_pure_json(&request) {
         return Ok(Json(json!({ "deleted": true })).into_response());
     }
     inertia::flash("toast", "GitLab repo mapping removed.")?;
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn sync_gitlab_repo_history(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    Params((_project_param, mapping_id)): Params<(String, u64)>,
+    request: Request,
+) -> laravel::Result<Response> {
+    user.authorize(ProjectPolicy::administer, &project).await?;
+    let mut mapping = GitLabRepoMapping::first_where(
+        GitLabRepoMapping::id.eq(mapping_id) & GitLabRepoMapping::project_id.eq(project.id),
+    )
+    .await?
+    .or_abort(404)?;
+    let mut inst = GitLabInstance::find(mapping.gitlab_instance_id).await?.or_abort(404)?;
+    let linked = match GitLabService::import_mapping_history(&mut inst, &mut mapping).await {
+        Ok(linked) => linked,
+        Err(err) => invalid!(webhook => err.to_string()),
+    };
+    if wants_pure_json(&request) {
+        return Ok(Json(json!({ "linked": linked })).into_response());
+    }
+    inertia::flash(
+        "toast",
+        format!("Linked {linked} branches and merge requests to issues."),
+    )?;
     Ok(Redirect::back().into_response())
 }
 

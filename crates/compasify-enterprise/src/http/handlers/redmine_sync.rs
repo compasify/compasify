@@ -421,6 +421,22 @@ pub async fn import_extras(
     ))
 }
 
+pub async fn import_run(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Json<Value>> {
+    Ok(Json(redmine::import_status(actor(&user).await?, id).await?))
+}
+
+pub async fn import_resume(
+    Authenticated(user): Authenticated<User>,
+    Params((id, run)): Params<(i64, i64)>,
+) -> laravel::Result<Json<Value>> {
+    Ok(Json(
+        Box::pin(redmine::import_resume(actor(&user).await?, id, run)).await?,
+    ))
+}
+
 pub async fn import_reformat(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,

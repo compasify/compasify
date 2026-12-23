@@ -59,6 +59,8 @@ impl SendFilterSubscription {
                 continue;
             }
 
+            let is_vietnamese = recipient.locale.starts_with("vi");
+            let unassigned = if is_vietnamese { "Chưa giao" } else { "Unassigned" };
             let issues: Vec<FilterSubscriptionIssueRow> = page
                 .into_items()
                 .into_iter()
@@ -68,12 +70,21 @@ impl SendFilterSubscription {
                     summary: dto.summary,
                     status_name: dto.status.name,
                     priority_name: dto.priority.name,
-                    assignee_name: dto.assignee.map(|u| u.name).unwrap_or_else(|| "Unassigned".to_owned()),
+                    assignee_name: dto.assignee.map(|u| u.name).unwrap_or_else(|| unassigned.to_owned()),
                 })
                 .collect();
 
             mail::to(&recipient)
                 .send(FilterSubscriptionMail {
+                    subject: if is_vietnamese {
+                        format!("[Compasify] Báo cáo bộ lọc: {} ({total_count} issue)", filter.name)
+                    } else {
+                        format!(
+                            "[Compasify] Filter Subscription: {} ({total_count} issues)",
+                            filter.name
+                        )
+                    },
+                    is_vietnamese,
                     filter_name: filter.name.clone(),
                     jql: filter.jql.clone(),
                     total_count,

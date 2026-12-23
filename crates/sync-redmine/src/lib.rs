@@ -9,7 +9,8 @@ pub mod staged;
 mod transport;
 
 pub use inventory::{
-    Discovery, LiveIssue, LiveIssueUpdate, LiveJournal, Project, SourceRow, TimeEntryRow, WikiPageRow, Window,
+    DateWalk, Discovery, LiveIssue, LiveIssueUpdate, LiveJournal, Project, SourceRow, TimeEntries, TimeEntryRow,
+    VersionRow, WikiEntry, WikiIndex, WikiPageRow, Window,
 };
 pub use transport::{Auth, Client, Gate, Operator, Settings};
 

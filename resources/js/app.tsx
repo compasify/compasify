@@ -3,6 +3,7 @@ import { createInertiaApp, router, socketId } from '@inertiajs/react';
 import { echo as liveEcho } from '@inertiajs/react/echo';
 import { configureEcho, echo, echoIsConfigured } from '@laravel/echo-react';
 import { applySystemBranding } from '@/lib/branding';
+import { resolveReverbEndpoint } from '@/lib/reverb';
 import type { SharedPageProps } from '@/types/auth';
 
 if (typeof window !== 'undefined') {
@@ -11,10 +12,15 @@ if (typeof window !== 'undefined') {
         broadcaster: 'reverb',
         namespace: false,
         key: reverbKey,
-        wsHost: import.meta.env.VITE_REVERB_HOST || window.location.hostname || 'localhost',
-        wsPort: Number(import.meta.env.VITE_REVERB_PORT || 8080),
-        wssPort: Number(import.meta.env.VITE_REVERB_PORT || 8080),
-        forceTLS: (import.meta.env.VITE_REVERB_SCHEME || 'http') === 'https',
+        ...resolveReverbEndpoint(
+            {
+                host: import.meta.env.VITE_REVERB_HOST,
+                port: import.meta.env.VITE_REVERB_PORT,
+                scheme: import.meta.env.VITE_REVERB_SCHEME,
+            },
+            window.location,
+            import.meta.env.DEV,
+        ),
         enabledTransports: ['ws', 'wss'],
     });
 

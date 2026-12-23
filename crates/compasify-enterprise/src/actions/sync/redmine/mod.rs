@@ -1,13 +1,20 @@
 //! Read-only inventory. Unlike file imports, no request body is ever queued,
 //! and the application does not trust a remotely supplied list as approval.
+mod apply;
+mod extras;
+mod history;
 mod import;
 mod markup;
+mod prepare;
+mod report;
+mod runs;
 mod scan;
 pub use import::{
     ImportMapping, create_target_issue_type, create_target_project, create_target_status, import_apply, import_extras,
     import_options, import_preview, import_reformat,
 };
 pub use markup::TextFormatting;
+pub use runs::{import_resume, import_status};
 pub use scan::execute_pinned;
 pub use scan::{dispatch_due, execute, request_scan};
 
@@ -34,6 +41,8 @@ fn operator() -> Operator {
             .as_deref()
             .unwrap_or_default()
             .split(',')
+            .map(str::trim)
+            .filter(|origin| !origin.is_empty())
             .map(str::to_owned)
             .collect()
     };

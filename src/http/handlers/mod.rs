@@ -49,6 +49,7 @@ pub mod groups;
 pub mod invitation_accepts;
 pub mod invitations;
 pub mod issue_attachments;
+pub mod issue_drafts;
 pub mod issue_previews;
 pub mod issues;
 pub mod mentions;

@@ -16,6 +16,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { type TranslationKey, useTranslation } from '@/i18n';
 import type { PresenceMember } from '@/types/issue';
+import { getInitials } from '@/lib/utils';
 
 export type SyncStatus = 'idle' | 'saving' | 'saved' | 'offline' | 'conflict' | 'blocked';
 
@@ -158,7 +159,7 @@ export function PresenceSyncBar({
                                 <Avatar className="h-6 w-6 ring-2 ring-[var(--bg-canvas)]">
                                     {member.avatar_url && <AvatarImage src={member.avatar_url} alt={member.name} />}
                                     <AvatarFallback className="bg-[var(--accent-primary)] text-[10px] font-semibold text-white">
-                                        {member.name.slice(0, 2).toUpperCase()}
+                                        {getInitials(member.name)}
                                     </AvatarFallback>
                                 </Avatar>
                             </TooltipTrigger>

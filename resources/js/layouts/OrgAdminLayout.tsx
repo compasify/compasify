@@ -35,6 +35,7 @@ import {
 import type { ComponentType, MouseEvent, ReactNode } from 'react';
 import { AdminSidebarMenu, type AdminSubMenuItem } from '@/components/shell/AdminSidebarMenu';
 import { useTranslation } from '@/i18n';
+import { isModuleEnabled } from '@/lib/modules';
 import { AppShell } from '@/layouts/AppShell';
 import { cn } from '@/lib/utils';
 import type { SharedPageProps } from '@/types/auth';
@@ -266,11 +267,15 @@ export function OrgAdminLayout({
                       label: t('orgAdmin.groups.operations'),
                       items: [
                           { href: '/admin/audit-log', label: t('nav.auditLog'), icon: FileCode2 },
-                          {
-                              href: '/admin/governance-bundles',
-                              label: t('workspaceNav.adminGovernanceBundles'),
-                              icon: Layers,
-                          },
+                          ...(isModuleEnabled(props.enabledModules, '/admin/governance-bundles')
+                              ? [
+                                    {
+                                        href: '/admin/governance-bundles',
+                                        label: t('workspaceNav.adminGovernanceBundles'),
+                                        icon: Layers,
+                                    },
+                                ]
+                              : []),
                           {
                               href: '/admin/compliance',
                               label: t('workspaceNav.adminCompliance'),

@@ -4,8 +4,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::jobs::IndexPageEmbeddingsJob;
 use app::models::{
-    OrgRole, Organization, OrganizationMember, Page, PageVerificationStatus, PageVersion, PersonalApiToken, Project,
-    ProjectMemory, ProjectRole, ProjectRoleAssignment, SubjectType, User,
+    AiConfigScope, AiProviderConfig, AiProviderKind, Issue, IssueType, OrgRole, Organization, OrganizationMember, Page,
+    PageVerificationStatus, PageVersion, PersonalApiToken, Project, ProjectMemory, ProjectRole, ProjectRoleAssignment,
+    SubjectType, User,
 };
 use app::services::page_ai;
 use laravel::db::{self, Json as DbJson};
@@ -973,5 +974,168 @@ async fn ai_provider_draft_probe_and_model_listing_enforce_ssrf_and_origin_guard
 
     let _ = shutdown_tx.send(());
     let _ = server_handle.await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn ai_drafts_an_issue_without_saving_it(app: Application) -> laravel::Result<()> {
+    let _guard = MockTransportGuard::acquire().await;
+    let fixture = setup_fixture(&app).await?;
+    let url = format!("/projects/{}/ai/issue-draft", fixture.project.id);
+    let png = "data:image/png;base64,iVBORw0KGgo=";
+
+    app.post(&url)
+        .acting_as(&fixture.member)
+        .json(json!({ "text": "Checkout returns 500" }))
+        .await
+        .assert_status(503);
+
+    create!(AiProviderConfig {
+        scope: AiConfigScope::Organization,
+        organization_id: Some(fixture.org.id),
+        provider: AiProviderKind::Ollama,
+        chat_model: Some("vision-model".to_owned()),
+        allow_local_endpoint: true,
+        enabled: true,
+    })
+    .await?;
+    page_ai::set_mock_transport(Some(Arc::new(|_, body| {
+        let prompt = body["messages"][1]["content"].as_str().unwrap_or("");
+        assert!(prompt.contains("Checkout returns 500") && prompt.contains("Bug"));
+        assert_eq!(body["messages"][1]["images"][0], "iVBORw0KGgo=");
+        let issue = json!({
+            "summary": "Checkout fails\nwith HTTP 500",
+            "type": "bug",
+            "priority": "Not a priority",
+            "labels": ["checkout", "a,b"],
+            "description": "### What happens\n\nThe page shows an error."
+        });
+        Ok(json!({ "message": { "content": format!("```json\n{issue}\n```") } }))
+    })));
+
+    let draft = app
+        .post(&url)
+        .acting_as(&fixture.member)
+        .json(json!({ "text": "Checkout returns 500", "image": png }))
+        .await
+        .assert_ok()
+        .json();
+    let bug = IssueType::first_where(IssueType::organization_id.eq(fixture.org.id) & IssueType::slug.eq("bug"))
+        .await?
+        .unwrap();
+    assert_eq!(draft["summary"], "Checkout fails with HTTP 500");
+    assert_eq!(draft["issue_type_id"], bug.id);
+    assert_eq!(draft["priority_id"], Value::Null);
+    assert_eq!(draft["labels"], json!(["checkout", "a b"]));
+    assert_eq!(Issue::query().count().await?, 0);
+
+    for body in [
+        json!({ "text": "  " }),
+        json!({ "text": "x".repeat(12_001) }),
+        json!({ "image": "data:image/svg+xml;base64,PHN2Zz4=" }),
+        json!({ "image": "data:image/png;base64,PHN2Zz4=" }),
+    ] {
+        app.post(&url)
+            .acting_as(&fixture.member)
+            .header("Accept", "application/json")
+            .json(body)
+            .await
+            .assert_unprocessable();
+    }
+    let stranger = User::factory().create().await?;
+    app.post(&url)
+        .acting_as(&stranger)
+        .header("Accept", "application/json")
+        .json(json!({ "text": "Checkout returns 500" }))
+        .await
+        .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn ai_suggests_issues_from_a_page_and_a_page_from_an_issue(app: Application) -> laravel::Result<()> {
+    let _guard = MockTransportGuard::acquire().await;
+    let fixture = setup_fixture(&app).await?;
+    create!(AiProviderConfig {
+        scope: AiConfigScope::Organization,
+        organization_id: Some(fixture.org.id),
+        provider: AiProviderKind::Ollama,
+        chat_model: Some("text-model".to_owned()),
+        allow_local_endpoint: true,
+        enabled: true,
+    })
+    .await?;
+    let page: Value = app
+        .post(format!("/projects/{}/docs", fixture.project.id))
+        .acting_as(&fixture.member)
+        .header("Accept", "application/json")
+        .json(json!({ "title": "Sign-in plan", "content_markdown": "Lock the account after five failures." }))
+        .await
+        .assert_status(201)
+        .json();
+    let drafts_url = format!("/docs/{}/ai/issue-drafts", page["id"]);
+
+    page_ai::set_mock_transport(Some(Arc::new(|_, body| {
+        let prompt = body["messages"][1]["content"].as_str().unwrap_or("");
+        assert!(prompt.contains("# Sign-in plan") && prompt.contains("after five failures"));
+        let reply = json!({ "issues": [
+            { "summary": "Lock accounts after five failures", "type": "bug", "description": "Five in a row." },
+            { "summary": " " },
+        ]});
+        Ok(json!({ "message": { "content": reply.to_string() } }))
+    })));
+    let drafts: Value = app
+        .post(&drafts_url)
+        .acting_as(&fixture.member)
+        .json(json!({ "project_id": fixture.project.id }))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(drafts["is_cut"], false);
+    assert_eq!(drafts["issues"].as_array().unwrap().len(), 1);
+    assert_eq!(drafts["issues"][0]["summary"], "Lock accounts after five failures");
+    assert_eq!(Issue::query().count().await?, 0);
+
+    let created: Value = app
+        .post(format!("/docs/{}/convert-to-issue", page["id"]))
+        .acting_as(&fixture.member)
+        .header("Accept", "application/json")
+        .json(json!({ "project_id": fixture.project.id, "summary": "Lock accounts after five failures" }))
+        .await
+        .assert_status(201)
+        .json();
+    let issue_id = created["issue_id"].as_u64().unwrap();
+    for (text, is_internal) in [("Five, not three.", false), ("Customer is angry.", true)] {
+        create!(app::models::Comment {
+            issue_id,
+            author_id: fixture.member.id,
+            is_internal,
+            body_json: json!({ "type": "doc", "content": [] }),
+            body_text: text,
+        })
+        .await?;
+    }
+    page_ai::set_mock_transport(Some(Arc::new(|_, body| {
+        let prompt = body["messages"][1]["content"].as_str().unwrap_or("");
+        assert!(prompt.contains("Five, not three.") && !prompt.contains("Customer is angry."));
+        Ok(json!({ "message": { "content": "# Account lockout\n\n## Context\n\nFive failures." } }))
+    })));
+    let doc_url = format!("/issues/{issue_id}/ai/doc-draft");
+    let doc: Value = app.post(&doc_url).acting_as(&fixture.member).await.assert_ok().json();
+    assert_eq!(doc["title"], "Account lockout");
+    assert_eq!(doc["content_markdown"], "## Context\n\nFive failures.");
+
+    let stranger = User::factory().create().await?;
+    app.post(&drafts_url)
+        .acting_as(&stranger)
+        .header("Accept", "application/json")
+        .json(json!({ "project_id": fixture.project.id }))
+        .await
+        .assert_not_found();
+    app.post(&doc_url)
+        .acting_as(&stranger)
+        .header("Accept", "application/json")
+        .await
+        .assert_not_found();
     Ok(())
 }
