@@ -119,23 +119,28 @@ export default function Login({
                         {form.errors.email && <p className="text-xs text-[var(--danger-fg)]">{form.errors.email}</p>}
                     </div>
 
-                    <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                            <Label htmlFor="password">{t('auth.passwordLabel')}</Label>
-                            <Link href="/forgot-password" className="text-xs text-[var(--accent-fg)] hover:underline">
-                                {t('auth.forgotPassword')}
-                            </Link>
-                        </div>
+                    <div className="grid grid-cols-[1fr_auto] items-center gap-y-1.5">
+                        <Label htmlFor="password" className="justify-self-start">
+                            {t('auth.passwordLabel')}
+                        </Label>
                         <Input
                             id="password"
                             type="password"
                             autoComplete="current-password"
                             value={form.data.password}
                             onChange={(e) => form.setData('password', e.target.value)}
+                            className="col-span-2 row-start-2"
                             required
                         />
+                        {/* After the input in the DOM so Tab goes from email straight to password. */}
+                        <Link
+                            href="/forgot-password"
+                            className="col-start-2 row-start-1 text-xs text-[var(--accent-fg)] hover:underline"
+                        >
+                            {t('auth.forgotPassword')}
+                        </Link>
                         {form.errors.password && (
-                            <p className="text-xs text-[var(--danger-fg)]">{form.errors.password}</p>
+                            <p className="col-span-2 text-xs text-[var(--danger-fg)]">{form.errors.password}</p>
                         )}
                     </div>
 
