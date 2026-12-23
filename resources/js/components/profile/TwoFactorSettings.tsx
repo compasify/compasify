@@ -1,6 +1,7 @@
 import { router, useForm, usePage } from '@inertiajs/react';
 import { AlertTriangle, Check, Copy, KeyRound, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
+import { toast } from 'sonner';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -15,6 +16,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { CopyableText } from '@/components/ui/copyable-text';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useTranslation } from '@/i18n';
@@ -42,17 +44,21 @@ export function TwoFactorSettings({ twoFactor, hasPassword }: { twoFactor: TwoFa
         : null;
 
     const [startingSetup, setStartingSetup] = useState(false);
-    const [copiedField, setCopiedField] = useState<'secret' | 'uri' | 'codes' | null>(null);
+    const [codesCopied, setCodesCopied] = useState(false);
     const [disableDialogOpen, setDisableDialogOpen] = useState(false);
 
     const confirmForm = useForm({ code: '' });
     const disableForm = useForm({ password: '', code: '' });
     const regenerateForm = useForm({ password: '', code: '' });
 
-    const copyText = async (value: string, field: 'secret' | 'uri' | 'codes') => {
-        await navigator.clipboard.writeText(value);
-        setCopiedField(field);
-        setTimeout(() => setCopiedField(null), 1500);
+    const copyRecoveryCodes = async (codes: string[]) => {
+        try {
+            await navigator.clipboard.writeText(codes.join('\n'));
+            setCodesCopied(true);
+            setTimeout(() => setCodesCopied(false), 1500);
+        } catch {
+            toast.error(t('common.copyFailed'));
+        }
     };
 
     const startSetup = () => {
@@ -136,16 +142,10 @@ export function TwoFactorSettings({ twoFactor, hasPassword }: { twoFactor: TwoFa
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                onClick={() => void copyText(flashedRecoveryCodes.join('\n'), 'codes')}
+                                onClick={() => void copyRecoveryCodes(flashedRecoveryCodes)}
                             >
-                                {copiedField === 'codes' ? (
-                                    <Check className="h-3.5 w-3.5" />
-                                ) : (
-                                    <Copy className="h-3.5 w-3.5" />
-                                )}
-                                <span>
-                                    {copiedField === 'codes' ? t('common.copied') : t('profile.twoFactorCopyAllCodes')}
-                                </span>
+                                {codesCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                                <span>{codesCopied ? t('common.copied') : t('profile.twoFactorCopyAllCodes')}</span>
                             </Button>
                         </div>
                         <p className="text-[var(--text-muted)]">{t('profile.twoFactorRecoveryWarning')}</p>
@@ -189,45 +189,23 @@ export function TwoFactorSettings({ twoFactor, hasPassword }: { twoFactor: TwoFa
                                     </p>
                                 </div>
 
-                                <div className="space-y-1">
+                                <div className="space-y-1.5">
                                     <Label className="text-xs">{t('profile.twoFactorSecretLabel')}</Label>
-                                    <div className="flex items-center gap-2">
-                                        <code
-                                            className="flex-1 break-all rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono text-xs tracking-wider"
-                                            data-testid="two-factor-secret-value"
-                                        >
-                                            {flashedSetup.secret}
-                                        </code>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            onClick={() => void copyText(flashedSetup.secret, 'secret')}
-                                        >
-                                            <Copy className="h-3.5 w-3.5" />
-                                            <span>
-                                                {copiedField === 'secret' ? t('common.copied') : t('common.copy')}
-                                            </span>
-                                        </Button>
-                                    </div>
+                                    <CopyableText
+                                        text={flashedSetup.secret}
+                                        label={t('profile.twoFactorSecretLabel')}
+                                        className="bg-[var(--bg-elevated)] tracking-wider"
+                                        data-testid="two-factor-secret-value"
+                                    />
                                 </div>
 
-                                <div className="space-y-1">
+                                <div className="space-y-1.5">
                                     <Label className="text-xs">{t('profile.twoFactorUriLabel')}</Label>
-                                    <div className="flex items-center gap-2">
-                                        <code className="flex-1 truncate rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-muted)]">
-                                            {flashedSetup.otpauth_uri}
-                                        </code>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            onClick={() => void copyText(flashedSetup.otpauth_uri, 'uri')}
-                                        >
-                                            <Copy className="h-3.5 w-3.5" />
-                                            <span>{copiedField === 'uri' ? t('common.copied') : t('common.copy')}</span>
-                                        </Button>
-                                    </div>
+                                    <CopyableText
+                                        text={flashedSetup.otpauth_uri}
+                                        label={t('profile.twoFactorUriLabel')}
+                                        className="bg-[var(--bg-elevated)]"
+                                    />
                                 </div>
 
                                 <form

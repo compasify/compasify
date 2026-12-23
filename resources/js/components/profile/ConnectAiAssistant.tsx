@@ -1,10 +1,10 @@
 import { router } from '@inertiajs/react';
-import { Copy, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { useState } from 'react';
-import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { CopyableText } from '@/components/ui/copyable-text';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation } from '@/i18n';
 
@@ -41,9 +41,19 @@ export function assistantSetups(url: string, token: string) {
     ];
 }
 
+/** The separate values an assistant without a ready-made setup asks for. */
+export function manualFields(url: string, token: string) {
+    return [
+        { id: 'url' as const, text: url },
+        { id: 'headerName' as const, text: 'Authorization' },
+        { id: 'headerValue' as const, text: `Bearer ${token}` },
+    ];
+}
+
 export function ConnectAiAssistant({ url, token }: { url: string | null; token: string | null }) {
     const { t } = useTranslation();
     const [creating, setCreating] = useState(false);
+    const shownToken = token ?? t('connectAi.keyPlaceholder');
 
     const createKey = () =>
         router.post(
@@ -60,15 +70,6 @@ export function ConnectAiAssistant({ url, token }: { url: string | null; token: 
                 onFinish: () => setCreating(false),
             },
         );
-
-    const copy = async (text: string) => {
-        try {
-            await navigator.clipboard.writeText(text);
-            toast.success(t('common.copied'));
-        } catch {
-            toast.error(t('connectAi.copyFailed'));
-        }
-    };
 
     return (
         <Card id="connect-ai" data-testid="connect-ai-card">
@@ -95,32 +96,33 @@ export function ConnectAiAssistant({ url, token }: { url: string | null; token: 
                             )}
                         </div>
                         <Tabs defaultValue="claude-code">
-                            <TabsList>
+                            <TabsList className="max-w-full overflow-x-auto max-sm:gap-0">
                                 {assistantSetups(url, '').map(({ id, label }) => (
-                                    <TabsTrigger key={id} value={id}>
+                                    <TabsTrigger key={id} value={id} className="shrink-0 whitespace-nowrap max-sm:px-2">
                                         {label}
                                     </TabsTrigger>
                                 ))}
+                                <TabsTrigger value="manual" className="shrink-0 whitespace-nowrap max-sm:px-2">
+                                    {t('connectAi.manual')}
+                                </TabsTrigger>
                             </TabsList>
-                            {assistantSetups(url, token ?? t('connectAi.keyPlaceholder')).map(({ id, text }) => (
+                            {assistantSetups(url, shownToken).map(({ id, text }) => (
                                 <TabsContent key={id} value={id} className="space-y-2">
                                     <p className="text-xs text-[var(--text-muted)]">{t(`connectAi.where.${id}`)}</p>
-                                    <div className="flex items-start gap-2">
-                                        <pre className="min-w-0 flex-1 overflow-x-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 font-mono text-xs whitespace-pre-wrap break-all">
-                                            {text}
-                                        </pre>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            onClick={() => void copy(text)}
-                                        >
-                                            <Copy className="h-3.5 w-3.5" />
-                                            <span>{t('common.copy')}</span>
-                                        </Button>
-                                    </div>
+                                    <CopyableText text={text} />
                                 </TabsContent>
                             ))}
+                            <TabsContent value="manual" className="space-y-3">
+                                <p className="text-xs text-[var(--text-muted)]">{t('connectAi.where.manual')}</p>
+                                {manualFields(url, shownToken).map(({ id, text }) => (
+                                    <div key={id} className="space-y-1.5">
+                                        <p className="text-xs font-medium text-[var(--text-secondary)]">
+                                            {t(`connectAi.fields.${id}`)}
+                                        </p>
+                                        <CopyableText text={text} label={t(`connectAi.fields.${id}`)} />
+                                    </div>
+                                ))}
+                            </TabsContent>
                         </Tabs>
                         <p className="text-xs text-[var(--text-muted)]">{t('connectAi.example')}</p>
                     </>

@@ -59,7 +59,11 @@ export function AgentRuntimePreference({
                         <Label htmlFor={id}>{t('agentRuntimeSettings.enable')}</Label>
                     </div>
                     {canEdit && (
-                        <Button type="submit" disabled={form.processing || form.data.enabled === setting.enabled}>
+                        <Button
+                            type="submit"
+                            size="sm"
+                            disabled={form.processing || form.data.enabled === setting.enabled}
+                        >
                             {t('common.save')}
                         </Button>
                     )}
