@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
+use compasify_approvals::resolver::preview_conflict;
 use laravel::auth::Access;
 use laravel::broadcast;
-use laravel::db;
 use laravel::http::{Created, Response};
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -12,7 +12,10 @@ use serde_json::{Value, json};
 
 use crate::events::{PageCommentChanged, PageCommented, PageMetadataUpdated};
 use crate::http::guards;
-use crate::http::handlers::page_approvals::{self, DecideApprovalInput, StoreApprovalInput, VerifyPageInput};
+use crate::http::handlers::page_approvals::{
+    self, CancelApprovalInput, ChangeApproversInput, DecideApprovalInput, HandOverApprovalInput, StoreApprovalInput,
+    VerifyPageInput,
+};
 use crate::http::handlers::page_exports::{self, ExportQuery};
 use crate::http::handlers::page_imports::{self, PreviewDocsImportInput, StoreDocsImportInput};
 use crate::http::handlers::page_labels::{self, LabelsQuery};
@@ -31,8 +34,8 @@ use crate::services::docs::{self, DuplicatePageOptions, NewSpacePage};
 use crate::services::docs_spaces::{CreateSpaceParams, UpdateSpaceParams};
 use crate::services::page_search::PageSearchService;
 use crate::services::{
-    docs_analytics, docs_cql, docs_diff, docs_governance, docs_markdown, docs_notifications, docs_permissions,
-    docs_spaces, docs_templates, tiptap,
+    docs_analytics, docs_approval_content, docs_cql, docs_diff, docs_governance, docs_markdown, docs_notifications,
+    docs_permissions, docs_publishing, docs_spaces, docs_templates, tiptap,
 };
 use crate::support::provenance::{self, ActorType};
 use compasify_core::services::org_context::ensure_user_has_organization;
@@ -857,6 +860,7 @@ pub async fn update_page(
     }
 
     if let Some(properties) = explicit_properties.or(frontmatter_properties) {
+        let changes_content = docs_approval_content::keeps_content_elsewhere(page.content_type);
         update!(page {
             properties,
             last_actor_type: actor_type,
@@ -864,6 +868,9 @@ pub async fn update_page(
             updated_by_id: Some(user.id),
         })
         .await?;
+        if changes_content {
+            docs::on_page_content_or_title_changed(&mut page, user.id).await?;
+        }
     }
 
     let _ = broadcast::event(PageMetadataUpdated {
@@ -940,7 +947,7 @@ pub async fn versions_store(
     Authenticated(user): Authenticated<User>,
     page: Page,
     request: Request,
-) -> laravel::Result<Created<Value>> {
+) -> laravel::Result<Response> {
     if page.is_deleted() {
         return Err(laravel::abort(404));
     }
@@ -956,23 +963,14 @@ pub async fn versions_store(
         (None, None)
     };
 
-    let page_id = page.id;
-    let mut version = db::transaction(async |_| {
-        let current = Page::find_or_fail(page_id).await?;
-        let mut snap = docs::snapshot(&current, user.id, PageVersionReason::Manual).await?;
-        if version_name.is_some() || version_note.is_some() {
-            update!(snap {
-                version_name: version_name.as_deref(),
-                version_note: version_note.as_deref(),
-            })
-            .await?;
-        }
-        Ok(snap)
-    })
-    .await?;
+    let published = docs_publishing::publish(page.id, &user, version_name.as_deref(), version_note.as_deref()).await;
+    let mut version = match published {
+        Ok(version) => version,
+        Err(error) => return docs_publishing::approval_required_response(error),
+    };
     version.load(PageVersion::author).await?;
     docs::dispatch_page_published_event(&page, user.id, version.version_number).await;
-    Ok(Created(json!({ "version": version_summary(&version) })))
+    Ok(Created(json!({ "version": version_summary(&version) })).into_response())
 }
 
 pub async fn versions_show(
@@ -984,6 +982,7 @@ pub async fn versions_show(
         return Err(laravel::abort(404));
     }
     user.authorize(PagePolicy::view, &page).await?;
+    docs_approval_content::ensure_version_readable(&user, &page, &page_version).await?;
     page_version.load(PageVersion::author).await?;
     let mut payload = version_summary(&page_version);
     payload["content_json"] = page_version.content_json.clone();
@@ -1322,6 +1321,9 @@ pub async fn versions_diff(
     let mut to_version = PageVersion::find(to_id).await?.or_abort(404)?;
     if from_version.page_id != page.id || to_version.page_id != page.id {
         return Err(laravel::abort(404));
+    }
+    for version in [&from_version, &to_version] {
+        docs_approval_content::ensure_version_readable(&user, &page, version).await?;
     }
 
     from_version.load(PageVersion::author).await?;
@@ -1738,18 +1740,20 @@ pub async fn approvals_index(
     .await?;
     ensure_api_page_token_scope(&page, &request).await?;
     user.authorize(PagePolicy::view, &page).await?;
-    Ok(Json(page_approvals::approvals_payload(&page).await?))
+    Ok(Json(page_approvals::approvals_payload(&page, &user).await?))
 }
 
 pub async fn approvals_store(
     Authenticated(user): Authenticated<User>,
     page: Page,
     input: ValidRequest<StoreApprovalInput>,
-) -> laravel::Result<Created<Value>> {
+) -> laravel::Result<Response> {
     let (form, request) = input.into_parts();
     ensure_api_page_token_scope(&page, &request).await?;
-    let payload = page_approvals::store_inner(&user, &page, form, &request).await?;
-    Ok(Created(payload))
+    match page_approvals::store_inner(&user, &page, form, &request).await {
+        Ok(payload) => Ok(Created(payload).into_response()),
+        Err(error) => preview_conflict(error),
+    }
 }
 
 pub async fn approvals_decide(
@@ -1761,6 +1765,38 @@ pub async fn approvals_decide(
     ensure_api_page_token_scope(&page, &request).await?;
     let payload = page_approvals::decide_inner(&user, &page, form, &request).await?;
     Ok(Json(payload))
+}
+
+pub async fn approvals_destroy(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    input: ValidRequest<CancelApprovalInput>,
+) -> laravel::Result<Json<Value>> {
+    let (form, request) = input.into_parts();
+    ensure_api_page_token_scope(&page, &request).await?;
+    Ok(Json(page_approvals::destroy_inner(&user, &page, form, &request).await?))
+}
+
+pub async fn approvals_update(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    input: ValidRequest<ChangeApproversInput>,
+) -> laravel::Result<Json<Value>> {
+    let (form, request) = input.into_parts();
+    ensure_api_page_token_scope(&page, &request).await?;
+    Ok(Json(page_approvals::update_inner(&user, &page, form, &request).await?))
+}
+
+pub async fn approvals_hand_over(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    input: ValidRequest<HandOverApprovalInput>,
+) -> laravel::Result<Json<Value>> {
+    let (form, request) = input.into_parts();
+    ensure_api_page_token_scope(&page, &request).await?;
+    Ok(Json(
+        page_approvals::hand_over_inner(&user, &page, form, &request).await?,
+    ))
 }
 
 pub async fn verify(
@@ -1814,11 +1850,13 @@ pub async fn public_links_store(
     Authenticated(user): Authenticated<User>,
     page: Page,
     input: ValidRequest<StorePublicLinkInput>,
-) -> laravel::Result<Created<Value>> {
+) -> laravel::Result<Response> {
     let (form, request) = input.into_parts();
     ensure_api_page_token_scope(&page, &request).await?;
-    let payload = page_public_links::store_inner(&user, &page, form, &request).await?;
-    Ok(Created(payload))
+    match page_public_links::store_inner(&user, &page, form, &request).await {
+        Ok(payload) => Ok(Created(payload).into_response()),
+        Err(error) => docs_publishing::approval_required_response(error),
+    }
 }
 
 pub async fn public_links_destroy(

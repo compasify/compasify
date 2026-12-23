@@ -4,9 +4,9 @@ pub use compasify_agents::services::{agent_limits, agent_runtime_settings, proje
 pub use compasify_automation::services::{docs_automation, smart_values};
 pub use compasify_core::services::{audit_logger, dev_mailbox, url_safety};
 pub use compasify_docs::services::{
-    docs_analytics, docs_archive_export, docs_asset_text, docs_change_requests, docs_collab, docs_cql, docs_git_sync,
-    docs_governance, docs_import, docs_macros, docs_markdown, docs_notifications, docs_permissions, docs_spaces,
-    docs_templates, page_ai, page_redirects, page_search,
+    docs_analytics, docs_approval_content, docs_approvals, docs_archive_export, docs_asset_text, docs_change_requests,
+    docs_collab, docs_cql, docs_git_sync, docs_governance, docs_import, docs_macros, docs_markdown, docs_notifications,
+    docs_permissions, docs_spaces, docs_templates, page_ai, page_redirects, page_search,
 };
 pub use compasify_docs_export::{docx as docx_export, openapi as docs_openapi, pdf as docs_export};
 pub use compasify_enterprise::services::{

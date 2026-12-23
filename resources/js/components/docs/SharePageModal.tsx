@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { refusalText } from '@/components/approvals/refusals';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
@@ -192,7 +193,7 @@ export function SharePageModal({
             d.setDate(d.getDate() + Number(expiryPreset));
             expiresAt = d.toISOString();
         }
-        const res = await docsRequest<{ link?: PagePublicLinkDto } & PagePublicLinkDto>(
+        const res = await docsRequest<{ link?: PagePublicLinkDto; approval_required?: boolean } & PagePublicLinkDto>(
             'POST',
             `/docs/${page.id}/public-links`,
             {
@@ -213,8 +214,10 @@ export function SharePageModal({
             setAllowSearchIndex(false);
             setExpiryPreset('never');
             toast.success(t('docs.publicLink.createdToast'));
+        } else if (res.data?.approval_required) {
+            toast.warning(t('docs.publish.shareNeedsApproval'));
         } else {
-            toast.error(res.message ?? t('docs.errors.generic'));
+            toast.error(res.message ? refusalText(res.message, t) : t('docs.errors.generic'));
         }
     };
 

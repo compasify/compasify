@@ -3,7 +3,8 @@ use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::actions::projects::create::{CreateProjectParams, create_project};
 use app::models::{
     Attachment, Dashboard, DashboardGadget, DashboardLayout, DashboardShareScope, DefaultAssignee, GadgetType, Issue,
-    IssueType, OrgRole, Organization, OrganizationMember, Project, ProjectTemplate, Status, StatusCategory, User,
+    IssueType, OrgRole, Organization, OrganizationMember, Project, ProjectRole, ProjectRoleAssignment, ProjectTemplate,
+    Status, StatusCategory, SubjectType, User,
 };
 use laravel::db;
 use laravel::model::create;
@@ -36,6 +37,18 @@ async fn setup_governance_env() -> laravel::Result<(User, User, Project, Issue, 
         permission_scheme_id: None,
         category_id: None,
         notification_scheme_id: None,
+    })
+    .await?;
+
+    // Reviewers must be able to view what they review.
+    let viewers = ProjectRole::first_where(ProjectRole::organization_id.eq(org.id) & ProjectRole::name.eq("Viewers"))
+        .await?
+        .expect("Viewers role");
+    create!(ProjectRoleAssignment {
+        project_id: project.id,
+        project_role_id: viewers.id,
+        subject_type: SubjectType::User,
+        subject_id: reviewer.id,
     })
     .await?;
 

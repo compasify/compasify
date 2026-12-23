@@ -1,5 +1,7 @@
 pub mod docs;
 pub mod docs_analytics;
+pub mod docs_approval_content;
+pub mod docs_approvals;
 pub mod docs_archive_export;
 pub mod docs_asset_text;
 pub mod docs_change_requests;
@@ -14,6 +16,7 @@ pub mod docs_macros;
 pub mod docs_markdown;
 pub mod docs_notifications;
 pub mod docs_permissions;
+pub mod docs_publishing;
 pub mod docs_spaces;
 pub mod docs_template_locale;
 pub mod docs_templates;

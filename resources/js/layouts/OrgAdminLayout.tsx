@@ -26,6 +26,7 @@ import {
     Shield,
     ShieldCheck,
     SlidersHorizontal,
+    Sparkles,
     Users,
     UsersRound,
     Webhook,
@@ -224,6 +225,9 @@ export function OrgAdminLayout({
             label: t('orgAdmin.groups.organization'),
             items: [
                 { href: '/organizations/settings', label: t('nav.orgSettings'), icon: Settings },
+                ...(showAdmin
+                    ? [{ href: '/organizations/settings?tab=ai', label: t('nav.aiSettings'), icon: Sparkles }]
+                    : []),
                 { href: '/organizations/permission-schemes', label: t('nav.permissionSchemes'), icon: Shield },
                 { href: '/organizations/notification-schemes', label: t('nav.notificationSchemes'), icon: Bell },
             ],
@@ -291,7 +295,7 @@ export function OrgAdminLayout({
                 href: i.href,
                 label: i.label,
                 icon: i.icon,
-                active: i.matchPrefix ? path === i.href || path.startsWith(`${i.href}/`) : path === i.href,
+                active: isActive(i),
                 onSelect: undefined,
             })),
         ),
@@ -312,7 +316,8 @@ export function OrgAdminLayout({
         if (item.matchPrefix) {
             return path === item.href || path.startsWith(`${item.href}/`);
         }
-        return path === item.href;
+        // Items that name a tab are only current on that tab, and the plain page only without one.
+        return (queryTab && path === '/organizations/settings' ? `${path}?tab=${queryTab}` : path) === item.href;
     }
 
     function navigate(event: MouseEvent<HTMLAnchorElement>, href: string, onSelect?: () => void) {

@@ -1,37 +1,37 @@
-import {
-    AlertTriangle,
-    BadgeCheck,
-    Calendar,
-    CheckCircle2,
-    Clock,
-    ShieldCheck,
-    UserPlus,
-    X,
-    XCircle,
-} from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { AlertTriangle, BadgeCheck, CheckCircle2, GitCompare, History, ShieldCheck, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { ApprovalDecisionForm } from '@/components/approvals/ApprovalDecisionForm';
+import { ApprovalDueDate } from '@/components/approvals/ApprovalDueDate';
+import { ApprovalHistory } from '@/components/approvals/ApprovalHistory';
+import { ApprovalOutcomeBadge, ApprovalSteps } from '@/components/approvals/ApprovalSteps';
+import { ApproverPreview, PreviewStatus } from '@/components/approvals/ApproverPreview';
+import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
+import { dayFromDueAt, dueAtFromDay, stillAhead, today } from '@/components/approvals/due';
+import { PersonChip } from '@/components/approvals/PersonChip';
+import { ReviewerPicker } from '@/components/approvals/ReviewerPicker';
+import { refusalText } from '@/components/approvals/refusals';
+import { changedPreview, choicesFrom, choicesOf, useApproverPreview } from '@/components/approvals/useApproverPreview';
+import { approvalsChanged } from '@/components/approvals/useWaitingApprovals';
+import { SubmittedVersionDialog, type SubmittedView } from '@/components/docs/SubmittedVersionDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
-import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { docsRequest, isUntitled } from '@/lib/docsApi';
+import type { ApprovalVerdict, ReviewerOption } from '@/types/approvals';
 import type {
     PageApprovalDto,
     PageApprovalStatus,
     PageApprovalsResponse,
     PageDto,
     PageVerificationStatus,
+    PublishDraft,
 } from '@/types/docs';
-import type { MentionSearchResponse, MentionUserItem } from '@/types/issue';
 
 export function ApprovalStatusBadge({
     status,
@@ -91,151 +91,235 @@ export function PageApprovalPanel({
     onOpenChange,
     page,
     currentUserId,
-    canEdit,
     canManage,
-    canAdminSpace = false,
     isGuest = false,
     defaultVerifyDays = 90,
     initialApproval = null,
+    publish = null,
     onPageGovernanceUpdated,
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     page: PageDto;
     currentUserId: number | null;
-    canEdit: boolean;
     canManage: boolean;
-    canAdminSpace?: boolean;
     isGuest?: boolean;
     defaultVerifyDays?: number;
     initialApproval?: PageApprovalDto | null;
+    /** Set when what is sent from here is to be published once approved. */
+    publish?: PublishDraft | null;
     onPageGovernanceUpdated: (patch: Partial<PageDto>, approval?: PageApprovalDto | null) => void;
 }) {
     const { t, locale } = useTranslation();
-    const [loading, setLoading] = useState(false);
+    const [loaded, setLoaded] = useState(false);
     const [activeApproval, setActiveApproval] = useState<PageApprovalDto | null>(initialApproval);
     const [history, setHistory] = useState<PageApprovalDto[]>([]);
+    const [canSubmit, setCanSubmit] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [versionView, setVersionView] = useState<SubmittedView | null>(null);
+    const [confirming, setConfirming] = useState<'cancel' | 'resubmit' | null>(null);
 
     // Request approval form
-    const [pickerOpen, setPickerOpen] = useState(false);
-    const [userQuery, setUserQuery] = useState('');
-    const [userResults, setUserResults] = useState<MentionUserItem[]>([]);
-    const [selectedReviewers, setSelectedReviewers] = useState<MentionUserItem[]>([]);
+    const [selectedReviewers, setSelectedReviewers] = useState<ReviewerOption[]>([]);
     const [dueAt, setDueAt] = useState('');
     const [note, setNote] = useState('');
-    const [submittingRequest, setSubmittingRequest] = useState(false);
-
-    // Decision form
-    const [decisionComment, setDecisionComment] = useState('');
-    const [deciding, setDeciding] = useState(false);
+    const formRef = useRef<HTMLFormElement>(null);
+    const approvers = useApproverPreview('page', open && loaded && canSubmit && !isGuest ? page.id : null);
+    const flowDecides = approvers.preview?.configured === true;
 
     // Verification form
     const [verifyDays, setVerifyDays] = useState<string>(String(defaultVerifyDays || 90));
     const [verifying, setVerifying] = useState(false);
 
+    const reviewersUrl = `/docs/${page.id}/approvals/reviewers`;
+    const onUpdatedRef = useRef(onPageGovernanceUpdated);
+    onUpdatedRef.current = onPageGovernanceUpdated;
+
+    // While the panel is open the request on screen only changes when this panel reloads it, so
+    // that a decision is never sent for a version that slid into place unseen.
     useEffect(() => {
-        setActiveApproval(initialApproval);
-    }, [initialApproval]);
+        if (!open) {
+            setActiveApproval(initialApproval);
+            setLoaded(false);
+            setVersionView(null);
+            setConfirming(null);
+        }
+    }, [open, initialApproval]);
+
+    const apply = useCallback((data: PageApprovalsResponse) => {
+        setActiveApproval(data.active);
+        setHistory(data.history ?? []);
+        setCanSubmit(data.can_submit);
+        setLoaded(true);
+        onUpdatedRef.current(
+            { approval_status: data.approval_status, edited_after_approval: data.edited_after_approval },
+            data.active,
+        );
+    }, []);
 
     const loadApprovals = useCallback(async () => {
-        setLoading(true);
         const res = await docsRequest<PageApprovalsResponse>('GET', `/docs/${page.id}/approvals`);
-        setLoading(false);
         if (res.ok && res.data) {
-            setActiveApproval(res.data.active);
-            setHistory(res.data.history ?? []);
+            apply(res.data);
+            return res.data;
         }
-    }, [page.id]);
+        setLoaded(true);
+        toast.error(res.message ?? t('docs.errors.generic'));
+        return null;
+    }, [page.id, apply, t]);
 
     useEffect(() => {
-        if (open) {
+        if (open && !isGuest) {
             void loadApprovals();
         }
-    }, [open, loadApprovals]);
+    }, [open, isGuest, loadApprovals]);
 
-    useEffect(() => {
-        if (!pickerOpen || isGuest) return;
-        const controller = new AbortController();
-        const timer = setTimeout(async () => {
-            try {
-                const res = await fetch(`/mentions/search?q=${encodeURIComponent(userQuery)}`, {
-                    headers: { Accept: 'application/json' },
-                    signal: controller.signal,
-                });
-                if (res.ok) setUserResults(((await res.json()) as MentionSearchResponse).users);
-            } catch {
-                // aborted
+    const refusal = (message: string | null) => (message ? refusalText(message, t) : t('docs.errors.generic'));
+
+    const change = async (
+        method: 'POST' | 'PATCH' | 'DELETE',
+        path: string,
+        body: unknown,
+        success: string,
+    ): Promise<boolean> => {
+        if (busy) return false;
+        setBusy(true);
+        const res = await docsRequest<PageApprovalsResponse>(method, `/docs/${page.id}/approvals${path}`, body);
+        setBusy(false);
+        if (res.ok && res.data) {
+            apply(res.data);
+            approvalsChanged();
+            toast.success(success);
+            return true;
+        }
+        toast.error(refusal(res.message));
+        await loadApprovals();
+        return false;
+    };
+
+    const send = async (body: Record<string, unknown>, success: string): Promise<boolean> => {
+        if (busy) return false;
+        setBusy(true);
+        const res = await docsRequest<PageApprovalsResponse>('POST', `/docs/${page.id}/approvals`, {
+            ...body,
+            ...approvers.body,
+            ...(publish ? { publish } : {}),
+        });
+        setBusy(false);
+        if (res.ok && res.data) {
+            apply(res.data);
+            approvalsChanged();
+            toast.success(success);
+            return true;
+        }
+        const changed = changedPreview(res.status, res.data);
+        if (changed) {
+            // Shown again with the sender's own picks kept, so that nobody unseen is asked.
+            approvers.show(changed);
+            if (changed.configured && !flowDecides) {
+                approvers.setChoices(choicesOf(selectedReviewers, changed, currentUserId));
             }
-        }, 150);
-        return () => {
-            clearTimeout(timer);
-            controller.abort();
-        };
-    }, [pickerOpen, userQuery, isGuest]);
+            toast.warning(t('approvalPreview.changed'));
+            return false;
+        }
+        toast.error(refusal(res.message));
+        void approvers.reload();
+        await loadApprovals();
+        return false;
+    };
 
     const handleRequestApproval = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (selectedReviewers.length === 0) {
+        if (!approvers.ready) return;
+        if (!flowDecides && selectedReviewers.length === 0) {
             toast.error(t('docs.approvals.selectAtLeastOne'));
             return;
         }
-        if (submittingRequest) return;
-        setSubmittingRequest(true);
-        const res = await docsRequest<{ approval?: PageApprovalDto } & PageApprovalsResponse>(
-            'POST',
-            `/docs/${page.id}/approvals`,
+        const sent = await send(
             {
-                reviewer_ids: selectedReviewers.map((u) => u.id),
-                due_at: dueAt ? new Date(dueAt).toISOString() : null,
+                ...(flowDecides ? {} : { reviewer_ids: selectedReviewers.map((u) => u.id) }),
+                due_at: dueAtFromDay(dueAt),
                 note: note.trim() || null,
             },
+            t('docs.approvals.requestedToast'),
         );
-        setSubmittingRequest(false);
-        if (res.ok && res.data) {
-            const nextActive = res.data.active ?? res.data.approval ?? null;
-            setActiveApproval(nextActive);
+        if (sent) {
             setSelectedReviewers([]);
+            approvers.setChoices({});
             setDueAt('');
             setNote('');
-            onPageGovernanceUpdated({ approval_status: 'in_review', edited_after_approval: false }, nextActive);
-            toast.success(t('docs.approvals.requestedToast'));
-            void loadApprovals();
-        } else {
-            toast.error(res.message ?? t('docs.errors.generic'));
         }
     };
 
-    const handleDecision = async (decision: 'approved' | 'changes_requested') => {
-        if (deciding) return;
-        setDeciding(true);
-        const res = await docsRequest<{ approval?: PageApprovalDto; approval_status?: PageApprovalStatus }>(
-            'POST',
-            `/docs/${page.id}/approvals/decide`,
-            {
-                decision,
-                comment: decisionComment.trim() || null,
-            },
-        );
-        setDeciding(false);
-        if (res.ok && res.data) {
-            setDecisionComment('');
-            const nextStatus = res.data.approval_status ?? res.data.approval?.status ?? decision;
-            onPageGovernanceUpdated(
-                {
-                    approval_status: nextStatus,
-                    edited_after_approval: nextStatus === 'approved' ? false : page.edited_after_approval,
-                },
-                res.data.approval ?? activeApproval,
-            );
-            toast.success(
-                decision === 'approved'
-                    ? t('docs.approvals.decidedApprovedToast')
-                    : t('docs.approvals.decidedChangesToast'),
-            );
-            void loadApprovals();
-        } else {
-            toast.error(res.message ?? t('docs.errors.generic'));
+    /** With a flow the approvers may be others by now, so the form shows them before sending. */
+    const startResubmit = () => {
+        if (!activeApproval || !approvers.preview) return;
+        if (!flowDecides) {
+            setConfirming('resubmit');
+            return;
         }
+        approvers.setChoices(choicesFrom(activeApproval.steps, approvers.preview, currentUserId));
+        setNote(activeApproval.note ?? '');
+        setDueAt(dayFromDueAt(stillAhead(activeApproval.due_at)));
+        formRef.current?.scrollIntoView({ block: 'start' });
+        formRef.current?.focus();
+    };
+
+    const handleResubmit = () => {
+        if (!activeApproval) return;
+        void send(
+            {
+                reviewer_ids: [
+                    ...new Set(activeApproval.reviewers.filter((r) => r.origin !== 'override').map((r) => r.user_id)),
+                ],
+                due_at: stillAhead(activeApproval.due_at),
+                note: activeApproval.note,
+            },
+            t('docs.approvals.resubmittedToast'),
+        );
+    };
+
+    const handleDecision = async (
+        decision: ApprovalVerdict,
+        comment: string | null,
+        onBehalf: boolean,
+    ): Promise<boolean> => {
+        if (!activeApproval || busy) return false;
+        setBusy(true);
+        const res = await docsRequest<PageApprovalsResponse>('POST', `/docs/${page.id}/approvals/decide`, {
+            decision,
+            comment,
+            approval_id: activeApproval.id,
+            // Whoever was removed meanwhile must not end up answering as an administrator.
+            override: onBehalf,
+        });
+        setBusy(false);
+        if (res.ok && res.data) {
+            apply(res.data);
+            approvalsChanged();
+            toast.success(
+                decision !== 'approved'
+                    ? t('docs.approvals.decidedChangesToast')
+                    : res.data.approval_status === 'approved'
+                      ? t('docs.approvals.decidedApprovedToast')
+                      : t('docs.approvals.decidedStillWaitingToast'),
+            );
+            return true;
+        }
+        const latest = await loadApprovals();
+        if (res.status === 409) {
+            const open = latest?.active?.outcome === 'pending' ? latest.active : null;
+            toast.warning(
+                !open
+                    ? t('docs.approvals.noLongerOpen')
+                    : open.id === activeApproval.id
+                      ? t('docs.approvals.noLongerReviewer')
+                      : t('docs.approvals.sentAgain'),
+            );
+        } else {
+            toast.error(refusal(res.message));
+        }
+        return false;
     };
 
     const handleVerify = async () => {
@@ -278,32 +362,50 @@ export function PageApprovalPanel({
         }
     };
 
-    const isAssignedReviewer = Boolean(
-        activeApproval && currentUserId !== null && activeApproval.reviewers.some((r) => r.user_id === currentUserId),
-    );
-    const canDecide = Boolean(
-        activeApproval && activeApproval.status === 'in_review' && (isAssignedReviewer || canAdminSpace),
-    );
-
     const fmtDate = (iso: string) =>
         new Date(iso).toLocaleDateString(locale === 'vi' ? 'vi-VN' : 'en-US', { dateStyle: 'medium' });
+    const fmtDateTime = (iso: string) =>
+        new Date(iso).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' });
+
+    const pending = activeApproval?.outcome === 'pending';
+    const myAnswer = activeApproval?.can_decide
+        ? activeApproval.steps
+              .filter((step) => step.is_current)
+              .flatMap((step) => step.reviewers)
+              .find((row) => row.user_id === currentUserId)?.decision
+        : undefined;
+    const sentLine = () => {
+        if (!activeApproval) return '';
+        const date = fmtDateTime(activeApproval.created_at);
+        const number = activeApproval.submitted_version_number ?? '';
+        if (!activeApproval.submitted_version_id) return t('docs.approvals.noSavedCopy', { date });
+        if (activeApproval.can_decide) return t('docs.approvals.reviewingVersion', { number, date });
+        const name = activeApproval.requested_by?.name ?? t('approvalReview.someone');
+        return t('docs.approvals.sentVersion', { number, date, name });
+    };
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-h-[86dvh] max-w-2xl overflow-y-auto" data-testid="page-approval-panel">
-                <DialogHeader>
-                    <DialogTitle className="flex flex-wrap items-center gap-2">
-                        <ShieldCheck className="h-5 w-5 text-[var(--accent-fg)]" />
-                        <span>{t('docs.approvals.title')}</span>
-                        <ApprovalStatusBadge
-                            status={page.approval_status}
-                            editedAfterApproval={page.edited_after_approval}
-                        />
-                    </DialogTitle>
-                    <DialogDescription>{isUntitled(page.title) ? t('docs.untitled') : page.title}</DialogDescription>
-                </DialogHeader>
-
-                <div className="space-y-6">
+            <DialogContent
+                className="max-w-2xl"
+                data-testid="page-approval-panel"
+                header={
+                    <DialogHeader>
+                        <DialogTitle className="flex flex-wrap items-center gap-2">
+                            <ShieldCheck className="h-5 w-5 text-[var(--accent-fg)]" />
+                            <span>{t('docs.approvals.title')}</span>
+                            <ApprovalStatusBadge
+                                status={page.approval_status}
+                                editedAfterApproval={page.edited_after_approval}
+                            />
+                        </DialogTitle>
+                        <DialogDescription className="wrap-anywhere">
+                            {isUntitled(page.title) ? t('docs.untitled') : page.title}
+                        </DialogDescription>
+                    </DialogHeader>
+                }
+            >
+                <div className="min-w-0 space-y-6">
                     {/* Verified Wiki Section */}
                     <section className="space-y-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -374,194 +476,250 @@ export function PageApprovalPanel({
                     </section>
 
                     {/* Active Review Section */}
-                    {loading ? (
-                        <p className="text-xs text-[var(--text-muted)]">{t('common.loading')}</p>
-                    ) : (
-                        activeApproval && (
-                            <section className="space-y-3 rounded-lg border border-[var(--border-default)] p-4">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                                        {t('docs.approvals.activeReviewTitle')}
-                                    </h3>
-                                    {activeApproval.due_at && (
-                                        <span className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)]">
-                                            <Calendar className="h-3.5 w-3.5" />
-                                            {t('docs.approvals.dueOn', { date: fmtDate(activeApproval.due_at) })}
-                                        </span>
+                    {!isGuest && !loaded && <p className="text-xs text-[var(--text-muted)]">{t('common.loading')}</p>}
+                    {loaded && activeApproval && (
+                        <section
+                            className="min-w-0 space-y-3 rounded-lg border border-[var(--border-default)] p-4"
+                            data-testid="approval-current"
+                        >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                                    {t('docs.approvals.activeReviewTitle')}
+                                    <ApprovalOutcomeBadge
+                                        outcome={activeApproval.outcome}
+                                        invalidated={activeApproval.invalidated_at !== null}
+                                    />
+                                </h3>
+                                <ApprovalDueDate
+                                    dueAt={activeApproval.due_at}
+                                    open={pending}
+                                    busy={busy}
+                                    onChange={
+                                        activeApproval.can_change_approvers
+                                            ? (dueAt) =>
+                                                  void change(
+                                                      'PATCH',
+                                                      '/approvers',
+                                                      { due_at: dueAt, approval_id: activeApproval.id },
+                                                      t('approvalReview.dueChangedToast'),
+                                                  )
+                                            : undefined
+                                    }
+                                />
+                            </div>
+
+                            <p className="text-xs text-[var(--text-secondary)]" data-testid="approval-sent-line">
+                                {sentLine()}
+                            </p>
+                            {pending && activeApproval.publish && (
+                                <p className="text-xs text-[var(--text-secondary)]" data-testid="approval-will-publish">
+                                    {t('docs.publish.publishesWhenApproved')}
+                                </p>
+                            )}
+                            {activeApproval.submitted_version_id && (
+                                <div className="flex flex-wrap gap-2">
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        className="max-sm:h-11"
+                                        onClick={() => setVersionView('submitted')}
+                                        data-testid="approval-view-submitted"
+                                    >
+                                        <History className="h-3.5 w-3.5" />
+                                        {t('docs.approvals.viewSubmitted')}
+                                    </Button>
+                                    {activeApproval.has_newer_changes && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            className="max-sm:h-11"
+                                            onClick={() => setVersionView('changes')}
+                                            data-testid="approval-compare"
+                                        >
+                                            <GitCompare className="h-3.5 w-3.5" />
+                                            {t('docs.approvals.compareCurrent')}
+                                        </Button>
                                     )}
                                 </div>
-                                {activeApproval.note && (
-                                    <p className="rounded bg-[var(--bg-surface)] px-2.5 py-2 text-xs text-[var(--text-secondary)]">
-                                        {activeApproval.note}
-                                    </p>
-                                )}
-                                <ul className="divide-y divide-[var(--border-subtle)]">
-                                    {activeApproval.reviewers.map((rev) => (
-                                        <li key={rev.id} className="flex flex-wrap items-center gap-2 py-2 text-xs">
-                                            <Avatar className="h-6 w-6">
-                                                {rev.user.avatar_url && (
-                                                    <AvatarImage src={rev.user.avatar_url} alt={rev.user.name} />
-                                                )}
-                                                <AvatarFallback className="bg-[var(--accent-primary)] text-[10px] font-semibold text-white">
-                                                    {rev.user.name.slice(0, 2).toUpperCase()}
-                                                </AvatarFallback>
-                                            </Avatar>
-                                            <div className="min-w-0 flex-1">
-                                                <p className="truncate font-medium text-[var(--text-primary)]">
-                                                    {rev.user.name}
-                                                </p>
-                                                {rev.comment && (
-                                                    <p className="text-[11px] text-[var(--text-secondary)]">
-                                                        {rev.comment}
-                                                    </p>
-                                                )}
-                                            </div>
-                                            {rev.decision === 'approved' ? (
-                                                <Badge variant="success" className="text-[10px]">
-                                                    <CheckCircle2 className="h-3 w-3" />
-                                                    {t('docs.approvals.decisionApproved')}
-                                                </Badge>
-                                            ) : rev.decision === 'changes_requested' ? (
-                                                <Badge variant="warning" className="text-[10px]">
-                                                    <XCircle className="h-3 w-3" />
-                                                    {t('docs.approvals.decisionChangesRequested')}
-                                                </Badge>
-                                            ) : (
-                                                <Badge variant="outline" className="text-[10px]">
-                                                    <Clock className="h-3 w-3" />
-                                                    {t('docs.approvals.decisionPending')}
-                                                </Badge>
-                                            )}
-                                        </li>
-                                    ))}
-                                </ul>
+                            )}
 
-                                {canDecide && (
-                                    <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-                                        <Textarea
-                                            value={decisionComment}
-                                            rows={2}
-                                            placeholder={t('docs.approvals.commentPlaceholder')}
-                                            onChange={(e) => setDecisionComment(e.target.value)}
-                                            data-testid="approval-decision-comment"
-                                        />
-                                        <div className="flex flex-wrap justify-end gap-2">
-                                            <Button
-                                                type="button"
-                                                variant="outline"
-                                                size="sm"
-                                                disabled={deciding}
-                                                onClick={() => void handleDecision('changes_requested')}
-                                                data-testid="approval-request-changes-btn"
-                                            >
-                                                <XCircle className="h-3.5 w-3.5 text-[var(--warning-fg)]" />
-                                                {t('docs.approvals.requestChangesButton')}
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                disabled={deciding}
-                                                onClick={() => void handleDecision('approved')}
-                                                data-testid="approval-approve-btn"
-                                            >
-                                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                                {t('docs.approvals.approveButton')}
-                                            </Button>
-                                        </div>
-                                    </div>
-                                )}
-                            </section>
-                        )
+                            {pending && activeApproval.has_newer_changes && (
+                                <div
+                                    className="space-y-2 rounded-md border border-[var(--warning-fg)]/30 bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-fg)]"
+                                    data-testid="approval-newer-changes"
+                                >
+                                    <p className="flex items-start gap-1.5">
+                                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                                        {t('docs.approvals.newerChanges', {
+                                            number: activeApproval.submitted_version_number ?? '',
+                                        })}
+                                    </p>
+                                    {canSubmit && activeApproval.can_cancel && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            className="max-sm:h-11"
+                                            disabled={busy || !approvers.preview}
+                                            onClick={startResubmit}
+                                            data-testid="approval-resubmit"
+                                        >
+                                            {t('docs.approvals.resubmit')}
+                                        </Button>
+                                    )}
+                                </div>
+                            )}
+
+                            {activeApproval.note && (
+                                <p className="rounded bg-[var(--bg-surface)] px-2.5 py-2 text-xs wrap-anywhere text-[var(--text-secondary)]">
+                                    {activeApproval.note}
+                                </p>
+                            )}
+
+                            <ApprovalSteps
+                                steps={activeApproval.steps}
+                                closed={!pending}
+                                changes={
+                                    activeApproval.can_change_approvers
+                                        ? {
+                                              searchUrl: `${reviewersUrl}?approval_id=${activeApproval.id}`,
+                                              busy,
+                                              onAdd: (step, userId) =>
+                                                  void change(
+                                                      'PATCH',
+                                                      '/approvers',
+                                                      {
+                                                          add: [userId],
+                                                          stage_order: step.stage_order,
+                                                          approval_id: activeApproval.id,
+                                                      },
+                                                      t('docs.approvals.reviewersUpdatedToast'),
+                                                  ),
+                                              onRemove: (step, userId) =>
+                                                  void change(
+                                                      'PATCH',
+                                                      '/approvers',
+                                                      {
+                                                          remove: [userId],
+                                                          stage_order: step.stage_order,
+                                                          approval_id: activeApproval.id,
+                                                      },
+                                                      t('docs.approvals.reviewersUpdatedToast'),
+                                                  ),
+                                          }
+                                        : undefined
+                                }
+                            />
+
+                            <ApprovalDecisionForm
+                                key={activeApproval.id}
+                                canDecide={activeApproval.can_decide}
+                                canOverride={activeApproval.can_override}
+                                answered={
+                                    myAnswer === 'approved' || myAnswer === 'changes_requested' ? myAnswer : undefined
+                                }
+                                handOver={{
+                                    steps: activeApproval.steps,
+                                    from: activeApproval.hand_over_steps,
+                                    searchUrl: `${reviewersUrl}?approval_id=${activeApproval.id}`,
+                                    requesterId: activeApproval.requested_by_id,
+                                    onHandOver: (stepNumber, userId, comment) =>
+                                        change(
+                                            'POST',
+                                            '/hand-over',
+                                            {
+                                                approval_id: activeApproval.id,
+                                                stage_order: stepNumber,
+                                                user_id: userId,
+                                                comment,
+                                            },
+                                            t('approvalReview.handedOverToast'),
+                                        ),
+                                }}
+                                busy={busy}
+                                onDecide={handleDecision}
+                            />
+
+                            {activeApproval.can_cancel && (
+                                <div className="flex justify-start border-t border-[var(--border-subtle)] pt-3">
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="ghost"
+                                        className="text-[var(--danger-fg)] max-sm:h-11"
+                                        disabled={busy}
+                                        onClick={() => setConfirming('cancel')}
+                                        data-testid="approval-cancel"
+                                    >
+                                        <X className="h-3.5 w-3.5" />
+                                        {t('approvalReview.cancelRequest')}
+                                    </Button>
+                                </div>
+                            )}
+                        </section>
                     )}
 
                     {/* Request New Approval Section */}
-                    {canEdit && !isGuest && (
+                    {loaded && canSubmit && !isGuest && (
                         <>
                             <Separator />
-                            <form onSubmit={(e) => void handleRequestApproval(e)} className="space-y-3">
+                            <form
+                                ref={formRef}
+                                tabIndex={-1}
+                                onSubmit={(e) => void handleRequestApproval(e)}
+                                className="space-y-3 outline-none"
+                            >
                                 <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                                     {t('docs.approvals.requestSectionTitle')}
                                 </h3>
+                                {pending && (
+                                    <p className="text-xs text-[var(--text-muted)]">
+                                        {t('docs.approvals.replacesOpen')}
+                                    </p>
+                                )}
 
-                                <div className="space-y-1.5">
-                                    <Label>{t('docs.approvals.reviewersLabel')}</Label>
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                        {selectedReviewers.map((u) => (
-                                            <span
-                                                key={u.id}
-                                                className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-xs text-[var(--text-primary)]"
-                                            >
-                                                {u.name}
-                                                <button
-                                                    type="button"
-                                                    onClick={() =>
+                                {!approvers.preview ? (
+                                    <PreviewStatus error={approvers.error} onRetry={() => void approvers.reload()} />
+                                ) : approvers.preview.configured ? (
+                                    <div className="space-y-1.5">
+                                        <p className="text-sm font-medium text-[var(--text-primary)]">
+                                            {t('approvalPreview.title')}
+                                        </p>
+                                        <ApproverPreview
+                                            preview={approvers.preview}
+                                            choices={approvers.choices}
+                                            onChoose={approvers.setChoices}
+                                            searchUrl={reviewersUrl}
+                                            currentUserId={currentUserId}
+                                            disabled={busy}
+                                        />
+                                    </div>
+                                ) : (
+                                    <div className="space-y-1.5">
+                                        <Label>{t('docs.approvals.reviewersLabel')}</Label>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            {selectedReviewers.map((u) => (
+                                                <PersonChip
+                                                    key={u.id}
+                                                    name={u.name}
+                                                    onRemove={() =>
                                                         setSelectedReviewers((prev) =>
                                                             prev.filter((item) => item.id !== u.id),
                                                         )
                                                     }
-                                                    className="cursor-pointer text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
-                                                    aria-label={t('common.remove')}
-                                                >
-                                                    <X className="h-3 w-3" />
-                                                </button>
-                                            </span>
-                                        ))}
-                                        <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-                                            <PopoverTrigger asChild>
-                                                <Button
-                                                    type="button"
-                                                    variant="outline"
-                                                    size="sm"
-                                                    data-testid="approval-pick-reviewers"
-                                                >
-                                                    <UserPlus className="h-3.5 w-3.5" />
-                                                    {t('docs.approvals.pickReviewers')}
-                                                </Button>
-                                            </PopoverTrigger>
-                                            <PopoverContent align="start" className="w-64 p-0">
-                                                <Command shouldFilter={false}>
-                                                    <CommandInput
-                                                        value={userQuery}
-                                                        onValueChange={setUserQuery}
-                                                        placeholder={t('common.search')}
-                                                    />
-                                                    <CommandList>
-                                                        <CommandEmpty>{t('common.noResults')}</CommandEmpty>
-                                                        <CommandGroup>
-                                                            {userResults
-                                                                .filter(
-                                                                    (u) =>
-                                                                        !selectedReviewers.some((s) => s.id === u.id),
-                                                                )
-                                                                .map((u) => (
-                                                                    <CommandItem
-                                                                        key={u.id}
-                                                                        value={`${u.name} ${u.email}`}
-                                                                        onSelect={() => {
-                                                                            setSelectedReviewers((prev) => [
-                                                                                ...prev,
-                                                                                u,
-                                                                            ]);
-                                                                            setPickerOpen(false);
-                                                                        }}
-                                                                    >
-                                                                        <span className="min-w-0 flex-1">
-                                                                            <span className="block truncate">
-                                                                                {u.name}
-                                                                            </span>
-                                                                            <span className="block truncate text-[11px] text-[var(--text-muted)]">
-                                                                                {u.email}
-                                                                            </span>
-                                                                        </span>
-                                                                    </CommandItem>
-                                                                ))}
-                                                        </CommandGroup>
-                                                    </CommandList>
-                                                </Command>
-                                            </PopoverContent>
-                                        </Popover>
+                                                />
+                                            ))}
+                                            <ReviewerPicker
+                                                searchUrl={reviewersUrl}
+                                                excludeIds={selectedReviewers.map((u) => u.id)}
+                                                onSelect={(user) => setSelectedReviewers((prev) => [...prev, user])}
+                                                label={t('docs.approvals.pickReviewers')}
+                                                testId="approval-pick-reviewers"
+                                            />
+                                        </div>
                                     </div>
-                                </div>
+                                )}
 
                                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                     <div className="space-y-1">
@@ -569,6 +727,7 @@ export function PageApprovalPanel({
                                         <Input
                                             id="approval-due-at"
                                             type="date"
+                                            min={today()}
                                             value={dueAt}
                                             onChange={(e) => setDueAt(e.target.value)}
                                         />
@@ -585,41 +744,102 @@ export function PageApprovalPanel({
                                     </div>
                                 </div>
 
+                                {publish && (
+                                    <p className="text-xs text-[var(--text-muted)]">
+                                        {t('docs.publish.publishesWhenApproved')}
+                                    </p>
+                                )}
                                 <div className="flex justify-end">
                                     <Button
                                         type="submit"
-                                        disabled={submittingRequest || selectedReviewers.length === 0}
+                                        className="max-sm:h-11"
+                                        disabled={
+                                            busy || !approvers.ready || (!flowDecides && selectedReviewers.length === 0)
+                                        }
                                         data-testid="approval-request-submit"
                                     >
-                                        {t('docs.approvals.submitRequest')}
+                                        {publish
+                                            ? t('docs.publish.sendForApproval')
+                                            : t('docs.approvals.submitRequest')}
                                     </Button>
                                 </div>
                             </form>
                         </>
                     )}
 
-                    {history.length > 1 && (
+                    {loaded && history.length > 0 && (
                         <section className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
                             <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                                 {t('docs.approvals.historyTitle')}
                             </h4>
                             <ul className="space-y-1.5 text-xs">
-                                {history.slice(1).map((item) => (
-                                    <li
-                                        key={item.id}
-                                        className="flex items-center justify-between gap-2 rounded bg-[var(--bg-surface)] px-2.5 py-1.5"
-                                    >
-                                        <ApprovalStatusBadge
-                                            status={item.status}
-                                            editedAfterApproval={item.edited_after_approval}
-                                        />
-                                        <span className="text-[var(--text-muted)]">{fmtDate(item.created_at)}</span>
+                                {history.map((item) => (
+                                    <li key={item.id} className="rounded bg-[var(--bg-surface)] px-2.5 py-1.5">
+                                        <details>
+                                            <summary className="flex cursor-pointer flex-wrap items-center gap-2 py-1 focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:outline-none">
+                                                <ApprovalOutcomeBadge
+                                                    outcome={item.outcome}
+                                                    invalidated={item.invalidated_at !== null}
+                                                />
+                                                {item.submitted_version_number !== null && (
+                                                    <span className="text-[var(--text-secondary)]">
+                                                        {t('docs.approvals.versionShort', {
+                                                            number: item.submitted_version_number,
+                                                        })}
+                                                    </span>
+                                                )}
+                                                <span className="ml-auto text-[var(--text-muted)]">
+                                                    {fmtDate(item.created_at)}
+                                                </span>
+                                            </summary>
+                                            <div className="pt-1.5 pb-1">
+                                                <ApprovalHistory events={item.events} steps={item.steps} />
+                                            </div>
+                                        </details>
                                     </li>
                                 ))}
                             </ul>
                         </section>
                     )}
                 </div>
+
+                {activeApproval?.submitted_version_id && (
+                    <SubmittedVersionDialog
+                        key={activeApproval.submitted_version_id}
+                        pageId={page.id}
+                        versionId={activeApproval.submitted_version_id}
+                        versionNumber={activeApproval.submitted_version_number}
+                        view={versionView}
+                        onViewChange={setVersionView}
+                        hasNewerChanges={activeApproval.has_newer_changes}
+                    />
+                )}
+                <ConfirmDialog
+                    open={confirming === 'cancel'}
+                    onOpenChange={(next) => !next && setConfirming(null)}
+                    title={t('approvalReview.cancelTitle')}
+                    description={t('approvalReview.cancelDesc')}
+                    confirmLabel={t('approvalReview.cancelRequest')}
+                    cancelLabel={t('approvalReview.keepRequest')}
+                    destructive
+                    onConfirm={() =>
+                        void change(
+                            'DELETE',
+                            '',
+                            { approval_id: activeApproval?.id },
+                            t('docs.approvals.cancelledToast'),
+                        )
+                    }
+                />
+                <ConfirmDialog
+                    open={confirming === 'resubmit'}
+                    onOpenChange={(next) => !next && setConfirming(null)}
+                    title={t('docs.approvals.resubmitTitle')}
+                    description={t('docs.approvals.resubmitDesc')}
+                    confirmLabel={t('docs.approvals.resubmit')}
+                    cancelLabel={t('common.cancel')}
+                    onConfirm={handleResubmit}
+                />
             </DialogContent>
         </Dialog>
     );

@@ -16,13 +16,15 @@ use crate::events::{
     PageContentSynced, PageCrdtDeltaBroadcast, PageCreated, PageMetadataUpdated, PagePublished, PageUpdated,
 };
 use crate::models::{
-    DocsPermission, Organization, OrganizationMember, Page, PageAccess, PageApprovalStatus, PageAsset, PageAssetKind,
-    PageContentType, PageFavorite, PageLabel, PageLabelAssignment, PageLog, PageLogEntityType, PagePolicy, PageScope,
-    PageSpace, PageSpacePolicy, PageTemplate, PageVersion, PageVersionReason, Project, ProjectPage, User,
+    DocsPermission, Organization, OrganizationMember, Page, PageAccess, PageAsset, PageAssetKind, PageContentType,
+    PageFavorite, PageLabel, PageLabelAssignment, PageLog, PageLogEntityType, PagePolicy, PageScope, PageSpace,
+    PageSpacePolicy, PageTemplate, PageVersion, PageVersionReason, Project, ProjectPage, User,
 };
+use crate::services::docs_approval_content::keeps_content_elsewhere;
 use crate::services::file_storage::{self, UploadPolicy, UploadRejection};
 use crate::services::page_search::project_ids_for_pages;
-use crate::services::{docs_notifications, docs_permissions, docs_spaces, tiptap};
+use crate::services::docs_publishing::{self, MoveNeedsConfirmation};
+use crate::services::{docs_approvals, docs_notifications, docs_permissions, docs_spaces, tiptap};
 use crate::support::{lexorank, provenance};
 
 const AUTO_SNAPSHOT_INTERVAL_SECS: i64 = 300;
@@ -135,7 +137,8 @@ pub async fn create_page_in_space(actor: &User, params: NewSpacePage<'_>) -> lar
             if params.parent_id.is_some() {
                 invalid!(parent_id => "Blog posts cannot be nested under a parent page.");
             }
-            Some(laravel::now())
+            // Where approval comes first, the post stays a draft until it is published.
+            (!params.space.require_approval_to_publish()).then(laravel::now)
         }
         PageContentType::Page
         | PageContentType::Folder
@@ -700,6 +703,13 @@ pub async fn restore_version(
     version: &PageVersion,
     actor: &User,
 ) -> laravel::Result<Result<Page, ContentSaveError>> {
+    // For these pages a sent version is a record of content kept elsewhere, not the page's text.
+    if version.snapshot_reason == PageVersionReason::Approval && keeps_content_elsewhere(page.content_type) {
+        return Err(laravel::abort_with(
+            422,
+            "This version records what was sent for approval and cannot be restored.",
+        ));
+    }
     let page_id = page.id;
     let pid = page.id as i64;
     let actor_id = actor.id as i64;
@@ -841,76 +851,14 @@ pub async fn dispatch_page_published_event(page: &Page, actor_id: u64, version_n
     }
 }
 
-pub async fn on_page_content_or_title_changed(page: &mut Page, _actor_id: u64) -> laravel::Result<()> {
+pub async fn on_page_content_or_title_changed(page: &mut Page, actor_id: u64) -> laravel::Result<()> {
     if let Err(err) = (crate::jobs::IndexPageEmbeddingsJob { page_id: page.id })
         .dispatch()
         .await
     {
         tracing::warn!(page_id = page.id, error = %err, "Failed to dispatch IndexPageEmbeddingsJob after page update");
     }
-    if page.approval_status != PageApprovalStatus::Approved {
-        return Ok(());
-    }
-
-    let space = page.resolve_space().await?;
-    let behavior = space.as_ref().map_or("mark_edited", PageSpace::approval_edit_behavior);
-    let pid = page.id as i64;
-    let now: Timestamp = laravel::now().into();
-
-    if behavior == "reset_status" {
-        db::transaction(async |_| {
-            db::query!(
-                "UPDATE pages
-                 SET approval_status = 'draft', edited_after_approval = FALSE, updated_at = {now}
-                 WHERE id = {pid}"
-            )
-            .update()
-            .await?;
-            db::query!(
-                "UPDATE page_approvals
-                 SET status = 'draft', edited_after_approval = FALSE, updated_at = {now}
-                 WHERE id = (
-                     SELECT id FROM page_approvals
-                     WHERE page_id = {pid} AND status = 'approved'
-                     ORDER BY decided_at DESC NULLS LAST, id DESC
-                     LIMIT 1
-                 )"
-            )
-            .update()
-            .await?;
-            Ok(())
-        })
-        .await?;
-        page.approval_status = PageApprovalStatus::Draft;
-        page.edited_after_approval = false;
-    } else {
-        db::transaction(async |_| {
-            db::query!(
-                "UPDATE pages
-                 SET edited_after_approval = TRUE, updated_at = {now}
-                 WHERE id = {pid}"
-            )
-            .update()
-            .await?;
-            db::query!(
-                "UPDATE page_approvals
-                 SET edited_after_approval = TRUE, updated_at = {now}
-                 WHERE id = (
-                     SELECT id FROM page_approvals
-                     WHERE page_id = {pid} AND status = 'approved'
-                     ORDER BY decided_at DESC NULLS LAST, id DESC
-                     LIMIT 1
-                 )"
-            )
-            .update()
-            .await?;
-            Ok(())
-        })
-        .await?;
-        page.edited_after_approval = true;
-    }
-
-    Ok(())
+    docs_approvals::page_changed(page, actor_id).await
 }
 
 pub async fn resolve_issue_refs(
@@ -1484,6 +1432,10 @@ pub async fn duplicate_page(actor: &User, source: &Page, opts: DuplicatePageOpti
         }
     };
 
+    let copies_are_drafts = source_space
+        .as_ref()
+        .is_some_and(PageSpace::require_approval_to_publish);
+
     if source.content_type == PageContentType::BlogPost && opts.parent_id.is_some() {
         invalid!(parent_id => "Blog posts cannot be nested under a parent page.");
     }
@@ -1590,8 +1542,9 @@ pub async fn duplicate_page(actor: &User, source: &Page, opts: DuplicatePageOpti
 
             let placeholder_doc = tiptap::empty_doc();
             let placeholder_html = tiptap::to_clean_html("", &placeholder_doc, true, &HashMap::new());
-            let cloned_published_at: Option<Timestamp> =
-                (old_page.content_type == PageContentType::BlogPost).then(|| laravel::now().into());
+            let cloned_published_at: Option<Timestamp> = (old_page.content_type == PageContentType::BlogPost
+                && !copies_are_drafts)
+                .then(|| laravel::now().into());
 
             let new_page = create!(Page {
                 organization_id: org_id,
@@ -1991,9 +1944,44 @@ pub async fn bulk_move(
     project_id: Option<u64>,
     parent_id: Option<u64>,
 ) -> laravel::Result<Vec<u64>> {
-    bulk_move_to_space(actor, org_id, page_ids, None, scope, project_id, parent_id).await
+    bulk_move_to_space(actor, org_id, page_ids, None, scope, project_id, parent_id, false).await
 }
 
+/// Pages, with everything below them, on their way out of a space.
+struct Leaving<'a> {
+    from: Option<PageSpace>,
+    page_ids: &'a [i64],
+}
+
+/// Lets pages leave their spaces: takes back their open approval requests, whose reviewers were
+/// chosen for that space, and refuses unless confirmed when working public links would go along out
+/// of a space that requires approval. Runs inside the transaction that moves the pages.
+async fn leave_spaces(
+    leaving: &[Leaving<'_>],
+    actor_id: Option<u64>,
+    confirm_public_links: bool,
+) -> laravel::Result<()> {
+    let page_ids: Vec<i64> = leaving.iter().flat_map(|pages| pages.page_ids).copied().collect();
+    if page_ids.is_empty() {
+        return Ok(());
+    }
+    db::query!("SELECT id FROM pages WHERE id IN ({...page_ids}) ORDER BY id FOR UPDATE")
+        .select()
+        .await?;
+    if !confirm_public_links {
+        let mut public_links = 0;
+        for pages in leaving {
+            public_links += docs_publishing::links_leaving_approval(pages.from.as_ref(), pages.page_ids).await?;
+        }
+        if public_links > 0 {
+            return Err(MoveNeedsConfirmation { public_links }.into());
+        }
+    }
+    docs_approvals::withdraw_open_requests(&page_ids, actor_id).await
+}
+
+/// `confirm_public_links` accepts that public links go along out of a space that requires approval.
+#[allow(clippy::too_many_arguments)]
 pub async fn bulk_move_to_space(
     actor: &User,
     org_id: u64,
@@ -2002,6 +1990,7 @@ pub async fn bulk_move_to_space(
     scope: Option<&str>,
     project_id: Option<u64>,
     parent_id: Option<u64>,
+    confirm_public_links: bool,
 ) -> laravel::Result<Vec<u64>> {
     let pages = load_and_dedup_bulk_pages(org_id, page_ids).await?;
     for page in &pages {
@@ -2136,7 +2125,16 @@ pub async fn bulk_move_to_space(
     let org_id_i64 = org_id as i64;
     let actor_i64 = actor.id as i64;
 
+    let mut leaving = Vec::new();
+    for (root, _, dest_sid, _, _, ids) in &root_plans {
+        let from = root.resolve_space().await?;
+        if from.as_ref().map(|space| space.id) != *dest_sid {
+            leaving.push(Leaving { from, page_ids: ids });
+        }
+    }
+
     db::transaction(async |_| {
+        leave_spaces(&leaving, Some(actor.id), confirm_public_links).await?;
         let mut last_rank_by_space: HashMap<(Option<u64>, PageScope, Option<u64>), String> = HashMap::new();
         for (root, src_pid, dest_sid, dest_scope, dest_pid, ids) in &root_plans {
             let key = (*dest_sid, *dest_scope, *dest_pid);
@@ -2220,6 +2218,8 @@ pub struct MoveSpaceTarget {
     pub parent_id: Option<u64>,
     pub before_page_id: Option<u64>,
     pub after_page_id: Option<u64>,
+    /// Accepts that public links go along out of a space that requires approval.
+    pub confirm_public_links: bool,
 }
 
 /// Moves a page (and its whole subtree) under a new parent or into another project / the workspace, re-ranking among siblings.
@@ -2256,6 +2256,7 @@ pub async fn move_page_with_actor(page: &Page, target: MoveTarget, actor_id: Opt
             parent_id: target.parent_id,
             before_page_id: target.before_page_id,
             after_page_id: target.after_page_id,
+            confirm_public_links: false,
         },
         actor_id,
     )
@@ -2274,6 +2275,7 @@ pub async fn move_page_to_space(page: &Page, target: MoveSpaceTarget, actor_id: 
     let rank = rank_between_siblings(&siblings, target.before_page_id, target.after_page_id).await?;
 
     let current_project_id = page.project_id().await?;
+    let current_space = page.resolve_space().await?;
     let changes_space =
         page.space_id != Some(target.space_id) || page.scope != target.scope || current_project_id != target.project_id;
     let ids = if changes_space {
@@ -2290,8 +2292,16 @@ pub async fn move_page_to_space(page: &Page, target: MoveSpaceTarget, actor_id: 
     let dst_proj_i64 = target.project_id.map(|id| id as i64);
     let actor_i64 = actor_id.map(|id| id as i64);
     let target_space_i64 = target.space_id as i64;
+    let mut leaving = Vec::new();
+    if current_space.as_ref().map(|space| space.id) != Some(target.space_id) {
+        leaving.push(Leaving {
+            from: current_space,
+            page_ids: &ids,
+        });
+    }
 
     db::transaction(async |_| {
+        leave_spaces(&leaving, actor_id, target.confirm_public_links).await?;
         db::query!(
             "UPDATE pages SET parent_id = {parent}::bigint, sort_order = {rank}, updated_at = {now} WHERE id = {pid}"
         )

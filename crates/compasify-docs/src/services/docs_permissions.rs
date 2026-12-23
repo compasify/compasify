@@ -6,9 +6,9 @@ use serde::Serialize;
 
 pub use crate::models::{DocsPermission, PageSpacePolicy};
 use crate::models::{
-    Group, GroupMember, OrganizationMember, Page, PageAccess, PagePolicy, PageScope, PageShare, PageShareRole,
-    PageShareSubjectType, PageSpace, PageSpaceKind, Project, ProjectPermission, SpaceGuestMembership, SpaceGuestRole,
-    User,
+    Group, GroupMember, OrganizationMember, Page, PageAccess, PageContentType, PagePolicy, PageScope, PageShare,
+    PageShareRole, PageShareSubjectType, PageSpace, PageSpaceKind, Project, ProjectPermission, SpaceGuestMembership,
+    SpaceGuestRole, User,
 };
 use crate::services::permissions::PermissionService;
 
@@ -395,6 +395,9 @@ pub async fn evaluate_page_access(user: &User, page: &Page) -> laravel::Result<E
                 || self_private_role == Some(PageShareRole::Editor)
                 || (page.access == PageAccess::Public && (can_create_edit_space || can_admin_space))
         };
+    if page.is_draft_post() && !editable {
+        return Ok(EffectivePageAccess::denied());
+    }
 
     let restrictable = !is_guest
         && !cap_is_viewer
@@ -547,6 +550,7 @@ pub async fn evaluate_trashed_page_access(user: &User, page: &Page) -> laravel::
 
     let mut ancestor_restricted = false;
     let mut ancestor_cap: Option<PageShareRole> = None;
+    let mut self_private_role: Option<PageShareRole> = None;
 
     for node in &chain {
         let node_id = node.id as u64;
@@ -568,12 +572,30 @@ pub async fn evaluate_trashed_page_access(user: &User, page: &Page) -> laravel::
             return Ok(EffectivePageAccess::denied());
         };
 
-        if node_id != page.id {
+        if node_id == page.id {
+            self_private_role = Some(role);
+        } else {
             ancestor_restricted = true;
             ancestor_cap = Some(match ancestor_cap {
                 None => role,
                 Some(prev) => prev.min(role),
             });
+        }
+    }
+
+    if page.is_draft_post() {
+        let could_edit = page.owned_by_id == user.id
+            || self_private_role == Some(PageShareRole::Editor)
+            || (page.access == PageAccess::Public
+                && match &target_space {
+                    Some(space) => {
+                        has_space_permission(user, space, DocsPermission::CreateEditPages).await?
+                            || has_space_permission(user, space, DocsPermission::AdminSpace).await?
+                    }
+                    None => legacy_space_permissions(user, page).await?.0,
+                });
+        if !could_edit || ancestor_cap == Some(PageShareRole::Viewer) {
+            return Ok(EffectivePageAccess::denied());
         }
     }
 
@@ -589,6 +611,50 @@ pub async fn evaluate_trashed_page_access(user: &User, page: &Page) -> laravel::
         ancestor_cap,
         restricted_ancestor: None,
     })
+}
+
+/// The organization's blog drafts that are hidden from this person, for queries that find pages
+/// without judging each one. The answer comes from [`evaluate_page_access`].
+pub async fn hidden_draft_ids(user: &User, organization_id: u64) -> laravel::Result<HashSet<u64>> {
+    let drafts = Page::query()
+        .filter(
+            Page::organization_id.eq(organization_id)
+                & Page::content_type.eq(PageContentType::BlogPost)
+                & Page::published_at.is_null()
+                & Page::deleted_at.is_null()
+                & Page::owned_by_id.ne(user.id),
+        )
+        .get()
+        .await?;
+    if drafts.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let is_guest = PagePolicy::membership(user, organization_id)
+        .await?
+        .is_some_and(|member| member.role.is_guest());
+
+    // For a member, every open top-level post of a space has the same answer.
+    let mut by_space: HashMap<u64, bool> = HashMap::new();
+    let mut hidden = HashSet::new();
+    for draft in drafts {
+        let shared_answer = draft
+            .space_id
+            .filter(|_| !is_guest && draft.access == PageAccess::Public && draft.parent_id.is_none());
+        let viewable = match shared_answer.and_then(|space_id| by_space.get(&space_id)) {
+            Some(viewable) => *viewable,
+            None => {
+                let viewable = evaluate_page_access(user, &draft).await?.viewable;
+                if let Some(space_id) = shared_answer {
+                    by_space.insert(space_id, viewable);
+                }
+                viewable
+            }
+        };
+        if !viewable {
+            hidden.insert(draft.id);
+        }
+    }
+    Ok(hidden)
 }
 
 /// Returns true if `page_id` or any of its ancestors (up to depth 64) is Private or cyclic.

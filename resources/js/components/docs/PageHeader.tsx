@@ -140,6 +140,7 @@ export function PageHeader({
     onOpenChangeRequests,
     onOpenAiAssistant,
     publishBusy = false,
+    publishNeedsApproval = false,
     isEditing = true,
     canSuggest = false,
     onEnterEdit,
@@ -193,6 +194,8 @@ export function PageHeader({
     onOpenChangeRequests?: () => void;
     onOpenAiAssistant?: () => void;
     publishBusy?: boolean;
+    /** Publishing starts with sending the page for approval. */
+    publishNeedsApproval?: boolean;
     isEditing?: boolean;
     canSuggest?: boolean;
     onEnterEdit?: () => void;
@@ -431,10 +434,18 @@ export function PageHeader({
                                                 data-testid="page-publish-update"
                                                 className={`h-8 px-3 text-xs ${onOpenNamedVersion ? 'rounded-r-none' : ''}`}
                                             >
-                                                {publishBusy ? t('docs.publish.updating') : t('docs.publish.update')}
+                                                {publishBusy
+                                                    ? t('docs.publish.updating')
+                                                    : publishNeedsApproval
+                                                      ? t('docs.publish.sendForApproval')
+                                                      : t('docs.publish.update')}
                                             </Button>
                                         </TooltipTrigger>
-                                        <TooltipContent>{t('docs.publish.updateTooltip')}</TooltipContent>
+                                        <TooltipContent>
+                                            {publishNeedsApproval
+                                                ? t('docs.publish.sendForApprovalTooltip')
+                                                : t('docs.publish.updateTooltip')}
+                                        </TooltipContent>
                                     </Tooltip>
                                     <DropdownMenu>
                                         <DropdownMenuTrigger asChild>
@@ -455,7 +466,9 @@ export function PageHeader({
                                                 data-testid="page-publish-silent"
                                             >
                                                 <BellOff className="h-3.5 w-3.5" />
-                                                {t('docs.publish.updateWithoutNotifying')}
+                                                {publishNeedsApproval
+                                                    ? t('docs.publish.sendWithoutNotifying')
+                                                    : t('docs.publish.updateWithoutNotifying')}
                                             </DropdownMenuItem>
                                             {onOpenNamedVersion && (
                                                 <DropdownMenuItem

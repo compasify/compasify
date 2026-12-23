@@ -652,17 +652,23 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                                                         <Badge variant="primary" className="text-[10px]">
                                                             {t('docs.blog.badge')}
                                                         </Badge>
+                                                        {!post.published_at && (
+                                                            <Badge variant="outline" data-testid="blog-draft-badge">
+                                                                {t('docs.blog.draftBadge')}
+                                                            </Badge>
+                                                        )}
                                                         <VerificationStatusBadge status={post.verification_status} />
                                                         <ApprovalStatusBadge status={post.approval_status} />
                                                     </div>
                                                     <p className="text-xs text-[var(--text-muted)]">
-                                                        {t('docs.blog.publishedAt', {
-                                                            date: new Date(
-                                                                post.published_at ?? post.updated_at,
-                                                            ).toLocaleDateString(locale === 'vi' ? 'vi-VN' : 'en-US', {
-                                                                dateStyle: 'medium',
-                                                            }),
-                                                        })}
+                                                        {!post.published_at
+                                                            ? t('docs.blog.draftNotice')
+                                                            : t('docs.blog.publishedAt', {
+                                                                  date: new Date(post.published_at).toLocaleDateString(
+                                                                      locale === 'vi' ? 'vi-VN' : 'en-US',
+                                                                      { dateStyle: 'medium' },
+                                                                  ),
+                                                              })}
                                                     </p>
                                                 </div>
                                             </div>

@@ -34,7 +34,40 @@ const DEFAULT_ORG_AI_CONFIG: AiProviderConfigSummary = {
 };
 
 export default function OrganizationSettings(props: OrganizationSettingsProps) {
-    return <Settings key={props.organization?.id} {...props} />;
+    const { url } = usePage();
+    const isAiTab = new URLSearchParams(url.split('#')[0].split('?')[1] ?? '').get('tab') === 'ai';
+    return isAiTab ? (
+        <AiSettings key={props.organization?.id} {...props} />
+    ) : (
+        <Settings key={props.organization?.id} {...props} />
+    );
+}
+
+/** AI has its own page so it can be found without scrolling through the organization profile. */
+function AiSettings({ organization, canManage, aiConfig }: OrganizationSettingsProps) {
+    const { t } = useTranslation();
+    return (
+        <OrgAdminLayout maxWidth="max-w-3xl">
+            <Head title={t('orgs.aiSettingsTitle')} />
+            <div className="space-y-6">
+                <div>
+                    <h1 className="text-2xl font-bold tracking-tight">{t('orgs.aiSettingsTitle')}</h1>
+                    <p className="text-sm text-[var(--text-muted)]">{t('orgs.aiSettingsSubtitle')}</p>
+                </div>
+                {organization && canManage ? (
+                    <AiProviderSettingsCard
+                        id="ai-settings"
+                        scope="organization"
+                        initialConfig={aiConfig ?? { ...DEFAULT_ORG_AI_CONFIG, organization_id: organization.id }}
+                        canManage={canManage}
+                        endpointBase="/organizations/settings/ai"
+                    />
+                ) : (
+                    <p className="text-sm text-[var(--text-muted)]">{t('orgs.aiSettingsForbidden')}</p>
+                )}
+            </div>
+        </OrgAdminLayout>
+    );
 }
 
 function Settings({ organization, iconUrl, canManage, canCreateOrganization, aiConfig }: OrganizationSettingsProps) {
@@ -283,16 +316,6 @@ function Settings({ organization, iconUrl, canManage, canCreateOrganization, aiC
                         </Card>
                     )}
                 </div>
-
-                {organization && canManage && (
-                    <AiProviderSettingsCard
-                        id="ai-settings"
-                        scope="organization"
-                        initialConfig={aiConfig ?? { ...DEFAULT_ORG_AI_CONFIG, organization_id: organization.id }}
-                        canManage={canManage}
-                        endpointBase="/organizations/settings/ai"
-                    />
-                )}
             </div>
         </OrgAdminLayout>
     );

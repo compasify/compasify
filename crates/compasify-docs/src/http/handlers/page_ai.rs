@@ -5,9 +5,11 @@ use serde_json::json;
 
 use crate::http::guards;
 use crate::models::{
-    AiConfigScope, OrganizationPolicy, Page, PagePolicy, PageSpace, PageSpacePolicy, Project, ProjectPolicy, User,
+    AiConfigScope, OrganizationPolicy, Page, PagePolicy, PageSpace, PageSpacePolicy, PageVersion, Project,
+    ProjectPolicy, User,
 };
 use crate::services::audit_logger::AuditLogger;
+use crate::services::docs_approval_content;
 use crate::services::page_ai::{self, PageAiError, UpsertAiConfigInput};
 use compasify_core::services::org_context::ensure_user_has_organization;
 
@@ -234,6 +236,14 @@ pub async fn summarize_diff(
     user.authorize(PagePolicy::view, &page).await?;
     ensure_api_page_token_scope(&page, &request).await?;
     let form: SummarizeDiffInput = request.validate().await?;
+    for version_id in [form.from_version, form.to_version] {
+        if let Some(version) = PageVersion::find(version_id)
+            .await?
+            .filter(|version| version.page_id == page.id)
+        {
+            docs_approval_content::ensure_version_readable(&user, &page, &version).await?;
+        }
+    }
 
     match page_ai::summarize_diff(&page, form.from_version, form.to_version).await {
         Ok(res) => Ok(Json(res)

@@ -53,6 +53,10 @@ fn schedule(schedule: &mut Schedule) {
         .name("expire-due-docs-verifications")
         .hourly();
     schedule
+        .call(send_approval_reminders)
+        .name("send-approval-reminders")
+        .hourly();
+    schedule
         .call(process_docs_retention_policies)
         .name("run-docs-retention-policies")
         .daily();
@@ -109,6 +113,11 @@ pub async fn process_automated_cycle_cadences() -> laravel::Result<()> {
 
 pub async fn process_docs_verification_expiry() -> laravel::Result<()> {
     let _ = crate::services::docs_governance::expire_due_verifications().await?;
+    Ok(())
+}
+
+pub async fn send_approval_reminders() -> laravel::Result<()> {
+    let _ = compasify_approvals::reminders::send_due().await?;
     Ok(())
 }
 

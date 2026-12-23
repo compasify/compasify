@@ -15,6 +15,10 @@ mod ai_and_automation_probes;
 mod api_markdown_confluence;
 #[path = "docs/api_v1_parity.rs"]
 mod api_v1_parity;
+#[path = "docs/approval_before_publishing.rs"]
+mod approval_before_publishing;
+#[path = "docs/approval_revisions.rs"]
+mod approval_revisions;
 #[path = "docs/approvals_verified_analytics.rs"]
 mod approvals_verified_analytics;
 #[path = "docs/automation_and_webhooks.rs"]

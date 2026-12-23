@@ -316,7 +316,7 @@ export function EditorAiMenu({
                         <div className="space-y-1 px-2 py-1.5 text-[11px] text-[var(--text-muted)]">
                             <p>{t('ui.editorAiNotConfigured')}</p>
                             <Link
-                                href="/organizations/settings#ai-settings"
+                                href="/organizations/settings?tab=ai"
                                 data-testid="editor-ai-open-settings-link"
                                 className="inline-block font-medium text-[var(--accent-fg)] hover:underline"
                             >

@@ -33,9 +33,8 @@ pub use page_change_request::*;
 pub use page_database::*;
 pub use page_embedding::{AiConfigScope, AiProviderConfig, AiProviderConfigSummary, AiProviderKind, PageEmbedding};
 pub use page_governance::{
-    AssetExtractionStatus, PageAnalyticsDaily, PageApproval, PageApprovalFactory, PageApprovalReviewer,
-    PageApprovalStatus, PageAssetSearchText, PageVerificationStatus, PageViewEvent, PageViewSource, ReviewerDecision,
-    SearchZeroResult, SpaceRetentionPolicy, SpaceRetentionPolicyFactory,
+    AssetExtractionStatus, PageAnalyticsDaily, PageApprovalStatus, PageAssetSearchText, PageVerificationStatus,
+    PageViewEvent, PageViewSource, SearchZeroResult, SpaceRetentionPolicy, SpaceRetentionPolicyFactory,
 };
 pub use page_import::{PageImportBatch, PageImportBatchPolicy, PageRedirect};
 pub use page_space::{

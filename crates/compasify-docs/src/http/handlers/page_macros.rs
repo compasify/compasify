@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::events::PageCrdtDeltaBroadcast;
 use crate::models::{Page, PagePolicy, User, space_requires_change_requests};
-use crate::services::{docs, docs_collab, docs_git_sync, docs_macros, tiptap};
+use crate::services::{docs, docs_approvals, docs_collab, docs_git_sync, docs_macros, tiptap};
 use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::query]
@@ -255,6 +255,7 @@ pub async fn toggle_inline_task(
         let crdt_bytes = docs_collab::sync_crdt_from_doc(page_id, &clean_doc).await?;
 
         let updated = Page::find_or_fail(page_id).await?;
+        docs_approvals::follow_task_tick(page_id, current.content_version, updated.content_version).await?;
         docs::sync_page_logs(&updated, &clean_doc, user.id).await?;
         Ok(Some((updated, crdt_bytes)))
     })

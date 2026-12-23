@@ -26,3 +26,21 @@ GitHub workflow reruns keep the same public run ID. A higher `run_attempt` start
 Historical Automation deliveries in `integration_delivery_logs` may contain secrets. Review and carefully scrub **`target_url`**, **`payload_excerpt`**, and **`error_message`** together: a credential can appear in a URL path or query, a nested payload field, or text echoed in an error. Scope changes to the affected Automation rows, preserve non-secret audit fields and retention requirements, and restrict access to any backups or exports that still contain the original values. Avoid dumping the raw fields into tickets, notes, or shell logs while reviewing them.
 
 Review and rotate affected credentials at their issuer, revoke exposed values, and update the configured rules and sending integrations. Include older cloned rules: review their saved webhook URLs, headers, and action payloads for copied credentials, even if the original rule has already been updated. Scrubbing a log does not revoke the credential.
+
+## Approvals: one shared record for pages and project items
+
+Migrations `2026_12_22_000003` to `2026_12_22_000005` move page approvals into the shared approval tables. Stop the app, queue and scheduler, take a backup of the database, then start the new release. A count mismatch aborts the migration and leaves the database as it was.
+
+After the upgrade:
+
+- An open page request whose text changed since it was sent asks its reviewers again. A page that was only **renamed** after it was sent cannot be told apart, because renaming did not count as a new version: the answers already given are kept. Ask authors to send such pages again if the new title matters.
+- Open requests on whiteboard, database and Smart Link pages have no saved copy of what was sent; any later change marks them as edited.
+- Phase gate requests sent before the upgrade do not change their gate when answered. Send the gate for approval again if the answer should open or close it.
+- Pages that claimed to be in review without any request return to draft, and their last-updated time is the time of the upgrade.
+
+### Going back to the previous release
+
+Starting the previous image alone is not enough: it cannot read page versions saved for approval, and its project approval list would show page requests. Use one of these two routes, with the app, queue and scheduler stopped:
+
+- Restore the backup taken before the upgrade. Everything written since is lost.
+- Back up again, then run the rollback script once: `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/rollback-shared-approvals.sql`. It keeps pages, versions and the old approval records. Page approval requests and answers recorded by the new release are removed, so requests answered or withdrawn there are open again, and pages first sent there return to draft. The next upgrade copies the old records again.

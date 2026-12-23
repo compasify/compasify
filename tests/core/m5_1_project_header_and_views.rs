@@ -528,7 +528,8 @@ async fn project_views_config_and_r2_guard_work(app: Application) -> laravel::Re
     assert_eq!(gov_page.page().props["project"]["key"], "VWS");
     assert_eq!(gov_page.page().props["canEdit"], true);
     assert_eq!(gov_page.page().props["canAdminister"], true);
-    assert!(!gov_page.page().props["members"].as_array().unwrap().is_empty());
+    // Reviewers are searched on demand, so the page no longer carries the member list.
+    assert!(gov_page.page().props.get("members").is_none());
     assert!(gov_page.page().props["approvals"].is_array());
 
     let wb_page = app

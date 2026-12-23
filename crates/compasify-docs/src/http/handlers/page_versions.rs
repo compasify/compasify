@@ -1,4 +1,3 @@
-use laravel::db;
 use laravel::http::{Created, Response};
 use laravel::model::update;
 use laravel::prelude::*;
@@ -6,8 +5,8 @@ use laravel::validation::{Sometimes, invalid};
 use serde_json::json;
 
 use crate::http::handlers::pages::{version_summary, versions_for, wants_json};
-use crate::models::{Page, PagePolicy, PageVersion, PageVersionReason, User};
-use crate::services::{docs, docs_diff, docs_notifications};
+use crate::models::{Page, PageContentType, PagePolicy, PageVersion, PageVersionReason, User};
+use crate::services::{docs, docs_approval_content, docs_diff, docs_notifications, docs_publishing, tiptap};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -30,7 +29,7 @@ pub struct VersionDiffQuery {
     pub to: Option<u64>,
 }
 
-fn normalize_version_name(raw: Option<String>) -> laravel::Result<Option<String>> {
+pub(crate) fn normalize_version_name(raw: Option<String>) -> laravel::Result<Option<String>> {
     let Some(val) = raw else {
         return Ok(None);
     };
@@ -44,7 +43,7 @@ fn normalize_version_name(raw: Option<String>) -> laravel::Result<Option<String>
     Ok(Some(trimmed.to_owned()))
 }
 
-fn normalize_version_note(raw: Option<String>) -> laravel::Result<Option<String>> {
+pub(crate) fn normalize_version_note(raw: Option<String>) -> laravel::Result<Option<String>> {
     let Some(val) = raw else {
         return Ok(None);
     };
@@ -83,20 +82,11 @@ pub async fn store(
         (None, None, true)
     };
 
-    let page_id = page.id;
-    let mut version = db::transaction(async |_| {
-        let current = Page::find_or_fail(page_id).await?;
-        let mut snap = docs::snapshot(&current, user.id, PageVersionReason::Manual).await?;
-        if version_name.is_some() || version_note.is_some() {
-            update!(snap {
-                version_name: version_name.as_deref(),
-                version_note: version_note.as_deref(),
-            })
-            .await?;
-        }
-        Ok(snap)
-    })
-    .await?;
+    let published = docs_publishing::publish(page.id, &user, version_name.as_deref(), version_note.as_deref()).await;
+    let mut version = match published {
+        Ok(version) => version,
+        Err(error) => return docs_publishing::approval_required_response(error),
+    };
     version.load(PageVersion::author).await?;
 
     let notified_watchers = if notify_watchers {
@@ -140,6 +130,7 @@ pub async fn show(
         return Err(laravel::abort(404));
     }
     user.authorize(PagePolicy::view, &page).await?;
+    docs_approval_content::ensure_version_readable(&user, &page, &page_version).await?;
     page_version.load(PageVersion::author).await?;
 
     let mut payload = version_summary(&page_version);
@@ -223,31 +214,58 @@ pub async fn diff(
     }
     user.authorize(PagePolicy::view, &page).await?;
     let Some(from_id) = query.from else {
-        invalid!(from => "Both 'from' and 'to' version IDs are required.");
-    };
-    let Some(to_id) = query.to else {
-        invalid!(to => "Both 'from' and 'to' version IDs are required.");
+        invalid!(from => "A 'from' version ID is required.");
     };
 
     let mut from_version = PageVersion::find(from_id).await?.or_abort(404)?;
-    let mut to_version = PageVersion::find(to_id).await?.or_abort(404)?;
-    if from_version.page_id != page.id || to_version.page_id != page.id {
+    if from_version.page_id != page.id {
         return Err(laravel::abort(404));
     }
-
+    docs_approval_content::ensure_version_readable(&user, &page, &from_version).await?;
     from_version.load(PageVersion::author).await?;
-    to_version.load(PageVersion::author).await?;
 
-    let result = docs_diff::diff_documents(
-        &from_version.title,
-        &from_version.content_json,
-        &to_version.title,
-        &to_version.content_json,
-    );
+    // Without `to`, the version is compared with the page as it stands, leaving out what is still
+    // only suggested, as the approval check does.
+    let (to_version, result) = match query.to {
+        Some(to_id) => {
+            let mut to_version = PageVersion::find(to_id).await?.or_abort(404)?;
+            if to_version.page_id != page.id {
+                return Err(laravel::abort(404));
+            }
+            docs_approval_content::ensure_version_readable(&user, &page, &to_version).await?;
+            to_version.load(PageVersion::author).await?;
+            let result = docs_diff::diff_documents(
+                &from_version.title,
+                &from_version.content_json,
+                &to_version.title,
+                &to_version.content_json,
+            );
+            (Some(to_version), result)
+        }
+        None => {
+            // A sent version is compared with the page as a reviewer would be sent it now.
+            let current = if from_version.snapshot_reason == PageVersionReason::Approval {
+                if page.content_type == PageContentType::Database {
+                    let shown = docs_approval_content::database_id_of(&page);
+                    docs_approval_content::ensure_database_readable(&user, shown).await?;
+                }
+                docs_approval_content::reviewed_document(&page).await?
+            } else {
+                page.content_json.clone()
+            };
+            let result = docs_diff::diff_documents(
+                &from_version.title,
+                &tiptap::approved_document(&from_version.content_json),
+                &page.title,
+                &tiptap::approved_document(&current),
+            );
+            (None, result)
+        }
+    };
 
     Ok(Json(json!({
         "from_version": version_summary(&from_version),
-        "to_version": version_summary(&to_version),
+        "to_version": to_version.as_ref().map(version_summary),
         "title_changed": result.title_changed,
         "old_title": result.old_title,
         "new_title": result.new_title,

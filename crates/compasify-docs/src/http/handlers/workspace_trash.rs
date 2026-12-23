@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use compasify_approvals::engine;
 use laravel::auth::Access;
 use laravel::db;
 use laravel::http::Response;
@@ -13,7 +14,7 @@ use crate::http::handlers::pages::wants_json;
 use crate::models::{
     DocsPermission, Page, PageAccess, PageAsset, PagePolicy, PageScope, PageSpacePolicy, User, UserSummary,
 };
-use crate::services::{docs_permissions, docs_spaces, file_storage};
+use crate::services::{docs_approvals, docs_permissions, docs_spaces, file_storage};
 use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::query]
@@ -321,6 +322,7 @@ pub async fn purge(
         db::query!("DELETE FROM pages WHERE id IN ({...subtree_i64})")
             .delete()
             .await?;
+        engine::delete_for_subjects(docs_approvals::ENTITY_TYPE, &subtree_u64).await?;
 
         Ok(assets)
     })

@@ -8,6 +8,7 @@ import {
     Clock,
     Compass,
     DollarSign,
+    FileCheck2,
     Files,
     Filter,
     FolderKanban,
@@ -32,6 +33,7 @@ import {
     Users,
     Zap,
 } from 'lucide-react';
+import { useWaitingApprovals } from '@/components/approvals/useWaitingApprovals';
 import { ProjectAvatar } from '@/components/icons/JiraIcons';
 import { PluginIcon } from '@/components/integrations/PluginUiSlotRenderer';
 import { useTranslation } from '@/i18n';
@@ -45,14 +47,18 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
     const { t } = useTranslation();
     const { url, props } = usePage<SharedPageProps>();
     const [path] = url.split('?');
+    const organization = props.auth?.activeOrganization ?? null;
+    const isGuest = props.auth?.isGuest === true;
+    const waiting = useWaitingApprovals(isGuest ? null : (organization?.id ?? null));
 
     const starred = new Set(props.starredProjectIds);
     const projects = (props.navProjects ?? [])
         .map((p) => ({ ...p, starred: p.is_starred || starred.has(p.id) }))
         .sort((a, b) => Number(b.starred) - Number(a.starred));
-    const links = [
+    const links: { href: string; icon: typeof House; label: string; count?: number }[] = [
         { href: '/your-work', icon: House, label: t('nav.yourWork') },
         { href: '/my-tasks', icon: ListChecks, label: t('nav.myTasks') },
+        ...(isGuest ? [] : [{ href: '/approvals/inbox', icon: FileCheck2, label: t('nav.approvals'), count: waiting }]),
         { href: '/issues', icon: ListTodo, label: t('nav.allIssues') },
         { href: '/filters', icon: Filter, label: t('nav.filters') },
         { href: '/dashboards', icon: LayoutDashboard, label: t('nav.dashboards') },
@@ -94,12 +100,12 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
     return (
         <nav aria-label={t('nav.menu')} className="space-y-3 py-2">
             <div>
-                {links.map(({ href, icon: Icon, label }) => (
+                {links.map(({ href, icon: Icon, label, count = 0 }) => (
                     <Link
                         key={href}
                         href={href}
                         onClick={onNavigate}
-                        data-testid={`${onNavigate ? 'mobile-' : ''}nav-${href.slice(1)}`}
+                        data-testid={`${onNavigate ? 'mobile-' : ''}nav-${href.split('/')[1]}`}
                         aria-current={
                             path === href || path.startsWith(`${href}/`) || (path === '/' && href === '/your-work')
                                 ? 'page'
@@ -109,6 +115,12 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
                     >
                         <Icon className="size-4 shrink-0" />
                         {label}
+                        {count > 0 && (
+                            <span className="ml-auto rounded-full bg-[var(--accent-subtle)] px-1.5 text-[11px] font-semibold text-[var(--accent-fg)]">
+                                <span aria-hidden="true">{count > 99 ? '99+' : count}</span>
+                                <span className="sr-only">{t('approvalInbox.waitingCount', { count })}</span>
+                            </span>
+                        )}
                     </Link>
                 ))}
             </div>

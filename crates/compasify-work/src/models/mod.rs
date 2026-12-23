@@ -6,6 +6,7 @@ mod project_parity;
 mod project_template;
 mod table_view;
 
+pub use compasify_approvals::models::{ApprovalDecision, ApprovalRequest, ApprovalStage};
 pub use compasify_work_core::models::*;
 pub use dashboard::{
     Dashboard, DashboardFactory, DashboardGadget, DashboardGadgetFactory, DashboardLayout, DashboardPolicy,

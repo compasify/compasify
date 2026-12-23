@@ -54,6 +54,25 @@ fn valid_board_filters(snapshot: &Value) -> bool {
         })
 }
 
+/// Request input arrives with empty strings turned into null, but an empty search or JQL is a
+/// normal part of a board snapshot, which is stored and read back as text.
+fn restore_empty_board_text(settings: &mut Value) {
+    let Some(views) = settings.get_mut("viewSettings").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for view in views.values_mut() {
+        for path in [
+            "/boardFilters/jql",
+            "/boardFilters/search",
+            "/boardFilters/filters/text",
+        ] {
+            if let Some(text) = view.pointer_mut(path).filter(|text| text.is_null()) {
+                *text = json!("");
+            }
+        }
+    }
+}
+
 fn valid_pin_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
@@ -223,7 +242,8 @@ pub async fn update(
 ) -> laravel::Result<Json<Value>> {
     user.authorize(ProjectPolicy::browse, &project).await?;
     let (form, _) = input.into_parts();
-    let settings = form.settings;
+    let mut settings = form.settings;
+    restore_empty_board_text(&mut settings);
     let replaces_pins = settings.get("pinnedViews").is_some() || settings.get("pinnedLists").is_some();
     if replaces_pins && form.expected_revision.is_none() {
         invalid!(expected_revision => "The current preferences revision is required to replace pins.");

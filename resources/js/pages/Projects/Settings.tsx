@@ -7,6 +7,7 @@ import {
     DangerZoneSection,
     TemplatesSettingsSection,
 } from '@/components/projects/settings/AppearanceTemplatesAgentsDangerSections';
+import { ApprovalFlowSection } from '@/components/projects/settings/ApprovalFlowSection';
 import {
     AppsSettingsSection,
     AutomationSettingsSection,
@@ -276,6 +277,10 @@ export default function ProjectSettings({
             title: t('projects.settingsHeaders.schemesTitle'),
             subtitle: t('projects.settingsHeaders.schemesSubtitle'),
         },
+        approvals: {
+            title: t('projects.settingsHeaders.approvalsTitle'),
+            subtitle: t('projects.settingsHeaders.approvalsSubtitle'),
+        },
         integrations: {
             title: t('projects.settingsHeaders.integrationsTitle'),
             subtitle: t('projects.settingsHeaders.integrationsSubtitle'),
@@ -459,6 +464,10 @@ export default function ProjectSettings({
                     governanceBundles={governanceBundles}
                     canManageSchemes={canManageSchemes}
                 />
+            )}
+
+            {activeSection === 'approvals' && (
+                <ApprovalFlowSection projectId={project.id} canAdminister={canAdminister} />
             )}
 
             {activeSection === 'integrations' && (

@@ -29,8 +29,8 @@ use crate::services::docs::{self, NewSpacePage};
 use crate::services::docs_collab::{self, SectionPatchError};
 use crate::services::page_search::PageSearchService;
 use crate::services::{
-    agent_runtime_settings, docs_change_requests, docs_cql, docs_diff, docs_notifications, docs_permissions,
-    docs_spaces, tiptap,
+    agent_runtime_settings, docs_approval_content, docs_change_requests, docs_cql, docs_diff, docs_notifications,
+    docs_permissions, docs_spaces, tiptap,
 };
 use crate::support::provenance::{self, ActorType};
 
@@ -522,6 +522,9 @@ async fn dispatch(user: &User, who: agent_runs::Principal, digest: &str, call: C
             let mut from_version = PageVersion::find(input.from_version as u64).await?.or_abort(404)?;
             let mut to_version = PageVersion::find(input.to_version as u64).await?.or_abort(404)?;
             laravel::abort_unless(from_version.page_id == page.id && to_version.page_id == page.id, 404)?;
+            for version in [&from_version, &to_version] {
+                docs_approval_content::ensure_version_readable(user, &page, version).await?;
+            }
             from_version.load(PageVersion::author).await?;
             to_version.load(PageVersion::author).await?;
             let from_doc = tiptap::agent_document(&from_version.content_json);

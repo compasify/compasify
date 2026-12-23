@@ -1,32 +1,72 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
+use compasify_approvals::engine::{self, Capacity, Submission};
+use compasify_approvals::resolver::{self, Choices, Selection, Sent, preview_conflict};
+use compasify_approvals::views::{self, ReviewerView, Timelines};
+use compasify_approvals::{ApprovalRequest, Verdict};
 use laravel::auth::Access;
 use laravel::db;
-use laravel::http::{Created, Response};
+use laravel::http::{Created, Response, StatusCode};
 use laravel::inertia;
-use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use laravel::validation::{ValidRequest, invalid};
+use laravel::validation::{Sometimes, ValidRequest, Validate, invalid};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::events::{PageApprovalRequested, PageApproved};
-use crate::http::handlers::pages::wants_json;
-use crate::models::{
-    OrganizationMember, Page, PageApproval, PageApprovalReviewer, PageApprovalStatus, PagePolicy, PageSpace,
-    ProjectPage, ReviewerDecision, User,
-};
+use crate::events::PageApprovalRequested;
+use crate::http::handlers::page_versions::{normalize_version_name, normalize_version_note};
+use crate::http::handlers::pages::{broadcast_metadata, wants_json};
+use crate::models::{Page, PageApprovalStatus, PagePolicy, User};
 use crate::services::audit_logger::AuditLogger;
-use crate::services::{docs, docs_governance, docs_notifications};
+use crate::services::docs_publishing::{self, PublishIntent};
+use crate::services::{docs, docs_approvals, docs_governance};
 use crate::support::provenance::{self, ActorType};
+
+const NO_ACTIVE_REQUEST: &str = "There is no active approval request for this page.";
+
+fn not_the_open_request() -> laravel::Error {
+    laravel::abort_with(
+        409,
+        "This approval request is no longer open. Reload the page to see the current one.",
+    )
+}
+
+/// How to publish the version once it is approved.
+#[derive(Clone, Debug, Default, Deserialize, Validate)]
+pub struct PublishInput {
+    pub version_name: Option<String>,
+    pub version_note: Option<String>,
+    pub notify_watchers: Option<bool>,
+}
+
+impl PublishInput {
+    fn into_intent(self) -> laravel::Result<PublishIntent> {
+        Ok(PublishIntent {
+            version_name: normalize_version_name(self.version_name)?,
+            version_note: normalize_version_note(self.version_note)?,
+            notify_watchers: self.notify_watchers.unwrap_or(true),
+        })
+    }
+}
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct StoreApprovalInput {
+    /// Reviewers picked without naming a step of the space's approval flow.
+    #[serde(default)]
     pub reviewer_ids: Vec<u64>,
+    /// Reviewers picked for steps of the flow, by step number.
+    #[serde(default)]
+    pub approver_choices: Choices,
+    /// From the preview the sender saw; refused with 409 when the flow now finds other people.
+    #[validate(max_length(64))]
+    pub preview_token: Option<String>,
     pub due_at: Option<Timestamp>,
     #[validate(max_length(2000))]
     pub note: Option<String>,
+    /// Publishes the sent version when it is approved, in a space that requires approval first.
+    pub publish: Option<PublishInput>,
 }
 
 #[laravel::input]
@@ -36,21 +76,51 @@ pub struct DecideApprovalInput {
     pub decision: String,
     #[validate(max_length(2000))]
     pub comment: Option<String>,
+    /// The request the reviewer is looking at; a different open request is refused.
+    pub approval_id: Option<u64>,
+    /// `true` settles the step as a space administrator in place of its reviewers; `false` answers
+    /// as a reviewer and is refused otherwise. Left out, it follows whether you are a reviewer.
+    #[serde(rename = "override")]
+    pub override_stage: Option<bool>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ChangeApproversInput {
+    pub add: Option<Vec<u64>>,
+    pub remove: Option<Vec<u64>>,
+    /// Defaults to the current step.
+    pub stage_order: Option<i32>,
+    /// A new due date, or `null` for none.
+    pub due_at: Sometimes<Option<Timestamp>>,
+    /// The request being looked at; a different open request is refused.
+    pub approval_id: Option<u64>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct HandOverApprovalInput {
+    /// The request being looked at; a different open request is refused.
+    pub approval_id: u64,
+    /// Who takes over.
+    pub user_id: u64,
+    /// Defaults to the current step.
+    pub stage_order: Option<i32>,
+    #[validate(max_length(2000))]
+    pub comment: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct CancelApprovalInput {
+    /// The request being looked at; a different open request is refused.
+    pub approval_id: Option<u64>,
 }
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct VerifyPageInput {
     pub ttl_days: Option<i64>,
-}
-
-#[derive(db::FromRow)]
-struct LockedApprovalRow {
-    #[allow(dead_code)]
-    id: i64,
-    status: String,
-    #[allow(dead_code)]
-    requested_by_id: i64,
 }
 
 pub async fn reject_guest(user: &User, organization_id: u64, message: &str) -> laravel::Result<()> {
@@ -63,88 +133,138 @@ pub async fn reject_guest(user: &User, organization_id: u64, message: &str) -> l
     Ok(())
 }
 
-pub async fn approvals_payload(page: &Page) -> laravel::Result<Value> {
-    let history = approval_history_dtos(page.id).await?;
-    let active = history
-        .iter()
-        .find(|item| item.get("status").and_then(Value::as_str) == Some("in_review"))
-        .cloned()
-        .or_else(|| history.first().cloned());
+pub async fn approvals_payload(page: &Page, viewer: &User) -> laravel::Result<Value> {
+    let history = approval_history_dtos(page, viewer).await?;
+    let can_submit = !page.is_deleted()
+        && !PagePolicy::membership(viewer, page.organization_id)
+            .await?
+            .is_some_and(|m| m.role.is_guest())
+        && PagePolicy::update(viewer, page).await? == Access::allow();
     Ok(json!({
         "approval_status": page.approval_status,
         "edited_after_approval": page.edited_after_approval,
-        "active": active,
+        "active": active_item(&history),
         "history": history,
+        "can_submit": can_submit,
     }))
 }
 
-pub async fn latest_approval_dto(page: &Page) -> laravel::Result<Option<Value>> {
-    let history = approval_history_dtos(page.id).await?;
-    Ok(history
-        .iter()
-        .find(|item| item.get("status").and_then(Value::as_str) == Some("in_review"))
-        .cloned()
-        .or_else(|| history.into_iter().next()))
+pub async fn latest_approval_dto(page: &Page, viewer: &User) -> laravel::Result<Option<Value>> {
+    Ok(active_item(&approval_history_dtos(page, viewer).await?))
 }
 
-async fn approval_history_dtos(page_id: u64) -> laravel::Result<Vec<Value>> {
-    let approvals = PageApproval::query()
-        .filter(PageApproval::page_id.eq(page_id))
-        .with(PageApproval::requester)
-        .order_by(PageApproval::created_at.desc())
-        .order_by(PageApproval::id.desc())
+/// The open request, else the latest one that was not withdrawn or replaced.
+fn active_item(history: &[Value]) -> Option<Value> {
+    let outcome = |item: &Value, outcomes: &[&str]| item["outcome"].as_str().is_some_and(|o| outcomes.contains(&o));
+    history
+        .iter()
+        .find(|item| outcome(item, &["pending"]))
+        .or_else(|| history.iter().find(|item| !outcome(item, &["cancelled", "superseded"])))
+        .cloned()
+}
+
+/// The status in the page's own vocabulary; `outcome` says what really happened to the request.
+fn page_status(request: &ApprovalRequest) -> PageApprovalStatus {
+    match request.status.as_str() {
+        "pending" => PageApprovalStatus::InReview,
+        "approved" if request.invalidated_at.is_none() => PageApprovalStatus::Approved,
+        "changes_requested" | "rejected" => PageApprovalStatus::ChangesRequested,
+        _ => PageApprovalStatus::Draft,
+    }
+}
+
+async fn approval_history_dtos(page: &Page, viewer: &User) -> laravel::Result<Vec<Value>> {
+    let requests = ApprovalRequest::query()
+        .filter(ApprovalRequest::entity_type.eq(docs_approvals::ENTITY_TYPE) & ApprovalRequest::entity_id.eq(page.id))
+        .order_by(ApprovalRequest::id.desc())
         .limit(25)
         .get()
         .await?;
-
-    if approvals.is_empty() {
+    if requests.is_empty() {
         return Ok(Vec::new());
     }
 
-    let approval_ids: Vec<u64> = approvals.iter().map(|a| a.id).collect();
-    let reviewers = PageApprovalReviewer::query()
-        .filter(PageApprovalReviewer::page_approval_id.is_in(&approval_ids))
-        .with(PageApprovalReviewer::user)
-        .order_by(PageApprovalReviewer::id.asc())
-        .get()
-        .await?;
+    let Timelines { mut by_request, people } = views::timelines(&requests).await?;
+    let guest = PagePolicy::membership(viewer, page.organization_id)
+        .await?
+        .is_some_and(|m| m.role.is_guest());
+    let admin = PagePolicy::is_space_admin(viewer, page).await?;
+    let may_decide = !guest && !viewer.is_agent() && viewer.suspended_at.is_none();
+    let sender_excluded = docs_publishing::requires_approval(page).await?;
+    let current_hash = docs_approvals::current_hash(page).await?;
 
-    let mut reviewers_by_approval: HashMap<u64, Vec<Value>> = HashMap::new();
-    for r in reviewers {
-        reviewers_by_approval
-            .entry(r.page_approval_id)
-            .or_default()
-            .push(json!({
-                "id": r.id,
-                "user_id": r.user_id,
-                "decision": r.decision,
-                "comment": r.comment,
-                "decided_at": r.decided_at,
-                "user": r.user.to_summary(),
-            }));
+    let mut items = Vec::with_capacity(requests.len());
+    for request in &requests {
+        let mut timeline = by_request.remove(&request.id).unwrap_or_default();
+        let pending = request.status == "pending";
+        let manages = pending && !guest && (admin || request.requester_id == Some(viewer.id));
+        if manages {
+            timeline.allow_changes(admin);
+        }
+        let may_review = may_decide && (!sender_excluded || request.requester_id != Some(viewer.id));
+        let reviews = may_review && timeline.current_reviewer(viewer.id).is_some();
+        let reviewers: Vec<&ReviewerView> = timeline
+            .steps
+            .iter()
+            .flat_map(|step| &step.reviewers)
+            .filter(|reviewer| reviewer.counts())
+            .collect();
+
+        let meta = &request.subject_meta;
+        let edited_after_approval = meta["edited_after_approval"].as_bool().unwrap_or(false);
+        let has_newer_changes = match docs_approvals::submitted_hash(request).await? {
+            Some(hash) => hash != current_hash,
+            None => edited_after_approval,
+        };
+        let hand_over_steps = if may_review {
+            timeline.steps_to_hand_over(viewer.id)
+        } else {
+            Vec::new()
+        };
+
+        items.push(json!({
+            "id": request.id,
+            "page_id": request.entity_id,
+            "space_id": meta["space_id"],
+            "status": page_status(request),
+            "outcome": request.status,
+            "invalidated_at": request.invalidated_at,
+            "requested_by_id": request.requester_id,
+            "requested_by": request.requester_id.and_then(|id| people.get(&id)),
+            "due_at": request.due_at,
+            "content_version_at_request": meta["content_version"],
+            "content_version_at_decision": meta["content_version_at_decision"],
+            "edited_after_approval": edited_after_approval,
+            "note": request.description,
+            "decided_at": request.decided_at,
+            "created_at": request.created_at,
+            "reviewers": reviewers,
+            "submitted_version_id": docs_approvals::submitted_version_id(request),
+            "submitted_version_number": meta["version_number"],
+            "has_newer_changes": has_newer_changes,
+            "publish": docs_publishing::publish_dto(request),
+            "steps": timeline.steps,
+            "events": timeline.events,
+            "can_decide": pending && reviews,
+            "can_override": pending && may_decide && admin && !reviews,
+            "can_cancel": manages,
+            "can_change_approvers": manages,
+            "hand_over_steps": hand_over_steps,
+        }));
     }
+    Ok(items)
+}
 
-    Ok(approvals
-        .into_iter()
-        .map(|a| {
-            let revs = reviewers_by_approval.remove(&a.id).unwrap_or_default();
-            json!({
-                "id": a.id,
-                "page_id": a.page_id,
-                "status": a.status,
-                "requested_by_id": a.requested_by_id,
-                "requested_by": a.requester.to_summary(),
-                "due_at": a.due_at,
-                "content_version_at_request": a.content_version_at_request,
-                "content_version_at_decision": a.content_version_at_decision,
-                "edited_after_approval": a.edited_after_approval,
-                "note": a.note,
-                "decided_at": a.decided_at,
-                "created_at": a.created_at,
-                "reviewers": revs,
-            })
-        })
-        .collect())
+/// The payload returned after a change, with the current request repeated as `approval`. Everyone else
+/// with the page open is told to load the new state.
+async fn changed_payload(page_id: u64, viewer: &User) -> laravel::Result<Value> {
+    let page = Page::find_or_fail(page_id).await?;
+    broadcast_metadata(&page, viewer, "approval").await;
+    let mut payload = approvals_payload(&page, viewer).await?;
+    if let Some(active) = payload.get("active").cloned() {
+        payload["approval"] = active;
+    }
+    Ok(payload)
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Response> {
@@ -158,7 +278,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, page: Page) -> lara
     )
     .await?;
     user.authorize(PagePolicy::view, &page).await?;
-    Ok(Json(approvals_payload(&page).await?).into_response())
+    Ok(Json(approvals_payload(&page, &user).await?).into_response())
 }
 
 pub async fn store_inner(
@@ -182,12 +302,53 @@ pub async fn store_from_automation(
         page,
         StoreApprovalInput {
             reviewer_ids,
+            approver_choices: Choices::new(),
+            preview_token: None,
             due_at,
             note,
+            publish: None,
         },
         None,
     )
     .await
+}
+
+async fn audit(
+    request: Option<&Request>,
+    page: &Page,
+    user: &User,
+    action: &str,
+    description: String,
+    details: Value,
+) -> laravel::Result<()> {
+    if let Some(request) = request {
+        AuditLogger::record_from_request(
+            request,
+            page.organization_id,
+            user.id,
+            "docs",
+            action,
+            Some("page"),
+            Some(page.id),
+            description,
+            details,
+        )
+        .await?;
+    } else {
+        AuditLogger::record(
+            page.organization_id,
+            Some(user.id),
+            "docs",
+            action,
+            Some("page"),
+            Some(page.id),
+            description,
+            details,
+            None,
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 async fn store_with_optional_request(
@@ -213,106 +374,39 @@ async fn store_with_optional_request(
         .into_iter()
         .filter(|id| *id > 0 && seen.insert(*id))
         .collect();
-    if reviewer_ids.is_empty() {
-        invalid!(reviewer_ids => "Select at least one reviewer.");
-    }
-    if reviewer_ids.len() > 25 {
-        invalid!(reviewer_ids => "Select at most 25 reviewers.");
-    }
-
-    for &rid in &reviewer_ids {
-        let Some(member) = OrganizationMember::first_where(
-            OrganizationMember::organization_id.eq(page.organization_id) & OrganizationMember::user_id.eq(rid),
-        )
-        .await?
-        else {
-            invalid!(reviewer_ids => "All reviewers must belong to this organization.");
-        };
-        if member.role.is_guest() {
-            invalid!(reviewer_ids => "External guests cannot be assigned as page reviewers.");
-        }
-        let Some(reviewer) = User::find(rid).await? else {
-            invalid!(reviewer_ids => "One or more selected reviewers do not exist.");
-        };
-        if reviewer.suspended_at.is_some() || PagePolicy::view(&reviewer, page).await? != Access::allow() {
-            invalid!(reviewer_ids => "All reviewers must have permission to view this page.");
-        }
-    }
-
-    let note = form
-        .note
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
     let due_at = form.due_at;
-    let org_id = page.organization_id;
-    let page_id = page.id;
-    let pid_i64 = page.id as i64;
-    let content_version = page.content_version;
-    let requester_id = user.id;
-    let now: Timestamp = laravel::now().into();
+    let intent = form.publish.map(PublishInput::into_intent).transpose()?;
+    if intent.is_some() && !docs_publishing::requires_approval(page).await? {
+        invalid!(publish => "This space does not require approval before publishing.");
+    }
+    let submission = Submission {
+        subject: docs_approvals::subject(page.id),
+        title: None,
+        description: form.note.clone(),
+        due_at,
+        auto_transition_status_id: None,
+        stages: Vec::new(),
+    };
+    let selection = Selection {
+        reviewer_ids,
+        choices: form.approver_choices,
+        preview_token: form.preview_token,
+    };
 
-    let approval = db::transaction(async |_| {
-        db::query!(
-            "UPDATE page_approvals
-             SET status = 'draft',
-                 decided_at = COALESCE(decided_at, {now}),
-                 updated_at = {now}
-             WHERE page_id = {pid_i64} AND status = 'in_review'"
-        )
-        .update()
-        .await?;
-
-        let approval = create!(PageApproval {
-            organization_id: org_id,
-            page_id,
-            status: PageApprovalStatus::InReview,
-            requested_by_id: requester_id,
-            due_at,
-            content_version_at_request: content_version,
-            edited_after_approval: false,
-            note: note.as_deref(),
-        })
-        .await?;
-
-        for &rid in &reviewer_ids {
-            create!(PageApprovalReviewer {
-                page_approval_id: approval.id,
-                user_id: rid,
-                decision: ReviewerDecision::Pending,
-            })
-            .await?;
+    // One transaction, so nobody can approve the request before it says that it publishes.
+    let Sent {
+        request: approval,
+        reviewer_ids,
+    } = Box::pin(db::transaction(async |_| {
+        let sent = resolver::submit(user, submission.clone(), selection.clone()).await?;
+        if let Some(intent) = &intent {
+            docs_approvals::merge_meta(sent.request.id, json!({ "publish": intent })).await?;
         }
-
-        db::query!(
-            "UPDATE pages
-             SET approval_status = 'in_review',
-                 edited_after_approval = FALSE,
-                 updated_at = {now}
-             WHERE id = {pid_i64}"
-        )
-        .update()
-        .await?;
-
-        Ok(approval)
-    })
+        Ok(sent)
+    }))
     .await?;
 
-    let updated_page = Page::find_or_fail(page_id).await?;
-    docs_notifications::dispatch_page_approval_requested(&updated_page, user, &reviewer_ids, note.as_deref()).await?;
-
-    let project_id = if let Ok(Some(pp)) = ProjectPage::first_where(ProjectPage::page_id.eq(updated_page.id)).await {
-        Some(pp.project_id)
-    } else if let Some(space_id) = updated_page.space_id {
-        PageSpace::find(space_id)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|s| s.project_id)
-    } else {
-        None
-    };
+    let updated_page = Page::find_or_fail(page.id).await?;
     let prov = provenance::current();
     let depth = laravel::context::get::<u8>("automation.depth")
         .unwrap_or(if prov.actor_type == ActorType::Automation { 1 } else { 0 });
@@ -321,7 +415,7 @@ async fn store_with_optional_request(
         approval_id: approval.id,
         organization_id: updated_page.organization_id,
         space_id: updated_page.space_id.unwrap_or(0),
-        project_id,
+        project_id: docs_approvals::event_project_id(&updated_page).await,
         title: updated_page.title.clone(),
         slug: updated_page.slug.clone(),
         reviewer_ids: reviewer_ids.clone(),
@@ -337,47 +431,21 @@ async fn store_with_optional_request(
         tracing::warn!(page_id = updated_page.id, error = %err, "Failed to dispatch PageApprovalRequested event");
     }
 
-    if let Some(req) = request {
-        AuditLogger::record_from_request(
-            req,
-            org_id,
-            user.id,
-            "docs",
-            "page.approval_requested",
-            Some("page"),
-            Some(page_id),
-            format!("Requested approval for page '{}'", updated_page.title),
-            json!({
-                "approval_id": approval.id,
-                "reviewer_ids": reviewer_ids,
-                "due_at": due_at,
-            }),
-        )
-        .await?;
-    } else {
-        AuditLogger::record(
-            org_id,
-            Some(user.id),
-            "docs",
-            "page.approval_requested",
-            Some("page"),
-            Some(page_id),
-            format!("Requested approval for page '{}'", updated_page.title),
-            json!({
-                "approval_id": approval.id,
-                "reviewer_ids": reviewer_ids,
-                "due_at": due_at,
-            }),
-            None,
-        )
-        .await?;
-    }
+    audit(
+        request,
+        &updated_page,
+        user,
+        "page.approval_requested",
+        format!("Requested approval for page '{}'", updated_page.title),
+        json!({
+            "approval_id": approval.id,
+            "reviewer_ids": reviewer_ids,
+            "due_at": due_at,
+        }),
+    )
+    .await?;
 
-    let mut payload = approvals_payload(&updated_page).await?;
-    if let Some(active) = payload.get("active").cloned() {
-        payload["approval"] = active;
-    }
-    Ok(payload)
+    changed_payload(updated_page.id, user).await
 }
 
 pub async fn store(
@@ -386,7 +454,10 @@ pub async fn store(
     input: ValidRequest<StoreApprovalInput>,
 ) -> laravel::Result<Response> {
     let (form, request) = input.into_parts();
-    let payload = store_inner(&user, &page, form, &request).await?;
+    let payload = match store_inner(&user, &page, form, &request).await {
+        Ok(payload) => payload,
+        Err(error) => return preview_conflict(error),
+    };
     if wants_json(&request) {
         return Ok(Created(payload).into_response());
     }
@@ -404,259 +475,76 @@ pub async fn decide_inner(
         return Err(laravel::abort(404));
     }
     user.authorize(PagePolicy::view, page).await?;
+    reject_guest(
+        user,
+        page.organization_id,
+        "External guests cannot decide page approvals.",
+    )
+    .await?;
+    if user.is_agent() {
+        return Err(laravel::abort_with(403, "Agent accounts cannot decide approvals."));
+    }
 
-    let (reviewer_decision, target_status) = match form.decision.trim().to_ascii_lowercase().as_str() {
-        "approved" | "approve" => (ReviewerDecision::Approved, PageApprovalStatus::Approved),
-        "changes_requested" | "reject" => (ReviewerDecision::ChangesRequested, PageApprovalStatus::ChangesRequested),
+    let verdict = match form.decision.trim().to_ascii_lowercase().as_str() {
+        "approved" | "approve" => Verdict::Approved,
+        "changes_requested" | "reject" => Verdict::ChangesRequested,
         _ => invalid!(decision => "Decision must be approved or changes_requested."),
     };
 
-    let Some(approval) = PageApproval::query()
-        .filter(PageApproval::page_id.eq(page.id) & PageApproval::status.eq(PageApprovalStatus::InReview))
-        .order_by(PageApproval::created_at.desc())
-        .order_by(PageApproval::id.desc())
-        .first()
-        .await?
-    else {
-        invalid!(decision => "There is no active approval request for this page.");
+    let approval_id = match (docs_approvals::open_request(page.id).await?, form.approval_id) {
+        (Some(open), None) => open.id,
+        (Some(open), Some(seen)) if open.id == seen => open.id,
+        (None, None) => invalid!(decision => NO_ACTIVE_REQUEST),
+        _ => return Err(not_the_open_request()),
     };
-
-    let reviewers = PageApprovalReviewer::query()
-        .filter(PageApprovalReviewer::page_approval_id.eq(approval.id))
-        .get()
-        .await?;
-
-    let is_assigned_reviewer = reviewers.iter().any(|r| r.user_id == user.id);
-    let is_space_admin = PagePolicy::is_space_admin(user, page).await?;
-    if !is_assigned_reviewer && !is_space_admin {
-        return Err(laravel::abort_with(
-            403,
-            "Only an assigned reviewer or space administrator can decide this approval.",
-        ));
-    }
 
     let comment = form
         .comment
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-
-    let approval_id = approval.id;
-    let approval_id_i64 = approval.id as i64;
-    let page_id = page.id;
-    let page_id_i64 = page.id as i64;
-    let content_version = page.content_version;
-    let now: Timestamp = laravel::now().into();
-    let is_override = !is_assigned_reviewer && is_space_admin;
-
-    let final_status = db::transaction(async |_| {
-        let locked = db::query!(
-            "SELECT id, status, requested_by_id
-             FROM page_approvals
-             WHERE id = {approval_id_i64}
-             FOR UPDATE"
-        )
-        .select_as::<LockedApprovalRow>()
-        .await?;
-        let Some(locked_approval) = locked.into_iter().next() else {
-            return Err(laravel::abort(404));
-        };
-        if locked_approval.status != PageApprovalStatus::InReview.as_str() {
-            return Err(laravel::abort_with(
-                409,
-                "This approval request has already been decided.",
-            ));
-        }
-
-        if is_assigned_reviewer {
-            if let Some(mut mine) = PageApprovalReviewer::first_where(
-                PageApprovalReviewer::page_approval_id.eq(approval_id) & PageApprovalReviewer::user_id.eq(user.id),
-            )
-            .await?
-            {
-                update!(mine {
-                    decision: reviewer_decision,
-                    comment: comment.as_deref(),
-                    decided_at: Some(now),
-                })
-                .await?;
-            }
-
-            if reviewer_decision == ReviewerDecision::ChangesRequested {
-                db::query!(
-                    "UPDATE page_approvals
-                     SET status = 'changes_requested',
-                         content_version_at_decision = {content_version},
-                         decided_at = {now},
-                         updated_at = {now}
-                     WHERE id = {approval_id_i64}"
+        .filter(|comment| !comment.is_empty());
+    let capacity = match form.override_stage {
+        Some(true) => Capacity::Administrator,
+        Some(false) => Capacity::Reviewer,
+        None => Capacity::Either,
+    };
+    let decided = engine::decide(approval_id, user, verdict, comment, capacity)
+        .await
+        .map_err(|error| {
+            // Someone who answers as a reviewer but no longer is one is looking at a stale page.
+            if capacity == Capacity::Reviewer && error.status() == StatusCode::FORBIDDEN {
+                laravel::abort_with(
+                    409,
+                    "You are no longer a reviewer of this request. Reload the page to see it as it is now.",
                 )
-                .update()
-                .await?;
-                db::query!(
-                    "UPDATE pages
-                     SET approval_status = 'changes_requested',
-                         updated_at = {now}
-                     WHERE id = {page_id_i64}"
-                )
-                .update()
-                .await?;
-                Ok(PageApprovalStatus::ChangesRequested)
             } else {
-                let latest_reviewers = PageApprovalReviewer::query()
-                    .filter(PageApprovalReviewer::page_approval_id.eq(approval_id))
-                    .get()
-                    .await?;
-                let all_approved = !latest_reviewers.is_empty()
-                    && latest_reviewers
-                        .iter()
-                        .all(|r| r.decision == ReviewerDecision::Approved);
-
-                if all_approved {
-                    db::query!(
-                        "UPDATE page_approvals
-                         SET status = 'approved',
-                             content_version_at_decision = {content_version},
-                             edited_after_approval = FALSE,
-                             decided_at = {now},
-                             updated_at = {now}
-                         WHERE id = {approval_id_i64}"
-                    )
-                    .update()
-                    .await?;
-                    db::query!(
-                        "UPDATE pages
-                         SET approval_status = 'approved',
-                             edited_after_approval = FALSE,
-                             updated_at = {now}
-                         WHERE id = {page_id_i64}"
-                    )
-                    .update()
-                    .await?;
-                    Ok(PageApprovalStatus::Approved)
-                } else {
-                    Ok(PageApprovalStatus::InReview)
-                }
+                error
             }
-        } else {
-            let decision_str = reviewer_decision.as_str();
-            let status_str = target_status.as_str();
-            let comment_ref = comment.as_deref();
-            db::query!(
-                "UPDATE page_approval_reviewers
-                 SET decision = {decision_str},
-                     comment = COALESCE(comment, {comment_ref}::text),
-                     decided_at = {now},
-                     updated_at = {now}
-                 WHERE page_approval_id = {approval_id_i64} AND decision = 'pending'"
-            )
-            .update()
-            .await?;
+        })?;
+    let is_override = decided.decision.origin == "override";
 
-            db::query!(
-                "UPDATE page_approvals
-                 SET status = {status_str},
-                     content_version_at_decision = {content_version},
-                     edited_after_approval = FALSE,
-                     decided_at = {now},
-                     updated_at = {now}
-                 WHERE id = {approval_id_i64}"
-            )
-            .update()
-            .await?;
-
-            let clear_edited = target_status == PageApprovalStatus::Approved;
-            db::query!(
-                "UPDATE pages
-                 SET approval_status = {status_str},
-                     edited_after_approval = CASE WHEN {clear_edited} THEN FALSE ELSE edited_after_approval END,
-                     updated_at = {now}
-                 WHERE id = {page_id_i64}"
-            )
-            .update()
-            .await?;
-            Ok(target_status)
-        }
-    })
-    .await?;
-
-    let updated_page = Page::find_or_fail(page_id).await?;
-    let recipients = vec![approval.requested_by_id, updated_page.owned_by_id];
-    docs_notifications::dispatch_page_approval_decided(
+    let updated_page = Page::find_or_fail(page.id).await?;
+    audit(
+        Some(request),
         &updated_page,
         user,
-        &recipients,
-        reviewer_decision.as_str(),
-        comment.as_deref(),
-    )
-    .await?;
-
-    if final_status == PageApprovalStatus::Approved {
-        let project_id = if let Ok(Some(pp)) = ProjectPage::first_where(ProjectPage::page_id.eq(updated_page.id)).await
-        {
-            Some(pp.project_id)
-        } else if let Some(space_id) = updated_page.space_id {
-            PageSpace::find(space_id)
-                .await
-                .ok()
-                .flatten()
-                .and_then(|s| s.project_id)
-        } else {
-            None
-        };
-        let prov = provenance::current();
-        let depth = laravel::context::get::<u8>("automation.depth")
-            .unwrap_or(if prov.actor_type == ActorType::Automation { 1 } else { 0 });
-        if let Err(err) = (PageApproved {
-            page_id: updated_page.id,
-            approval_id,
-            organization_id: updated_page.organization_id,
-            space_id: updated_page.space_id.unwrap_or(0),
-            project_id,
-            title: updated_page.title.clone(),
-            slug: updated_page.slug.clone(),
-            actor_id: user.id,
-            actor_type: prov.actor_type,
-            correlation_id: Some(prov.correlation_id),
-            origin_rule_id: prov.origin_rule_id,
-            automation_depth: depth,
-        })
-        .dispatch()
-        .await
-        {
-            tracing::warn!(page_id = updated_page.id, error = %err, "Failed to dispatch PageApproved event");
-        }
-    }
-
-    AuditLogger::record_from_request(
-        request,
-        updated_page.organization_id,
-        user.id,
-        "docs",
         "page.approval_decided",
-        Some("page"),
-        Some(page_id),
         format!(
             "Recorded approval decision '{}' on page '{}'",
-            reviewer_decision.as_str(),
+            verdict.as_str(),
             updated_page.title
         ),
         json!({
             "approval_id": approval_id,
-            "decision": reviewer_decision,
-            "resulting_status": final_status,
+            "decision": verdict,
+            "resulting_status": updated_page.approval_status,
             "override": is_override,
             "comment": comment,
         }),
     )
     .await?;
 
-    let mut payload = approvals_payload(&updated_page).await?;
-    if let Some(active) = payload.get("active").cloned() {
-        payload["approval"] = active;
-    }
-    Ok(payload)
+    changed_payload(updated_page.id, user).await
 }
 
 pub async fn decide(
@@ -670,6 +558,167 @@ pub async fn decide(
         return Ok(Json(payload).into_response());
     }
     inertia::flash("toast", "Approval decision recorded.")?;
+    Ok(Redirect::back().into_response())
+}
+
+/// The open request someone wants to withdraw or adjust, which is the one they name if they name
+/// one. The engine decides whether they may.
+async fn manageable_request(user: &User, page: &Page, seen: Option<u64>) -> laravel::Result<ApprovalRequest> {
+    if page.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+    reject_guest(
+        user,
+        page.organization_id,
+        "External guests cannot manage page approvals.",
+    )
+    .await?;
+    user.authorize(PagePolicy::view, page).await?;
+    let Some(open) = docs_approvals::open_request(page.id).await? else {
+        invalid!(approval => NO_ACTIVE_REQUEST);
+    };
+    if seen.is_some_and(|seen| seen != open.id) {
+        return Err(not_the_open_request());
+    }
+    Ok(open)
+}
+
+pub async fn destroy_inner(
+    user: &User,
+    page: &Page,
+    form: CancelApprovalInput,
+    request: &Request,
+) -> laravel::Result<Value> {
+    let open = manageable_request(user, page, form.approval_id).await?;
+    engine::cancel(open.id, user).await?;
+    audit(
+        Some(request),
+        page,
+        user,
+        "page.approval_cancelled",
+        format!("Cancelled the approval request for page '{}'", page.title),
+        json!({ "approval_id": open.id }),
+    )
+    .await?;
+    changed_payload(page.id, user).await
+}
+
+pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    input: ValidRequest<CancelApprovalInput>,
+) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
+    let payload = destroy_inner(&user, &page, form, &request).await?;
+    if wants_json(&request) {
+        return Ok(Json(payload).into_response());
+    }
+    inertia::flash("toast", "Approval request cancelled.")?;
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn update_inner(
+    user: &User,
+    page: &Page,
+    form: ChangeApproversInput,
+    request: &Request,
+) -> laravel::Result<Value> {
+    let open = manageable_request(user, page, form.approval_id).await?;
+    let add = form.add.unwrap_or_default();
+    let remove = form.remove.unwrap_or_default();
+    let stage_order = form.stage_order.unwrap_or(open.current_stage);
+    Box::pin(db::transaction(async |_| {
+        if let Sometimes::Present(due_at) = form.due_at {
+            engine::change_due(open.id, user, due_at).await?;
+        }
+        engine::change_approvers(open.id, user, stage_order, &add, &remove).await
+    }))
+    .await?;
+    if !add.is_empty() || !remove.is_empty() {
+        audit(
+            Some(request),
+            page,
+            user,
+            "page.approval_reviewers_changed",
+            format!("Changed the reviewers of page '{}'", page.title),
+            json!({ "approval_id": open.id, "added": add, "removed": remove }),
+        )
+        .await?;
+    }
+    if let Sometimes::Present(due_at) = form.due_at {
+        audit(
+            Some(request),
+            page,
+            user,
+            "page.approval_due_changed",
+            format!("Changed the due date of the approval for page '{}'", page.title),
+            json!({ "approval_id": open.id, "due_at": due_at }),
+        )
+        .await?;
+    }
+    changed_payload(page.id, user).await
+}
+
+pub async fn hand_over_inner(
+    user: &User,
+    page: &Page,
+    form: HandOverApprovalInput,
+    request: &Request,
+) -> laravel::Result<Value> {
+    if page.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+    reject_guest(
+        user,
+        page.organization_id,
+        "External guests cannot decide page approvals.",
+    )
+    .await?;
+    user.authorize(PagePolicy::view, page).await?;
+    let open = docs_approvals::open_request(page.id)
+        .await?
+        .filter(|open| open.id == form.approval_id)
+        .ok_or_else(not_the_open_request)?;
+    let stage_order = form.stage_order.unwrap_or(open.current_stage);
+    engine::hand_over(open.id, user, stage_order, form.user_id, form.comment.as_deref()).await?;
+    audit(
+        Some(request),
+        page,
+        user,
+        "page.approval_handed_over",
+        format!("Handed over a review of page '{}'", page.title),
+        json!({ "approval_id": open.id, "to": form.user_id, "stage_order": stage_order }),
+    )
+    .await?;
+    changed_payload(page.id, user).await
+}
+
+/// Pass your own unanswered review to someone else.
+pub async fn hand_over(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    input: ValidRequest<HandOverApprovalInput>,
+) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
+    let payload = hand_over_inner(&user, &page, form, &request).await?;
+    if wants_json(&request) {
+        return Ok(Json(payload).into_response());
+    }
+    inertia::flash("toast", "Review handed over.")?;
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    input: ValidRequest<ChangeApproversInput>,
+) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
+    let payload = update_inner(&user, &page, form, &request).await?;
+    if wants_json(&request) {
+        return Ok(Json(payload).into_response());
+    }
+    inertia::flash("toast", "Reviewers updated.")?;
     Ok(Redirect::back().into_response())
 }
 

@@ -1,11 +1,9 @@
+use compasify_approvals::inbox;
 use laravel::auth::Access;
 use serde_json::{Value, json};
 
-use crate::models::{
-    Page, PageApproval, PageApprovalReviewer, PageApprovalStatus, PagePolicy, PageShare, PageShareSubjectType,
-    ReviewerDecision, User,
-};
-use crate::services::docs_freshness;
+use crate::models::{Page, PagePolicy, PageShare, PageShareSubjectType, User};
+use crate::services::{docs_approvals, docs_freshness};
 
 const LIST_LIMIT: usize = 6;
 /// Rows read before permission checks, so that a few hidden pages do not leave a list short.
@@ -37,29 +35,13 @@ pub async fn personal_lists(user: &User, organization_id: u64) -> laravel::Resul
         .map(|share| share.page_id)
         .collect();
 
-    let approval_ids: Vec<u64> = PageApprovalReviewer::query()
-        .filter(
-            PageApprovalReviewer::user_id.eq(user.id) & PageApprovalReviewer::decision.eq(ReviewerDecision::Pending),
-        )
-        .order_by(PageApprovalReviewer::created_at.desc())
-        .limit(CANDIDATE_LIMIT)
-        .get()
-        .await?
-        .into_iter()
-        .map(|reviewer| reviewer.page_approval_id)
-        .collect();
-    let review_ids: Vec<u64> = PageApproval::query()
-        .filter(
-            PageApproval::id.is_in(&approval_ids)
-                & PageApproval::organization_id.eq(organization_id)
-                & PageApproval::status.eq(PageApprovalStatus::InReview),
-        )
-        .order_by(PageApproval::created_at.desc())
-        .get()
-        .await?
-        .into_iter()
-        .map(|approval| approval.page_id)
-        .collect();
+    let review_ids = inbox::waiting_items(
+        user,
+        organization_id,
+        docs_approvals::ENTITY_TYPE,
+        CANDIDATE_LIMIT as usize,
+    )
+    .await?;
 
     let shared = pages_in_order(&shared_ids)
         .await?

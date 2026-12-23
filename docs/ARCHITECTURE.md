@@ -98,7 +98,7 @@ flowchart TB
 | **External Issue Sync** | `crates/integration-sync`, `crates/sync-catalog`, `crates/sync-github`, `crates/sync-gitlab`, `crates/sync-jira`, `crates/sync-linear`, `crates/sync-redmine` | Shared bidirectional sync state-machine primitives and per-vendor connectors |
 | **AI Agents & CLI** | `crates/compasify-agent-runtime`, `crates/compasify-mcp`, `apps/compasify-cli` | Agent runtime protocol & tool definitions, MCP server (read + runtime-gated write tools), and standalone user CLI |
 
-### 3.3 Core Application Modularization (11 Layered Domain & Engine Crates)
+### 3.3 Core Application Modularization (12 Layered Domain & Engine Crates)
 
 #### Problem Solved
 Prior to modularization, root `src/` grew into a **179,409 LOC monolith across 459 `.rs` files** inside a single crate (`lib = "app"`), producing a **~1.16 GB `libapp.rlib`** and **~137 MB `.rmeta`**. Touching a single leaf HTTP handler (`welcome.rs`) took **42.3s** for `cargo check --lib` and **1m 32s** for `cargo build --bin compasify`. Heavy format/rendering libraries (`krilla`, `lopdf`, `pulldown-cmark`, `scraper`, `ego-tree`, `yrs`, `jsonwebtoken`, `quick-xml`, `cronexpr`, `sync-*`, `integration-*`, `app-runtime-wasm`, `reqwest`, `rustls`) were all linked directly into root `compasify`.
@@ -122,7 +122,8 @@ flowchart BT
         Core["compasify-core (3.6k LOC)\nUser, Org, Group, Team, Project, RBAC/PermissionService,\nAuditLogger, FileStorage, DevMailbox, url_safety, cron, crypto"]
     end
 
-    subgraph L15["Layer 1.5 — Core Work Entities & Engine"]
+    subgraph L15["Layer 1.5 — Core Work Entities & Shared Engines"]
+        Approvals["compasify-approvals (1.2k LOC)\nApproval requests, steps, history,\nengine, ApprovalAdapter"]
         WorkCore["compasify-work-core (10.6k LOC)\nIssue, Sprint, Board, Workflow, Metadata, CustomField, Filter,\nIssueSecurityService, WorkflowEngine, JqlExecutor, actions/issues/*,\nactions/projects/create, IssueNotificationMail, WorkHost"]
     end
 
@@ -144,13 +145,17 @@ flowchart BT
     WorkCore --> RichText
     WorkCore --> Engines
 
+    Approvals --> Core
+
     Docs --> Core
+    Docs --> Approvals
     Docs --> RichText
     Docs --> DocsExport
 
     Apps --> Core
 
     Work --> Core
+    Work --> Approvals
     Work --> RichText
     Work --> WorkCore
     Work --> Engines
@@ -173,6 +178,7 @@ flowchart BT
     Auto --> Enterprise
 
     App --> OpenAPI
+    App --> Approvals
     App --> Docs
     App --> Apps
     App --> Work
@@ -189,6 +195,7 @@ flowchart BT
 | `crates/compasify-docs-export` | L0 Pure | 5 | 6,390 | PDF rendering (`krilla` + NotoSans fonts), OpenXML `.docx`, OpenAPI 3.x renderer, PDF/DOCX text extraction | `krilla`, `lopdf`, `quick-xml`, `zip` | **Done & Verified** |
 | `crates/compasify-openapi` | L0 Pure | 1 | 2,109 | OpenAPI 3.x specification generation (`agent-runtime` feature aware) | `serde_json` | **Done & Verified** |
 | `crates/compasify-core` | L1 Kernel | 35 | 3,612 | Tenant/Identity/RBAC models (`User`, `Organization`, `Group`, `Team`, `Project`, `PermissionScheme`, `PersonalApiToken`, `Notification`, `AuditLog`, `SystemSetting`, `ProjectMemory`, `PluginInstallation`), `PermissionService`, `AuditLogger`, `FileStorage`, `DevMailbox`, `org_context`, `url_safety`, `cron`, `provenance`, `lexorank`, `app_secret_cipher` | `laravel-rust`, `integration-sdk`, `sha2`, `hmac`, `url` | **Done & Verified** |
+| `crates/compasify-approvals` | L1.5 Shared | 5 | 1,151 | Approval requests for any item (`ApprovalRequest`, `ApprovalStage`, `ApprovalDecision`, `ApprovalEvent`), the engine (submit, decide, hand over, cancel, change reviewers or the due date, invalidate), hourly due reminders, approval flows per scope (`ApprovalFlow`, presets) and the resolver that finds their reviewers, the `ApprovalAdapter` port, `ApprovalRequested` / `ApprovalFinished` events; names no page, issue or project type | none beyond `compasify-core` | **Engine and Docs adapter done; Work adapter pending** |
 | `crates/compasify-work-core` | L1.5 Core PM | 41 | 10,604 | Core PM models (`Issue`, `Sprint`, `Board`, `Workflow`, `Metadata`, `CustomField`, `Filter`, `Collaboration`, `IssueChecklist`, `IssueTemplate`, `Planning`, `SecurityScheme`), `IssueSecurityService`, `WorkflowEngine`, `JqlExecutor`, `AgileReports`, `BoardFilters`, `actions/issues/*`, `actions/projects/create`, `IssueNotificationMail`, `WorkHost` | `jql` | **Done & Verified** |
 | `crates/compasify-docs` | L2 Domain | 71 | 36,846 | All 9 Docs models/policies (`Page*`, `PageSpace*`, `PageDatabase*`, `PageChangeRequest`, `PageGovernance`, `PageEmbedding`, `SpaceGitSync`), 19 Docs services (`yrs` CRDT, CQL, import, git-sync, AI/RAG, macros, spaces, permissions, search, analytics, notifications), 4 Docs jobs, `PageNotificationMail`, guest isolation middleware, 25 web & API v1 handlers, `DocsHost` | `yrs`, `compasify-docs-export` | **Done & Verified** |
 | `crates/compasify-apps` | L2 Domain | 45 | 7,923 | App Platform actions (`actions/apps/**` + host profile assets), `managed_apps`/`system_apps`/`wasm_apps` handlers, `apply_apps`/`scan_package` jobs, `console/apps`, `native_registry()`, `AppsHost` | `app-runtime-wasm`, `compasify-app-sdk`, `native-apps` | **Done & Verified** |
@@ -216,6 +223,8 @@ Every future feature or crate addition MUST follow these 6 rules so the workspac
   - `WorkHost` → `src/bridges/work.rs`
   - `AutomationHost` → `src/bridges/automation.rs`
   - `AgentsHost` → `src/bridges/agents.rs`
+- `compasify-approvals` uses the same shape, keyed by item type: the domain that owns an `entity_type` registers an `ApprovalAdapter` with `compasify_approvals::register`. Without one, submitting is refused (422) and stored requests of that type cannot be acted on (503). Every writer locks the item first, then the request, then its steps and decisions; `reminders::send_due` takes only the request, to claim its reminder.
+- Items are sent through `compasify_approvals::resolver::submit`, never `engine::submit` directly: it adds the steps of the flow configured for the item's scope (`ApprovalAdapter::flow_scope`: a docs space or a project). Reviewers are settled when the request is sent. `ApprovalAdapter::reviewer_refusal` narrows who may review; phase gates use it to accept project administrators only, both when reviewers are picked and when they decide.
 
 ### Rule 3 — Isolate Heavy Pure Libraries in Layer-0 Crates
 - Parsing, rendering, diffing, export, and query compilation (`pulldown-cmark`, `scraper`, `krilla`, `lopdf`, `quick-xml`, `jql`, `compasify-sched`) belong in zero-DB crates with zero `laravel-rust` dependency.

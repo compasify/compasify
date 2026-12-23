@@ -2,6 +2,8 @@ import { router } from '@inertiajs/react';
 import { FolderKanban, Globe, Layers, Lock, Plus, Shield, Trash2, UserCheck, UserPlus, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { FlowPicker } from '@/components/approvals/FlowPicker';
+import { useApprovalFlow } from '@/components/approvals/useApprovalFlow';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -65,6 +67,18 @@ type MatrixSubjectRow = {
     permissions: Set<DocsPermissionKey>;
 };
 
+type LinkImpact = { unapproved_public_links: number; public_links_losing_subpages: number };
+
+/** What requiring approval would change for the space's public links. */
+function linkWarnings(impact: LinkImpact, t: ReturnType<typeof useTranslation>['t']): string[] {
+    return [
+        impact.unapproved_public_links > 0 &&
+            t('docs.spaces.unapprovedPublicLinks', { count: impact.unapproved_public_links }),
+        impact.public_links_losing_subpages > 0 &&
+            t('docs.spaces.publicLinksLosingSubpages', { count: impact.public_links_losing_subpages }),
+    ].filter((warning): warning is string => warning !== false);
+}
+
 function spaceIdentifier(space: DocsSpace | PageSpaceDto): string {
     if (space.key) return encodeURIComponent(space.key);
     if (space.id) return String(space.id);
@@ -107,7 +121,12 @@ export function SpaceSettingsModal({
     const [allowPublicLinks, setAllowPublicLinks] = useState(true);
     const [allowGuestAccess, setAllowGuestAccess] = useState(true);
     const [requireChangeRequests, setRequireChangeRequests] = useState(false);
+    const [requireApproval, setRequireApproval] = useState(false);
+    const [linkImpact, setLinkImpact] = useState<LinkImpact | null>(null);
     const [savingGeneral, setSavingGeneral] = useState(false);
+    const approvalFlow = useApprovalFlow(
+        open && mode === 'manage' && space ? `/docs/spaces/${spaceIdentifier(space)}/approval-flow` : null,
+    );
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
     const [deleting, setDeleting] = useState(false);
 
@@ -164,6 +183,8 @@ export function SpaceSettingsModal({
             setAllowPublicLinks(space.settings?.allow_public_links !== false);
             setAllowGuestAccess(space.settings?.allow_guest_access !== false);
             setRequireChangeRequests(space.settings?.require_change_requests === true);
+            setRequireApproval(space.settings?.require_approval_to_publish === true);
+            setLinkImpact(null);
         }
     }, [open, mode, space, initialTab]);
 
@@ -307,6 +328,11 @@ export function SpaceSettingsModal({
 
         if (!space) return;
         setSavingGeneral(true);
+        if (!(await approvalFlow.save())) {
+            setSavingGeneral(false);
+            toast.error(t('approvalFlow.notSaved'));
+            return;
+        }
         const sid = spaceIdentifier(space);
         const cleanLinks = sidebarLinks
             .filter((l) => l.label.trim() && l.url.trim())
@@ -328,6 +354,7 @@ export function SpaceSettingsModal({
                 allow_public_links: allowPublicLinks,
                 allow_guest_access: allowGuestAccess,
                 require_change_requests: requireChangeRequests,
+                require_approval_to_publish: requireApproval,
             },
         });
         setSavingGeneral(false);
@@ -340,6 +367,15 @@ export function SpaceSettingsModal({
         } else {
             toast.error(res.message ?? t('docs.errors.generic'));
         }
+    };
+
+    const changeRequireApproval = async (required: boolean) => {
+        setRequireApproval(required);
+        setLinkImpact(null);
+        if (!required || !space) return;
+        const res = await docsRequest<LinkImpact>('GET', `/docs/spaces/${spaceIdentifier(space)}/publishing-impact`);
+        if (res.ok && res.data) setLinkImpact(res.data);
+        else toast.error(res.message ?? t('docs.errors.generic'));
     };
 
     const handleDeleteSpace = async () => {
@@ -752,6 +788,8 @@ export function SpaceSettingsModal({
                                         </Select>
                                     </div>
 
+                                    <FlowPicker form={approvalFlow} subject="space" />
+
                                     <div className="space-y-1">
                                         <Label>{t('docs.spaces.approvalEditBehavior')}</Label>
                                         <Select
@@ -797,6 +835,36 @@ export function SpaceSettingsModal({
                                                 data-testid="space-require-change-requests"
                                             />
                                         </div>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <span
+                                                    id="space-require-approval"
+                                                    className="text-xs font-medium text-[var(--text-primary)]"
+                                                >
+                                                    {t('docs.spaces.requireApprovalToPublish')}
+                                                </span>
+                                                <p className="text-xs text-[var(--text-muted)]">
+                                                    {t('docs.spaces.requireApprovalToPublishHint')}
+                                                </p>
+                                            </div>
+                                            <Switch
+                                                checked={requireApproval}
+                                                onCheckedChange={(checked) => void changeRequireApproval(checked)}
+                                                aria-labelledby="space-require-approval"
+                                                data-testid="space-require-approval-to-publish"
+                                            />
+                                        </div>
+                                        {requireApproval && linkImpact && linkWarnings(linkImpact, t).length > 0 && (
+                                            <div
+                                                className="rounded-md bg-[var(--warning-bg)] px-2.5 py-1.5 text-xs text-[var(--warning-fg)]"
+                                                role="status"
+                                                data-testid="space-unapproved-public-links"
+                                            >
+                                                {linkWarnings(linkImpact, t).map((warning) => (
+                                                    <p key={warning}>{warning}</p>
+                                                ))}
+                                            </div>
+                                        )}
                                     </div>
 
                                     <div className="space-y-2">

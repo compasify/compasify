@@ -7,7 +7,7 @@ use serde_json::json;
 use crate::http::handlers::pages::wants_json;
 use crate::models::{Page, PageSpace, User};
 use crate::services::docs::{self, DuplicatePageOptions};
-use crate::services::docs_spaces;
+use crate::services::{docs_publishing, docs_spaces};
 use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::input]
@@ -28,6 +28,9 @@ pub struct BulkMovePagesInput {
     pub scope: Option<String>,
     pub project_id: Option<u64>,
     pub parent_id: Option<u64>,
+    /// See `MovePageInput::confirm_public_links`.
+    #[serde(default)]
+    pub confirm_public_links: bool,
 }
 
 #[laravel::input]
@@ -84,7 +87,7 @@ pub async fn bulk_move(
         None
     };
 
-    let ids = docs::bulk_move_to_space(
+    let moved = docs::bulk_move_to_space(
         &user,
         org.id,
         &form.page_ids,
@@ -92,8 +95,13 @@ pub async fn bulk_move(
         form.scope.as_deref(),
         form.project_id,
         form.parent_id,
+        form.confirm_public_links,
     )
-    .await?;
+    .await;
+    let ids = match moved {
+        Ok(ids) => ids,
+        Err(error) => return docs_publishing::move_confirmation_response(error),
+    };
 
     if wants_json(&request) {
         return Ok(Json(json!({

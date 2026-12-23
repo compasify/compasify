@@ -26,6 +26,7 @@ struct NamedChange {
 
 pub fn register_docs_host() {
     compasify_docs::register_host(Arc::new(AppDocsHost));
+    compasify_docs::services::docs_approvals::register();
 }
 
 pub async fn resolve_issue_keys_models(

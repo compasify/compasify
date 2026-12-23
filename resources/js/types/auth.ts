@@ -127,6 +127,7 @@ export interface SharedAuth {
     activeOrganization: OrgSummary | null;
     organizations: OrgSummary[];
     unreadNotificationsCount: number;
+    isGuest?: boolean;
 }
 
 export interface SystemBrandingProps {

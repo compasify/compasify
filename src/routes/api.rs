@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::http::guards::{ApiTokens, require_oauth_scope};
-use crate::http::handlers::{api_v1, automation_webhooks, openapi, page_ai, project_memories};
+use crate::http::handlers::{api_v1, approval_inbox, automation_webhooks, openapi, page_ai, project_memories, space_approval_flow};
 use crate::http::middleware::{
     attach_api_provenance, attach_authenticated_provenance, attach_correlation, block_guest_workspace_routes,
     enforce_api_rate_limit, enforce_idempotency, limit_bearer_denials,
@@ -306,6 +306,10 @@ pub fn routes(route: &mut Router) {
 
             route.middleware(require_oauth_scope("read:docs")).group(|route| {
                 route.middleware(block_guest_workspace_routes).group(|route| {
+                    // It lists pages and project items together, so a token needs both scopes.
+                    route.middleware(require_oauth_scope("read:issues")).group(|route| {
+                        route.get("/approvals/inbox", approval_inbox::api_index);
+                    });
                     route.get("/pages", api_v1::docs::workspace_index);
                     route.get("/docs/labels", api_v1::docs::labels_index);
                     route.get("/docs/templates", api_v1::docs::templates_index);
@@ -320,6 +324,7 @@ pub fn routes(route: &mut Router) {
                 route.get("/docs/spaces", api_v1::docs::spaces_index);
                 route.get("/docs/spaces/{space}", api_v1::docs::spaces_show);
                 route.get("/docs/spaces/{space}/tree", api_v1::docs_parity::space_tree);
+                route.get("/docs/spaces/{space}/approval-flow", space_approval_flow::show);
             });
 
             route.middleware(require_oauth_scope("write:docs")).group(|route| {
@@ -341,6 +346,8 @@ pub fn routes(route: &mut Router) {
                 route.post("/docs/spaces", api_v1::docs::spaces_store);
                 route.patch("/docs/spaces/{space}", api_v1::docs::spaces_update);
                 route.delete("/docs/spaces/{space}", api_v1::docs::spaces_destroy);
+                route.put("/docs/spaces/{space}/approval-flow", space_approval_flow::update);
+                route.delete("/docs/spaces/{space}/approval-flow", space_approval_flow::destroy);
             });
 
             route.middleware(require_oauth_scope("read:docs")).group(|route| {
@@ -421,6 +428,9 @@ pub fn routes(route: &mut Router) {
                 route.post("/docs/{page}/convert-to-issue", api_v1::docs::convert_to_issue);
                 route.post("/docs/{page}/approvals", api_v1::docs::approvals_store);
                 route.post("/docs/{page}/approvals/decide", api_v1::docs::approvals_decide);
+                route.delete("/docs/{page}/approvals", api_v1::docs::approvals_destroy);
+                route.patch("/docs/{page}/approvals/approvers", api_v1::docs::approvals_update);
+                route.post("/docs/{page}/approvals/hand-over", api_v1::docs::approvals_hand_over);
                 route.post("/docs/{page}/verify", api_v1::docs::verify);
                 route.delete("/docs/{page}/verify", api_v1::docs::unverify);
                 route.post("/docs/{page}/public-links", api_v1::docs::public_links_store);

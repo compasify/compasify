@@ -284,9 +284,31 @@ async fn atomic_issue_keys_hierarchy_activity_history_and_move_redirects_work(ap
     assert_eq!(mentions["teams"].as_array().unwrap().len(), 1);
     assert_eq!(mentions["teams"][0]["handle"], "team-core");
 
-    // 6. Move ORION-2 -> DEST-1 and verify /browse/ORION-2 redirects to /browse/DEST-1
+    // 6. A story with a sub-task stays put: moving it would leave the sub-task behind in ORION
+    app.post(format!("/issues/{}/move", story.id))
+        .acting_as(&owner)
+        .json(json!({ "target_project_id": dest.id }))
+        .await
+        .assert_invalid(&["target_project_id"]);
+    assert_eq!(Issue::find_or_fail(story.id).await?.key, "ORION-2");
+    assert_eq!(Issue::find_or_fail(sub.id).await?.parent_id, Some(story_id));
+
+    // 7. Move a story without sub-tasks ORION-4 -> DEST-1 and verify /browse/ORION-4 redirects to /browse/DEST-1
+    let movable = app
+        .post(format!("/projects/{}/issues", orion.id))
+        .acting_as(&owner)
+        .json(json!({
+            "issue_type_id": story_type.id,
+            "summary": "Move between projects",
+            "epic_id": epic_id,
+        }))
+        .await
+        .assert_created()
+        .json();
+    assert_eq!(movable["key"], "ORION-4");
+    let movable_id = movable["id"].as_u64().unwrap();
     let move_res = app
-        .post(format!("/issues/{}/move", story.id))
+        .post(format!("/issues/{movable_id}/move"))
         .acting_as(&owner)
         .json(json!({ "target_project_id": dest.id }))
         .await
@@ -294,36 +316,36 @@ async fn atomic_issue_keys_hierarchy_activity_history_and_move_redirects_work(ap
         .json();
     assert_eq!(move_res["key"], "DEST-1");
 
-    app.get("/browse/ORION-2")
+    app.get("/browse/ORION-4")
         .acting_as(&owner)
         .await
         .assert_redirect_to("/browse/DEST-1");
 
     let redir = IssueKeyRedirect::first_where(
-        IssueKeyRedirect::organization_id.eq(org.id) & IssueKeyRedirect::old_key.eq("ORION-2"),
+        IssueKeyRedirect::organization_id.eq(org.id) & IssueKeyRedirect::old_key.eq("ORION-4"),
     )
     .await?
     .expect("redirect exists");
-    assert_eq!(redir.issue_id, story.id);
+    assert_eq!(redir.issue_id, movable_id);
 
-    // Move back DEST-1 -> ORION-4 and verify both DEST-1 and ORION-2 resolve to ORION-4 cleanly
+    // Move back DEST-1 -> ORION-5 and verify both DEST-1 and ORION-4 resolve to ORION-5 cleanly
     let move_back = app
-        .post(format!("/issues/{}/move", story.id))
+        .post(format!("/issues/{movable_id}/move"))
         .acting_as(&owner)
         .json(json!({ "target_project_id": orion.id }))
         .await
         .assert_ok()
         .json();
-    assert_eq!(move_back["key"], "ORION-4");
+    assert_eq!(move_back["key"], "ORION-5");
 
     app.get("/browse/DEST-1")
         .acting_as(&owner)
         .await
-        .assert_redirect_to("/browse/ORION-4");
-    app.get("/browse/ORION-2")
+        .assert_redirect_to("/browse/ORION-5");
+    app.get("/browse/ORION-4")
         .acting_as(&owner)
         .await
-        .assert_redirect_to("/browse/ORION-4");
+        .assert_redirect_to("/browse/ORION-5");
 
     Ok(())
 }

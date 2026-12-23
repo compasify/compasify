@@ -27,6 +27,7 @@ members = [
     "crates/compasify-mcp",
     "crates/compasify-agent-runtime",
     "crates/compasify-core",
+    "crates/compasify-approvals",
     "crates/compasify-richtext",
     "crates/compasify-docs-export",
     "crates/compasify-docs",
@@ -60,6 +61,7 @@ agent-runtime = ["dep:compasify-agent-runtime", "compasify-agents/agent-runtime"
 [dependencies]
 compasify-agents = { path = "crates/compasify-agents", default-features = false }
 compasify-apps = { path = "crates/compasify-apps" }
+compasify-approvals = { path = "crates/compasify-approvals" }
 compasify-automation = { path = "crates/compasify-automation" }
 compasify-core = { path = "crates/compasify-core" }
 compasify-crm = { path = "crates/compasify-crm" }

@@ -10,6 +10,7 @@ import {
     Newspaper,
     RefreshCw,
     ShieldAlert,
+    ShieldCheck,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -44,6 +45,7 @@ import type { SyncStatus } from '@/components/docs/PresenceSyncBar';
 import { PANE_TABS, type PaneTab, RightNavigationPane } from '@/components/docs/RightNavigationPane';
 import { SharePageModal } from '@/components/docs/SharePageModal';
 import { SpaceSettingsModal } from '@/components/docs/SpaceSettingsModal';
+import { SubmittedVersionDialog, type SubmittedView } from '@/components/docs/SubmittedVersionDialog';
 import { EmptyPageStarters } from '@/components/docs/EmptyPageStarters';
 import { useCreatePage } from '@/components/docs/useCreatePage';
 import { VersionHistoryTab, type RestoredVersion } from '@/components/docs/VersionHistoryTab';
@@ -83,6 +85,7 @@ import {
     type DocIssuePreview,
     type DocsCommandAction,
     type DocsShowPayload,
+    type PageApprovalsResponse,
     type PageBannerStatus,
     type PageCommentChangedPayload,
     type PageCommentDto,
@@ -99,6 +102,7 @@ import {
     type SaveContentConflict,
     type SaveContentOk,
     type TipTapDoc,
+    type PublishDraft,
 } from '@/types/docs';
 
 const MarkdownSourceEditor = lazy(() => import('@/components/editor/MarkdownSourceEditor'));
@@ -195,6 +199,9 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [activeAnchorId, setActiveAnchorId] = useState<string | null>(null);
     const [shareOpen, setShareOpen] = useState(false);
     const [approvalsOpen, setApprovalsOpen] = useState(false);
+    const [approval, setApproval] = useState(docs.approval ?? null);
+    const [publishDraft, setPublishDraft] = useState<PublishDraft | null>(null);
+    const [approvedView, setApprovedView] = useState<SubmittedView | null>(null);
     const [changeRequestsOpen, setChangeRequestsOpen] = useState(false);
     const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
     const [changeRequestCount, setChangeRequestCount] = useState<number>(docs.changeRequestCount ?? 0);
@@ -369,6 +376,35 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         docs.orgLabels,
         docs.changeRequestCount,
     ]);
+
+    useEffect(() => {
+        setApproval(docs.approval ?? null);
+    }, [docs.approval]);
+
+    // Live editing only reports a new content version, so ask what the edit did to the approval,
+    // until the answer can no longer change.
+    const approvalVersionRef = useRef(docs.page.content_version);
+    const editCanChangeApproval =
+        (page.approval_status === 'approved' && !page.edited_after_approval) ||
+        (page.approval_status === 'in_review' && !approval?.has_newer_changes);
+    useEffect(() => {
+        if (page.content_version === approvalVersionRef.current) return;
+        approvalVersionRef.current = page.content_version;
+        if (!editCanChangeApproval) return;
+        const version = page.content_version;
+        void docsRequest<PageApprovalsResponse>('GET', `/docs/${page.id}/approvals`).then((res) => {
+            if (!res.ok || !res.data || approvalVersionRef.current !== version) return;
+            const { approval_status, edited_after_approval, active } = res.data;
+            setPage((prev) => ({ ...prev, approval_status, edited_after_approval }));
+            setApproval(active);
+        });
+    }, [editCanChangeApproval, page.content_version, page.id]);
+
+    const awaitsMyReview = Boolean(
+        approval?.outcome === 'pending' &&
+        approval.can_decide &&
+        approval.reviewers.some((row) => row.user_id === currentUserId && row.decision === 'pending'),
+    );
 
     useEffect(() => {
         if (docs.page.content_version === versionRef.current) {
@@ -1602,13 +1638,26 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             version: PageVersionSummary;
             notify_watchers?: boolean;
             notified_watchers?: number;
+            approval_required?: boolean;
         }>('POST', `/docs/${page.id}/versions`, body);
         setPublishBusy(false);
+        if (res.data?.approval_required) {
+            setPublishDraft({
+                version_name: opts?.versionName?.trim() || null,
+                version_note: opts?.versionNote?.trim() || null,
+                notify_watchers: notifyWatchers,
+            });
+            setApprovalsOpen(true);
+            return true;
+        }
         if (!res.ok || !res.data) {
             toast.error(res.message ?? t('docs.errors.generic'));
             return false;
         }
         setVersions((prev) => [res.data!.version, ...prev.filter((v) => v.id !== res.data!.version.id)]);
+        if (page.content_type === 'blog_post' && !page.published_at) {
+            setPage((prev) => ({ ...prev, published_at: res.data!.version.created_at }));
+        }
         if (notifyWatchers) {
             const count = res.data.notified_watchers ?? 0;
             toast.success(
@@ -1631,6 +1680,20 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
               ? 'saving'
               : syncStatus;
     const restrictedAncestor = docs.restrictedAncestor ?? page.restricted_ancestor ?? null;
+    const publishNeedsApproval = Boolean(docs.publishing);
+    // An approval given in another space does not count here.
+    const approvedElsewhere = approval?.outcome === 'approved' && approval.space_id !== (page.space_id ?? space?.id);
+    const approvedVersion =
+        approval?.outcome === 'approved' && !approvedElsewhere && approval.submitted_version_id
+            ? { id: approval.submitted_version_id, version_number: approval.submitted_version_number }
+            : (docs.publishing?.approved_version ?? null);
+    const latestApproved =
+        page.approval_status === 'approved' &&
+        !page.edited_after_approval &&
+        !approvedElsewhere &&
+        approvedVersion !== null;
+    // Sending a corrected version again keeps what the sender asked for the first time.
+    const pendingPublish = approval?.publish && !approval.publish.published_at ? approval.publish : null;
     const databaseId = typeof page.properties?.database_id === 'number' ? page.properties.database_id : null;
     const whiteboardNotes = Array.isArray(page.properties?.whiteboard)
         ? (page.properties.whiteboard as StickyNote[])
@@ -1687,6 +1750,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                 !isGuest && docs.aiEnabled !== false ? () => setAiDrawerOpen(true) : undefined
                             }
                             publishBusy={publishBusy}
+                            publishNeedsApproval={publishNeedsApproval && !latestApproved}
                             isEditing={isEditing}
                             canSuggest={canSuggest}
                             onEnterEdit={isRichDoc && effectiveCanEdit ? enterEditMode : undefined}
@@ -1962,7 +2026,28 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                         </span>
                                     </div>
                                 )}
-                                {page.edited_after_approval && (
+                                {publishNeedsApproval && !latestApproved && (
+                                    <div
+                                        className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--warning-fg)]/30 bg-[var(--warning-bg)] px-3 py-1.5 text-xs text-[var(--warning-fg)]"
+                                        data-testid="page-latest-not-approved-banner"
+                                    >
+                                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                        <span className="min-w-0 flex-1">{t('docs.publish.latestNotApproved')}</span>
+                                        {approvedVersion && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                className="h-7 text-xs max-sm:h-11"
+                                                onClick={() => setApprovedView('submitted')}
+                                                data-testid="page-view-approved-version"
+                                            >
+                                                {t('docs.publish.viewApproved')}
+                                            </Button>
+                                        )}
+                                    </div>
+                                )}
+                                {page.edited_after_approval && !publishNeedsApproval && (
                                     <div
                                         className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--warning-fg)]/30 bg-[var(--warning-bg)] px-3 py-1.5 text-xs text-[var(--warning-fg)]"
                                         data-testid="page-edited-after-approval-banner"
@@ -1982,17 +2067,59 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                         )}
                                     </div>
                                 )}
-                                {page.content_type === 'blog_post' && (
-                                    <div className="flex items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
-                                        <Newspaper className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
-                                        <span>
-                                            {t('docs.blog.publishedAt', {
-                                                date: new Date(page.published_at ?? page.created_at).toLocaleDateString(
-                                                    locale === 'vi' ? 'vi-VN' : 'en-US',
-                                                    { dateStyle: 'medium' },
-                                                ),
-                                            })}
+                                {awaitsMyReview && (
+                                    <div
+                                        className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--accent-primary)]/35 bg-[var(--accent-subtle)]/50 px-3 py-2 text-xs text-[var(--text-primary)]"
+                                        data-testid="page-awaiting-review-banner"
+                                    >
+                                        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                                        <span className="min-w-0 flex-1">
+                                            {approval?.submitted_version_number
+                                                ? t('docs.approvals.reviewBanner', {
+                                                      number: approval.submitted_version_number,
+                                                  })
+                                                : t('docs.approvals.reviewBannerNoVersion')}
                                         </span>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            className="h-7 text-xs max-sm:h-11"
+                                            onClick={() => setApprovalsOpen(true)}
+                                            data-testid="page-awaiting-review-open"
+                                        >
+                                            {t('docs.approvals.reviewNow')}
+                                        </Button>
+                                    </div>
+                                )}
+                                {page.content_type === 'blog_post' && (
+                                    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
+                                        <Newspaper className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                                        <span className="min-w-0 flex-1">
+                                            {!page.published_at
+                                                ? t('docs.blog.draftNotice')
+                                                : t('docs.blog.publishedAt', {
+                                                      date: new Date(page.published_at).toLocaleDateString(
+                                                          locale === 'vi' ? 'vi-VN' : 'en-US',
+                                                          { dateStyle: 'medium' },
+                                                      ),
+                                                  })}
+                                        </span>
+                                        {!page.published_at && canEdit && approval?.outcome !== 'pending' && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                className="h-7 text-xs max-sm:h-11"
+                                                disabled={publishBusy}
+                                                onClick={() => void handlePublishUpdate(true)}
+                                                data-testid="blog-draft-publish"
+                                            >
+                                                {publishNeedsApproval && !latestApproved
+                                                    ? t('docs.publish.sendForApproval')
+                                                    : t('docs.blog.publish')}
+                                            </Button>
+                                        )}
                                     </div>
                                 )}
                             </div>
@@ -2413,19 +2540,39 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 onSharesChange={setShares}
             />
 
+            {approvedVersion && (
+                <SubmittedVersionDialog
+                    pageId={page.id}
+                    versionId={approvedVersion.id}
+                    versionNumber={approvedVersion.version_number}
+                    view={approvedView}
+                    onViewChange={setApprovedView}
+                    hasNewerChanges={!latestApproved}
+                />
+            )}
+
             <PageApprovalPanel
                 open={approvalsOpen}
-                onOpenChange={setApprovalsOpen}
+                onOpenChange={(open) => {
+                    setApprovalsOpen(open);
+                    if (!open) setPublishDraft(null);
+                }}
                 page={page}
                 currentUserId={currentUserId}
-                canEdit={canEdit}
                 canManage={permissions.canManage}
-                canAdminSpace={permissions.canAdminSpace}
                 isGuest={isGuest}
                 defaultVerifyDays={space.settings?.default_verify_days ?? 90}
-                initialApproval={docs.approval ?? null}
-                onPageGovernanceUpdated={(patch) => {
-                    setPage((prev) => ({ ...prev, ...patch }));
+                initialApproval={approval}
+                publish={publishNeedsApproval ? (publishDraft ?? pendingPublish) : null}
+                onPageGovernanceUpdated={(patch, next) => {
+                    if (next !== undefined) setApproval(next);
+                    setPage((prev) => ({
+                        ...prev,
+                        ...patch,
+                        published_at:
+                            prev.published_at ??
+                            (prev.content_type === 'blog_post' ? next?.publish?.published_at : null),
+                    }));
                     setTree((prev) =>
                         prev.map((item) =>
                             item.id === page.id

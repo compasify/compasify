@@ -12,6 +12,7 @@ use crate::models::{
     SubjectType, User,
 };
 use crate::services::permissions::{PermissionService, agent_scope_for_user};
+use compasify_core::services::permission_holders::{self, Candidates};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -218,6 +219,14 @@ impl PageSpace {
             .get("allow_public_links")
             .and_then(Value::as_bool)
             .unwrap_or(true)
+    }
+
+    /// Whether a page must be approved before it is published or shared outside.
+    pub fn require_approval_to_publish(&self) -> bool {
+        self.settings
+            .get("require_approval_to_publish")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
     }
 
     pub fn allow_guest_access(&self) -> bool {
@@ -495,6 +504,49 @@ impl PageSpacePolicy {
         }
 
         Ok(false)
+    }
+
+    /// People who might administer the space. Ask `has_permission` about each of them.
+    pub async fn admin_candidates(space: &PageSpace) -> laravel::Result<Candidates> {
+        let organization_id = space.organization_id;
+        let mut ids = permission_holders::organization_admin_ids(organization_id).await?;
+        let grants = SpacePermission::query()
+            .filter(SpacePermission::space_id.eq(space.id))
+            .get()
+            .await?;
+        if grants.is_empty() {
+            let project = match space.project_id {
+                Some(project_id) => Project::find(project_id).await?,
+                None => None,
+            };
+            return match project {
+                Some(project) => {
+                    permission_holders::project_candidates(&project, ProjectPermission::AdministerProjects).await
+                }
+                None => Ok(Candidates::Users(ids)),
+            };
+        }
+
+        let mut group_ids = Vec::new();
+        let mut role_ids = Vec::new();
+        for grant in grants
+            .iter()
+            .filter(|grant| grant.permission == DocsPermission::AdminSpace)
+        {
+            match grant.subject_type {
+                SpacePermissionSubjectType::OrgMembers => return Ok(Candidates::Everyone),
+                SpacePermissionSubjectType::User => {
+                    ids.insert(grant.subject_id);
+                }
+                SpacePermissionSubjectType::Group => group_ids.push(grant.subject_id),
+                SpacePermissionSubjectType::ProjectRole => role_ids.push(grant.subject_id),
+            }
+        }
+        ids.extend(permission_holders::group_member_ids(organization_id, &group_ids).await?);
+        if let Some(project_id) = space.project_id {
+            ids.extend(permission_holders::role_holder_ids(organization_id, &[project_id], &role_ids).await?);
+        }
+        Ok(Candidates::Users(ids))
     }
 
     async fn fallback_permission(user: &User, space: &PageSpace, permission: DocsPermission) -> laravel::Result<bool> {

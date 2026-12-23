@@ -6,6 +6,7 @@ import {
     Copy,
     Download,
     Eye,
+    FileCheck2,
     FilePlus2,
     FileText,
     Filter,
@@ -279,6 +280,13 @@ export function QuickSearchModal({
                 shortcut: 'G W',
                 icon: Layers,
                 onSelect: () => go('/your-work'),
+            },
+            {
+                id: 'go-approvals',
+                group: 'navigation' as const,
+                label: t('commandPalette.goApprovals'),
+                icon: FileCheck2,
+                onSelect: () => go('/approvals/inbox'),
             },
             {
                 id: 'go-projects',

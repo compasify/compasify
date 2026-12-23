@@ -6,7 +6,9 @@ rust-version = "1.99"
 publish = false
 
 [dependencies]
+async-trait = "0.1"
 base64 = "0.22"
+compasify-approvals = { path = "../compasify-approvals" }
 compasify-core = { path = "../compasify-core" }
 compasify-format = { path = "../compasify-format" }
 compasify-richtext = { path = "../compasify-richtext" }
@@ -14,6 +16,7 @@ compasify-sched = { path = "../compasify-sched" }
 compasify-work-core = { path = "../compasify-work-core" }
 cronexpr = "1"
 csv = "1"
+futures-util = "0.3"
 hex = "0.4"
 jql = { path = "../jql" }
 laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }

@@ -9,6 +9,7 @@ use crate::models::{
     DocsPermission, Page, PagePolicy, PageScope, PageSpace, PageSpaceKind, PageSpacePolicy, Project, ProjectPage,
     ProjectPolicy, User,
 };
+use crate::services::docs_permissions;
 use crate::services::permissions::{PermissionService, agent_scope_for_user};
 
 /// Precomputed per-viewer page visibility enforced via PostgreSQL `WITH RECURSIVE accessible_tree`.
@@ -330,7 +331,12 @@ impl DocsVisibility {
         .select_as::<IdRow>()
         .await?;
 
-        let visible_page_ids: HashSet<u64> = rows.into_iter().map(|r| r.id as u64).collect();
+        let hidden_drafts = docs_permissions::hidden_draft_ids(user, organization_id).await?;
+        let visible_page_ids: HashSet<u64> = rows
+            .into_iter()
+            .map(|r| r.id as u64)
+            .filter(|id| !hidden_drafts.contains(id))
+            .collect();
 
         Ok(Self {
             user_id: user.id,

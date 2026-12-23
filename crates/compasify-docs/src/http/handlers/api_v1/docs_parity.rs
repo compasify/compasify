@@ -27,7 +27,7 @@ use crate::services::docs::{self, MoveSpaceTarget};
 use crate::services::docs_change_requests::{self, MergeOutcome};
 use crate::services::docs_collab::{self, SectionPatchError};
 use crate::services::file_storage::{self, UploadPolicy};
-use crate::services::{docs_permissions, docs_spaces, docs_templates, tiptap};
+use crate::services::{docs_permissions, docs_publishing, docs_spaces, docs_templates, tiptap};
 use crate::support::provenance::{self, ActorType};
 use compasify_core::services::org_context::ensure_user_has_organization;
 
@@ -183,7 +183,7 @@ pub async fn move_page(
     Authenticated(user): Authenticated<User>,
     page: Page,
     input: ValidRequest<MovePageInput>,
-) -> laravel::Result<Json<Value>> {
+) -> laravel::Result<Response> {
     if page.is_deleted() {
         return Err(laravel::abort(404));
     }
@@ -299,10 +299,15 @@ pub async fn move_page(
             parent_id: form.parent_id,
             before_page_id: form.before_page_id,
             after_page_id: form.after_page_id,
+            confirm_public_links: form.confirm_public_links,
         },
         Some(user.id),
     )
-    .await?;
+    .await;
+    let moved = match moved {
+        Ok(moved) => moved,
+        Err(error) => return docs_publishing::move_confirmation_response(error),
+    };
     broadcast_metadata(&moved, &user, "moved").await;
 
     Ok(Json(json!({
@@ -313,7 +318,8 @@ pub async fn move_page(
         "project_id": target_project_id,
         "sort_order": moved.sort_order,
         "url": moved.url_for(target_project_id),
-    })))
+    }))
+    .into_response())
 }
 
 pub async fn lock(

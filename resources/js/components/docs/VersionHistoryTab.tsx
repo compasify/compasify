@@ -53,6 +53,7 @@ const REASON_VARIANT: Record<SnapshotReason, 'default' | 'primary' | 'warning' |
     manual: 'primary',
     pre_restore: 'warning',
     pre_major_edit: 'success',
+    approval: 'primary',
 };
 
 function dayKey(iso: string): string {
@@ -92,7 +93,7 @@ function renderSegments(segments: DiffInlineSegment[], side: 'all' | 'old' | 'ne
     });
 }
 
-function DiffBlockInline({ block }: { block: DiffBlock }) {
+export function DiffBlockInline({ block }: { block: DiffBlock }) {
     const typeTag = block.node_type ? (
         <span className="mb-1 inline-block rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-[var(--text-muted)]">
             {block.node_type}

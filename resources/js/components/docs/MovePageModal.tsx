@@ -1,6 +1,7 @@
 import { router, usePage } from '@inertiajs/react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { useConfirmedMove } from '@/components/docs/useConfirmedMove';
 import { Button } from '@/components/ui/button';
 import { Combobox } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -39,6 +40,7 @@ export function MovePageModal({
     const [parentId, setParentId] = useState<string>(page.parent_id ? String(page.parent_id) : ROOT);
     const [tree, setTree] = useState<PageTreeItem[]>(currentTree);
     const [moving, setMoving] = useState(false);
+    const { move, dialog } = useConfirmedMove();
 
     useEffect(() => {
         if (!open) return;
@@ -106,8 +108,9 @@ export function MovePageModal({
             if (destination !== WORKSPACE) body.project_id = Number(destination);
         }
 
-        const res = await docsRequest<{ url: string }>('PATCH', `/docs/${page.id}/move`, body);
+        const res = await move<{ url: string }>('PATCH', `/docs/${page.id}/move`, body);
         setMoving(false);
+        if (!res) return;
         if (res.ok && res.data) {
             onOpenChange(false);
             toast.success(t('docs.move.moved'));
@@ -135,6 +138,7 @@ export function MovePageModal({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
+            {dialog}
             <DialogContent className="max-w-md" data-testid="move-page-modal">
                 <DialogHeader>
                     <DialogTitle>{t('docs.move.title')}</DialogTitle>

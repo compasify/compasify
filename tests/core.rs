@@ -63,6 +63,14 @@ mod welcome;
 
 #[path = "core/ai_v2_fleet_whiteboard_and_offline.rs"]
 mod ai_v2_fleet_whiteboard_and_offline;
+#[path = "core/approval_engine.rs"]
+mod approval_engine;
+#[path = "core/approval_flows.rs"]
+mod approval_flows;
+#[path = "core/approval_handover_and_reminders.rs"]
+mod approval_handover_and_reminders;
+#[path = "core/approval_inbox.rs"]
+mod approval_inbox;
 #[path = "core/automation_v2_recurring_and_governance.rs"]
 mod automation_v2_recurring_and_governance;
 #[path = "core/bulk_authorization.rs"]
@@ -79,6 +87,8 @@ mod hierarchy_placements_and_boards;
 mod inbox_triage_and_dynamic_forms;
 #[path = "core/itsm_guests_and_compliance.rs"]
 mod itsm_guests_and_compliance;
+#[path = "core/pmo_approvals.rs"]
+mod pmo_approvals;
 #[path = "core/power_ux_bulk_and_calendar.rs"]
 mod power_ux_bulk_and_calendar;
 #[path = "core/proofing_approvals_and_governance.rs"]

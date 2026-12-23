@@ -17,6 +17,7 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 
 const DOMAIN_CRATES: &[&str] = &[
     "compasify_core",
+    "compasify_approvals",
     "compasify_work_core",
     "compasify_docs",
     "compasify_apps",
@@ -77,6 +78,9 @@ pub fn configure() -> ApplicationBuilder {
         .with_schema(laravel::db::schema!("database/schema"))
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
+            for crate_name in DOMAIN_CRATES {
+                auth.discover(crate_name);
+            }
         })
         .with_routing(|routing, config| {
             routing

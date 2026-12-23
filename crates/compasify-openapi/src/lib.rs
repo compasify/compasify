@@ -853,34 +853,6 @@ fn docs_paths() -> Value {
                 "responses": { "200": { "description": "Watcher removed" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } }
             }
         },
-        "/docs/{page}/versions": {
-            "get": {
-                "summary": "List version history snapshots for a docs page",
-                "tags": ["Docs"],
-                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
-                "responses": { "200": { "description": "Page versions list" } }
-            },
-            "post": {
-                "summary": "Create a manual (optionally named) version snapshot",
-                "tags": ["Docs"],
-                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
-                "requestBody": {
-                    "required": false,
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "type": "object",
-                                "properties": {
-                                    "version_name": { "type": ["string", "null"], "maxLength": 160 },
-                                    "version_note": { "type": ["string", "null"], "maxLength": 2000 }
-                                }
-                            }
-                        }
-                    }
-                },
-                "responses": { "201": { "description": "Snapshot created" }, "422": { "description": "Validation error" } }
-            }
-        },
         "/docs/{page}/versions/diff": {
             "get": {
                 "summary": "Compute block-by-block and inline diff between two versions of a docs page",
@@ -967,6 +939,56 @@ fn docs_paths() -> Value {
             }
         }
     });
+    let approval_step = json!({ "type": "object", "required": ["rule", "sources"], "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "enum": ["approve"] },
+        "rule": { "type": "object", "required": ["mode"], "properties": {
+            "mode": { "type": "string", "enum": ["all", "any", "quorum"] },
+            "count": { "type": "integer", "minimum": 1, "maximum": 25 }
+        } },
+        "sources": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["type"], "properties": {
+            "type": { "type": "string", "enum": ["users", "groups", "submitter_team_lead", "subject_admins", "submitter_choice"] },
+            "ids": { "type": "array", "items": { "type": "integer" } }
+        } } }
+    } });
+    let approval_flows = json!({
+        "/approvals/inbox": {
+            "get": {
+                "summary": "List your approvals across docs pages and project items: waiting for you, sent by you, or done",
+                "description": "Needs both read:docs and read:issues. Refused to tokens limited to some projects. Items you can no longer view are left out.",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "tab", "in": "query", "schema": { "type": "string", "enum": ["waiting", "sent", "done"], "default": "waiting" } },
+                    { "name": "cursor", "in": "query", "description": "The next_cursor of the previous page", "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Requests, newest first, with next_cursor while there are more" }, "403": { "description": "Forbidden" } }
+            }
+        },
+        "/docs/spaces/{space}/approval-flow": {
+            "get": {
+                "summary": "Get the approval flow of a docs space (space administrators)",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "space", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "The flow in use, and the people and groups it can name" }, "403": { "description": "Forbidden" }, "404": { "description": "Space not found" } }
+            },
+            "put": {
+                "summary": "Choose the approval flow of a docs space; open requests keep their reviewers",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "space", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["preset"], "properties": {
+                    "preset": { "type": "string", "enum": ["submitter_choice", "team_lead", "team_lead_then_admins", "fixed_approvers", "custom"] },
+                    "steps": { "type": "array", "minItems": 1, "maxItems": 5, "description": "Required by fixed_approvers (one step) and custom; other presets ignore it", "items": approval_step }
+                } } } } },
+                "responses": { "200": { "description": "Flow saved" }, "403": { "description": "Forbidden" }, "422": { "description": "Validation error" } }
+            },
+            "delete": {
+                "summary": "Return a docs space to the default: whoever sends a page picks its reviewers",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "space", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Default flow restored" }, "403": { "description": "Forbidden" } }
+            }
+        }
+    });
     let extra = json!({
         "/docs/{page}/export": {
             "get": {
@@ -991,7 +1013,28 @@ fn docs_paths() -> Value {
                 "summary": "Request approval from reviewers for a docs page",
                 "tags": ["Docs"],
                 "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
-                "responses": { "201": { "description": "Approval requested" }, "422": { "description": "Validation error" } }
+                "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": {
+                    "reviewer_ids": { "type": "array", "items": { "type": "integer" }, "description": "Reviewers you pick. They review the steps the space's approval flow leaves to you, or a first step of their own when it leaves none. The other steps of the flow always follow" },
+                    "approver_choices": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "integer" } }, "description": "Reviewers for one step of the flow, by step number from 1, when the flow finds nobody or too few people for it" },
+                    "preview_token": { "type": "string", "description": "Refuse with 409 when the flow no longer finds the approvers this token stands for" },
+                    "due_at": { "type": ["string", "null"], "format": "date-time" },
+                    "note": { "type": ["string", "null"], "maxLength": 2000 },
+                    "publish": { "type": ["object", "null"], "description": "Publish the sent version once it is approved. Only in a space that requires approval before publishing", "properties": {
+                        "version_name": { "type": ["string", "null"], "maxLength": 160 },
+                        "version_note": { "type": ["string", "null"], "maxLength": 2000 },
+                        "notify_watchers": { "type": "boolean", "default": true }
+                    } }
+                } } } } },
+                "responses": { "201": { "description": "Approval requested" }, "409": { "description": "The approvers have changed; the body carries the new preview" }, "422": { "description": "Validation error, or a step of the flow needs you to choose its reviewers (approver_choices.<step>)" } }
+            },
+            "delete": {
+                "summary": "Cancel the open approval request of a docs page (requester or space administrator)",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "properties": {
+                    "approval_id": { "type": "integer", "description": "The request being cancelled; refused with 409 when it is no longer the open one" }
+                } } } } },
+                "responses": { "200": { "description": "Request cancelled" }, "403": { "description": "Forbidden" }, "409": { "description": "Another request is open" }, "422": { "description": "No open request" } }
             }
         },
         "/docs/{page}/approvals/decide": {
@@ -999,7 +1042,13 @@ fn docs_paths() -> Value {
                 "summary": "Record an approval decision on a docs page",
                 "tags": ["Docs"],
                 "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
-                "responses": { "200": { "description": "Decision recorded" }, "403": { "description": "Forbidden" }, "422": { "description": "Validation error" } }
+                "requestBody": { "content": { "application/json": { "schema": { "type": "object", "required": ["decision"], "properties": {
+                    "decision": { "type": "string", "enum": ["approved", "changes_requested"] },
+                    "comment": { "type": "string", "maxLength": 2000 },
+                    "approval_id": { "type": "integer", "description": "The request being decided; refused with 409 when it is no longer the open one" },
+                    "override": { "type": "boolean", "description": "true decides as a space administrator, false as an assigned reviewer (409 when no longer one); omitted, the server picks whichever applies" }
+                } } } } },
+                "responses": { "200": { "description": "Decision recorded" }, "403": { "description": "Forbidden" }, "409": { "description": "The request is no longer open, or the caller is no longer a reviewer of it" }, "422": { "description": "Validation error" } }
             }
         },
         "/docs/{page}/verify": {
@@ -1027,7 +1076,7 @@ fn docs_paths() -> Value {
                 "summary": "Create a public share link for a docs page",
                 "tags": ["Docs"],
                 "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem],
-                "responses": { "201": { "description": "Public link created" }, "403": { "description": "Public links disabled or forbidden" }, "422": { "description": "Validation error" } }
+                "responses": { "201": { "description": "Public link created" }, "403": { "description": "Public links disabled or forbidden" }, "409": { "description": "The space requires approval first and no version of the page is approved; the body carries approval_required: true" }, "422": { "description": "Validation error" } }
             }
         },
         "/docs/{page}/public-links/{page_public_link}": {
@@ -1039,33 +1088,6 @@ fn docs_paths() -> Value {
                     { "name": "page_public_link", "in": "path", "required": true, "schema": { "type": "integer" } }
                 ],
                 "responses": { "200": { "description": "Public link revoked" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } }
-            }
-        },
-        "/docs/{page}/move": {
-            "post": {
-                "summary": "Move a docs page across spaces, projects, parents, or sibling positions",
-                "tags": ["Docs"],
-                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
-                "requestBody": {
-                    "required": true,
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "type": "object",
-                                "properties": {
-                                    "space_id": { "type": ["integer", "null"] },
-                                    "space_key": { "type": ["string", "null"], "maxLength": 32 },
-                                    "scope": { "type": ["string", "null"], "enum": ["workspace", "project"] },
-                                    "project_id": { "type": ["integer", "null"] },
-                                    "parent_id": { "type": ["integer", "null"] },
-                                    "before_page_id": { "type": ["integer", "null"] },
-                                    "after_page_id": { "type": ["integer", "null"] }
-                                }
-                            }
-                        }
-                    }
-                },
-                "responses": { "200": { "description": "Page moved" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" }, "422": { "description": "Validation error" } }
             }
         },
         "/docs/{page}/lock": {
@@ -1522,7 +1544,7 @@ fn docs_paths() -> Value {
             }
         }
     });
-    for chunk in [extra, extra_more] {
+    for chunk in [approval_flows, docs_approval_change_paths(), extra, extra_more] {
         if let (Some(dst), Some(src)) = (base.as_object_mut(), chunk.as_object()) {
             for (k, v) in src {
                 dst.insert(k.clone(), v.clone());
@@ -1530,6 +1552,106 @@ fn docs_paths() -> Value {
         }
     }
     base
+}
+
+/// Changes to an open approval request.
+fn docs_approval_change_paths() -> Value {
+    json!({
+        "/docs/{page}/approvals/approvers": {
+            "patch": {
+                "summary": "Add or remove reviewers of the open approval request of a docs page, or change its due date",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": {
+                    "add": { "type": "array", "items": { "type": "integer" } },
+                    "remove": { "type": "array", "items": { "type": "integer" } },
+                    "stage_order": { "type": "integer", "description": "Step to change; defaults to the current step" },
+                    "due_at": { "type": ["string", "null"], "format": "date-time", "description": "New due date, or null for none; left out, the date stays. Reviewers get a reminder for the new date" },
+                    "approval_id": { "type": "integer", "description": "The request being changed; refused with 409 when it is no longer the open one" }
+                } } } } },
+                "responses": { "200": { "description": "Request changed" }, "403": { "description": "Forbidden" }, "409": { "description": "Another request is open" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/{page}/move": {
+            "post": {
+                "summary": "Move a docs page across spaces, projects, parents, or sibling positions",
+                "description": "Moving to another space cancels the open approval requests of the page and its subpages, and approvals given in the old space no longer count.",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "space_id": { "type": ["integer", "null"] },
+                                    "space_key": { "type": ["string", "null"], "maxLength": 32 },
+                                    "scope": { "type": ["string", "null"], "enum": ["workspace", "project"] },
+                                    "project_id": { "type": ["integer", "null"] },
+                                    "parent_id": { "type": ["integer", "null"] },
+                                    "before_page_id": { "type": ["integer", "null"] },
+                                    "after_page_id": { "type": ["integer", "null"] },
+                                    "confirm_public_links": { "type": "boolean", "default": false, "description": "Accept that working public links go along out of a space that requires approval" }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "200": { "description": "Page moved" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" }, "409": { "description": "Public links would leave a space that requires approval; send `confirm_public_links: true` to go ahead" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/{page}/approvals/hand-over": {
+            "post": {
+                "summary": "Pass your own unanswered review of a docs page to someone else",
+                "description": "The step keeps its number of reviewers. The new reviewer must be able to view the page, must not review the step already, and cannot be the person who sent the request.",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["approval_id", "user_id"], "properties": {
+                    "approval_id": { "type": "integer", "description": "The request you are looking at; refused with 409 when it is no longer the open one" },
+                    "user_id": { "type": "integer", "description": "Who takes over" },
+                    "stage_order": { "type": "integer", "description": "The step to pass on, current or later; defaults to the current step" },
+                    "comment": { "type": ["string", "null"], "maxLength": 2000 }
+                } } } } },
+                "responses": { "200": { "description": "Review handed over" }, "403": { "description": "You are not a reviewer of this step" }, "409": { "description": "The request is no longer open, the step is over, or you have already answered" }, "422": { "description": "This person cannot take over" } }
+            }
+        }
+    })
+}
+
+fn docs_version_paths() -> Value {
+    let idem = json!({ "$ref": "#/components/parameters/IdempotencyKey" });
+    json!({
+        "/docs/{page}/versions": {
+            "get": {
+                "summary": "List version history snapshots for a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Page versions list" } }
+            },
+            "post": {
+                "summary": "Publish the page as it stands as a (optionally named) version",
+                "description": "In a space that requires approval before publishing, only content covered by an approval still in force can be published. Otherwise send the page for approval with `publish`.",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "version_name": { "type": ["string", "null"], "maxLength": 160 },
+                                    "version_note": { "type": ["string", "null"], "maxLength": 2000 }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "201": { "description": "Snapshot created" }, "409": { "description": "The space requires approval first; the body carries approval_required: true" }, "422": { "description": "Validation error" } }
+            }
+        }
+    })
 }
 
 fn goals_forms_calendar_paths() -> Value {
@@ -1877,6 +1999,7 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
     insert_paths(&mut paths, agent_run_paths());
     insert_paths(&mut paths, issue_extras_paths());
     insert_paths(&mut paths, docs_paths());
+    insert_paths(&mut paths, docs_version_paths());
     insert_paths(&mut paths, goals_forms_calendar_paths());
     insert_paths(&mut paths, planning_and_workspace_paths());
 

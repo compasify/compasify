@@ -440,32 +440,41 @@ pub async fn list_visible_spaces(
     Ok(visible)
 }
 
+/// The space's newest published posts, up to `limit`, after the drafts this person may see. Drafts
+/// are listed nowhere else, so they have a limit of their own and never push published posts out.
 pub async fn space_blog_posts(user: &User, space: &PageSpace, limit: usize) -> laravel::Result<Vec<Value>> {
     let limit = limit.clamp(1, 100);
-    let posts = Page::query()
-        .filter(
-            Page::organization_id.eq(space.organization_id)
-                & Page::space_id.eq(space.id)
-                & Page::content_type.eq(PageContentType::BlogPost)
-                & Page::deleted_at.is_null()
-                & Page::archived_at.is_null()
-                & Page::moved_to_page_id.is_null(),
-        )
-        .order_by(Page::published_at.desc())
-        .order_by(Page::created_at.desc())
-        .order_by(Page::id.desc())
-        .limit((limit * 2) as u64)
-        .get()
-        .await?;
+    let live_posts = || {
+        Page::query()
+            .filter(
+                Page::organization_id.eq(space.organization_id)
+                    & Page::space_id.eq(space.id)
+                    & Page::content_type.eq(PageContentType::BlogPost)
+                    & Page::deleted_at.is_null()
+                    & Page::archived_at.is_null()
+                    & Page::moved_to_page_id.is_null(),
+            )
+            .order_by(Page::published_at.desc())
+            .order_by(Page::created_at.desc())
+            .order_by(Page::id.desc())
+            .limit((limit * 2) as u64)
+    };
 
     let mut author_ids = HashSet::new();
     let mut visible = Vec::new();
-    for post in posts {
-        if docs_permissions::can_view_page(user, &post).await? {
-            author_ids.insert(post.owned_by_id);
-            visible.push(post);
-            if visible.len() >= limit {
+    for posts in [
+        live_posts().filter(Page::published_at.is_null()),
+        live_posts().filter(Page::published_at.is_not_null()),
+    ] {
+        let mut taken = 0;
+        for post in posts.get().await? {
+            if taken == limit {
                 break;
+            }
+            if docs_permissions::can_view_page(user, &post).await? {
+                author_ids.insert(post.owned_by_id);
+                visible.push(post);
+                taken += 1;
             }
         }
     }
@@ -1037,7 +1046,12 @@ fn sanitize_space_settings(current: &Value, incoming: &Value) -> laravel::Result
         merged.insert("default_verify_days".to_owned(), json!(days));
     }
 
-    for bool_key in ["allow_public_links", "allow_guest_access", "require_change_requests"] {
+    for bool_key in [
+        "allow_public_links",
+        "allow_guest_access",
+        "require_change_requests",
+        "require_approval_to_publish",
+    ] {
         if let Some(val) = incoming_obj.get(bool_key) {
             let Some(flag) = val.as_bool() else {
                 invalid!(settings => "Boolean space settings must be true or false.");

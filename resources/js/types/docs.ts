@@ -1,3 +1,10 @@
+import type {
+    ApprovalActions,
+    ApprovalEventDto,
+    ApprovalOutcome,
+    ApprovalReviewerDto,
+    ApprovalStepDto,
+} from './approvals';
 import type { UserSummary } from './auth';
 import type { IssueTypeDto, PriorityDto, StatusDto } from './issue';
 import type { Project } from './org';
@@ -36,6 +43,7 @@ export interface PageSpaceSettings {
     allow_public_links?: boolean;
     allow_guest_access?: boolean;
     require_change_requests?: boolean;
+    require_approval_to_publish?: boolean;
 }
 
 export interface DocsProjectSummary {
@@ -271,7 +279,7 @@ export interface PageAssetDto {
     created_at: string;
 }
 
-export type SnapshotReason = 'auto' | 'manual' | 'pre_restore' | 'pre_major_edit';
+export type SnapshotReason = 'auto' | 'manual' | 'pre_restore' | 'pre_major_edit' | 'approval';
 
 export interface PageVersionSummary {
     id: number;
@@ -430,19 +438,32 @@ export interface PageTemplateDto {
     can_delete: boolean;
 }
 
-export interface PageApprovalReviewerDto {
-    id: number;
-    user_id: number;
-    decision: 'pending' | 'approved' | 'changes_requested';
-    comment: string | null;
-    decided_at: string | null;
-    user: UserSummary;
+export type PageApprovalReviewerDto = ApprovalReviewerDto & { user: UserSummary };
+
+/** How a version is published once it is approved. */
+export interface PublishDraft {
+    version_name: string | null;
+    version_note: string | null;
+    notify_watchers: boolean;
 }
 
-export interface PageApprovalDto {
+export interface PageApprovalDto extends ApprovalActions {
     id: number;
     page_id: number;
+    /** The space it was sent in. An approval counts for publishing only there. */
+    space_id: number | null;
     status: PageApprovalStatus;
+    /** What happened to the request; `status` only speaks the page's own vocabulary. */
+    outcome: ApprovalOutcome;
+    invalidated_at: string | null;
+    /** The page version that was sent, when one was kept. */
+    submitted_version_id: number | null;
+    submitted_version_number: number | null;
+    has_newer_changes: boolean;
+    /** Set when the sent version is to be published once approved. */
+    publish?: (PublishDraft & { published_at: string | null }) | null;
+    steps: ApprovalStepDto[];
+    events: ApprovalEventDto[];
     requested_by_id: number;
     requested_by?: UserSummary | null;
     due_at: string | null;
@@ -460,6 +481,7 @@ export interface PageApprovalsResponse {
     edited_after_approval: boolean;
     active: PageApprovalDto | null;
     history: PageApprovalDto[];
+    can_submit: boolean;
 }
 
 export interface DocStats {
@@ -550,6 +572,8 @@ export interface DocsShowPayload {
     publicLinks?: PagePublicLinkDto[];
     restrictedAncestor?: RestrictedAncestorInfo | null;
     requireChangeRequests?: boolean;
+    /** Only in spaces that require approval before publishing. */
+    publishing?: { approved_version: { id: number; version_number: number } | null } | null;
     changeRequestCount?: number;
     aiEnabled?: boolean;
 }
@@ -564,6 +588,8 @@ export interface PublicSubpageTreeItem {
 
 export interface PublicDocsShowPayload {
     requiresPassword: boolean;
+    /** The link works, but no version of its page is approved yet. */
+    notPublished?: boolean;
     token: string;
     rateLimited?: boolean;
     retryAfterSeconds?: number | null;

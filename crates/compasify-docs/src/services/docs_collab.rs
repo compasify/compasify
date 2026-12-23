@@ -1653,7 +1653,7 @@ fn marks_equal(a: Option<&Value>, b: Option<&Value>) -> bool {
     }
 }
 
-fn merge_adjacent_text_nodes(nodes: Vec<Value>) -> Vec<Value> {
+pub(crate) fn merge_adjacent_text_nodes(nodes: Vec<Value>) -> Vec<Value> {
     let mut merged: Vec<Value> = Vec::with_capacity(nodes.len());
     for node in nodes {
         let is_text = node.get("type").and_then(Value::as_str) == Some("text");

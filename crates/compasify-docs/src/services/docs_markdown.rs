@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::http::handlers::page_synced_blocks;
 use crate::models::{Page, PagePolicy, PagePublicLink, PageSpace, User};
+use crate::services::docs_publishing::PublicPage;
 use crate::services::{docs, docs_macros, tiptap};
 
 #[derive(Serialize)]
@@ -149,7 +150,7 @@ pub async fn render_api_page_markdown(
 
 pub fn render_public_page_markdown(
     link: &PagePublicLink,
-    page: &Page,
+    page: &PublicPage,
     allowed_public_page_ids: &HashSet<u64>,
 ) -> String {
     let frontmatter = PublicPageFrontmatter {

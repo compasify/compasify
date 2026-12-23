@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { GovernanceApprovalsPanel, type ApprovalItemDto } from '@/components/project-tools/GovernanceApprovalsPanel';
+import { GovernanceApprovalsPanel } from '@/components/project-tools/GovernanceApprovalsPanel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -24,7 +24,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { apiRequest } from '@/lib/http';
-import type { UserSummary } from '@/types/auth';
+import type { ProjectApprovalItem } from '@/types/approvals';
 import type { Project } from '@/types/org';
 
 interface LifecycleStageDto {
@@ -83,15 +83,13 @@ export default function Governance({
     governance,
     canEdit = false,
     canAdminister = false,
-    members = [],
     approvals = [],
 }: {
     project: Project;
     governance: GovernancePayload;
     canEdit?: boolean;
     canAdminister?: boolean;
-    members?: UserSummary[];
-    approvals?: ApprovalItemDto[];
+    approvals?: ProjectApprovalItem[];
 }) {
     const { t } = useTranslation();
     const [stageName, setStageName] = useState('');
@@ -289,7 +287,7 @@ export default function Governance({
                                                             ? t('governanceHub.gateGo')
                                                             : s.gate_status === 'no_go'
                                                               ? t('governanceHub.gateNoGo')
-                                                              : s.gate_status}
+                                                              : t('governanceHub.gatePending')}
                                                     </Badge>
                                                 )}
                                             </div>
@@ -725,10 +723,10 @@ export default function Governance({
 
                 <GovernanceApprovalsPanel
                     projectId={project.id}
-                    lifecycles={governance.lifecycles}
-                    members={members}
+                    gates={governance.lifecycles.filter((stage) => stage.is_gate)}
                     approvals={approvals}
                     canEdit={canEdit}
+                    canAdminister={canAdminister}
                     busy={busy}
                     setBusy={setBusy}
                 />

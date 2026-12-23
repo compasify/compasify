@@ -12,6 +12,7 @@ import {
     Settings,
     Shield,
     SlidersHorizontal,
+    Sparkles,
     Users,
     UsersRound,
     Webhook,
@@ -95,6 +96,14 @@ export function OrgSwitcher() {
                         <span>{t('nav.orgSettings')}</span>
                     </Link>
                 </DropdownMenuItem>
+                {showAdmin && (
+                    <DropdownMenuItem asChild>
+                        <Link href="/organizations/settings?tab=ai" data-testid="org-menu-ai-settings">
+                            <Sparkles className="h-3.5 w-3.5" />
+                            <span>{t('nav.aiSettings')}</span>
+                        </Link>
+                    </DropdownMenuItem>
+                )}
                 <DropdownMenuItem asChild>
                     <Link href="/organizations/members">
                         <Users className="h-3.5 w-3.5" />

@@ -14,6 +14,7 @@ use crate::models::{
     Attachment, Issue, Page, PageAccess, PageAsset, PagePolicy, Project, ProjectPage, ProjectPermission, ProjectPolicy,
     User, UserSummary,
 };
+use crate::services::docs_approvals;
 use crate::services::file_storage;
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::permissions::{PermissionContext, PermissionService};
@@ -438,7 +439,12 @@ pub async fn purge(
                 .into_iter()
                 .map(|a| (a.storage_disk, a.storage_path))
                 .collect();
-            page.delete().await?;
+            db::transaction(async |_| {
+                let page_id = page.id;
+                page.delete().await?;
+                compasify_approvals::engine::delete_for_subjects(docs_approvals::ENTITY_TYPE, &[page_id]).await
+            })
+            .await?;
             for (disk_name, path) in assets {
                 let _ = file_storage::delete_stored(&disk_name, &path).await;
             }

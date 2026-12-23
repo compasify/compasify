@@ -1,6 +1,7 @@
 pub mod api_v1;
 pub mod page_ai;
 pub mod page_analytics;
+pub mod page_approval_reviewers;
 pub mod page_approvals;
 pub mod page_assets;
 pub mod page_change_requests;
@@ -21,6 +22,7 @@ pub mod page_tree;
 pub mod page_versions;
 pub mod page_watchers;
 pub mod pages;
+pub mod space_approval_flow;
 pub mod space_git_sync;
 pub mod space_guests;
 pub mod workspace_trash;

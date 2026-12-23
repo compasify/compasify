@@ -1,4 +1,5 @@
 use compasify_docs::models::{Page, PagePublicLink};
+use compasify_docs::services::docs_publishing;
 use laravel::http::{Created, Response};
 use laravel::inertia::{self, props};
 use laravel::model::{create, update};
@@ -507,6 +508,7 @@ pub async fn deflect_public_portal(Params(slug): Params<String>, request: Reques
             .filter(|p| portal.kb_space_id.is_none_or(|sid| p.space_id == Some(sid)))
             .collect()
     };
+    let pages = docs_publishing::public_pages(pages).await?;
 
     let mut suggestions: Vec<(usize, Value)> = pages
         .into_iter()

@@ -45,58 +45,6 @@ pub struct AttachmentAnnotation {
 }
 
 #[model]
-pub struct ApprovalRequest {
-    pub id: u64,
-    pub organization_id: u64,
-    pub project_id: Option<u64>,
-    pub entity_type: String,
-    pub entity_id: u64,
-    pub title: String,
-    pub description: Option<String>,
-    pub requester_id: Option<u64>,
-    #[default]
-    pub status: String,
-    #[default]
-    pub current_stage: i32,
-    pub auto_transition_status_id: Option<u64>,
-    pub due_at: Option<Timestamp>,
-    pub decided_at: Option<Timestamp>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-#[model]
-pub struct ApprovalStage {
-    pub id: u64,
-    pub approval_request_id: u64,
-    #[default]
-    pub stage_order: i32,
-    pub name: String,
-    #[default]
-    pub rule_mode: String,
-    #[default]
-    pub quorum_count: i32,
-    #[default]
-    pub status: String,
-    pub decided_at: Option<Timestamp>,
-    #[default]
-    pub created_at: Timestamp,
-}
-
-#[model]
-pub struct ApprovalDecision {
-    pub id: u64,
-    pub approval_stage_id: u64,
-    pub reviewer_id: u64,
-    #[default]
-    pub decision: String,
-    pub comment: Option<String>,
-    pub decided_at: Option<Timestamp>,
-    #[default]
-    pub created_at: Timestamp,
-}
-
-#[model]
 pub struct ProjectLifecycleStage {
     pub id: u64,
     pub organization_id: u64,

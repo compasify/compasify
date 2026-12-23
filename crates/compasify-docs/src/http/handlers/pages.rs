@@ -25,7 +25,8 @@ use crate::services::page_redirects;
 use crate::services::page_search::PageSearchService;
 use crate::services::tiptap::{self, ImportLinkContext};
 use crate::services::{
-    docs_analytics, docs_cql, docs_home, docs_permissions, docs_spaces, docs_template_locale, docs_templates,
+    docs_analytics, docs_cql, docs_home, docs_permissions, docs_publishing, docs_spaces, docs_template_locale,
+    docs_templates,
 };
 use compasify_core::services::org_context::ensure_user_has_organization;
 
@@ -123,6 +124,10 @@ pub struct MovePageInput {
     pub space_key: Option<String>,
     #[validate(max_length(16))]
     pub scope: Option<String>,
+    /// Accepts that public links go along out of a space that requires approval. Without it such a
+    /// move answers 409 with `confirm_public_links: true`.
+    #[serde(default)]
+    pub confirm_public_links: bool,
 }
 
 #[laravel::input]
@@ -856,7 +861,7 @@ async fn render_show(
     let approval = if is_guest {
         None
     } else {
-        page_approvals::latest_approval_dto(&page).await?
+        page_approvals::latest_approval_dto(&page, user).await?
     };
     let public_links = if !is_guest && access.restrictable {
         page_public_links::list_for_page_dtos(page.id).await?
@@ -884,7 +889,7 @@ async fn render_show(
         .map(|s| docs_spaces::space_dto(s, project.as_ref().filter(|p| s.project_id == Some(p.id))))
         .collect();
 
-    let payload = json!({
+    let mut payload = json!({
         "page": page_dto,
         "space": docs_spaces::space_dto(&space, project.as_ref()),
         "spaces": spaces_dto,
@@ -928,6 +933,7 @@ async fn render_show(
             "canApproveChangeRequests": can_approve_change_requests,
         },
     });
+    payload["publishing"] = json!(docs_publishing::publishing_dto(&page, &space).await?);
 
     Ok(inertia::render("Docs/Show", props! { "docs" => payload }).into_response())
 }
@@ -1211,7 +1217,12 @@ pub async fn update_meta(
             }
             sanitized["external_url"] = json!(url);
         }
+        let link_changed = page.content_type == PageContentType::SmartLink
+            && page.properties.get("external_url") != sanitized.get("external_url");
         update!(page { properties: sanitized }).await?;
+        if link_changed {
+            docs::on_page_content_or_title_changed(&mut page, user.id).await?;
+        }
     }
     if let Sometimes::Present(notes) = form.whiteboard {
         if page.content_type != PageContentType::Whiteboard {
@@ -1233,12 +1244,16 @@ pub async fn update_meta(
         if !props.is_object() {
             props = json!({});
         }
+        let changed = page.properties.get("whiteboard") != Some(&notes);
         props["whiteboard"] = notes;
         update!(page {
             properties: props,
             content_stripped: Some(text),
         })
         .await?;
+        if changed {
+            docs::on_page_content_or_title_changed(&mut page, user.id).await?;
+        }
     }
     if let Sometimes::Present(label_ids) = form.label_ids {
         sync_labels(&page, &label_ids).await?;
@@ -1557,10 +1572,15 @@ pub async fn move_page(
             parent_id: form.parent_id,
             before_page_id: form.before_page_id,
             after_page_id: form.after_page_id,
+            confirm_public_links: form.confirm_public_links,
         },
         Some(user.id),
     )
-    .await?;
+    .await;
+    let moved = match moved {
+        Ok(moved) => moved,
+        Err(error) => return docs_publishing::move_confirmation_response(error),
+    };
     broadcast_metadata(&moved, &user, "moved").await;
 
     if wants_json(&request) {

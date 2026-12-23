@@ -750,8 +750,9 @@ pub async fn agent_fleet_console(
         .filter(ProjectAiBudget::organization_id.eq(org.id))
         .get()
         .await?;
+    // Page approvals are counted on the Docs side, not as agent and project governance.
     let approvals = ApprovalRequest::query()
-        .filter(ApprovalRequest::organization_id.eq(org.id))
+        .filter(ApprovalRequest::organization_id.eq(org.id) & ApprovalRequest::entity_type.ne("page"))
         .get()
         .await?;
 

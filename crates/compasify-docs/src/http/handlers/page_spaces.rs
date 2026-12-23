@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 
 use crate::http::handlers::pages::{build_space_index_payload, render_index, wants_json};
 use crate::models::{Group, OrganizationMember, PagePolicy, PageSpacePolicy, Project, ProjectRole, User};
-use crate::services::docs;
 use crate::services::docs_spaces::{self, CreateSpaceParams, SpacePermissionGrantInput, UpdateSpaceParams};
+use crate::services::{docs, docs_publishing};
 use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::query]
@@ -249,6 +249,18 @@ pub async fn destroy(
     }
     inertia::flash("toast", "Space archived.")?;
     Ok(Redirect::to("/docs").into_response())
+}
+
+/// What requiring approval before publishing would change in the space, to be read before turning
+/// it on.
+pub async fn publishing_impact(
+    Authenticated(mut user): Authenticated<User>,
+    Params(space_param): Params<String>,
+) -> laravel::Result<Json<Value>> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let space = docs_spaces::resolve_space(org.id, &space_param).await?.or_abort(404)?;
+    user.authorize(PageSpacePolicy::update, &space).await?;
+    Ok(Json(json!(docs_publishing::link_impact(&space).await?)))
 }
 
 pub async fn permissions_index(

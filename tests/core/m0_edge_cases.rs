@@ -544,14 +544,24 @@ async fn microsoft_oauth_and_security_checks_work(app: Application) -> laravel::
     let location = redirect.header("location").expect("microsoft redirect");
     assert!(location.starts_with("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?"));
     let state = extract_param(location, "state");
-    let nonce = extract_param(location, "nonce");
 
     app.get("/auth/microsoft/callback?code=ms-code-1&state=tampered-state")
         .with_cookies_from(&redirect)
         .await
         .assert_forbidden();
 
+    // The failed attempt used up the pending sign-in, so even its real state is refused now
+    app.get(format!("/auth/microsoft/callback?code=ms-code-1&state={state}"))
+        .with_cookies_from(&redirect)
+        .await
+        .assert_forbidden();
+
     // 2. Unverified Microsoft org email (no xms_edov, non-consumer tenant) rejected -> /login + guest
+    let redirect = app.get("/auth/microsoft/redirect").await;
+    redirect.assert_redirect();
+    let location = redirect.header("location").expect("microsoft redirect");
+    let state = extract_param(location, "state");
+    let nonce = extract_param(location, "nonce");
     let exp = laravel::now().timestamp().as_second() + 3600;
     let unverified_id_token = make_jwt(json!({
         "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
@@ -766,7 +776,7 @@ async fn permission_scheme_remaining_grantees_and_org_admin_routes_enforce_403(
             "subject_id": custom_group.id,
         }))
         .await
-        .assert_redirect();
+        .assert_created();
 
     // OrgRole::Admin bypasses scheme restrictions
     assert_eq!(

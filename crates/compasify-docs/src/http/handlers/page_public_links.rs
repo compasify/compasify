@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 use crate::http::handlers::pages::wants_json;
 use crate::models::{Page, PageAccess, PageAsset, PageAssetKind, PagePolicy, PagePublicLink, PageViewSource, User};
 use crate::services::audit_logger::AuditLogger;
+use crate::services::docs_publishing::{self, PublicPage};
 use crate::services::{docs_analytics, docs_markdown, file_storage, tiptap};
 
 const MAX_UNLOCK_ATTEMPTS: i32 = 5;
@@ -150,6 +151,7 @@ pub async fn store_inner(
     {
         return Err(laravel::abort_with(403, "Public links are disabled for this space."));
     }
+    docs_publishing::ensure_shareable(page).await?;
 
     let now: Timestamp = laravel::now().into();
 
@@ -223,7 +225,10 @@ pub async fn store(
     input: ValidRequest<StorePublicLinkInput>,
 ) -> laravel::Result<Response> {
     let (form, request) = input.into_parts();
-    let payload = store_inner(&user, &page, form, &request).await?;
+    let payload = match store_inner(&user, &page, form, &request).await {
+        Ok(payload) => payload,
+        Err(error) => return docs_publishing::approval_required_response(error),
+    };
     if wants_json(&request) {
         return Ok(Created(payload).into_response());
     }
@@ -290,9 +295,12 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
         return Ok(render_password_prompt(&link, &request, StatusCode::UNAUTHORIZED, false));
     }
 
-    touch_last_accessed(&mut link).await;
     let subtree = collect_public_subtree(&link, &root_page).await?;
-    render_public_page(&link, &root_page, &subtree, &request, false).await
+    let Some(root) = subtree.first() else {
+        return Ok(not_published_response(&link, &request, false));
+    };
+    touch_last_accessed(&mut link).await;
+    render_public_page(&link, root, &subtree, &request, false).await
 }
 
 pub async fn show_subpage(
@@ -325,12 +333,15 @@ pub async fn show_subpage(
     }
 
     let subtree = collect_public_subtree(&link, &root_page).await?;
-    let Some(target_page) = subtree.iter().find(|p| p.id == target_page_id).cloned() else {
+    if subtree.is_empty() {
+        return Ok(not_published_response(&link, &request, md_suffix));
+    }
+    let Some(target_page) = subtree.iter().find(|p| p.id == target_page_id) else {
         return Ok(public_not_found(&request));
     };
 
     touch_last_accessed(&mut link).await;
-    render_public_page(&link, &target_page, &subtree, &request, md_suffix).await
+    render_public_page(&link, target_page, &subtree, &request, md_suffix).await
 }
 
 pub async fn unlock(Params(token): Params<String>, mut request: Request) -> laravel::Result<Response> {
@@ -415,7 +426,11 @@ pub async fn show_asset(
 
     let subtree = collect_public_subtree(&link, &root_page).await?;
     let allowed_page_ids: HashSet<u64> = subtree.iter().map(|p| p.id).collect();
-    if !allowed_page_ids.contains(&asset.page_id) {
+    let shown = subtree.iter().any(|page| {
+        page.asset_ids(&link.token, &allowed_page_ids)
+            .is_none_or(|ids| ids.contains(&asset.id))
+    });
+    if !allowed_page_ids.contains(&asset.page_id) || !shown {
         return Ok(public_not_found(&request));
     }
 
@@ -462,9 +477,10 @@ async fn resolve_active_link(token: &str) -> laravel::Result<Option<(PagePublicL
     Ok(Some((link, root_page)))
 }
 
-async fn collect_public_subtree(link: &PagePublicLink, root_page: &Page) -> laravel::Result<Vec<Page>> {
-    let mut pages = vec![root_page.clone()];
-    if !link.include_subpages {
+/// Every page the link opens, its own page first. Empty while that page has nothing published.
+async fn collect_public_subtree(link: &PagePublicLink, root_page: &Page) -> laravel::Result<Vec<PublicPage>> {
+    let mut pages = docs_publishing::public_pages(vec![root_page.clone()]).await?;
+    if !link.include_subpages || pages.is_empty() {
         return Ok(pages);
     }
 
@@ -508,7 +524,7 @@ async fn collect_public_subtree(link: &PagePublicLink, root_page: &Page) -> lara
         return Ok(pages);
     }
 
-    let mut descendants = Page::query()
+    let descendants = Page::query()
         .filter(
             Page::id.is_in(&descendant_ids)
                 & Page::organization_id.eq(link.organization_id)
@@ -520,8 +536,13 @@ async fn collect_public_subtree(link: &PagePublicLink, root_page: &Page) -> lara
         .get()
         .await?;
 
-    // Double-check parent chain in Rust so any concurrent transition to Private fails closed.
-    let mut by_id: HashMap<u64, Page> = descendants.drain(..).map(|p| (p.id, p)).collect();
+    // Double-check parent chain in Rust so any concurrent transition to Private fails closed. Pages
+    // under one that is not published stay hidden with it.
+    let mut by_id: HashMap<u64, PublicPage> = docs_publishing::public_pages(descendants)
+        .await?
+        .into_iter()
+        .map(|p| (p.id, p))
+        .collect();
     let mut allowed: HashSet<u64> = HashSet::from([root_page.id]);
     loop {
         let mut progressed = false;
@@ -551,8 +572,8 @@ async fn collect_public_subtree(link: &PagePublicLink, root_page: &Page) -> lara
 
 async fn render_public_page(
     link: &PagePublicLink,
-    active_page: &Page,
-    subtree: &[Page],
+    active_page: &PublicPage,
+    subtree: &[PublicPage],
     request: &Request,
     md_suffix: bool,
 ) -> laravel::Result<Response> {
@@ -571,12 +592,14 @@ async fn render_public_page(
     let sanitized_doc = tiptap::sanitize_doc_for_public(&active_page.content_json, &link.token, &allowed_page_ids);
     let public_html = tiptap::to_public_clean_html("", &sanitized_doc, &link.token, &allowed_page_ids);
 
+    let shown_assets = active_page.asset_ids(&link.token, &allowed_page_ids);
     let public_assets: Vec<Value> = PageAsset::query()
         .filter(PageAsset::page_id.eq(active_page.id) & PageAsset::organization_id.eq(link.organization_id))
         .order_by(PageAsset::created_at.desc())
         .get()
         .await?
         .into_iter()
+        .filter(|asset| shown_assets.as_ref().is_none_or(|ids| ids.contains(&asset.id)))
         .map(|asset| {
             let asset_url = format!("/public/docs/{}/assets/{}", link.token, asset.id);
             json!({
@@ -688,6 +711,22 @@ fn render_password_prompt(
             .with_status(StatusCode::OK)
     };
     with_public_headers(res, false).with_header("cache-control", "private, no-store")
+}
+
+/// The link works, but its page has no approved version yet. Says nothing about the page itself.
+fn not_published_response(link: &PagePublicLink, request: &Request, md_suffix: bool) -> Response {
+    let payload = json!({
+        "requiresPassword": false,
+        "notPublished": true,
+        "token": link.token,
+        "allowSearchIndex": false,
+    });
+    let res = if wants_json(request) || docs_markdown::wants_markdown(request, md_suffix) {
+        Json(payload).into_response()
+    } else {
+        inertia::render("Docs/PublicShow", props! { "publicDoc" => payload }).into_response()
+    };
+    with_public_headers(res.with_status(StatusCode::NOT_FOUND), false).with_header("cache-control", "private, no-store")
 }
 
 fn public_not_found(request: &Request) -> Response {

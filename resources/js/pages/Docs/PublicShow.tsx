@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { BookOpen, ChevronRight, FileText, Globe, Lock, Menu, Moon, Sun, X } from 'lucide-react';
+import { BookOpen, ChevronRight, Clock, FileText, Globe, Lock, Menu, Moon, Sun, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { PublicDocRenderer } from '@/components/docs/PublicDocRenderer';
 import { Badge } from '@/components/ui/badge';
@@ -213,6 +213,18 @@ export default function PublicDocsShow({ publicDoc }: { publicDoc: PublicDocsSho
                                 </Button>
                             </form>
                         </CardContent>
+                    </Card>
+                </main>
+            ) : publicDoc.notPublished ? (
+                <main className="flex flex-1 items-center justify-center px-4 py-12" data-testid="public-not-published">
+                    <Card className="w-full max-w-md">
+                        <CardHeader>
+                            <CardTitle className="flex items-center gap-2">
+                                <Clock className="h-5 w-5 text-[var(--text-muted)]" />
+                                <span>{t('docs.publicReader.notPublishedTitle')}</span>
+                            </CardTitle>
+                            <CardDescription>{t('docs.publicReader.notPublishedDesc')}</CardDescription>
+                        </CardHeader>
                     </Card>
                 </main>
             ) : page ? (

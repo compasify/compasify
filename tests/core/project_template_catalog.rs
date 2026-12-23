@@ -450,20 +450,32 @@ async fn moving_an_issue_requires_a_type_the_target_project_offers(app: Applicat
     let scrum = create_from(&org, &owner, "DEV", "software_scrum").await?;
     let sales = create_from(&org, &owner, "DEAL", "sales_pipeline").await?;
 
-    let story = Issue::query()
-        .filter(Issue::project_id.eq(scrum.id) & Issue::issue_type_id.eq(type_id(&org, "story").await?))
-        .first()
-        .await?
-        .expect("sample story");
+    // The sample story has a sub-task, which blocks every move, so use a story without one.
+    let created = app
+        .post(format!("/projects/{}/issues", scrum.id))
+        .acting_as(&owner)
+        .json(json!({ "issue_type_id": type_id(&org, "story").await?, "summary": "Movable story" }))
+        .await
+        .assert_created()
+        .json();
+    let story = Issue::find_or_fail(created["id"].as_u64().unwrap()).await?;
 
+    let type_refused = "Choose an issue type that is available in the target project.";
     let blocked = app::actions::issues::move_issue::move_issue(story.clone(), sales.clone(), None, &owner).await;
-    assert!(blocked.is_err(), "a Story cannot move into a project without Story");
+    assert_eq!(blocked.unwrap_err().to_string(), type_refused);
 
     let lead = type_id(&org, "lead").await?;
     // A valid type alone cannot carry a Scrum status into the Sales pipeline.
     let incompatible =
         app::actions::issues::move_issue::move_issue(story.clone(), sales.clone(), Some(lead), &owner).await;
-    assert_eq!(incompatible.unwrap_err().status().as_u16(), 422);
+    let incompatible = incompatible.unwrap_err();
+    assert_eq!(incompatible.status().as_u16(), 422);
+    assert!(
+        incompatible
+            .to_string()
+            .starts_with("No ungated workflow path to this status."),
+        "refused for its status, not for another reason: {incompatible}"
+    );
     assert_eq!(Issue::find_or_fail(story.id).await?.project_id, scrum.id);
     app.patch(format!("/projects/{}/settings", sales.id))
         .acting_as(&owner)
@@ -472,11 +484,8 @@ async fn moving_an_issue_requires_a_type_the_target_project_offers(app: Applicat
         .assert_redirect();
     let sales = Project::find_or_fail(sales.id).await?;
     assert_eq!(sales.workflow_scheme_id, scrum.workflow_scheme_id);
-    assert!(
-        app::actions::issues::move_issue::move_issue(story.clone(), sales.clone(), None, &owner)
-            .await
-            .is_err()
-    );
+    let blocked = app::actions::issues::move_issue::move_issue(story.clone(), sales.clone(), None, &owner).await;
+    assert_eq!(blocked.unwrap_err().to_string(), type_refused);
     let moved = app::actions::issues::move_issue::move_issue(story, sales.clone(), Some(lead), &owner).await?;
     assert_eq!(moved.project_id, sales.id);
     assert_eq!(moved.issue_type_id, lead);

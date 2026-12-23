@@ -256,6 +256,7 @@ async fn probe_cross_org_isolation_and_permission_scheme_403_boundaries(app: App
     // Notifications must be strictly scoped to authenticated user
     let notifs_b = app
         .get("/notifications")
+        .header("accept", "application/json")
         .acting_as(&outsider_b)
         .await
         .assert_ok()

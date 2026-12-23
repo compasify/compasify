@@ -44,7 +44,7 @@ describe('EditorAiMenu', () => {
         const html = renderToStaticMarkup(<EditorAiMenu editor={fakeEditor} aiEnabled={false} />);
 
         expect(html).toContain('data-testid="editor-ai-open-settings-link"');
-        expect(html).toContain('href="/organizations/settings#ai-settings"');
+        expect(html).toContain('href="/organizations/settings?tab=ai"');
         expect(html).not.toContain('href="/organizations/settings/ai"');
     });
 

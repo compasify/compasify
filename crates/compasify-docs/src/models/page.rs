@@ -15,6 +15,7 @@ use crate::models::{
 use crate::services::docs_permissions;
 use crate::services::permissions::PermissionService;
 use crate::support::provenance::ActorType;
+use compasify_core::services::permission_holders::{self, Candidates};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -74,6 +75,8 @@ pub enum PageVersionReason {
     Manual,
     PreRestore,
     PreMajorEdit,
+    /// The exact version that was submitted for approval.
+    Approval,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -187,6 +190,11 @@ impl Page {
 
     pub fn is_archived(&self) -> bool {
         self.archived_at.is_some()
+    }
+
+    /// A blog post nobody has published yet. Only people who can edit it may see it.
+    pub fn is_draft_post(&self) -> bool {
+        self.content_type == PageContentType::BlogPost && self.published_at.is_none()
     }
 
     pub async fn project_id(&self) -> laravel::Result<Option<u64>> {
@@ -816,6 +824,25 @@ impl PagePolicy {
             None => Self::is_org_admin(user, page.organization_id).await,
         }
     }
+
+    /// Everyone for whom `is_space_admin` answers yes.
+    pub async fn space_admin_ids(page: &Page) -> laravel::Result<Vec<u64>> {
+        let candidates = match (page.resolve_space().await?, page.project().await?) {
+            (Some(space), _) => PageSpacePolicy::admin_candidates(&space).await?,
+            (None, Some(project)) => {
+                permission_holders::project_candidates(&project, ProjectPermission::AdministerProjects).await?
+            }
+            (None, None) => Candidates::Users(permission_holders::organization_admin_ids(page.organization_id).await?),
+        };
+        let mut admins = Vec::new();
+        for user in candidates.resolve(page.organization_id).await? {
+            if Self::is_space_admin(&user, page).await? {
+                admins.push(user.id);
+            }
+        }
+        Ok(admins)
+    }
+
     pub async fn membership(user: &User, organization_id: u64) -> laravel::Result<Option<OrganizationMember>> {
         OrganizationMember::first_where(
             OrganizationMember::organization_id.eq(organization_id) & OrganizationMember::user_id.eq(user.id),

@@ -9,6 +9,7 @@ pub struct AppWorkHost;
 
 pub fn register_work_host() {
     compasify_work_core::register_host(Arc::new(AppWorkHost));
+    compasify_work::support::approval_adapter::register();
 }
 
 #[async_trait]

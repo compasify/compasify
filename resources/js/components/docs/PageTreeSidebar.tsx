@@ -54,6 +54,7 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { useConfirmedMove } from '@/components/docs/useConfirmedMove';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Combobox } from '@/components/ui/combobox';
@@ -641,6 +642,8 @@ export function PageTreeSidebar({
         }
     };
 
+    const { move, dialog: moveDialog } = useConfirmedMove();
+
     const handleBulkMove = async () => {
         if (selectedArray.length === 0 || bulkBusy) return;
         setBulkBusy(true);
@@ -662,8 +665,9 @@ export function PageTreeSidebar({
             body.scope = bulkMoveDest === WORKSPACE ? 'workspace' : 'project';
             if (bulkMoveDest !== WORKSPACE) body.project_id = Number(bulkMoveDest);
         }
-        const res = await docsRequest<{ ok: boolean }>('POST', '/docs/bulk/move', body);
+        const res = await move<{ ok: boolean }>('POST', '/docs/bulk/move', body);
         setBulkBusy(false);
+        if (!res) return;
         if (res.ok) {
             setBulkMoveOpen(false);
             toast.success(t('docs.tree.bulkMovedToast', { count: selectedArray.length }));
@@ -761,7 +765,8 @@ export function PageTreeSidebar({
             }
         }
 
-        const res = await docsRequest('PATCH', `/docs/${movingId}/move`, body);
+        const res = await move('PATCH', `/docs/${movingId}/move`, body);
+        if (!res) return;
         if (res.ok) {
             if (drop !== 'root' && drop.mode === 'inside') {
                 setExpanded((prev) => new Set(prev).add(drop.id));
@@ -818,6 +823,7 @@ export function PageTreeSidebar({
                 fileDragOver ? 'ring-2 ring-inset ring-[var(--accent-primary)]' : ''
             }`}
         >
+            {moveDialog}
             {fileDragOver && (
                 <div
                     data-testid="page-tree-file-dropzone"

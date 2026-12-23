@@ -462,6 +462,22 @@ impl WorkflowEngine {
             input,
             automation_depth,
             true,
+            false,
+        ))
+        .await
+    }
+
+    /// An internal transition that follows from a change the caller is committing. It runs in a
+    /// savepoint of the caller's transaction, so a refusal leaves that transaction usable, and its
+    /// events wait for the commit. A failure after the commit is only logged, because the caller's
+    /// change can no longer be undone.
+    pub async fn execute_follow_up_transition(
+        issue: Issue,
+        actor: &User,
+        input: TransitionInput,
+    ) -> Result<Issue, TransitionError> {
+        Box::pin(Self::execute_transition_with_source(
+            issue, actor, input, 0, false, false,
         ))
         .await
     }
@@ -478,6 +494,7 @@ impl WorkflowEngine {
             input,
             automation_depth,
             false,
+            true,
         ))
         .await
     }
@@ -488,6 +505,7 @@ impl WorkflowEngine {
         input: TransitionInput,
         automation_depth: u8,
         user_initiated: bool,
+        report_rollup_error: bool,
     ) -> Result<Issue, TransitionError> {
         let actor_id = actor.id;
         let outcome = Box::pin(async move {
@@ -517,12 +535,10 @@ impl WorkflowEngine {
             let rollup = crate::host::current()
                 .recalculate_goal_rollups(&rollup_issue_ids, &[outcome.issue.project_id])
                 .await;
-            if user_initiated {
-                if let Err(error) = rollup {
-                    tracing::warn!(issue_id = outcome.issue.id, %error, "Could not recalculate goals after issue transition");
-                }
-            } else {
+            if report_rollup_error {
                 rollup?;
+            } else if let Err(error) = rollup {
+                tracing::warn!(issue_id = outcome.issue.id, %error, "Could not recalculate goals after issue transition");
             }
             Ok(())
         })

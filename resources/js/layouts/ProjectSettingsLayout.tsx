@@ -8,6 +8,7 @@ import {
     Building2,
     ChevronDown,
     ChevronRight,
+    FileCheck2,
     FileText,
     Filter,
     GitFork,
@@ -46,6 +47,7 @@ export type ProjectSettingsSection =
     | 'custom-filters'
     | 'automation'
     | 'schemes'
+    | 'approvals'
     | 'integrations'
     | 'apps'
     | 'appearance'
@@ -64,6 +66,7 @@ export const VALID_PROJECT_SETTINGS_SECTIONS = new Set<ProjectSettingsSection>([
     'custom-filters',
     'automation',
     'schemes',
+    'approvals',
     'integrations',
     'apps',
     'appearance',
@@ -211,6 +214,12 @@ export function ProjectSettingsLayout({
                     href: `${base}/settings?section=schemes`,
                     icon: Shield,
                     badge: policiesCount > 0 ? String(policiesCount) : undefined,
+                },
+                {
+                    id: 'approvals',
+                    label: t('projects.settingsNav.approvals'),
+                    href: `${base}/settings?section=approvals`,
+                    icon: FileCheck2,
                 },
                 {
                     id: 'integrations',

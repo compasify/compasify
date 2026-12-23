@@ -17,7 +17,7 @@ use crate::models::{
     OrganizationMember, Page, PageContentType, PageDatabase, PageDatabaseColumnType, PageDatabaseEntry,
     PageDatabasePolicy, PageDatabaseView, PageDatabaseViewLayout, PagePolicy, PageSpace, Project, User,
 };
-use crate::services::{database_formula, docs, docs_spaces, tiptap};
+use crate::services::{database_formula, docs, docs_approvals, docs_spaces, tiptap};
 use crate::support::lexorank;
 use compasify_core::services::org_context::ensure_user_has_organization;
 
@@ -442,6 +442,7 @@ pub async fn update(
         .await?;
     }
 
+    docs_approvals::database_changed(page_database.organization_id, page_database.id, user.id).await?;
     broadcast_database_updated(page_database.space_id, page_database.id, user.id, "updated").await;
 
     Ok(Json(json!({ "database": database_summary_dto(&page_database) })))
@@ -454,7 +455,9 @@ pub async fn destroy(
     user.authorize(PageDatabasePolicy::delete, &page_database).await?;
     let space_id = page_database.space_id;
     let db_id = page_database.id;
+    let organization_id = page_database.organization_id;
     page_database.delete().await?;
+    docs_approvals::database_changed(organization_id, db_id, user.id).await?;
     broadcast_database_updated(space_id, db_id, user.id, "deleted").await;
     Ok(Json(json!({ "deleted": true, "id": db_id })))
 }
@@ -634,6 +637,7 @@ pub async fn store_row(
     })
     .await?;
 
+    docs_approvals::database_changed(page_database.organization_id, page_database.id, user.id).await?;
     broadcast_database_updated(page_database.space_id, page_database.id, user.id, "row_created").await;
     let issue_previews = resolve_row_issue_previews(&user, page_database.organization_id, &[row.clone()]).await?;
     Ok(Created(json!({
@@ -676,6 +680,7 @@ pub async fn update_row(
         .await?;
     }
 
+    docs_approvals::database_changed(database.organization_id, database.id, user.id).await?;
     broadcast_database_updated(database.space_id, database.id, user.id, "row_updated").await;
     let issue_previews =
         resolve_row_issue_previews(&user, database.organization_id, &[page_database_row.clone()]).await?;
@@ -691,6 +696,7 @@ pub async fn destroy_row(Authenticated(user): Authenticated<User>, request: Requ
     user.authorize(PageDatabasePolicy::update, &database).await?;
     let row_id = page_database_row.id;
     page_database_row.delete().await?;
+    docs_approvals::database_changed(database.organization_id, database.id, user.id).await?;
     broadcast_database_updated(database.space_id, database.id, user.id, "row_deleted").await;
     Ok(Json(json!({ "deleted": true, "id": row_id })))
 }

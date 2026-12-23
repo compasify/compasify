@@ -188,8 +188,8 @@ pub fn validate_docs_action(action_type: &str, raw_config: &Value) -> Result<(),
         "move_to_archive" => Ok(()),
         "request_approval" => {
             let reviewers = parse_u64_list(config.get("reviewer_ids"));
-            if reviewers.is_empty() || reviewers.len() > 25 {
-                return Err("request_approval action requires 1 to 25 reviewer_ids");
+            if reviewers.len() > 25 {
+                return Err("request_approval action accepts at most 25 reviewer_ids");
             }
             if let Some(due_days) = config.get("due_days").and_then(Value::as_i64) {
                 if !(1..=365).contains(&due_days) {
@@ -738,9 +738,6 @@ pub async fn execute_docs_action(
         "request_approval" => {
             let page = require_target_page(rule.organization_id, config, target_page).await?;
             let reviewer_ids = parse_u64_list(config.get("reviewer_ids"));
-            if reviewer_ids.is_empty() {
-                return Err(laravel::Error::msg("request_approval requires reviewer_ids"));
-            }
             let due_at = config
                 .get("due_days")
                 .and_then(Value::as_i64)

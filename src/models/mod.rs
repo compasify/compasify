@@ -1,6 +1,7 @@
 #[cfg(feature = "agent-runtime")]
 pub(crate) use compasify_agents::models::AgentRun;
 pub use compasify_agents::models::{AgentAccount, AgentDelivery, AgentSubscription, SignalEvent, WorkLease};
+pub use compasify_approvals::models::{ApprovalDecision, ApprovalRequest, ApprovalStage};
 pub use compasify_automation::models::{
     AutomationDelayedStep, AutomationRule, AutomationRuleFactory, AutomationRulePolicy, AutomationRuleRun,
     AutomationRunStatus,
@@ -21,23 +22,22 @@ pub use compasify_work::models::{
     TableViewFactory, TableViewPolicy,
 };
 pub use compasify_work_core::models::{
-    ActivityType, AgentSession, AgenticMarkdownWorkflow, AiAutofillResult, ApprovalDecision, ApprovalRequest,
-    ApprovalStage, AsyncCheckin, AsyncCheckinResponse, AttachmentAnnotation, AttachmentVersion, AutoShiftMode,
-    BlueprintStatus, BoardColumnAxis, BoardPolicy, BulkJobStatus, BulkOperationJob, BulkOperationJobPolicy,
-    CalendarFeedScope, CalendarFeedToken, CalendarFeedTokenPolicy, CalendarProvider, CalendarSyncDirection,
-    ChecklistTemplate, CloudStorageLink, CmdbAsset, CustomFieldEntityScope, CustomFieldOptionBundle,
-    CustomFieldStateMachine, CustomerAccount, CustomerRequest, CustomerTier, DependencyKind, DiscoveryIdea,
-    DiscoveryIdeaStatus, DurationUnit, EntityCustomFieldValue, ExternalCalendarConnection,
-    ExternalCalendarConnectionPolicy, ExternalMcpServer, FieldRuleMode, GovernanceBundle, GovernanceBundleProject,
-    GovernanceBundleSyncRun, GovernanceSyncStatus, HillChartScope, HillChartSnapshot, IntakeStatus, IssueCmdbAsset,
-    IssueProjectPlacement, IssueSlaTimer, JobRole, LagUnit, MeetingAgendaItem, OfflineSyncReceipt, OrgBackupSnapshot,
-    OrgRetentionPolicy, OrganizationHierarchyLevel, PercentCompleteMode, PlaceholderUser, ProjectAiBudget,
-    ProjectBlueprint, ProjectBudget, ProjectBudgetItem, ProjectCycleCadence, ProjectHealthStatus, ProjectHealthUpdate,
-    ProjectLifecycleStage, ProjectMeeting, ProjectSchedulingConfig, ProjectTriageRule, PublicBoard,
-    PublicBoardInteraction, RaidItem, RecurrenceScheduleMode, RecurringTaskRule, ResourceBooking, RollupProgressMode,
-    SamlProvider, ScheduleCommitBatch, ScheduleCommitSource, ScheduleConstraintType, ScheduleImportRun,
-    ScheduleTaskType, SchedulingMode, ScimToken, ScoringModel, ServicePortal, ServiceQueue, ServiceRequestType,
-    SiemStream, SlaPolicy, TimeBasis, TimesheetPeriod, UserPasskey, VersionSharingScope, Whiteboard, WorkItemShare,
-    WorkflowFieldRule, WorklogTimer, WorkspaceSemanticIndex, compute_business_minutes, compute_local_embedding,
-    cosine_similarity, prorate_hourly_cents,
+    ActivityType, AgentSession, AgenticMarkdownWorkflow, AiAutofillResult, AsyncCheckin, AsyncCheckinResponse,
+    AttachmentAnnotation, AttachmentVersion, AutoShiftMode, BlueprintStatus, BoardColumnAxis, BoardPolicy,
+    BulkJobStatus, BulkOperationJob, BulkOperationJobPolicy, CalendarFeedScope, CalendarFeedToken,
+    CalendarFeedTokenPolicy, CalendarProvider, CalendarSyncDirection, ChecklistTemplate, CloudStorageLink, CmdbAsset,
+    CustomFieldEntityScope, CustomFieldOptionBundle, CustomFieldStateMachine, CustomerAccount, CustomerRequest,
+    CustomerTier, DependencyKind, DiscoveryIdea, DiscoveryIdeaStatus, DurationUnit, EntityCustomFieldValue,
+    ExternalCalendarConnection, ExternalCalendarConnectionPolicy, ExternalMcpServer, FieldRuleMode, GovernanceBundle,
+    GovernanceBundleProject, GovernanceBundleSyncRun, GovernanceSyncStatus, HillChartScope, HillChartSnapshot,
+    IntakeStatus, IssueCmdbAsset, IssueProjectPlacement, IssueSlaTimer, JobRole, LagUnit, MeetingAgendaItem,
+    OfflineSyncReceipt, OrgBackupSnapshot, OrgRetentionPolicy, OrganizationHierarchyLevel, PercentCompleteMode,
+    PlaceholderUser, ProjectAiBudget, ProjectBlueprint, ProjectBudget, ProjectBudgetItem, ProjectCycleCadence,
+    ProjectHealthStatus, ProjectHealthUpdate, ProjectLifecycleStage, ProjectMeeting, ProjectSchedulingConfig,
+    ProjectTriageRule, PublicBoard, PublicBoardInteraction, RaidItem, RecurrenceScheduleMode, RecurringTaskRule,
+    ResourceBooking, RollupProgressMode, SamlProvider, ScheduleCommitBatch, ScheduleCommitSource,
+    ScheduleConstraintType, ScheduleImportRun, ScheduleTaskType, SchedulingMode, ScimToken, ScoringModel,
+    ServicePortal, ServiceQueue, ServiceRequestType, SiemStream, SlaPolicy, TimeBasis, TimesheetPeriod, UserPasskey,
+    VersionSharingScope, Whiteboard, WorkItemShare, WorkflowFieldRule, WorklogTimer, WorkspaceSemanticIndex,
+    compute_business_minutes, compute_local_embedding, cosine_similarity, prorate_hourly_cents,
 };

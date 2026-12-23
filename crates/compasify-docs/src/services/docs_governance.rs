@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use compasify_approvals::engine;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -11,7 +12,7 @@ use serde_json::{Value, json};
 use crate::events::PageVerifiedExpired;
 use crate::models::{Page, PageAsset, PageSpace, PageVerificationStatus, ProjectPage, SpaceRetentionPolicy, User};
 use crate::services::audit_logger::AuditLogger;
-use crate::services::{docs_notifications, file_storage};
+use crate::services::{docs_approvals, docs_notifications, file_storage};
 use crate::support::provenance::{self, ActorType};
 
 #[derive(db::FromRow)]
@@ -548,6 +549,7 @@ async fn purge_pages_with_assets(space: &PageSpace, page_ids: &[u64], reason: &s
         db::query!("DELETE FROM pages WHERE id IN ({...actual_ids_i64})")
             .delete()
             .await?;
+        engine::delete_for_subjects(docs_approvals::ENTITY_TYPE, &actual_ids_u64).await?;
         Ok(())
     })
     .await?;

@@ -1,4 +1,6 @@
 pub mod api_v1;
+pub mod approval_reviewers;
+pub mod approvals;
 pub mod board_columns;
 pub mod board_settings;
 pub mod bulk_issues;
@@ -48,6 +50,7 @@ pub mod option_bundles;
 pub mod planning;
 pub mod pmo_governance;
 pub mod project_access_requests;
+pub mod project_approval_flow;
 pub mod project_archived_issues;
 pub mod project_archives;
 pub mod project_blueprints;

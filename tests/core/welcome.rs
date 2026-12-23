@@ -1,3 +1,4 @@
+use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{SystemSetting, User};
 use laravel::model::update;
 use laravel::testing::prelude::*;
@@ -23,8 +24,13 @@ async fn smart_root_routes_by_setup_and_auth_state(app: Application) -> laravel:
             .is_some_and(|url| url.starts_with("http"))
     );
 
-    // 3. Authenticated -> / redirects to /your-work, /home still renders Home/Index
+    // 3. Authenticated -> / redirects to /your-work, which needs an organization; /home still renders Home/Index
     app.get("/").acting_as(&user).await.assert_redirect_to("/your-work");
+    app.get("/your-work")
+        .acting_as(&user)
+        .await
+        .assert_redirect_to("/organizations/settings");
+    create_organization_with_defaults(&user, "Smart Root Org", None).await?;
     app.get("/your-work")
         .acting_as(&user)
         .await
