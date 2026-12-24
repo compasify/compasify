@@ -21,6 +21,9 @@ export interface SelectedIssueRef {
     fullUrl: string;
 }
 
+/** An issue opened from the address is known only by its key until its details load. */
+export type OpenIssueRef = Omit<SelectedIssueRef, 'id'> & { id?: number };
+
 export interface IssuePreviewRequest extends SelectedIssueRef {
     mode?: 'modal' | 'sidebar';
     action?: IssueDetailAction | null;
@@ -29,6 +32,24 @@ export interface IssuePreviewRequest extends SelectedIssueRef {
 export function openIssuePreview(request: IssuePreviewRequest) {
     if (typeof window === 'undefined') return;
     window.dispatchEvent(new CustomEvent<IssuePreviewRequest>('compasify:open-issue-preview', { detail: request }));
+}
+
+const SELECTED_ISSUE_PARAM = 'selectedIssue';
+
+export function selectedIssueFromUrl(url: string): OpenIssueRef | null {
+    const key = new URL(url, 'http://project.local').searchParams.get(SELECTED_ISSUE_PARAM)?.toUpperCase();
+    return key && /^[A-Z][A-Z0-9_]*-\d+$/.test(key) ? { fullUrl: `/browse/${key}` } : null;
+}
+
+/** Returns the page address with the open issue added or removed, keeping every other part. */
+export function urlWithSelectedIssue(href: string, issue: OpenIssueRef | null): string {
+    const url = new URL(href, 'http://project.local');
+    const key = issue?.fullUrl.match(/\/browse\/([^/?#]+)/)?.[1] ?? null;
+    if (url.searchParams.get(SELECTED_ISSUE_PARAM) !== key) {
+        if (key) url.searchParams.set(SELECTED_ISSUE_PARAM, key);
+        else url.searchParams.delete(SELECTED_ISSUE_PARAM);
+    }
+    return `${url.pathname}${url.search}${url.hash}`;
 }
 
 interface InertiaIssueShowResponse {
@@ -135,8 +156,20 @@ const MODE_ICONS = {
 export function useIssueSelection(projectId: number) {
     const { preferences } = useProjectPreferences(projectId);
     const persistedMode = preferences.issueMode ?? DEFAULT_ISSUE_MODE;
-    const [modeOverride, setModeOverride] = useState<IssueOpenMode | null>(null);
-    const [selectedIssue, setSelectedIssue] = useState<SelectedIssueRef | null>(null);
+    const { url } = usePage();
+    const [selectedIssue, setSelectedIssue] = useState<OpenIssueRef | null>(() => selectedIssueFromUrl(url));
+    const [modeOverride, setModeOverride] = useState<IssueOpenMode | null>(
+        selectedIssue && persistedMode === 'page' ? 'modal' : null,
+    );
+
+    // Also runs when the page address changes: a reload that finishes after the
+    // preview was closed would otherwise bring the old address back.
+    useEffect(() => {
+        const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+        const next = urlWithSelectedIssue(current, selectedIssue);
+        if (next === current) return;
+        router.replace({ url: next, preserveState: true, preserveScroll: true, preserveFlash: true });
+    }, [selectedIssue, url]);
 
     useEffect(() => {
         if (modeOverride && modeOverride === persistedMode) setModeOverride(null);
@@ -169,6 +202,8 @@ export function ProjectIssuePreview({
     const [registeredItems, setRegisteredItems] = useState<readonly SelectedIssueRef[] | null>(null);
     const [domItems, setDomItems] = useState<readonly SelectedIssueRef[]>([]);
     const containerRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => setDomItems(collectDomPreviewItems(containerRef.current)), []);
 
     useEffect(() => {
         if (typeof window === 'undefined') return;
@@ -266,7 +301,7 @@ export function IssuePreview({
     onSelectIssue,
 }: {
     projectId: number;
-    issueId: number;
+    issueId?: number;
     fullUrl: string;
     mode: 'sidebar' | 'modal';
     initialAction?: IssueDetailAction | null;
@@ -314,7 +349,8 @@ export function IssuePreview({
         }
     };
 
-    const currentIndex = items && onSelectIssue ? items.findIndex((item) => item.id === issueId) : -1;
+    const currentId = issueId ?? data?.issue.id;
+    const currentIndex = items && onSelectIssue ? items.findIndex((item) => item.id === currentId) : -1;
     const showNav = Boolean(items && items.length > 1 && currentIndex !== -1 && onSelectIssue);
     const prevItem = showNav && items && currentIndex > 0 ? items[currentIndex - 1] : null;
     const nextItem = showNav && items && currentIndex < items.length - 1 ? items[currentIndex + 1] : null;

@@ -4,7 +4,12 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import { DEFAULT_ISSUE_MODE } from '@/hooks/useProjectPreferences';
 import type { IssueDetailData } from '../IssueDetailView';
 import { IssueDetailView } from '../IssueDetailView';
-import { extractIssueDetailData, shouldPreventIssueDialogEscape } from '../ProjectIssuePreview';
+import {
+    extractIssueDetailData,
+    selectedIssueFromUrl,
+    shouldPreventIssueDialogEscape,
+    urlWithSelectedIssue,
+} from '../ProjectIssuePreview';
 
 let mockPageProps: Record<string, unknown> = { auth: null };
 
@@ -616,5 +621,32 @@ describe('ProjectIssuePreview defaults and full Jira detail', () => {
         expect(shouldPreventIssueDialogEscape({ defaultPrevented: true, target: null }, cleanRoot, null)).toBe(true);
         expect(shouldPreventIssueDialogEscape({ defaultPrevented: false, target: null }, inlineRoot, null)).toBe(true);
         expect(shouldPreventIssueDialogEscape({ defaultPrevented: false, target: null }, cleanRoot, null)).toBe(false);
+    });
+});
+
+describe('issue preview address', () => {
+    const issue = { id: 42, fullUrl: '/browse/ACME-42' };
+
+    it('adds, switches and removes the open issue without touching the rest of the address', () => {
+        const opened = urlWithSelectedIssue('/projects/3/issues?list=7&q=login#top', issue);
+        expect(opened).toBe('/projects/3/issues?list=7&q=login&selectedIssue=ACME-42#top');
+        expect(urlWithSelectedIssue(opened, { fullUrl: '/browse/ACME-43' })).toBe(
+            '/projects/3/issues?list=7&q=login&selectedIssue=ACME-43#top',
+        );
+        expect(urlWithSelectedIssue(opened, null)).toBe('/projects/3/issues?list=7&q=login#top');
+    });
+
+    it('leaves an address that already matches unchanged', () => {
+        const pinned = '/projects/3/board?qf=1,2&selectedIssue=ACME-42';
+        expect(urlWithSelectedIssue(pinned, issue)).toBe(pinned);
+        expect(urlWithSelectedIssue('/projects/3/board?qf=1,2', null)).toBe('/projects/3/board?qf=1,2');
+    });
+
+    it('opens only a valid issue key from the address', () => {
+        expect(selectedIssueFromUrl('/projects/3/issues?selectedIssue=acme-42')).toEqual({
+            fullUrl: '/browse/ACME-42',
+        });
+        expect(selectedIssueFromUrl('/projects/3/issues')).toBeNull();
+        expect(selectedIssueFromUrl('/projects/3/issues?selectedIssue=../admin')).toBeNull();
     });
 });
