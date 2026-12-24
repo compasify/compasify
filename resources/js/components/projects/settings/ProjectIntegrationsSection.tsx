@@ -366,58 +366,60 @@ export function ProjectIntegrationsSection({
                 </Card>
             </div>
 
-            {/* GitHub & GitLab Dev Webhooks */}
-            <Card data-testid="project-git-webhooks-card">
-                <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Webhook className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('projects.toolchain.gitWebhooksTitle')}</span>
-                        </CardTitle>
-                        <CardDescription>{t('projects.toolchain.gitWebhooksDesc')}</CardDescription>
-                    </div>
-                    <Button asChild size="sm" variant="outline" className="h-8 shrink-0 gap-1.5 text-xs">
-                        <Link href="/admin/integrations?tab=git">
-                            <span>{t('projects.toolchain.manageGitWebhooks')}</span>
-                            <ExternalLink className="size-3.5" />
-                        </Link>
-                    </Button>
-                </CardHeader>
-                <CardContent>
-                    {devIntegrations.length === 0 ? (
-                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-3 text-xs">
-                            <p className="text-[var(--text-muted)]">{t('projects.toolchain.gitWebhooksEmpty')}</p>
-                            <Button asChild size="sm" className="h-8 shrink-0 gap-1.5 text-xs">
-                                <Link href="/admin/integrations?tab=git">
-                                    <Plus className="size-3.5" />
-                                    <span>{t('projects.toolchain.manageGitWebhooks')}</span>
-                                </Link>
-                            </Button>
+            {/* Organization-wide webhooks; this project's own repositories are in the GitLab card */}
+            {(devIntegrations.length > 0 || gitlabRepoMappings.length === 0) && (
+                <Card data-testid="project-git-webhooks-card">
+                    <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-1">
+                            <CardTitle className="flex items-center gap-2 text-base">
+                                <Webhook className="size-4 text-[var(--accent-fg)]" />
+                                <span>{t('projects.toolchain.gitWebhooksTitle')}</span>
+                            </CardTitle>
+                            <CardDescription>{t('projects.toolchain.gitWebhooksDesc')}</CardDescription>
                         </div>
-                    ) : (
-                        <div className="divide-y divide-[var(--border-subtle)] text-xs">
-                            {devIntegrations.map((di) => (
-                                <div key={di.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                        <Badge variant="outline" className="text-[10px] uppercase">
-                                            {di.provider}
+                        <Button asChild size="sm" variant="outline" className="h-8 shrink-0 gap-1.5 text-xs">
+                            <Link href="/admin/integrations?tab=git">
+                                <span>{t('projects.toolchain.manageGitWebhooks')}</span>
+                                <ExternalLink className="size-3.5" />
+                            </Link>
+                        </Button>
+                    </CardHeader>
+                    <CardContent>
+                        {devIntegrations.length === 0 ? (
+                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-3 text-xs">
+                                <p className="text-[var(--text-muted)]">{t('projects.toolchain.gitWebhooksEmpty')}</p>
+                                <Button asChild size="sm" className="h-8 shrink-0 gap-1.5 text-xs">
+                                    <Link href="/admin/integrations?tab=git">
+                                        <Plus className="size-3.5" />
+                                        <span>{t('projects.toolchain.manageGitWebhooks')}</span>
+                                    </Link>
+                                </Button>
+                            </div>
+                        ) : (
+                            <div className="divide-y divide-[var(--border-subtle)] text-xs">
+                                {devIntegrations.map((di) => (
+                                    <div key={di.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                            <Badge variant="outline" className="text-[10px] uppercase">
+                                                {di.provider}
+                                            </Badge>
+                                            <span className="font-semibold text-[var(--text-primary)]">{di.name}</span>
+                                            <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                                                {di.repo_filter || t('projects.toolchain.allRepos')}
+                                            </span>
+                                        </div>
+                                        <Badge variant={di.is_active ? 'success' : 'default'} className="text-[10px]">
+                                            {di.is_active
+                                                ? t('projects.toolchain.statusActive')
+                                                : t('projects.toolchain.statusPaused')}
                                         </Badge>
-                                        <span className="font-semibold text-[var(--text-primary)]">{di.name}</span>
-                                        <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                                            {di.repo_filter || t('projects.toolchain.allRepos')}
-                                        </span>
                                     </div>
-                                    <Badge variant={di.is_active ? 'success' : 'default'} className="text-[10px]">
-                                        {di.is_active
-                                            ? t('projects.toolchain.statusActive')
-                                            : t('projects.toolchain.statusPaused')}
-                                    </Badge>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </CardContent>
-            </Card>
+                                ))}
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+            )}
 
             <div className="grid gap-6 lg:grid-cols-2">
                 {/* Confluence Space Mapping */}

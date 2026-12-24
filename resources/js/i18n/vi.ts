@@ -1590,11 +1590,11 @@ export const vi: TranslationDict = {
             chatTitle: 'ChatOps & Nhắn tin',
             chatDesc: 'Slack, Microsoft Teams và kênh thông báo trực tiếp.',
             orgIntegrations: 'Tích hợp tổ chức',
-            gitWebhooksTitle: 'Webhook GitHub & GitLab',
+            gitWebhooksTitle: 'Webhook Git dùng chung toàn tổ chức',
             gitWebhooksDesc:
-                'Nhận webhook push, nhánh, pull request và lượt chạy CI từ GitHub hoặc GitLab trong tổ chức.',
+                'Áp dụng cho mọi dự án: tự liên kết issue được nhắc trong commit hoặc pull request. Kho mã riêng của dự án này nằm ở mục GitLab.',
             gitWebhooksEmpty:
-                'Chưa cấu hình webhook GitHub hoặc GitLab nào. Hãy kết nối ở mục Tích hợp tổ chức để theo dõi nhánh, commit và PR.',
+                'Chưa có webhook dùng chung. Với GitLab, hãy nối kho mã vào dự án ở bên dưới; với GitHub, thêm webhook ở mục Tích hợp tổ chức.',
             manageGitWebhooks: 'Quản lý GitHub & GitLab',
             allRepos: 'Tất cả kho mã nguồn',
             statusActive: 'Đang bật',

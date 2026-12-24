@@ -1867,7 +1867,7 @@ impl GitLabService {
         let dev_int = create!(DevIntegration {
             organization_id: inst.organization_id,
             provider: DevProvider::Gitlab,
-            name: format!("{} / {}", inst.name, mapping.path_with_namespace),
+            name: DevIntegration::name_for_repository(&inst.name, &mapping.path_with_namespace),
             webhook_secret: secret,
             api_token: None,
             repo_filter: Some(&mapping.path_with_namespace),

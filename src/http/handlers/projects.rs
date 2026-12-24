@@ -862,13 +862,23 @@ pub async fn settings(Authenticated(user): Authenticated<User>, project: Project
         })
         .collect();
 
+    let mapped_integration_ids: std::collections::HashSet<u64> = GitLabRepoMapping::query()
+        .filter(GitLabRepoMapping::organization_id.eq(project.organization_id))
+        .get()
+        .await?
+        .into_iter()
+        .filter_map(|mapping| mapping.dev_integration_id)
+        .collect();
     let dev_integrations_raw = DevIntegration::query()
         .filter(DevIntegration::organization_id.eq(project.organization_id))
         .order_by(DevIntegration::name.asc())
         .get()
         .await?;
+    // A mapped repository belongs to one project, which lists it among its own repositories.
+    // Removing a mapping keeps its connection for the issue links, so those are left out as well.
     let dev_integrations: Vec<serde_json::Value> = dev_integrations_raw
         .into_iter()
+        .filter(|di| !mapped_integration_ids.contains(&di.id) && !di.made_for_repository())
         .map(|di| {
             serde_json::json!({
                 "id": di.id,

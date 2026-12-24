@@ -1,6 +1,8 @@
 use app::actions::issues::create::{CreateIssueParams, create_issue};
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
-use app::models::{Issue, IssueDevLink, IssueType, OrgRole, OrganizationMember, Project, Status, StatusCategory, User};
+use app::models::{
+    DevIntegration, Issue, IssueDevLink, IssueType, OrgRole, OrganizationMember, Project, Status, StatusCategory, User,
+};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -401,5 +403,69 @@ async fn commits_comments_and_pasted_addresses_link_issues_reliably(app: Applica
         .await
         .status();
     assert!(matches!(refused.as_u16(), 403 | 404), "{refused}");
+    Ok(())
+}
+
+#[laravel::test]
+async fn project_settings_leave_out_repositories_of_other_projects(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let org = create_organization_with_defaults(&owner, "Scope Org", Some("scope-org")).await?;
+    let web = new_project(&app, &owner, org.id, "WEB").await?;
+    let api = new_project(&app, &owner, org.id, "API").await?;
+    let instance: Value = app
+        .post("/admin/gitlab-instances")
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .json(json!({
+            "name": "GitLab",
+            "base_url": "http://127.0.0.1:9",
+            "auth_mode": "pat",
+            "token": "test-token",
+            "webhook_secret": "test-hook",
+            "ssrf_allowlist": ["127.0.0.1/32"],
+        }))
+        .await
+        .json();
+    let mut mapping_ids = vec![];
+    for (project, id, path) in [(&web, "42", "acme/web"), (&api, "43", "acme/api")] {
+        let mapping: Value = app
+            .post(format!("/projects/{}/gitlab/repo-mappings", project.id))
+            .acting_as(&owner)
+            .header("Accept", "application/json")
+            .json(json!({
+                "gitlab_instance_id": instance["id"],
+                "gitlab_project_id": id,
+                "path_with_namespace": path,
+            }))
+            .await
+            .assert_status(201)
+            .json();
+        mapping_ids.push(mapping["id"].as_u64().unwrap());
+    }
+    app.post("/admin/integrations")
+        .acting_as(&owner)
+        .json(
+            json!({ "provider": "github", "name": "Shared", "webhook_secret": "shared-hook", "repo_filter": "acme/*" }),
+        )
+        .await;
+    assert_eq!(DevIntegration::query().count().await?, 3);
+
+    app.get(format!("/projects/{}/settings", web.id))
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .has_count("gitlabRepoMappings", 1)
+        .has_count("devIntegrations", 1)
+        .equals("devIntegrations.0.name", "Shared");
+
+    // A removed mapping leaves its connection behind, and it must not turn into a shared one.
+    app.delete(format!("/projects/{}/gitlab/repo-mappings/{}", api.id, mapping_ids[1]))
+        .acting_as(&owner)
+        .await;
+    app.get(format!("/projects/{}/settings", web.id))
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .has_count("devIntegrations", 1);
     Ok(())
 }

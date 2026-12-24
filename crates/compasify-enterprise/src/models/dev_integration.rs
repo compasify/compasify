@@ -54,6 +54,19 @@ pub struct DevIntegration {
     pub dev_links: HasMany<IssueDevLink>,
 }
 
+impl DevIntegration {
+    pub fn name_for_repository(instance_name: &str, repository: &str) -> String {
+        format!("{instance_name} / {repository}")
+    }
+
+    /// Whether mapping a repository to a project created this connection, rather than an administrator.
+    pub fn made_for_repository(&self) -> bool {
+        self.repo_filter
+            .as_deref()
+            .is_some_and(|repository| self.name.ends_with(&Self::name_for_repository("", repository)))
+    }
+}
+
 #[model]
 pub struct IssueDevLink {
     pub id: u64,

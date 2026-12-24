@@ -1582,11 +1582,11 @@ export const en = {
             chatTitle: 'ChatOps & Messaging',
             chatDesc: 'Slack, Microsoft Teams, and real-time alert channels.',
             orgIntegrations: 'Org integrations',
-            gitWebhooksTitle: 'GitHub & GitLab Webhooks',
+            gitWebhooksTitle: 'Organization-wide Git webhooks',
             gitWebhooksDesc:
-                'Receive push, branch, pull request, and CI run webhooks from GitHub or GitLab across your organization.',
+                'Shared by every project: they link any issue mentioned in a commit or pull request. Repositories of this project are in the GitLab section.',
             gitWebhooksEmpty:
-                'No GitHub or GitLab webhooks configured yet. Connect one in Organization Integrations to track branches, commits, and PRs.',
+                'No organization-wide webhook yet. For GitLab, connect a repository to this project below; for GitHub, add a webhook in Organization Integrations.',
             manageGitWebhooks: 'Manage GitHub & GitLab',
             allRepos: 'All repositories',
             statusActive: 'Active',
