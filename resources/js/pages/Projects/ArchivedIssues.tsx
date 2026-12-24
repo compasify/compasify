@@ -48,7 +48,7 @@ export default function ProjectArchivedIssues({
     issues?: ArchivedIssueRow[];
     searchQuery?: string;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const [q, setQ] = useState(searchQuery);
     const [deleteTarget, setDeleteTarget] = useState<ArchivedIssueRow | null>(null);
 
@@ -168,7 +168,9 @@ export default function ProjectArchivedIssues({
                                                 </span>
                                             </td>
                                             <td className="px-4 py-2.5 text-xs text-[var(--text-muted)]">
-                                                {item.archived_at ? new Date(item.archived_at).toLocaleString() : '—'}
+                                                {item.archived_at
+                                                    ? new Date(item.archived_at).toLocaleString(locale)
+                                                    : '—'}
                                             </td>
                                             <td className="px-4 py-2.5 text-xs text-[var(--text-secondary)]">
                                                 {item.archived_by_user?.name ?? '—'}

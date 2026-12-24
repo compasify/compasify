@@ -20,6 +20,7 @@ import { buildJsonHeaders } from '@/lib/http';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { StatusCategory } from '@/types/issue';
 import type { Project, ProjectTeamMiniDto } from '@/types/org';
+import { activityLabel } from '@/lib/issueActivity';
 import { getInitials } from '@/lib/utils';
 
 interface SummaryStats {
@@ -181,7 +182,7 @@ export default function ProjectSummary({
     weekDates?: string[];
     weeklyIssues?: WeeklyIssueDates[];
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const { projectContext, auth } = usePage<SharedPageProps>().props;
     const filter = useProjectIssueFilter(project.id, initialStats.total > 0);
     const activeMatches = filter.active && filter.matches.length ? filter.matches : null;
@@ -539,8 +540,7 @@ export default function ProjectSummary({
                                                                     {act.actor?.name ?? 'System'}
                                                                 </span>{' '}
                                                                 <span className="text-[var(--text-secondary)]">
-                                                                    {act.action}
-                                                                    {act.field_name ? ` ${act.field_name}` : ''}
+                                                                    {activityLabel(act, t)}
                                                                 </span>{' '}
                                                                 <Link
                                                                     href={`/browse/${act.issue_key}`}
@@ -568,7 +568,7 @@ export default function ProjectSummary({
                                                                 </p>
                                                             )}
                                                             <p className="text-[11px] text-[var(--text-muted)]">
-                                                                {new Date(act.created_at).toLocaleString()}
+                                                                {new Date(act.created_at).toLocaleString(locale)}
                                                             </p>
                                                         </div>
                                                     </div>

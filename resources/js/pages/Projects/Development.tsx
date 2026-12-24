@@ -68,7 +68,7 @@ export default function ProjectDevelopment({
     kindFilter?: KindFilter;
     issueKey?: string | null;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const [q, setQ] = useState(searchQuery);
     const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -338,7 +338,7 @@ export default function ProjectDevelopment({
                                                 </Link>
                                             </td>
                                             <td className="whitespace-nowrap px-4 py-2.5 text-xs text-[var(--text-muted)] tabular-nums">
-                                                {new Date(link.occurred_at).toLocaleString()}
+                                                {new Date(link.occurred_at).toLocaleString(locale)}
                                             </td>
                                             <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs">
                                                 <div className="inline-flex items-center justify-end gap-2">

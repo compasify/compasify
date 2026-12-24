@@ -40,7 +40,7 @@ export function CommentSection({
     aiContextTitle?: string;
     onUpdated?: () => void;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const [composing, setComposing] = useState(false);
     const [draftJson, setDraftJson] = useState<Record<string, unknown> | null>(null);
     const [draftInternal, setDraftInternal] = useState(false);
@@ -301,7 +301,7 @@ export function CommentSection({
                                                     onClick={() => setHighlightedHash(`#${anchor}`)}
                                                     className="text-[var(--text-muted)] hover:underline"
                                                 >
-                                                    {new Date(item.created_at).toLocaleString()}
+                                                    {new Date(item.created_at).toLocaleString(locale)}
                                                 </a>
                                                 {item.edited_at && (
                                                     <span className="text-[10px] italic text-[var(--text-muted)]">

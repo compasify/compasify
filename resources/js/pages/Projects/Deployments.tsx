@@ -58,7 +58,7 @@ export default function ProjectDeployments({
     issueKey?: string | null;
     issueKeys?: Record<number, string>;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
 
     const search = useProjectSearch();
     const allEnvs: EnvironmentItem[] = environments.map((env) => (typeof env === 'string' ? { name: env } : env));
@@ -232,7 +232,7 @@ export default function ProjectDeployments({
                                             <p className="text-[11px] text-[var(--text-muted)]">
                                                 {dep.provider}
                                                 {dep.actor_name ? ` · ${dep.actor_name}` : ''} ·{' '}
-                                                {new Date(dep.occurred_at).toLocaleString()}
+                                                {new Date(dep.occurred_at).toLocaleString(locale)}
                                             </p>
                                         </div>
                                         {externalDevelopmentUrl(dep.web_url) && (
@@ -293,7 +293,7 @@ export default function ProjectDeployments({
                                             <p className="text-[11px] text-[var(--text-muted)]">
                                                 {pl.provider}
                                                 {pl.duration_secs !== null ? ` · ${pl.duration_secs}s` : ''} ·{' '}
-                                                {new Date(pl.occurred_at).toLocaleString()}
+                                                {new Date(pl.occurred_at).toLocaleString(locale)}
                                             </p>
                                         </div>
                                         {externalDevelopmentUrl(pl.web_url) && (
@@ -355,7 +355,7 @@ export default function ProjectDeployments({
                                                 {t('enterpriseIntegrations.ciAlerts.occurrences', {
                                                     count: inc.occurrence_count,
                                                 })}{' '}
-                                                · {new Date(inc.last_seen_at).toLocaleString()}
+                                                · {new Date(inc.last_seen_at).toLocaleString(locale)}
                                             </p>
                                         </div>
                                         <div className="flex items-center gap-2">

@@ -57,7 +57,7 @@ export default function ProjectAttachments({
     searchQuery?: string;
     fileType?: FileTypeFilter;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const [q, setQ] = useState(searchQuery);
     const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [preview, setPreview] = useState<ProjectAttachmentItem | null>(null);
@@ -261,7 +261,7 @@ export default function ProjectAttachments({
                                                 {formatBytes(att.size_bytes)}
                                             </td>
                                             <td className="px-4 py-2.5 text-xs text-[var(--text-muted)]">
-                                                {new Date(att.created_at).toLocaleString()}
+                                                {new Date(att.created_at).toLocaleString(locale)}
                                             </td>
                                             <td className="px-4 py-2.5 text-right">
                                                 <div className="inline-flex items-center gap-1">

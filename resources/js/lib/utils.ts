@@ -7,7 +7,9 @@ export function cn(...inputs: ClassValue[]) {
 
 export function getInitials(name?: string | null): string {
     if (!name) return '?';
-    const parts = name.trim().split(/\s+/);
+    // A company directory adds the office to the name, as in "An Nguyen (HN | Sales)".
+    const person = name.replace(/\s*[([].*$/, '').trim() || name.trim();
+    const parts = person.split(/\s+/);
     if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
     return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase();
 }

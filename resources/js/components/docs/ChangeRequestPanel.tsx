@@ -43,7 +43,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { docsRequest } from '@/lib/docsApi';
-import { cn } from '@/lib/utils';
+import { cn, getInitials } from '@/lib/utils';
 import type { PageTreeItem, TipTapDoc } from '@/types/docs';
 
 export type ChangeRequestStatus = 'open' | 'approved' | 'merged' | 'closed';
@@ -174,16 +174,6 @@ interface MergeResponsePayload {
     current_version?: number;
     base_content_version?: number;
     message?: string;
-}
-
-function getInitials(name: string): string {
-    return name
-        .split(' ')
-        .map((part) => part[0] ?? '')
-        .filter(Boolean)
-        .slice(0, 2)
-        .join('')
-        .toUpperCase();
 }
 
 function formatDateTime(iso: string | null | undefined, locale: string): string {
