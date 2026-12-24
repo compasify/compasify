@@ -3,8 +3,10 @@ import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const DEFAULT_KEEP_TEST_BINS = 3;
-const DEFAULT_MAX_GB = Number(process.env.COMPASIFY_TARGET_TESTS_MAX_GB || '15');
+// Per test suite, not in total: evicting a suite makes its next run compile from scratch.
+// Two keeps `cargo check --tests` and `cargo test` warm side by side.
+const DEFAULT_KEEP_PER_TEST_SUITE = 2;
+const DEFAULT_MAX_GB = Number(process.env.COMPASIFY_TARGET_TESTS_MAX_GB || '30');
 const TEN_MINUTES_MS = 10 * 60 * 1000;
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const ONE_DAY_MS = 24 * ONE_HOUR_MS;
@@ -113,7 +115,6 @@ function prunePass(root, targetDir, limits, stats) {
     if (existsSync(buildRoot)) {
         const compasifyDir = join(buildRoot, 'compasify');
         if (existsSync(compasifyDir)) {
-            const testUnits = [];
             const grouped = new Map();
             for (const entry of readdirSync(compasifyDir, { withFileTypes: true })) {
                 if (!entry.isDirectory()) continue;
@@ -128,23 +129,14 @@ function prunePass(root, targetDir, limits, stats) {
                         latestRustc = { hash: fp.parsed.rustc, mtime: fp.mtime };
                     }
                 }
-                if (fp.marker.startsWith('test-')) {
-                    testUnits.push({ full, mtime: fp.mtime });
-                } else {
-                    const list = grouped.get(fp.marker) ?? [];
-                    list.push({ full, mtime: fp.mtime });
-                    grouped.set(fp.marker, list);
-                }
-            }
-
-            testUnits.sort((a, b) => b.mtime - a.mtime);
-            for (const stale of testUnits.slice(limits.keepTestBins)) {
-                removeDir(stale.full, stats, 'removedBuild');
+                const list = grouped.get(fp.marker) ?? [];
+                list.push({ full, mtime: fp.mtime });
+                grouped.set(fp.marker, list);
             }
 
             for (const [marker, list] of grouped) {
                 list.sort((a, b) => b.mtime - a.mtime);
-                const keep = marker === 'lib-app.json' ? limits.keepAppLibs : marker.startsWith('bin-') ? 1 : 2;
+                const keep = marker.startsWith('test-') ? limits.keepPerTestSuite : marker.startsWith('bin-') ? 1 : 2;
                 for (const stale of list.slice(keep)) {
                     removeDir(stale.full, stats, 'removedBuild');
                 }
@@ -217,7 +209,7 @@ function prunePass(root, targetDir, limits, stats) {
     if (existsSync(incrementalRoot)) {
         const wsCrates = workspaceCrateNames(root);
         const wsGroups = new Map();
-        const testDirs = [];
+        const testGroups = new Map();
 
         for (const entry of readdirSync(incrementalRoot, { withFileTypes: true })) {
             if (!entry.isDirectory()) continue;
@@ -226,27 +218,23 @@ function prunePass(root, targetDir, limits, stats) {
             const crate = entry.name.slice(0, split);
             const full = join(incrementalRoot, entry.name);
             const item = { full, mtime: newestMtime(full) };
-            if (wsCrates.has(crate)) {
-                const list = wsGroups.get(crate) ?? [];
-                list.push(item);
-                wsGroups.set(crate, list);
-            } else {
-                testDirs.push(item);
-            }
+            const groups = wsCrates.has(crate) ? wsGroups : testGroups;
+            const list = groups.get(crate) ?? [];
+            list.push(item);
+            groups.set(crate, list);
         }
 
-        for (const [crate, list] of wsGroups) {
-            list.sort((a, b) => b.mtime - a.mtime);
-            // Keep up to 2 incremental hashes per workspace crate so `cargo check` and `cargo test` both stay warm.
-            const keep = crate === 'app' ? limits.keepAppInc : 2;
-            for (const stale of list.slice(keep)) {
-                removeDir(stale.full, stats, 'removedIncremental');
+        // Keep up to 2 incremental hashes per workspace crate so `cargo check` and `cargo test` both stay warm.
+        for (const [groups, keep] of [
+            [wsGroups, 2],
+            [testGroups, limits.keepPerTestSuite],
+        ]) {
+            for (const list of groups.values()) {
+                list.sort((a, b) => b.mtime - a.mtime);
+                for (const stale of list.slice(keep)) {
+                    removeDir(stale.full, stats, 'removedIncremental');
+                }
             }
-        }
-
-        testDirs.sort((a, b) => b.mtime - a.mtime);
-        for (const stale of testDirs.slice(limits.keepTestBins)) {
-            removeDir(stale.full, stats, 'removedIncremental');
         }
     }
 
@@ -289,11 +277,11 @@ export function pruneTargetTests(root = process.cwd(), { quiet = false } = {}) {
     if (isTargetTestsBusy()) return { skipped: true, reason: 'busy' };
 
     const stats = { removedBuild: 0, removedIncremental: 0, freedBytes: 0 };
-    prunePass(root, targetDir, { keepTestBins: DEFAULT_KEEP_TEST_BINS, keepAppLibs: 2, keepAppInc: 2 }, stats);
+    prunePass(root, targetDir, { keepPerTestSuite: DEFAULT_KEEP_PER_TEST_SUITE }, stats);
 
     const maxBytes = DEFAULT_MAX_GB * 1024 * 1024 * 1024;
     if (dirBytes(join(targetDir, 'debug')) > maxBytes) {
-        prunePass(root, targetDir, { keepTestBins: 1, keepAppLibs: 1, keepAppInc: 1 }, stats);
+        prunePass(root, targetDir, { keepPerTestSuite: 1 }, stats);
     }
 
     if (!quiet && (stats.removedBuild > 0 || stats.removedIncremental > 0)) {

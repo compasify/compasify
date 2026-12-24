@@ -2,6 +2,9 @@ include = [{ path = "config.local.toml", optional = true }]
 
 [env]
 RUST_MIN_STACK = "8388608"
+# Each test thread rebuilds its own database copy after a compile. More threads than this can
+# exhaust the lock table of a PostgreSQL server with default settings ("out of shared memory").
+RUST_TEST_THREADS = "2"
 
 # The Windows linker can still emit a PDB for each integration test executable.
 # Leave `incremental` unset here so Cargo defaults to `true` while `.cargo/config.local.toml`
