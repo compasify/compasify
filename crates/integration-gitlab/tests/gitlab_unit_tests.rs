@@ -133,12 +133,96 @@ fn merge_request_delivers_only_titled_branched_or_closed_keys() {
 }
 
 #[test]
-fn numeric_references_need_a_reference_word() {
-    use integration_gitlab::extract_numeric_references;
+fn numeric_references_link_anywhere_but_deliver_only_after_a_keyword() {
+    use integration_gitlab::{extract_numeric_references, merge_request_delivered_numbers};
     assert_eq!(
-        extract_numeric_references("Sửa lỗi, refs #1234 and #56\nfixes: #7\nsee #99\nrefs #12abc"),
-        vec!["1234", "56", "7"]
+        extract_numeric_references("#1234 sửa lỗi #56\nsee #99, other/repo#7, page/#8, #12abc and #56"),
+        vec!["1234", "56", "99"]
     );
+    assert_eq!(
+        merge_request_delivered_numbers("Refs #1: top #2 rows", Some("See #3\nRefs #4\nCloses #5, #1")),
+        vec!["1", "2", "5"]
+    );
+    assert!(merge_request_delivered_numbers("Show top #10 rows", None).is_empty());
+}
+
+#[test]
+fn hash_prefixed_keys_are_references_in_any_case_and_accept_commands() {
+    assert_eq!(
+        extract_issue_keys("sửa #kan-12, #KAN-13; not page#kan-14 or utf-8"),
+        vec!["KAN-12", "KAN-13"]
+    );
+    for message in [
+        "#KAN-12 #time 1h #done",
+        "#kan-12 #time 1h #done",
+        "Fix #kan-12\n#time 1h #done",
+    ] {
+        let commands = parse_smart_commits(message);
+        assert_eq!(commands.len(), 1, "{message}");
+        assert_eq!(commands[0].issue_key, "KAN-12");
+        assert_eq!(commands[0].time_minutes, Some(60));
+        assert_eq!(commands[0].transition_slug.as_deref(), Some("done"));
+    }
+    let numbered_status = parse_smart_commits("KAN-1 #phase-2");
+    assert_eq!(numbered_status[0].transition_slug.as_deref(), Some("phase-2"));
+}
+
+#[test]
+fn pasted_addresses_resolve_only_inside_the_mapped_repository() {
+    use integration_gitlab::{GitLabResource, parse_gitlab_resource_url};
+    let parse = |address: &str| parse_gitlab_resource_url("https://git.example.com/acme/web", address);
+    assert_eq!(
+        parse("https://git.example.com/acme/web/-/merge_requests/7/diffs?tab=x#note_1"),
+        Some(GitLabResource::MergeRequest(7))
+    );
+    assert_eq!(
+        parse("https://git.example.com/acme/web/-/commit/abcdef123456"),
+        Some(GitLabResource::Commit("abcdef123456".to_owned()))
+    );
+    assert_eq!(
+        parse("https://git.example.com/acme/web/-/tree/feat/s%E1%BB%ADa?ref_type=heads"),
+        Some(GitLabResource::Branch("feat/sửa".to_owned()))
+    );
+    for other in [
+        "https://git.example.com/acme/website/-/merge_requests/7",
+        "https://evil.example.com/acme/web/-/merge_requests/7",
+        "https://git.example.com/acme/web/-/issues/7",
+        "https://git.example.com/acme/web",
+    ] {
+        assert_eq!(parse(other), None, "{other}");
+    }
+}
+
+#[test]
+fn only_public_comments_are_read() {
+    let body = |extra: serde_json::Value| {
+        let mut attributes = json!({
+            "note": "xem #kan-12",
+            "noteable_type": "MergeRequest",
+            "url": "https://git.example.com/acme/web/-/merge_requests/7#note_1",
+        });
+        attributes
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::to_vec(&json!({
+            "object_kind": "note",
+            "project": { "path_with_namespace": "acme/web" },
+            "object_attributes": attributes,
+            "merge_request": { "iid": 7, "title": "Login", "state": "opened", "source_branch": "login" },
+        }))
+        .unwrap()
+    };
+    let public = normalize_gitlab_webhook(&[], &body(json!({}))).unwrap();
+    assert_eq!(public.issue_keys, vec!["KAN-12"]);
+    assert!(matches!(
+        public.kind,
+        GitLabWebhookKind::MergeRequestNote { iid: 7, ref web_url, .. } if web_url.ends_with("/merge_requests/7")
+    ));
+    for hidden in [json!({ "internal": true }), json!({ "system": true })] {
+        let event = normalize_gitlab_webhook(&[], &body(hidden)).unwrap();
+        assert!(event.issue_keys.is_empty());
+    }
 }
 
 #[test]

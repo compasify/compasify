@@ -1,6 +1,7 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use url::Url;
 
 /// Authentication mode for a GitLab instance or client call.
 ///
@@ -85,6 +86,7 @@ pub struct GitLabWebhookInfo {
     pub pipeline_events: bool,
     pub deployment_events: bool,
     pub issues_events: bool,
+    pub note_events: bool,
 }
 
 /// Input parameters for registering a project webhook on GitLab.
@@ -97,6 +99,7 @@ pub struct RegisterWebhookInput {
     pub pipeline_events: bool,
     pub deployment_events: bool,
     pub issues_events: bool,
+    pub note_events: bool,
     pub enable_ssl_verification: bool,
 }
 
@@ -110,6 +113,7 @@ impl fmt::Debug for RegisterWebhookInput {
             .field("pipeline_events", &self.pipeline_events)
             .field("deployment_events", &self.deployment_events)
             .field("issues_events", &self.issues_events)
+            .field("note_events", &self.note_events)
             .field("enable_ssl_verification", &self.enable_ssl_verification)
             .finish()
     }
@@ -126,8 +130,56 @@ impl RegisterWebhookInput {
             pipeline_events: true,
             deployment_events: true,
             issues_events: true,
+            note_events: true,
             enable_ssl_verification: true,
         }
+    }
+}
+
+/// Commit details returned by `GET /api/v4/projects/:id/repository/commits/:sha`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitLabCommitDetail {
+    pub sha: String,
+    pub message: String,
+    pub author_name: Option<String>,
+    pub web_url: String,
+}
+
+/// A merge request, commit or branch named by a pasted GitLab address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GitLabResource {
+    MergeRequest(u64),
+    Commit(String),
+    Branch(String),
+}
+
+/// Reads which merge request, commit or branch of the repository at `repo_web_url` a pasted address points to.
+pub fn parse_gitlab_resource_url(repo_web_url: &str, address: &str) -> Option<GitLabResource> {
+    let repo = Url::parse(repo_web_url.trim()).ok()?;
+    let address = Url::parse(address.trim()).ok()?;
+    if repo.host_str() != address.host_str() || repo.port_or_known_default() != address.port_or_known_default() {
+        return None;
+    }
+    let repo_path = format!("{}/", repo.path().trim_end_matches('/'));
+    let path = address.path();
+    let rest = path
+        .get(..repo_path.len())
+        .filter(|start| start.eq_ignore_ascii_case(&repo_path))
+        .map(|_| &path[repo_path.len()..])?;
+    let (kind, target) = rest.strip_prefix("-/").unwrap_or(rest).split_once('/')?;
+    let first = target.split('/').next().unwrap_or("");
+    match kind {
+        "merge_requests" => first.parse().ok().map(GitLabResource::MergeRequest),
+        "commit" if first.len() >= 7 && first.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
+            Some(GitLabResource::Commit(first.to_owned()))
+        }
+        "tree" | "commits" => {
+            let branch = percent_encoding::percent_decode_str(target.trim_end_matches('/'))
+                .decode_utf8()
+                .ok()?;
+            (!branch.is_empty()).then(|| GitLabResource::Branch(branch.into_owned()))
+        }
+        _ => None,
     }
 }
 

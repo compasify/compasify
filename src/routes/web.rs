@@ -1442,6 +1442,14 @@ pub fn routes(route: &mut Router) {
                 "/issues/{issue}/gitlab/merge-requests",
                 enterprise_integrations::create_issue_gitlab_mr,
             );
+            route.post(
+                "/issues/{issue}/dev-links",
+                enterprise_integrations::store_issue_dev_link,
+            );
+            route.delete(
+                "/issues/{issue}/dev-links/{link}",
+                enterprise_integrations::destroy_issue_dev_link,
+            );
 
             route.get("/smart-links/resolve", enterprise_integrations::resolve_smart_link);
             route.get("/profile/chat-link", enterprise_integrations::profile_chat_link_show);

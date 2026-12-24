@@ -12,6 +12,7 @@ hex = "0.4"
 hmac = "0.13"
 integration-sdk = { path = "../integration-sdk" }
 jiff = { version = "1", features = ["serde"] }
+percent-encoding = "2"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "form"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

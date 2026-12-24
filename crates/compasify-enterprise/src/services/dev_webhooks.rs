@@ -661,7 +661,13 @@ async fn apply_parsed_events(
         }
     }
 
-    for iid in touched_issues {
+    announce_dev_links(touched_issues).await?;
+    Ok(summary)
+}
+
+/// Refreshes the development panel of everyone who has one of these issues open.
+pub(super) async fn announce_dev_links(issue_ids: impl IntoIterator<Item = u64>) -> laravel::Result<()> {
+    for iid in issue_ids {
         if let Some(issue) = Issue::find(iid).await? {
             let _ = broadcast::event(IssueUpdated {
                 issue_id: issue.id,
@@ -679,8 +685,7 @@ async fn apply_parsed_events(
             .await;
         }
     }
-
-    Ok(summary)
+    Ok(())
 }
 
 async fn record_ci_run(
@@ -795,7 +800,7 @@ async fn record_ci_run(
     .await
 }
 
-async fn resolve_issue_by_key(org_id: u64, key: &str) -> laravel::Result<Option<Issue>> {
+pub(super) async fn resolve_issue_by_key(org_id: u64, key: &str) -> laravel::Result<Option<Issue>> {
     if let Some(issue) = Issue::first_where(Issue::organization_id.eq(org_id) & Issue::key.eq(key)).await? {
         return Ok(Some(issue));
     }

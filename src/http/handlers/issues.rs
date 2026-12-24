@@ -2219,7 +2219,7 @@ async fn build_child_summary_dtos(issues: Vec<Issue>, org_id: u64) -> laravel::R
             .get::<TableIssueIdRow>(),
         db::table("issue_dev_links")
             .select(["issue_id"])
-            .filter(col("issue_id").is_in(child_ids_i64.clone()))
+            .filter(col("issue_id").is_in(child_ids_i64.clone()) & col("dismissed_at").is_null())
             .get::<TableIssueIdRow>(),
         db::table("agent_runs")
             .select(["issue_id"])

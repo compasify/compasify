@@ -186,3 +186,220 @@ async fn gitlab_people_links_accept_members_only(app: Application) -> laravel::R
     app.get(&url).acting_as(&member).await.assert_status(403);
     Ok(())
 }
+
+/// Answers the few GitLab reads that linking a pasted address needs.
+async fn spawn_gitlab() -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let web = base.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut buffer = vec![0; 8192];
+            let size = stream.read(&mut buffer).await.unwrap_or(0);
+            let head = String::from_utf8_lossy(&buffer[..size]).into_owned();
+            let path = head.split_whitespace().nth(1).unwrap_or("/").to_owned();
+            let (status, body) = match path.as_str() {
+                "/api/v4/projects/42/merge_requests/30" => (
+                    "200 OK",
+                    json!({
+                        "iid": 30, "title": "No key here", "state": "opened", "source_branch": "patch-1",
+                        "target_branch": "main", "web_url": format!("{web}/acme/web/-/merge_requests/30"),
+                    }),
+                ),
+                "/api/v4/projects/42/repository/branches/patch%2Fone" => {
+                    ("200 OK", json!({ "name": "patch/one", "commit": { "id": "abc" } }))
+                }
+                _ => ("404 Not Found", json!({ "message": "404 Not found" })),
+            };
+            let body = body.to_string();
+            let _ = stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await;
+        }
+    });
+    base
+}
+
+async fn new_project(app: &Application, owner: &User, org_id: u64, key: &str) -> laravel::Result<Project> {
+    app.post("/projects")
+        .acting_as(owner)
+        .json(json!({ "key": key, "name": format!("Project {key}"), "template": "kanban" }))
+        .await
+        .assert_redirect();
+    Ok(
+        Project::first_where(Project::organization_id.eq(org_id) & Project::key.eq(key))
+            .await?
+            .unwrap(),
+    )
+}
+
+#[laravel::test]
+async fn commits_comments_and_pasted_addresses_link_issues_reliably(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let org = create_organization_with_defaults(&owner, "Link Org", Some("link-org")).await?;
+    let project = new_project(&app, &owner, org.id, "KAN").await?;
+    let other_project = new_project(&app, &owner, org.id, "OPS").await?;
+    let task = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::slug.eq("task"))
+        .await?
+        .unwrap();
+    let first = new_issue(&owner, &project, task.id, "First").await?;
+    let second = new_issue(&owner, &project, task.id, "Second").await?;
+    let elsewhere = new_issue(&owner, &other_project, task.id, "In another project").await?;
+    let pasted = new_issue(&owner, &project, task.id, "Linked by hand").await?;
+
+    let gitlab = spawn_gitlab().await;
+    let instance: Value = app
+        .post("/admin/gitlab-instances")
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .json(json!({
+            "name": "GitLab", "base_url": gitlab, "auth_mode": "pat", "token": "test-token",
+            "webhook_secret": "test-hook", "ssrf_allowlist": ["127.0.0.1/32"],
+        }))
+        .await
+        .json();
+    app.post(format!("/projects/{}/gitlab/repo-mappings", project.id))
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .json(json!({
+            "gitlab_instance_id": instance["id"], "gitlab_project_id": "42", "path_with_namespace": "acme/web",
+        }))
+        .await
+        .assert_status(201);
+
+    let hook_url = format!("/webhooks/gitlab/instance/{}", instance["id"]);
+    let repository = json!({ "id": 42, "path_with_namespace": "acme/web", "web_url": format!("{gitlab}/acme/web") });
+    let send = async |event: &str, body: Value| -> Value {
+        app.post(&hook_url)
+            .header("x-gitlab-token", "test-hook")
+            .header("x-gitlab-event", event)
+            .json(body)
+            .await
+            .assert_ok()
+            .json()
+    };
+    let visible = async |issue: &Issue| -> Vec<Value> {
+        app.get(format!("/browse/{}", issue.key))
+            .acting_as(&owner)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .page()
+            .props["devLinks"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+
+    // One commit names three issues in two projects, and its command runs once although GitLab repeats the commit.
+    let push = |branch: &str, after: &str| {
+        json!({
+            "object_kind": "push", "ref": format!("refs/heads/{branch}"), "after": after, "project": repository,
+            "commits": [{
+                "id": "aaaaaaaaaaaa",
+                "message": format!("#{} #time 1h\nAlso #{} and {}", first.key, second.key.to_lowercase(), elsewhere.key),
+                "author": { "name": "Owner", "email": owner.email },
+            }],
+        })
+    };
+    let branch = format!("feat/{}-login", first.key.to_lowercase());
+    let summary = send("Push Hook", push(&branch, "aaaaaaaaaaaa")).await;
+    assert_eq!(summary["smart_worklogs"], 1, "{summary}");
+    let repeated = send("Push Hook", push("main", "bbbbbbbbbbbb")).await;
+    assert_eq!(repeated["smart_worklogs"], 0, "{repeated}");
+    assert_eq!(Issue::find_or_fail(first.id).await?.time_spent_minutes, 60);
+    for issue in [&first, &second, &elsewhere] {
+        let commits = visible(issue)
+            .await
+            .iter()
+            .filter(|link| link["kind"] == "commit")
+            .count();
+        assert_eq!(commits, 1, "{} shows the commit", issue.key);
+    }
+
+    // Deleting the branch in GitLab is reflected instead of reviving it.
+    let mut deleted = push(&branch, "0000000000000000000000000000000000000000");
+    deleted["commits"] = json!([]);
+    send("Push Hook", deleted).await;
+    let links = visible(&first).await;
+    let branch_link = links.iter().find(|link| link["kind"] == "branch").unwrap();
+    assert_eq!(branch_link["status"], "deleted");
+
+    // A comment links the issue and leaves its status alone.
+    let before = Issue::find_or_fail(second.id).await?.status_id;
+    send(
+        "Note Hook",
+        json!({
+            "object_kind": "note", "project": repository,
+            "object_attributes": {
+                "note": format!("see #{}", second.key), "noteable_type": "MergeRequest",
+                "url": format!("{gitlab}/acme/web/-/merge_requests/9#note_3"),
+            },
+            "merge_request": {
+                "iid": 9, "title": "Tidy", "state": "opened", "source_branch": "tidy", "target_branch": "main",
+            },
+        }),
+    )
+    .await;
+    let links = visible(&second).await;
+    let request = links.iter().find(|link| link["kind"] == "pull_request").unwrap();
+    assert_eq!(request["url"], format!("{gitlab}/acme/web/-/merge_requests/9"));
+    assert_eq!(Issue::find_or_fail(second.id).await?.status_id, before);
+
+    // A removed link stays removed when GitLab reports the merge request again.
+    app.delete(format!("/issues/{}/dev-links/{}", second.id, request["id"]))
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok();
+    send(
+        "Merge Request Hook",
+        json!({
+            "object_kind": "merge_request", "project": repository,
+            "user": { "name": "Owner", "email": owner.email },
+            "object_attributes": {
+                "iid": 9, "title": format!("{} Tidy", second.key), "state": "merged", "action": "merge",
+                "source_branch": "tidy", "target_branch": "main",
+                "url": format!("{gitlab}/acme/web/-/merge_requests/9"),
+            },
+        }),
+    )
+    .await;
+    assert!(visible(&second).await.iter().all(|link| link["kind"] != "pull_request"));
+    assert_eq!(Issue::find_or_fail(second.id).await?.status_id, before);
+
+    // Addresses can be pasted, only for repositories that are connected.
+    let paste = async |user: &User, url: String| {
+        app.post(format!("/issues/{}/dev-links", pasted.id))
+            .acting_as(user)
+            .header("Accept", "application/json")
+            .json(json!({ "url": url }))
+            .await
+    };
+    paste(&owner, format!("{gitlab}/acme/web/-/merge_requests/30"))
+        .await
+        .assert_status(201);
+    paste(&owner, format!("{gitlab}/acme/web/-/tree/patch/one"))
+        .await
+        .assert_status(201);
+    paste(&owner, format!("{gitlab}/acme/web/-/merge_requests/404"))
+        .await
+        .assert_status(422);
+    paste(&owner, format!("{gitlab}/acme/secret/-/merge_requests/30"))
+        .await
+        .assert_status(422);
+    assert_eq!(visible(&pasted).await.len(), 2);
+    let outsider = User::factory().create().await?;
+    let refused = paste(&outsider, format!("{gitlab}/acme/web/-/merge_requests/30"))
+        .await
+        .status();
+    assert!(matches!(refused.as_u16(), 403 | 404), "{refused}");
+    Ok(())
+}

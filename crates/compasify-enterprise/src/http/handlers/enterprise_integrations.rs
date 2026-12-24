@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
-use integration_gitlab::GitLabClient;
+use integration_gitlab::{GitLabClient, GitLabResource, parse_gitlab_resource_url};
 use integration_sdk::{
     PluginContext, SecretMap, SelfHostedTlsConfig, SsrfPolicy, constant_time_eq, generate_random_urlsafe_token,
 };
@@ -21,9 +21,9 @@ use crate::bridges::docs_confluence::resolve_import_target;
 use crate::config::services::{confluence_env_defaults, gitlab_env_defaults};
 use crate::models::{
     AlertIncident, ChatConnection, ChatProjectChannel, ChatUserLink, CiAlertReceiver, ConfluenceImportBatch,
-    ConfluenceInstance, ConfluenceSpaceMapping, DevDeployment, DevPipeline, GitLabInstance, GitLabRepoMapping,
-    ImportedDocDraft, Issue, IssueConfluenceLink, IssuePolicy, MailIngestConfig, OrganizationMember,
-    OrganizationPolicy, Project, ProjectPolicy, User,
+    ConfluenceInstance, ConfluenceSpaceMapping, DevDeployment, DevLinkKind, DevPipeline, GitLabInstance,
+    GitLabRepoMapping, ImportedDocDraft, Issue, IssueConfluenceLink, IssueDevLink, IssuePolicy, MailIngestConfig,
+    OrganizationMember, OrganizationPolicy, Project, ProjectPolicy, User,
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::enterprise_integrations::{
@@ -3037,6 +3037,82 @@ pub async fn create_issue_gitlab_mr(
         return Ok(Created(mr).into_response());
     }
     inertia::flash("toast", format!("Created GitLab MR !{}.", mr.number))?;
+    Ok(Redirect::back().into_response())
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct StoreIssueDevLinkInput {
+    #[validate(required, url, max_length(1000))]
+    pub url: String,
+}
+
+pub async fn store_issue_dev_link(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+    input: ValidRequest<StoreIssueDevLinkInput>,
+) -> laravel::Result<Response> {
+    user.authorize(IssuePolicy::update, &issue).await?;
+    let (form, request) = input.into_parts();
+
+    let mut matches: Vec<(GitLabRepoMapping, GitLabResource)> = GitLabRepoMapping::query()
+        .filter(GitLabRepoMapping::organization_id.eq(issue.organization_id))
+        .order_by(GitLabRepoMapping::id.asc())
+        .get()
+        .await?
+        .into_iter()
+        .filter_map(|mapping| parse_gitlab_resource_url(&mapping.web_url, &form.url).map(|found| (mapping, found)))
+        .collect();
+    matches.sort_by_key(|(mapping, _)| mapping.project_id != issue.project_id);
+
+    // The organization's GitLab token must not reveal repositories of projects this person cannot open.
+    let mut chosen = None;
+    for (mapping, resource) in matches {
+        let project = Project::find(mapping.project_id).await?;
+        if let Some(project) = project
+            && user.can(ProjectPolicy::view, &project).await?
+        {
+            chosen = Some((mapping, resource));
+            break;
+        }
+    }
+    let Some((mut mapping, resource)) = chosen else {
+        invalid!(url => "Paste the address of a merge request, commit or branch in a GitLab repository connected to this project.");
+    };
+    let mut inst = GitLabInstance::find(mapping.gitlab_instance_id).await?.or_abort(404)?;
+    if let Err(err) = GitLabService::link_resource_to_issue(&mut inst, &mut mapping, &issue, resource).await {
+        invalid!(url => err.to_string());
+    }
+
+    if wants_pure_json(&request) {
+        return Ok(Created(json!({ "linked": true })).into_response());
+    }
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn destroy_issue_dev_link(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+    Params((_issue_param, link_id)): Params<(String, u64)>,
+    request: Request,
+) -> laravel::Result<Response> {
+    user.authorize(IssuePolicy::update, &issue).await?;
+    let mut link = IssueDevLink::first_where(
+        IssueDevLink::id.eq(link_id)
+            & IssueDevLink::issue_id.eq(issue.id)
+            & IssueDevLink::kind.ne(DevLinkKind::CiRun)
+            & IssueDevLink::dismissed_at.is_null(),
+    )
+    .await?
+    .or_abort(404)?;
+    update!(link {
+        dismissed_at: Some(laravel::now())
+    })
+    .await?;
+
+    if wants_pure_json(&request) {
+        return Ok(Json(json!({ "removed": true })).into_response());
+    }
     Ok(Redirect::back().into_response())
 }
 

@@ -15,7 +15,7 @@ use integration_confluence::{
 };
 use integration_gitlab::{
     AlertProviderKind, CiProviderKind, CreateGitLabIssueInput, GitLabClient, GitLabGroup, GitLabProjectDto,
-    GitLabWebhookKind, NormalizedAlertEvent, RegisterWebhookInput, UpdateGitLabIssueInput,
+    GitLabResource, GitLabWebhookKind, NormalizedAlertEvent, RegisterWebhookInput, UpdateGitLabIssueInput,
     compute_deterministic_fingerprint, normalize_alert_webhook_batch, normalize_ci_webhook, normalize_gitlab_webhook,
 };
 use integration_mail_ingest::{
@@ -59,7 +59,9 @@ use crate::services::permissions::PermissionService;
 use crate::services::tiptap;
 use crate::services::workflow_engine::{TransitionInput, WorkflowEngine};
 
-use super::dev_webhooks::{SmartOutcome, SmartTransitionTarget, transition_for_merge_request};
+use super::dev_webhooks::{
+    SmartOutcome, SmartTransitionTarget, announce_dev_links, resolve_issue_by_key, transition_for_merge_request,
+};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -2151,6 +2153,111 @@ impl GitLabService {
         Ok(mr)
     }
 
+    /// Links a merge request, commit or branch a person pasted. It never changes the issue's status.
+    pub async fn link_resource_to_issue(
+        inst: &mut GitLabInstance,
+        mapping: &mut GitLabRepoMapping,
+        issue: &Issue,
+        resource: GitLabResource,
+    ) -> laravel::Result<()> {
+        let ctx = Self::build_context(inst).await?;
+        let project_ref = if mapping.gitlab_project_id.trim().is_empty() {
+            mapping.path_with_namespace.clone()
+        } else {
+            mapping.gitlab_project_id.clone()
+        };
+        let client = GitLabClient::new();
+        let failed = |err: integration_sdk::SdkError| laravel::Error::msg(err.to_string());
+        let repo = mapping.path_with_namespace.clone();
+        let web_url = mapping.web_url.trim_end_matches('/').to_owned();
+        let or_default = |url: String, path: String| {
+            if url.is_empty() {
+                format!("{web_url}/-/{path}")
+            } else {
+                url
+            }
+        };
+
+        let (kind, external_id, title, url, branch, status, author, metadata) = match resource {
+            GitLabResource::MergeRequest(iid) => {
+                let mr = client.merge_request(&ctx, &project_ref, iid).await.map_err(failed)?;
+                (
+                    DevLinkKind::PullRequest,
+                    format!("mr:{repo}!{iid}"),
+                    format!("!{iid} {}", mr.title),
+                    or_default(mr.web_url, format!("merge_requests/{iid}")),
+                    Some(mr.source_branch.clone()),
+                    mr.state.clone(),
+                    Some(mr.author_username).filter(|name| !name.is_empty()),
+                    json!({
+                        "iid": iid,
+                        "state": mr.state,
+                        "draft": mr.draft,
+                        "merge_status": mr.merge_status,
+                        "has_conflicts": mr.has_conflicts,
+                        "source_branch": mr.source_branch,
+                        "target_branch": mr.target_branch,
+                        "linked_by": "person",
+                    }),
+                )
+            }
+            GitLabResource::Commit(sha) => {
+                let commit = client.commit(&ctx, &project_ref, &sha).await.map_err(failed)?;
+                (
+                    DevLinkKind::Commit,
+                    commit.sha.clone(),
+                    commit.message.lines().next().unwrap_or(&commit.sha).to_owned(),
+                    or_default(commit.web_url, format!("commit/{}", commit.sha)),
+                    None,
+                    "committed".to_owned(),
+                    commit.author_name,
+                    json!({ "sha": commit.sha, "message": commit.message, "linked_by": "person" }),
+                )
+            }
+            GitLabResource::Branch(name) => {
+                let branch = client.branch(&ctx, &project_ref, &name).await.map_err(failed)?;
+                (
+                    DevLinkKind::Branch,
+                    format!("branch:{repo}:{name}"),
+                    name.clone(),
+                    or_default(branch.web_url, format!("tree/{name}")),
+                    Some(name.clone()),
+                    "active".to_owned(),
+                    None,
+                    json!({ "branch": name, "commit_sha": branch.commit_sha, "linked_by": "person" }),
+                )
+            }
+        };
+
+        let dev_int_id = Self::ensure_dev_integration_for_mapping(inst, mapping).await?;
+        upsert_issue_dev_link(
+            issue.id,
+            dev_int_id,
+            kind,
+            &external_id,
+            &title,
+            &url,
+            &repo,
+            branch.as_deref(),
+            &status,
+            author.as_deref(),
+            metadata,
+        )
+        .await?;
+        if let Some(mut link) = IssueDevLink::first_where(
+            IssueDevLink::issue_id.eq(issue.id)
+                & IssueDevLink::dev_integration_id.eq(dev_int_id)
+                & IssueDevLink::kind.eq(kind)
+                & IssueDevLink::external_id.eq(&external_id)
+                & IssueDevLink::dismissed_at.is_not_null(),
+        )
+        .await?
+        {
+            update!(link { dismissed_at: None }).await?;
+        }
+        announce_dev_links([issue.id]).await
+    }
+
     pub async fn process_instance_webhook(
         inst: &mut GitLabInstance,
         headers: &[(String, String)],
@@ -2160,6 +2267,7 @@ impl GitLabService {
 
         let all_mappings = GitLabRepoMapping::query()
             .filter(GitLabRepoMapping::gitlab_instance_id.eq(inst.id))
+            .order_by(GitLabRepoMapping::id.asc())
             .get()
             .await?;
 
@@ -2186,6 +2294,9 @@ impl GitLabService {
         let mut warnings: Vec<String> = Vec::new();
         let mut synced_issue_ids: Vec<u64> = Vec::new();
 
+        let mapped_projects: Vec<u64> = matched_mappings.iter().map(|mapping| mapping.project_id).collect();
+        let mut touched_issues: HashSet<u64> = HashSet::new();
+
         for mut mapping in matched_mappings {
             let dev_int_id = Self::ensure_dev_integration_for_mapping(inst, &mut mapping).await?;
             let mut event = event.clone();
@@ -2193,13 +2304,22 @@ impl GitLabService {
             let repo_web_url = event.repo_web_url.as_deref().unwrap_or(&mapping.web_url);
 
             match &event.kind {
-                GitLabWebhookKind::Push { branch, commits, .. } => {
+                GitLabWebhookKind::Push {
+                    branch,
+                    commits,
+                    after_sha,
+                    ..
+                } => {
                     let mut branch_keys = integration_gitlab::extract_issue_keys(branch);
-                    if !branch.is_empty() {
+                    let was_deleted = !after_sha.is_empty() && after_sha.bytes().all(|byte| byte == b'0');
+                    if was_deleted {
+                        touched_issues.extend(
+                            mark_branch_deleted(dev_int_id, &format!("branch:{}:{branch}", event.repo_path)).await?,
+                        );
+                    } else if !branch.is_empty() {
                         for key in integration_gitlab::extract_branch_issue_keys(branch) {
-                            if let Some(issue) =
-                                resolve_project_issue(inst.organization_id, mapping.project_id, &key).await?
-                            {
+                            if let Some(issue) = resolve_mentioned_issue(&mapping, &mapped_projects, &key).await? {
+                                touched_issues.insert(issue.id);
                                 upsert_issue_dev_link(
                                     issue.id,
                                     dev_int_id,
@@ -2227,9 +2347,8 @@ impl GitLabService {
                         let ambiguous = commit.issue_keys.len() > 1
                             || branch_keys.iter().any(|key| !commit.issue_keys.contains(key));
                         for key in &commit.issue_keys {
-                            if let Some(issue) =
-                                resolve_project_issue(inst.organization_id, mapping.project_id, key).await?
-                            {
+                            if let Some(issue) = resolve_mentioned_issue(&mapping, &mapped_projects, key).await? {
+                                touched_issues.insert(issue.id);
                                 upsert_issue_dev_link(
                                     issue.id,
                                     dev_int_id,
@@ -2258,8 +2377,7 @@ impl GitLabService {
 
                             for cmd in &commit.smart_commits {
                                 let Some(issue) =
-                                    resolve_project_issue(inst.organization_id, mapping.project_id, &cmd.issue_key)
-                                        .await?
+                                    resolve_mentioned_issue(&mapping, &mapped_projects, &cmd.issue_key).await?
                                 else {
                                     continue;
                                 };
@@ -2273,6 +2391,15 @@ impl GitLabService {
                                     ));
                                     continue;
                                 };
+
+                                // A repository only changes issues of its own project; elsewhere a mention is just a link.
+                                if issue.project_id != mapping.project_id {
+                                    continue;
+                                }
+                                // GitLab repeats a commit when its branch is merged or pushed again.
+                                if !claim_commit_commands(dev_int_id, &commit.sha, issue.id).await? {
+                                    continue;
+                                }
 
                                 if let Some(mins) = cmd.time_minutes {
                                     if actor.can(IssuePolicy::work, &issue).await? {
@@ -2349,9 +2476,8 @@ impl GitLabService {
                     ..
                 } => {
                     for key in &event.issue_keys {
-                        if let Some(issue) =
-                            resolve_project_issue(inst.organization_id, mapping.project_id, key).await?
-                        {
+                        if let Some(issue) = resolve_mentioned_issue(&mapping, &mapped_projects, key).await? {
+                            touched_issues.insert(issue.id);
                             upsert_issue_dev_link(
                                 issue.id,
                                 dev_int_id,
@@ -2397,27 +2523,41 @@ impl GitLabService {
                             source_branch,
                             description.as_deref(),
                         );
-                        let numbers = integration_gitlab::extract_numeric_references(&format!(
-                            "{title}\n{}",
-                            description.as_deref().unwrap_or("")
-                        ));
-                        for key in redmine_issue_keys(mapping.project_id, &numbers).await? {
+                        let numbers =
+                            integration_gitlab::merge_request_delivered_numbers(title, description.as_deref());
+                        for key in redmine_issue_keys(&mapping, &numbers).await? {
                             if !delivered.contains(&key) {
                                 delivered.push(key);
                             }
                         }
                         for key in delivered {
-                            let Some(issue) =
-                                resolve_project_issue(inst.organization_id, mapping.project_id, &key).await?
-                            else {
+                            let Some(issue) = resolve_mentioned_issue(&mapping, &mapped_projects, &key).await? else {
                                 continue;
                             };
+                            // A repository only changes issues of its own project; elsewhere a mention is just a link.
+                            if issue.project_id != mapping.project_id {
+                                continue;
+                            }
+                            let was_removed = IssueDevLink::query()
+                                .filter(
+                                    IssueDevLink::issue_id.eq(issue.id)
+                                        & IssueDevLink::dev_integration_id.eq(dev_int_id)
+                                        & IssueDevLink::kind.eq(DevLinkKind::PullRequest)
+                                        & IssueDevLink::external_id.eq(format!("mr:{}!{iid}", event.repo_path))
+                                        & IssueDevLink::dismissed_at.is_not_null(),
+                                )
+                                .exists()
+                                .await?;
+                            if was_removed {
+                                continue;
+                            }
                             let has_open_merge_request = matches!(target, SmartTransitionTarget::Done)
                                 && IssueDevLink::query()
                                     .filter(
                                         IssueDevLink::issue_id.eq(issue.id)
                                             & IssueDevLink::kind.eq(DevLinkKind::PullRequest)
-                                            & IssueDevLink::status.eq("opened"),
+                                            & IssueDevLink::status.eq("opened")
+                                            & IssueDevLink::dismissed_at.is_null(),
                                     )
                                     .exists()
                                     .await?;
@@ -2433,6 +2573,82 @@ impl GitLabService {
                                 )),
                             }
                         }
+                    }
+                }
+                GitLabWebhookKind::MergeRequestNote {
+                    iid,
+                    title,
+                    state,
+                    draft,
+                    source_branch,
+                    target_branch,
+                    web_url,
+                    ..
+                } => {
+                    let external_id = format!("mr:{}!{iid}", event.repo_path);
+                    for key in &event.issue_keys {
+                        let Some(issue) = resolve_mentioned_issue(&mapping, &mapped_projects, key).await? else {
+                            continue;
+                        };
+                        // The merge request's own events carry more detail than a comment does.
+                        if dev_link_exists(issue.id, dev_int_id, DevLinkKind::PullRequest, &external_id).await? {
+                            continue;
+                        }
+                        upsert_issue_dev_link(
+                            issue.id,
+                            dev_int_id,
+                            DevLinkKind::PullRequest,
+                            &external_id,
+                            &format!("!{iid} {title}"),
+                            web_url,
+                            &event.repo_path,
+                            Some(source_branch),
+                            state,
+                            None,
+                            json!({
+                                "iid": iid,
+                                "state": state,
+                                "draft": draft,
+                                "source_branch": source_branch,
+                                "target_branch": target_branch,
+                                "linked_by": "comment",
+                            }),
+                        )
+                        .await?;
+                        touched_issues.insert(issue.id);
+                        links_upserted += 1;
+                    }
+                }
+                GitLabWebhookKind::CommitNote {
+                    sha,
+                    message,
+                    author_name,
+                    web_url,
+                    ..
+                } => {
+                    for key in &event.issue_keys {
+                        let Some(issue) = resolve_mentioned_issue(&mapping, &mapped_projects, key).await? else {
+                            continue;
+                        };
+                        if dev_link_exists(issue.id, dev_int_id, DevLinkKind::Commit, sha).await? {
+                            continue;
+                        }
+                        upsert_issue_dev_link(
+                            issue.id,
+                            dev_int_id,
+                            DevLinkKind::Commit,
+                            sha,
+                            message.lines().next().unwrap_or(sha),
+                            web_url,
+                            &event.repo_path,
+                            None,
+                            "committed",
+                            author_name.as_deref(),
+                            json!({ "sha": sha, "message": message, "linked_by": "comment" }),
+                        )
+                        .await?;
+                        touched_issues.insert(issue.id);
+                        links_upserted += 1;
                     }
                 }
                 GitLabWebhookKind::Pipeline {
@@ -2566,6 +2782,8 @@ impl GitLabService {
                 _ => {}
             }
         }
+
+        announce_dev_links(touched_issues).await?;
 
         Ok(json!({
             "ok": true,
@@ -3285,13 +3503,15 @@ pub(super) async fn upsert_issue_dev_link(
     let url_t: String = url.chars().take(980).collect();
     let now: Timestamp = laravel::now().into();
     let ambiguous = metadata["association_ambiguous"].as_bool().unwrap_or(false);
+    // Only the commit message proves which issue a build of that commit belongs to.
+    let proves_origin = matches!(kind, DevLinkKind::Commit) && metadata["linked_by"].is_null();
 
     if matches!(kind, DevLinkKind::Branch | DevLinkKind::PullRequest) {
         db::query!(
             "INSERT INTO issue_dev_links
                 (issue_id, dev_integration_id, kind, external_id, title, url, repo_name, branch_name, status, author_name, metadata, occurred_at, created_at, updated_at)
              VALUES ({iid}, {did}, {kind_str}, {external_id}, {title_t}, {url_t}, {repo_name}, {branch_name}, {status}, {author_name}, {metadata}, {now}, {now}, {now})
-             ON CONFLICT (dev_integration_id, kind, external_id, issue_id) WHERE kind IN ('branch', 'pull_request')
+             ON CONFLICT (dev_integration_id, kind, external_id, issue_id) WHERE kind IN ('branch', 'pull_request', 'commit')
              DO UPDATE SET
                 title = EXCLUDED.title,
                 url = EXCLUDED.url,
@@ -3318,15 +3538,42 @@ pub(super) async fn upsert_issue_dev_link(
         return Ok(());
     }
 
+    if matches!(kind, DevLinkKind::CiRun) {
+        db::query!(
+            "INSERT INTO issue_dev_links
+                (issue_id, dev_integration_id, kind, external_id, title, url, repo_name, branch_name, status, author_name, metadata, occurred_at, created_at, updated_at)
+             VALUES ({iid}, {did}, {kind_str}, {external_id}, {title_t}, {url_t}, {repo_name}, {branch_name}, {status}, {author_name}, {metadata}, {now}, {now}, {now})
+             ON CONFLICT (dev_integration_id, kind, external_id) WHERE kind = 'ci_run' DO UPDATE SET
+                issue_id = EXCLUDED.issue_id,
+                title = EXCLUDED.title,
+                url = EXCLUDED.url,
+                repo_name = EXCLUDED.repo_name,
+                branch_name = EXCLUDED.branch_name,
+                status = EXCLUDED.status,
+                author_name = EXCLUDED.author_name,
+                metadata = EXCLUDED.metadata,
+                occurred_at = EXCLUDED.occurred_at,
+                updated_at = EXCLUDED.updated_at"
+        )
+        .insert()
+        .await?;
+        return Ok(());
+    }
+
     db::query!(
         "WITH claim AS (
             INSERT INTO dev_commit_associations (organization_id, repo_name, commit_sha, first_issue_id, is_ambiguous)
             SELECT issue.organization_id, {repo_name}::varchar, {external_id}::varchar, COALESCE(link.issue_id, issue.id),
                 {ambiguous} OR (link.issue_id IS NOT NULL AND link.issue_id <> issue.id)
             FROM issues issue
-            LEFT JOIN issue_dev_links link ON link.dev_integration_id = {did}
-                AND link.kind = 'commit' AND link.external_id = {external_id}::varchar AND link.repo_name = {repo_name}::varchar
-            WHERE issue.id = {iid} AND {kind_str}::varchar = 'commit'
+            LEFT JOIN LATERAL (
+                SELECT earlier.issue_id FROM issue_dev_links earlier
+                WHERE earlier.dev_integration_id = {did} AND earlier.kind = 'commit'
+                  AND earlier.external_id = {external_id}::varchar AND earlier.repo_name = {repo_name}::varchar
+                  AND earlier.metadata->>'linked_by' IS NULL
+                ORDER BY earlier.id LIMIT 1
+            ) link ON true
+            WHERE issue.id = {iid} AND {proves_origin}
             ON CONFLICT (organization_id, repo_name, commit_sha) DO UPDATE SET
                 is_ambiguous = dev_commit_associations.is_ambiguous OR EXCLUDED.is_ambiguous
                     OR dev_commit_associations.first_issue_id <> EXCLUDED.first_issue_id
@@ -3334,15 +3581,9 @@ pub(super) async fn upsert_issue_dev_link(
          INSERT INTO issue_dev_links
             (issue_id, dev_integration_id, kind, external_id, title, url, repo_name, branch_name, status, author_name, metadata, occurred_at, created_at, updated_at)
          VALUES ({iid}, {did}, {kind_str}, {external_id}, {title_t}, {url_t}, {repo_name}, {branch_name}, {status}, {author_name}, {metadata}, {now}, {now}, {now})
-         ON CONFLICT (dev_integration_id, kind, external_id) WHERE kind IN ('commit', 'ci_run') DO UPDATE SET
-            issue_id = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.issue_id ELSE EXCLUDED.issue_id END,
-            title = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.title ELSE EXCLUDED.title END,
-            url = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.url ELSE EXCLUDED.url END,
-            repo_name = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.repo_name ELSE EXCLUDED.repo_name END,
-            branch_name = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.branch_name ELSE EXCLUDED.branch_name END,
+         ON CONFLICT (dev_integration_id, kind, external_id, issue_id) WHERE kind IN ('branch', 'pull_request', 'commit')
+         DO UPDATE SET
             status = EXCLUDED.status,
-            author_name = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.author_name ELSE EXCLUDED.author_name END,
-            metadata = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.metadata ELSE EXCLUDED.metadata END,
             occurred_at = EXCLUDED.occurred_at,
             updated_at = EXCLUDED.updated_at"
     )
@@ -3542,6 +3783,76 @@ async fn resolve_project_issue(org_id: u64, project_id: u64, key: &str) -> larav
     Ok(None)
 }
 
+/// Finds the issue a mapped repository mentions, in any project of the organization.
+///
+/// A repository can be mapped to several projects. Each mapping handles its own project's issues and the first one
+/// handles the projects that have no mapping, so an issue is never linked twice.
+async fn resolve_mentioned_issue(
+    mapping: &GitLabRepoMapping,
+    mapped_projects: &[u64],
+    key: &str,
+) -> laravel::Result<Option<Issue>> {
+    let issue = resolve_issue_by_key(mapping.organization_id, &key.trim().to_ascii_uppercase()).await?;
+    Ok(issue.filter(|issue| {
+        !issue.is_deleted()
+            && issue.organization_id == mapping.organization_id
+            && (issue.project_id == mapping.project_id
+                || (mapped_projects.first() == Some(&mapping.project_id)
+                    && !mapped_projects.contains(&issue.project_id)))
+    }))
+}
+
+async fn dev_link_exists(
+    issue_id: u64,
+    dev_integration_id: u64,
+    kind: DevLinkKind,
+    external_id: &str,
+) -> laravel::Result<bool> {
+    IssueDevLink::query()
+        .filter(
+            IssueDevLink::issue_id.eq(issue_id)
+                & IssueDevLink::dev_integration_id.eq(dev_integration_id)
+                & IssueDevLink::kind.eq(kind)
+                & IssueDevLink::external_id.eq(external_id),
+        )
+        .exists()
+        .await
+}
+
+/// Reserves the commands of one commit for one issue. Returns false when they already ran or the link was removed.
+async fn claim_commit_commands(dev_integration_id: u64, sha: &str, issue_id: u64) -> laravel::Result<bool> {
+    let dev_integration_id = dev_integration_id as i64;
+    let issue_id = issue_id as i64;
+    let now: Timestamp = laravel::now().into();
+    let claimed = db::query!(
+        "UPDATE issue_dev_links SET commands_applied_at = {now}
+         WHERE dev_integration_id = {dev_integration_id} AND kind = 'commit' AND external_id = {sha}
+           AND issue_id = {issue_id} AND commands_applied_at IS NULL AND dismissed_at IS NULL
+         RETURNING id"
+    )
+    .update_returning()
+    .await?;
+    Ok(claimed.is_some())
+}
+
+/// Marks a branch removed from GitLab and returns the issues that show it.
+async fn mark_branch_deleted(dev_integration_id: u64, external_id: &str) -> laravel::Result<Vec<u64>> {
+    let links = IssueDevLink::query()
+        .filter(
+            IssueDevLink::dev_integration_id.eq(dev_integration_id)
+                & IssueDevLink::kind.eq(DevLinkKind::Branch)
+                & IssueDevLink::external_id.eq(external_id),
+        )
+        .get()
+        .await?;
+    let mut issue_ids = Vec::with_capacity(links.len());
+    for mut link in links {
+        update!(link { status: "deleted" }).await?;
+        issue_ids.push(link.issue_id);
+    }
+    Ok(issue_ids)
+}
+
 enum CiIssueAssociation {
     Pending,
     Verified(u64),
@@ -3605,7 +3916,8 @@ async fn resolve_ci_issue(
            AND issue.deleted_at IS NULL
            AND integration.organization_id = {organization_id}
            AND ({integration_id}::bigint IS NULL OR integration.id = {integration_id})
-           AND link.kind = 'commit' AND link.external_id = {sha} AND link.repo_name = {repo}"
+           AND link.kind = 'commit' AND link.external_id = {sha} AND link.repo_name = {repo}
+           AND link.dismissed_at IS NULL"
     )
     .select_one()
     .await?;
@@ -3626,55 +3938,68 @@ pub fn verified_ci_association(table: &str) -> db::Condition {
         ))
 }
 
-/// Maps Redmine issue numbers to keys of issues imported into this project.
-async fn redmine_issue_keys(project_id: u64, numbers: &[String]) -> laravel::Result<Vec<String>> {
-    let project_id = project_id as i64;
+/// Maps Redmine issue numbers to imported issues, preferring the mapped project over the rest of the organization.
+async fn redmine_issue_keys(mapping: &GitLabRepoMapping, numbers: &[String]) -> laravel::Result<Vec<String>> {
+    let organization_id = mapping.organization_id as i64;
+    let project_id = mapping.project_id as i64;
     let mut keys = Vec::new();
     for number in numbers {
         let rows = db::query!(
-            "SELECT issue.key FROM sync_issue_origins origin
+            "SELECT DISTINCT issue.key, issue.project_id = {project_id} AS in_project FROM sync_issue_origins origin
              JOIN sync_connections connection ON connection.id = origin.connection_id
              JOIN issues issue ON issue.id = origin.issue_id
              WHERE connection.provider = 'redmine' AND origin.source_id = {number}
-               AND issue.project_id = {project_id} AND issue.deleted_at IS NULL
-             LIMIT 2"
+               AND issue.organization_id = {organization_id} AND issue.deleted_at IS NULL"
         )
         .select()
         .await?;
+        let mut own = Vec::new();
+        let mut elsewhere = Vec::new();
+        for row in &rows {
+            let group = if row.try_get::<bool>("in_project")? {
+                &mut own
+            } else {
+                &mut elsewhere
+            };
+            group.push(row.try_get::<String>("key")?);
+        }
         // Two Redmine servers can share a number; guessing would link the wrong issue.
-        if let [row] = rows.as_slice() {
-            keys.push(row.try_get::<String>("key")?);
+        let candidates = if own.is_empty() { elsewhere } else { own };
+        if let [key] = candidates.as_slice() {
+            keys.push(key.clone());
         }
     }
     Ok(keys)
 }
 
-/// Lets `refs #1234` in commits and merge requests keep working for issues imported from Redmine.
+/// Lets `#1234` in commits, merge requests and comments keep working for issues imported from Redmine.
 async fn attach_redmine_references(
     mapping: &GitLabRepoMapping,
     event: &mut integration_gitlab::NormalizedGitLabEvent,
 ) -> laravel::Result<()> {
-    match &mut event.kind {
+    let text = match &mut event.kind {
         GitLabWebhookKind::Push { commits, .. } => {
             for commit in commits {
                 let numbers = integration_gitlab::extract_numeric_references(&commit.message);
-                for key in redmine_issue_keys(mapping.project_id, &numbers).await? {
+                for key in redmine_issue_keys(mapping, &numbers).await? {
                     if !commit.issue_keys.contains(&key) {
                         commit.issue_keys.push(key);
                     }
                 }
             }
+            return Ok(());
         }
         GitLabWebhookKind::MergeRequest { title, description, .. } => {
-            let text = format!("{title}\n{}", description.as_deref().unwrap_or(""));
-            let numbers = integration_gitlab::extract_numeric_references(&text);
-            for key in redmine_issue_keys(mapping.project_id, &numbers).await? {
-                if !event.issue_keys.contains(&key) {
-                    event.issue_keys.push(key);
-                }
-            }
+            format!("{title}\n{}", description.as_deref().unwrap_or(""))
         }
-        _ => (),
+        GitLabWebhookKind::MergeRequestNote { note, .. } | GitLabWebhookKind::CommitNote { note, .. } => note.clone(),
+        _ => return Ok(()),
+    };
+    let numbers = integration_gitlab::extract_numeric_references(&text);
+    for key in redmine_issue_keys(mapping, &numbers).await? {
+        if !event.issue_keys.contains(&key) {
+            event.issue_keys.push(key);
+        }
     }
     Ok(())
 }

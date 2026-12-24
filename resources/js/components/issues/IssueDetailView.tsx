@@ -2841,6 +2841,8 @@ export function IssueDetailView({
                                                                         dragHandle={dragHandle}
                                                                         issueId={issue.id}
                                                                         issueKey={issue.key}
+                                                                        issueSummary={issue.summary}
+                                                                        isBug={issue.issue_type.slug === 'bug'}
                                                                         projectId={issue.project_id}
                                                                         gitlabMappings={gitlabMappings}
                                                                         pipelines={devPipelines}

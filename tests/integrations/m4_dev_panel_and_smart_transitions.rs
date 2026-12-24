@@ -523,7 +523,7 @@ async fn github_and_gitlab_webhooks_dev_links_smart_transitions_and_dev_panel(ap
             .as_array()
             .unwrap()
             .iter()
-            .all(|link| link["external_id"] != "deadbeef9999")
+            .any(|link| link["external_id"] == "deadbeef9999")
     );
     let other_scope = format!("{deployments}?issue={}", other_issue["key"].as_str().unwrap());
     let other_page = app.get(&other_scope).acting_as(&owner).await.assert_inertia();

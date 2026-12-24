@@ -250,7 +250,7 @@ async fn compute_vsa_dora(project: &Project) -> laravel::Result<Value> {
     let lead_row: Option<LeadTimeRow> = db::query!(
         "SELECT AVG(EXTRACT(EPOCH FROM (d.occurred_at - l.occurred_at)))::double precision AS avg_lead_seconds
          FROM dev_deployments d
-         INNER JOIN issue_dev_links l ON l.issue_id = d.issue_id
+         INNER JOIN issue_dev_links l ON l.issue_id = d.issue_id AND l.dismissed_at IS NULL
          WHERE d.project_id = {pid}
            AND d.occurred_at >= l.occurred_at"
     )

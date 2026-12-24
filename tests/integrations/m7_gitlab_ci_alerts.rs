@@ -695,11 +695,10 @@ async fn gitlab_instance_oauth_refresh_branch_mr_smart_commits_and_bidirectional
         ] {
             let page = app.get(&url).acting_as(&owner).await.assert_inertia();
             let links = page.page().props[prop].as_array().unwrap();
-            assert!(
-                !links
-                    .iter()
-                    .any(|link| matches!(link["external_id"].as_str(), Some("012345abcdef" | "badcab123")))
-            );
+            for sha in ["012345abcdef", "badcab123"] {
+                let shown = links.iter().filter(|link| link["external_id"] == sha).count();
+                assert_eq!(shown, 1, "{url} shows {sha} once although no build may be tied to it");
+            }
         }
     }
 

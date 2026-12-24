@@ -9,9 +9,10 @@ use serde_json::{Value, json};
 use url::Url;
 
 use crate::types::{
-    CreateGitLabIssueInput, GitLabAuthMode, GitLabConnectionReport, GitLabDeployment, GitLabEnvironment, GitLabGroup,
-    GitLabIssueDto, GitLabIssueNote, GitLabMergeRequestDetail, GitLabOAuthTokenResponse, GitLabPipelineDetail,
-    GitLabPipelineJob, GitLabProjectDto, GitLabWebhookInfo, RegisterWebhookInput, UpdateGitLabIssueInput,
+    CreateGitLabIssueInput, GitLabAuthMode, GitLabCommitDetail, GitLabConnectionReport, GitLabDeployment,
+    GitLabEnvironment, GitLabGroup, GitLabIssueDto, GitLabIssueNote, GitLabMergeRequestDetail,
+    GitLabOAuthTokenResponse, GitLabPipelineDetail, GitLabPipelineJob, GitLabProjectDto, GitLabWebhookInfo,
+    RegisterWebhookInput, UpdateGitLabIssueInput,
 };
 
 /// Pure-Rust GitLab REST API v4 client with SSRF protection, custom CA TLS, PAT/Group/Project
@@ -324,6 +325,7 @@ impl GitLabClient {
             "pipeline_events": input.pipeline_events,
             "deployment_events": input.deployment_events,
             "issues_events": input.issues_events,
+            "note_events": input.note_events,
             "enable_ssl_verification": input.enable_ssl_verification,
         });
         if let Some(token) = input.secret_token.as_deref().filter(|s| !s.is_empty()) {
@@ -472,6 +474,53 @@ impl GitLabClient {
         );
         let rows = get_json_pages(ctx, &url, max_pages).await?;
         Ok(rows.iter().map(parse_merge_request_detail).collect())
+    }
+
+    pub async fn merge_request(
+        &self,
+        ctx: &PluginContext,
+        project: &str,
+        iid: u64,
+    ) -> SdkResult<GitLabMergeRequestDetail> {
+        let base = resolve_base_url(None, ctx)?;
+        let url = format!(
+            "{base}/api/v4/projects/{}/merge_requests/{iid}",
+            encode_gitlab_id(project)
+        );
+        Ok(parse_merge_request_detail(&get_json_value(ctx, &url).await?))
+    }
+
+    pub async fn commit(&self, ctx: &PluginContext, project: &str, sha: &str) -> SdkResult<GitLabCommitDetail> {
+        let base = resolve_base_url(None, ctx)?;
+        let url = format!(
+            "{base}/api/v4/projects/{}/repository/commits/{}",
+            encode_gitlab_id(project),
+            percent_encode_path_segment(sha)
+        );
+        let val = get_json_value(ctx, &url).await?;
+        let text = |name: &str| val.get(name).and_then(Value::as_str);
+        Ok(GitLabCommitDetail {
+            sha: text("id").unwrap_or(sha).to_owned(),
+            message: text("message").or_else(|| text("title")).unwrap_or("").to_owned(),
+            author_name: text("author_name").map(str::to_owned),
+            web_url: text("web_url").unwrap_or("").to_owned(),
+        })
+    }
+
+    pub async fn branch(&self, ctx: &PluginContext, project: &str, name: &str) -> SdkResult<ScmBranch> {
+        let base = resolve_base_url(None, ctx)?;
+        let url = format!(
+            "{base}/api/v4/projects/{}/repository/branches/{}",
+            encode_gitlab_id(project),
+            percent_encode_path_segment(name)
+        );
+        let val = get_json_value(ctx, &url).await?;
+        let text = |value: Option<&Value>| value.and_then(Value::as_str).unwrap_or("").to_owned();
+        Ok(ScmBranch {
+            name: name.to_owned(),
+            commit_sha: text(val.pointer("/commit/id")),
+            web_url: text(val.get("web_url")),
+        })
     }
 
     /// Lists repository branch names, up to `max_pages` pages of 100.
@@ -824,15 +873,18 @@ fn apply_auth(req: RequestBuilder, ctx: &PluginContext) -> SdkResult<RequestBuil
     }
 }
 
-async fn get_json_array(ctx: &PluginContext, url: &str) -> SdkResult<Vec<Value>> {
+async fn get_json_value(ctx: &PluginContext, url: &str) -> SdkResult<Value> {
     let target = ctx.ssrf_policy.validate_http_url_with_dns(url).await?;
     let client = SelfHostedHttpClient::build_client(&ctx.tls, Some(&target))?;
     let resp = apply_auth(client.get(&target.url), ctx)?
         .send()
         .await
         .map_err(|err| SdkError::Transport(format!("GitLab GET request failed: {err}")))?;
-    let val = parse_json_response(resp).await?;
-    match val {
+    parse_json_response(resp).await
+}
+
+async fn get_json_array(ctx: &PluginContext, url: &str) -> SdkResult<Vec<Value>> {
+    match get_json_value(ctx, url).await? {
         Value::Array(arr) => Ok(arr),
         _ => Err(SdkError::Transport(
             "expected JSON array from GitLab API v4 endpoint".to_owned(),
@@ -923,6 +975,7 @@ fn parse_webhook_info(v: &Value) -> GitLabWebhookInfo {
         pipeline_events: v.get("pipeline_events").and_then(Value::as_bool).unwrap_or(false),
         deployment_events: v.get("deployment_events").and_then(Value::as_bool).unwrap_or(false),
         issues_events: v.get("issues_events").and_then(Value::as_bool).unwrap_or(false),
+        note_events: v.get("note_events").and_then(Value::as_bool).unwrap_or(false),
     }
 }
 

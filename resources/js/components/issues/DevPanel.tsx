@@ -9,14 +9,23 @@ import {
     GitBranch,
     GitCommit,
     GitPullRequest,
+    Link2,
     Plus,
     Rocket,
+    X,
 } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
-import { developmentUrl, externalDevelopmentUrl } from '@/components/issues/development-links';
+import {
+    commitMessage,
+    developmentUrl,
+    externalDevelopmentUrl,
+    issueUrl,
+    suggestedBranchName,
+} from '@/components/issues/development-links';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { CopyableText } from '@/components/ui/copyable-text';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -24,6 +33,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
+import { serverMessage } from '@/i18n/server-messages';
 import type { IssueDevLinkDto } from '@/types/automation';
 import type { DevDeploymentDto, DevPipelineDto, GitLabRepoMappingDto } from '@/types/enterprise-integrations';
 
@@ -43,6 +53,8 @@ export function DevPanel({
     dragHandle,
     issueId,
     issueKey,
+    issueSummary = '',
+    isBug = false,
     projectId,
     gitlabMappings = [],
     pipelines = [],
@@ -56,13 +68,15 @@ export function DevPanel({
     dragHandle?: ReactNode;
     issueId?: number;
     issueKey?: string;
+    issueSummary?: string;
+    isBug?: boolean;
     projectId?: number;
     gitlabMappings?: GitLabRepoMappingDto[];
     pipelines?: DevPipelineDto[];
     deployments?: DevDeploymentDto[];
     onUpdated?: () => void;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
 
     const branches = links.filter((l) => l.kind === 'branch');
     const commits = links.filter((l) => l.kind === 'commit');
@@ -75,16 +89,22 @@ export function DevPanel({
     const [selectedMappingId, setSelectedMappingId] = useState(
         gitlabMappings[0]?.id ? String(gitlabMappings[0].id) : '',
     );
-    const [branchName, setBranchName] = useState(issueKey ? `feat/${issueKey.toLowerCase()}` : '');
+    const [branchName, setBranchName] = useState('');
     const [sourceBranch, setSourceBranch] = useState(gitlabMappings[0]?.default_branch ?? 'main');
     const [targetBranch, setTargetBranch] = useState(gitlabMappings[0]?.default_branch ?? 'main');
-    const [mrTitle, setMrTitle] = useState(issueKey ? `${issueKey}: ` : '');
+    const [mrTitle, setMrTitle] = useState('');
     const [mrDescription, setMrDescription] = useState('');
     const [mrDraft, setMrDraft] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [branchError, setBranchError] = useState<string | null>(null);
     const [mrError, setMrError] = useState<string | null>(null);
 
+    const [linkAddress, setLinkAddress] = useState('');
+    const [linkError, setLinkError] = useState<string | null>(null);
+    const [linking, setLinking] = useState(false);
+
+    const suggestedBranch = issueKey ? suggestedBranchName(issueKey, issueSummary, isBug) : '';
+    const suggestedCommit = issueKey ? commitMessage(issueKey, issueSummary) : '';
     const activeMappingId = selectedMappingId || (gitlabMappings[0]?.id ? String(gitlabMappings[0].id) : '');
     const showGitLabActions = !compact && canEdit && Boolean(issueId) && gitlabMappings.length > 0;
     const totalCount = links.length + pipelines.length + deployments.length;
@@ -118,6 +138,65 @@ export function DevPanel({
             },
         );
     };
+
+    const submitLink = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!issueId || !linkAddress.trim()) return;
+        setLinkError(null);
+        router.post(
+            `/issues/${issueId}/dev-links`,
+            { url: linkAddress.trim() },
+            {
+                preserveState: true,
+                preserveScroll: true,
+                onStart: () => setLinking(true),
+                onFinish: () => setLinking(false),
+                onSuccess: () => {
+                    setLinkAddress('');
+                    onUpdated?.();
+                },
+                onError: (errors) => {
+                    const first = Object.values(errors)[0];
+                    setLinkError(
+                        typeof first === 'string' ? serverMessage(first, locale) : t('errors.serverErrorTitle'),
+                    );
+                },
+            },
+        );
+    };
+
+    const removeLink = (link: IssueDevLinkDto) => {
+        router.delete(`/issues/${issueId}/dev-links/${link.id}`, {
+            preserveState: true,
+            preserveScroll: true,
+            onSuccess: () => {
+                toast.success(t('platform.devPanel.linkRemoved'));
+                onUpdated?.();
+            },
+            onError: () => {
+                toast.error(t('errors.serverErrorTitle'));
+            },
+        });
+    };
+
+    const withRemove = (link: IssueDevLinkDto, row: ReactNode) => (
+        <div key={link.id} className="flex items-center gap-1">
+            <div className="min-w-0 flex-1">{row}</div>
+            {!compact && canEdit && issueId && (
+                <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-7 shrink-0 text-[var(--text-muted)] print:hidden"
+                    title={t('platform.devPanel.removeLink')}
+                    aria-label={`${t('platform.devPanel.removeLink')}: ${link.title}`}
+                    onClick={() => removeLink(link)}
+                >
+                    <X className="h-3.5 w-3.5" />
+                </Button>
+            )}
+        </div>
+    );
 
     const submitCreateMr = (e: React.FormEvent) => {
         e.preventDefault();
@@ -179,7 +258,7 @@ export function DevPanel({
                                 onClick={() => {
                                     const mapping = gitlabMappings.find((m) => String(m.id) === activeMappingId);
                                     setSourceBranch(mapping?.default_branch ?? 'main');
-                                    setBranchName(issueKey ? `feat/${issueKey.toLowerCase()}` : '');
+                                    setBranchName(suggestedBranch);
                                     setBranchError(null);
                                     setBranchModalOpen(true);
                                 }}
@@ -196,12 +275,9 @@ export function DevPanel({
                                 onClick={() => {
                                     const mapping = gitlabMappings.find((m) => String(m.id) === activeMappingId);
                                     setTargetBranch(mapping?.default_branch ?? 'main');
-                                    setBranchName(
-                                        branches[0]?.branch_name ??
-                                            branches[0]?.title ??
-                                            (issueKey ? `feat/${issueKey.toLowerCase()}` : ''),
-                                    );
-                                    setMrTitle(issueKey ? `${issueKey}: ` : '');
+                                    setBranchName(branches[0]?.branch_name ?? branches[0]?.title ?? suggestedBranch);
+                                    setMrTitle(suggestedCommit);
+                                    setMrDescription(issueKey ? issueUrl(issueKey) : '');
                                     setMrError(null);
                                     setMrModalOpen(true);
                                 }}
@@ -251,9 +327,9 @@ export function DevPanel({
                                             typeof meta.approvals_required === 'number'
                                                 ? meta.approvals_required
                                                 : null;
-                                        return (
+                                        return withRemove(
+                                            pr,
                                             <a
-                                                key={pr.id}
                                                 href={externalDevelopmentUrl(pr.url)}
                                                 target="_blank"
                                                 rel="noreferrer"
@@ -296,7 +372,7 @@ export function DevPanel({
                                                     </Badge>
                                                     <ExternalLink className="h-3 w-3 text-[var(--text-muted)]" />
                                                 </span>
-                                            </a>
+                                            </a>,
                                         );
                                     })}
                                 </div>
@@ -307,23 +383,25 @@ export function DevPanel({
                                     <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                                         {t('platform.devPanel.branches')} ({branches.length})
                                     </span>
-                                    {branches.slice(0, compact ? 2 : 6).map((b) => (
-                                        <a
-                                            key={b.id}
-                                            href={externalDevelopmentUrl(b.url)}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
-                                        >
-                                            <span className="flex min-w-0 items-center gap-1.5">
-                                                <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                                                <span className="truncate font-mono text-[11px]">{b.title}</span>
-                                            </span>
-                                            <Badge variant="outline" className="text-[10px]">
-                                                {b.status}
-                                            </Badge>
-                                        </a>
-                                    ))}
+                                    {branches.slice(0, compact ? 2 : 6).map((b) =>
+                                        withRemove(
+                                            b,
+                                            <a
+                                                href={externalDevelopmentUrl(b.url)}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
+                                            >
+                                                <span className="flex min-w-0 items-center gap-1.5">
+                                                    <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                                    <span className="truncate font-mono text-[11px]">{b.title}</span>
+                                                </span>
+                                                <Badge variant="outline" className="text-[10px]">
+                                                    {b.status}
+                                                </Badge>
+                                            </a>,
+                                        ),
+                                    )}
                                 </div>
                             )}
 
@@ -332,23 +410,25 @@ export function DevPanel({
                                     <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                                         {t('platform.devPanel.commits')} ({commits.length})
                                     </span>
-                                    {commits.slice(0, 6).map((c) => (
-                                        <a
-                                            key={c.id}
-                                            href={externalDevelopmentUrl(c.url)}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
-                                        >
-                                            <span className="flex min-w-0 items-center gap-1.5">
-                                                <GitCommit className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                                                <span className="truncate">{c.title}</span>
-                                            </span>
-                                            <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
-                                                {c.external_id.slice(0, 7)}
-                                            </span>
-                                        </a>
-                                    ))}
+                                    {commits.slice(0, 6).map((c) =>
+                                        withRemove(
+                                            c,
+                                            <a
+                                                href={externalDevelopmentUrl(c.url)}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
+                                            >
+                                                <span className="flex min-w-0 items-center gap-1.5">
+                                                    <GitCommit className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                                    <span className="truncate">{c.title}</span>
+                                                </span>
+                                                <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+                                                    {c.external_id.slice(0, 7)}
+                                                </span>
+                                            </a>,
+                                        ),
+                                    )}
                                 </div>
                             )}
 
@@ -426,10 +506,57 @@ export function DevPanel({
                         </div>
                     )}
 
+                    {showGitLabActions && (
+                        <form onSubmit={submitLink} className="space-y-1 print:hidden">
+                            <div className="flex items-center gap-1.5">
+                                <Input
+                                    type="url"
+                                    value={linkAddress}
+                                    onChange={(e) => {
+                                        setLinkAddress(e.target.value);
+                                        setLinkError(null);
+                                    }}
+                                    placeholder={t('platform.devPanel.pasteAddress')}
+                                    aria-label={t('platform.devPanel.pasteAddress')}
+                                    aria-invalid={linkError !== null}
+                                    data-testid="dev-panel-link-input"
+                                    className="h-8 min-w-0 flex-1 text-xs"
+                                />
+                                <Button
+                                    type="submit"
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={linking || !linkAddress.trim()}
+                                    data-testid="dev-panel-link-btn"
+                                    className="h-8 shrink-0 text-xs"
+                                >
+                                    <Link2 className="mr-1 h-3.5 w-3.5" />
+                                    {t('platform.devPanel.link')}
+                                </Button>
+                            </div>
+                            {linkError && (
+                                <p role="alert" className="text-[11px] text-[var(--danger-fg)]">
+                                    {linkError}
+                                </p>
+                            )}
+                        </form>
+                    )}
+
                     {!compact && issueKey && gitlabMappings.length > 0 && (
-                        <p className="rounded bg-[var(--bg-subtle)] px-2 py-1 font-mono text-[10px] text-[var(--text-muted)]">
-                            {t('enterpriseIntegrations.gitlab.smartCommitHint', { key: issueKey })}
-                        </p>
+                        <div className="space-y-2 print:hidden">
+                            {[
+                                { label: t('platform.devPanel.branchToCopy'), text: suggestedBranch },
+                                { label: t('platform.devPanel.commitToCopy'), text: suggestedCommit },
+                            ].map((item) => (
+                                <div key={item.label} className="space-y-1">
+                                    <span className="text-[11px] text-[var(--text-muted)]">{item.label}</span>
+                                    <CopyableText text={item.text} label={item.label} className="py-2 text-[11px]" />
+                                </div>
+                            ))}
+                            <p className="text-[11px] text-[var(--text-muted)]">
+                                {t('enterpriseIntegrations.gitlab.smartCommitHint', { key: issueKey })}
+                            </p>
+                        </div>
                     )}
                 </>
             )}

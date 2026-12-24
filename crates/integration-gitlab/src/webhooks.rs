@@ -87,6 +87,23 @@ pub enum GitLabWebhookKind {
         labels: Vec<String>,
         web_url: String,
     },
+    MergeRequestNote {
+        note: String,
+        iid: u64,
+        title: String,
+        state: String,
+        draft: bool,
+        source_branch: String,
+        target_branch: String,
+        web_url: String,
+    },
+    CommitNote {
+        note: String,
+        sha: String,
+        message: String,
+        author_name: Option<String>,
+        web_url: String,
+    },
     Other {
         object_kind: String,
     },
@@ -121,7 +138,12 @@ impl NormalizedGitLabEvent {
             GitLabWebhookKind::Deployment { git_ref, .. } => {
                 ((!git_ref.is_empty()).then(|| git_ref.clone()), Vec::new())
             }
-            GitLabWebhookKind::Issue { .. } | GitLabWebhookKind::Other { .. } => (None, Vec::new()),
+            GitLabWebhookKind::MergeRequestNote { source_branch, .. } => {
+                ((!source_branch.is_empty()).then(|| source_branch.clone()), Vec::new())
+            }
+            GitLabWebhookKind::CommitNote { .. }
+            | GitLabWebhookKind::Issue { .. }
+            | GitLabWebhookKind::Other { .. } => (None, Vec::new()),
         };
 
         ScmWebhookEvent {
@@ -164,6 +186,7 @@ pub fn normalize_gitlab_webhook(headers: &[(String, String)], body: &[u8]) -> Sd
         "pipeline" => "Pipeline Hook".to_owned(),
         "deployment" => "Deployment Hook".to_owned(),
         "issue" => "Issue Hook".to_owned(),
+        "note" => "Note Hook".to_owned(),
         other if !other.is_empty() => other.to_owned(),
         _ => "unknown".to_owned(),
     });
@@ -212,7 +235,16 @@ pub fn normalize_gitlab_webhook(headers: &[(String, String)], body: &[u8]) -> Sd
     let is_deployment = event_name.eq_ignore_ascii_case("Deployment Hook") || object_kind == "deployment";
     let is_issue = event_name.eq_ignore_ascii_case("Issue Hook") || object_kind == "issue";
 
-    let kind = if is_push {
+    let note = (object_kind == "note")
+        .then(|| normalize_note(&payload, repo_web_url.as_deref()))
+        .flatten();
+
+    let kind = if let Some(kind) = note {
+        if let GitLabWebhookKind::MergeRequestNote { note, .. } | GitLabWebhookKind::CommitNote { note, .. } = &kind {
+            push_keys_from(note);
+        }
+        kind
+    } else if is_push {
         let git_ref = payload.get("ref").and_then(Value::as_str).unwrap_or("").to_owned();
         let branch = git_ref.strip_prefix("refs/heads/").unwrap_or(&git_ref).to_owned();
         let after_sha = payload.get("after").and_then(Value::as_str).unwrap_or("").to_owned();
@@ -480,4 +512,59 @@ pub fn normalize_gitlab_webhook(headers: &[(String, String)], body: &[u8]) -> Sd
         kind,
         raw_payload: payload,
     })
+}
+
+/// Reads a public comment on a merge request or commit. Internal notes and GitLab's own activity lines are ignored,
+/// because their text must not reach people who only see the issue.
+fn normalize_note(payload: &Value, repo_web_url: Option<&str>) -> Option<GitLabWebhookKind> {
+    let text = |value: &Value, name: &str| value.get(name).and_then(Value::as_str).unwrap_or("").to_owned();
+    let flag = |value: &Value, name: &str| value.get(name).and_then(Value::as_bool).unwrap_or(false);
+    let attrs = payload.get("object_attributes")?;
+    if flag(attrs, "system") || flag(attrs, "internal") || flag(attrs, "confidential") {
+        return None;
+    }
+    let note = text(attrs, "note");
+    let note_url = text(attrs, "url");
+    let page_url = note_url.split('#').next().unwrap_or("").to_owned();
+    let base = repo_web_url.unwrap_or("").trim_end_matches('/');
+    match attrs.get("noteable_type").and_then(Value::as_str)? {
+        "MergeRequest" => {
+            let merge_request = payload.get("merge_request")?;
+            let iid = merge_request.get("iid").and_then(Value::as_u64)?;
+            Some(GitLabWebhookKind::MergeRequestNote {
+                note,
+                iid,
+                title: text(merge_request, "title"),
+                state: text(merge_request, "state"),
+                draft: flag(merge_request, "draft") || flag(merge_request, "work_in_progress"),
+                source_branch: text(merge_request, "source_branch"),
+                target_branch: text(merge_request, "target_branch"),
+                web_url: if page_url.is_empty() {
+                    format!("{base}/-/merge_requests/{iid}")
+                } else {
+                    page_url
+                },
+            })
+        }
+        "Commit" => {
+            let commit = payload.get("commit")?;
+            let sha = commit.get("id").and_then(Value::as_str)?.to_owned();
+            let commit_url = text(commit, "url");
+            Some(GitLabWebhookKind::CommitNote {
+                note,
+                message: text(commit, "message"),
+                author_name: commit
+                    .pointer("/author/name")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                web_url: if commit_url.is_empty() {
+                    format!("{base}/-/commit/{sha}")
+                } else {
+                    commit_url
+                },
+                sha,
+            })
+        }
+        _ => None,
+    }
 }

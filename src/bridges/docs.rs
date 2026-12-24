@@ -189,7 +189,7 @@ impl DocsHost for AppDocsHost {
             }
             for merge in db::query!(
                 "SELECT title AS name, occurred_at AS at FROM issue_dev_links
-                 WHERE issue_id = {issue_id} AND status = 'merged' AND occurred_at > {since}"
+                 WHERE issue_id = {issue_id} AND status = 'merged' AND dismissed_at IS NULL AND occurred_at > {since}"
             )
             .select_as::<NamedChange>()
             .await?

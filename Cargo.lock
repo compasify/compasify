@@ -3439,6 +3439,7 @@ dependencies = [
  "hmac",
  "integration-sdk",
  "jiff 1.1.1",
+ "percent-encoding",
  "reqwest",
  "rustls",
  "rustls-pki-types",

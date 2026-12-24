@@ -70,6 +70,8 @@ pub struct IssueDevLink {
     pub author_name: Option<String>,
     #[default]
     pub metadata: Value,
+    /// Set when a person removes the link; webhooks keep the row up to date but never bring it back.
+    pub dismissed_at: Option<Timestamp>,
     pub occurred_at: Timestamp,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -96,7 +98,11 @@ impl IssueDevLink {
             return Ok(by_issue);
         }
         for link in Self::query()
-            .filter(Self::issue_id.is_in(issue_ids) & Self::kind.eq(DevLinkKind::PullRequest))
+            .filter(
+                Self::issue_id.is_in(issue_ids)
+                    & Self::kind.eq(DevLinkKind::PullRequest)
+                    & Self::dismissed_at.is_null(),
+            )
             .order_by(Self::occurred_at.desc())
             .get()
             .await?
@@ -110,6 +116,8 @@ impl IssueDevLink {
         Ok(by_issue)
     }
 
+    /// Links that may be shown. Branches, merge requests and commits name the issue themselves; a CI run needs a commit
+    /// that belongs to this issue alone.
     pub fn verified_source_association() -> db::Condition {
         let matching_commit = |sha_column| {
             db::exists(
@@ -137,9 +145,9 @@ impl IssueDevLink {
                 & col("dev_ci_run_associations.is_verified").eq(true)
                 & matching_commit(col("dev_ci_run_associations.commit_sha")),
         ));
-        Self::kind.is_in([DevLinkKind::Branch, DevLinkKind::PullRequest])
-            | (Self::kind.eq(DevLinkKind::Commit) & matching_commit(col("issue_dev_links.external_id")))
-            | (Self::kind.eq(DevLinkKind::CiRun) & verified_run)
+        Self::dismissed_at.is_null()
+            & (Self::kind.is_in([DevLinkKind::Branch, DevLinkKind::PullRequest, DevLinkKind::Commit])
+                | (Self::kind.eq(DevLinkKind::CiRun) & verified_run))
     }
 }
 

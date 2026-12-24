@@ -135,7 +135,8 @@ impl HandoffContract {
         }
         if let Some(link_id) = pr_link_id
             && db::query!(
-                "SELECT id FROM issue_dev_links WHERE issue_id = {iid} AND id = {link_id} AND kind = 'pull_request' FOR SHARE"
+                "SELECT id FROM issue_dev_links WHERE issue_id = {iid} AND id = {link_id} AND kind = 'pull_request'
+                   AND dismissed_at IS NULL FOR SHARE"
             )
             .scalar::<i64>()
             .await?

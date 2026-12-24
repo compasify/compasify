@@ -12,6 +12,8 @@ pub struct SmartCommitCommand {
 }
 
 /// Extracts unique issue keys matching `[A-Z][A-Z0-9]{1,9}-\d+` in order of appearance.
+///
+/// A leading `#` marks a deliberate reference, so `#kan-12` is accepted in lowercase and returned as `KAN-12`.
 pub fn extract_issue_keys(text: &str) -> Vec<String> {
     let bytes = text.as_bytes();
     let len = bytes.len();
@@ -20,7 +22,9 @@ pub fn extract_issue_keys(text: &str) -> Vec<String> {
     let mut i = 0;
 
     while i < len {
-        if !bytes[i].is_ascii_uppercase() {
+        let any_case = is_reference_mark(bytes, i);
+        let in_prefix = |byte: u8| byte.is_ascii_uppercase() || (any_case && byte.is_ascii_lowercase());
+        if !in_prefix(bytes[i]) {
             i += 1;
             continue;
         }
@@ -31,7 +35,7 @@ pub fn extract_issue_keys(text: &str) -> Vec<String> {
 
         let start = i;
         let mut j = i + 1;
-        while j < len && (bytes[j].is_ascii_uppercase() || bytes[j].is_ascii_digit()) {
+        while j < len && (in_prefix(bytes[j]) || bytes[j].is_ascii_digit()) {
             j += 1;
         }
 
@@ -43,9 +47,9 @@ pub fn extract_issue_keys(text: &str) -> Vec<String> {
                 k += 1;
             }
             if k > num_start && (k == len || !bytes[k].is_ascii_alphanumeric()) {
-                let candidate = &text[start..k];
-                if seen.insert(candidate.to_owned()) {
-                    keys.push(candidate.to_owned());
+                let candidate = text[start..k].to_ascii_uppercase();
+                if seen.insert(candidate.clone()) {
+                    keys.push(candidate);
                 }
                 i = k;
                 continue;
@@ -56,6 +60,13 @@ pub fn extract_issue_keys(text: &str) -> Vec<String> {
     }
 
     keys
+}
+
+/// Whether the character before `index` is a `#` that starts a reference rather than a URL anchor or `group/repo#12`.
+fn is_reference_mark(bytes: &[u8], index: usize) -> bool {
+    index > 0
+        && bytes[index - 1] == b'#'
+        && (index == 1 || !(bytes[index - 2].is_ascii_alphanumeric() || matches!(bytes[index - 2], b'/' | b'_' | b'-')))
 }
 
 /// Extracts issue keys from a branch name, where lowercase keys such as `feat/kan-12` are the norm.
@@ -104,21 +115,39 @@ pub fn merge_request_delivered_keys(title: &str, source_branch: &str, descriptio
     keys
 }
 
-/// Redmine-style numeric references (`refs #1234`, `fixes #12, #13`) in order of appearance.
+/// Redmine-style numeric references (`#1234`, `refs #12, #13`) in order of appearance.
 pub fn extract_numeric_references(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
     let mut numbers: Vec<String> = Vec::new();
-    for line in text.lines() {
-        let Some(offset) = after_first_word(line, &[&CLOSING_WORDS, &REFERENCE_WORDS]) else {
+    for (mark, _) in text.match_indices('#') {
+        let start = mark + 1;
+        if !is_reference_mark(bytes, start) {
             continue;
-        };
-        for part in line[offset..].split('#').skip(1) {
-            let digits = part.chars().take_while(char::is_ascii_digit).count();
-            let ends_cleanly = !part[digits..].starts_with(|ch: char| ch.is_alphanumeric());
-            if (1..=18).contains(&digits) && ends_cleanly && !numbers.iter().any(|known| known == &part[..digits]) {
-                numbers.push(part[..digits].to_owned());
-            }
+        }
+        let rest = &text[start..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let ends_cleanly = !rest[digits..].starts_with(|ch: char| ch.is_alphanumeric());
+        if (1..=18).contains(&digits) && ends_cleanly && !numbers.iter().any(|known| known == &rest[..digits]) {
+            numbers.push(rest[..digits].to_owned());
         }
     }
+    numbers
+}
+
+/// Redmine numbers a merge request delivers: after `refs` or a closing word in its title, or after a closing word in
+/// its description. A bare `#10` may be ordinary prose, so it links an issue but never completes it.
+pub fn merge_request_delivered_numbers(title: &str, description: Option<&str>) -> Vec<String> {
+    let mut numbers = Vec::new();
+    if let Some(offset) = after_first_word(title, &[&CLOSING_WORDS, &REFERENCE_WORDS]) {
+        numbers.extend(extract_numeric_references(&title[offset..]));
+    }
+    for line in description.unwrap_or("").lines() {
+        if let Some(offset) = after_first_word(line, &[&CLOSING_WORDS]) {
+            numbers.extend(extract_numeric_references(&line[offset..]));
+        }
+    }
+    let mut seen = HashSet::new();
+    numbers.retain(|number| seen.insert(number.clone()));
     numbers
 }
 
@@ -128,6 +157,7 @@ pub fn extract_numeric_references(text: &str) -> Vec<String> {
 /// - `KEY-123 #time 1w 2d 3h 30m` (8h/day, 5d/week; also `1h30m` without spaces)
 /// - `KEY-123 #comment Text until next #command or end of line`
 /// - `KEY-123 #transition-slug` (e.g. `#in-review`, `#done`; numeric `#123` is ignored)
+/// - The key may carry a leading `#`, as in `#KEY-123 #time 1h`
 /// - Multiple commands per commit and multiple issue keys (on the same or separate lines).
 pub fn parse_smart_commits(message: &str) -> Vec<SmartCommitCommand> {
     let mut order: Vec<String> = Vec::new();
@@ -140,7 +170,7 @@ pub fn parse_smart_commits(message: &str) -> Vec<SmartCommitCommand> {
             continue;
         }
 
-        let raw_cmds = find_command_tokens(line);
+        let raw_cmds = find_command_tokens(line, !active_keys.is_empty());
         let cmds = filter_comment_inline_tokens(line, raw_cmds);
         if cmds.is_empty() {
             // A line with issue keys but no #commands sets context for subsequent command-only lines.
@@ -246,7 +276,8 @@ fn is_trailing_command_punct(b: u8) -> bool {
     matches!(b, b'.' | b',' | b';' | b':' | b'!' | b'?' | b')' | b']' | b'"' | b'\'')
 }
 
-fn find_command_tokens(line: &str) -> Vec<CommandToken> {
+/// `has_target` tells whether an earlier line already named the issue the commands apply to.
+fn find_command_tokens(line: &str, has_target: bool) -> Vec<CommandToken> {
     let bytes = line.as_bytes();
     let len = bytes.len();
     let mut tokens = Vec::new();
@@ -267,6 +298,10 @@ fn find_command_tokens(line: &str) -> Vec<CommandToken> {
                 let mut after_punct = tag_end;
                 while after_punct < len && is_trailing_command_punct(bytes[after_punct]) {
                     after_punct += 1;
+                }
+                if is_issue_reference(line, i, tag_end, has_target) {
+                    i = tag_end;
+                    continue;
                 }
                 if after_punct == len || bytes[after_punct].is_ascii_whitespace() {
                     let tag = line[tag_start..tag_end].to_ascii_lowercase();
@@ -289,6 +324,17 @@ fn find_command_tokens(line: &str) -> Vec<CommandToken> {
     }
 
     tokens
+}
+
+/// Tells `#KAN-12` from a status command. In lowercase the two look alike (`#phase-2`), so it names an issue only
+/// when no issue has been named yet.
+fn is_issue_reference(line: &str, mark: usize, end: usize, has_target: bool) -> bool {
+    let tag = &line[mark + 1..end];
+    let keys = extract_issue_keys(&line[mark..end]);
+    let is_key = matches!(keys.as_slice(), [key] if key.eq_ignore_ascii_case(tag));
+    is_key
+        && (!tag.bytes().any(|byte| byte.is_ascii_lowercase())
+            || (!has_target && extract_issue_keys(&line[..mark]).is_empty()))
 }
 
 fn filter_comment_inline_tokens(line: &str, raw_tokens: Vec<CommandToken>) -> Vec<CommandToken> {

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { GitLabRepoPicker } from '@/components/projects/settings/GitLabRepoPicker';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -158,6 +159,9 @@ export function ProjectIntegrationsSection({
 
     const handleGlRepoPathChange = (value: string) => {
         setGlRepoPath(value);
+        // These two describe the repository that was picked, not the one being typed.
+        setGlProjectId('');
+        setGlWebUrl('');
         const matchedInstanceId = matchGitLabInstanceIdByUrl(value, gitlabInstances);
         if (matchedInstanceId) {
             setGlInstanceId(matchedInstanceId);
@@ -553,14 +557,25 @@ export function ProjectIntegrationsSection({
                                                 ))}
                                             </SelectContent>
                                         </Select>
-                                        <div className="min-w-0 space-y-1">
-                                            <Input
-                                                value={glRepoPath}
-                                                onChange={(e) => handleGlRepoPathChange(e.target.value)}
-                                                placeholder={t('enterpriseIntegrations.gitlab.pathWithNamespace')}
-                                                className="h-8 text-xs"
-                                                required
-                                            />
+                                        <div className="col-span-full min-w-0 space-y-1">
+                                            <div className="flex items-center gap-1.5">
+                                                <Input
+                                                    value={glRepoPath}
+                                                    onChange={(e) => handleGlRepoPathChange(e.target.value)}
+                                                    placeholder={t('enterpriseIntegrations.gitlab.pathWithNamespace')}
+                                                    className="h-8 min-w-0 flex-1 text-xs"
+                                                    required
+                                                />
+                                                <GitLabRepoPicker
+                                                    instanceId={glInstanceId}
+                                                    onSelect={(repo) => {
+                                                        setGlRepoPath(repo.path_with_namespace);
+                                                        setGlProjectId(String(repo.id));
+                                                        setGlDefaultBranch(repo.default_branch || 'main');
+                                                        setGlWebUrl(repo.web_url);
+                                                    }}
+                                                />
+                                            </div>
                                             {normalizedGlRepoPath && normalizedGlRepoPath !== glRepoPath.trim() && (
                                                 <p className="truncate font-mono text-[11px] text-[var(--accent-fg)]">
                                                     → {normalizedGlRepoPath}

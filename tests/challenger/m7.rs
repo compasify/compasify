@@ -1171,7 +1171,7 @@ async fn cross_project_mail_smart_commit_isolation_and_url_scheme_validation(app
         .assert_status(201);
 
     let hook_url = format!("/webhooks/gitlab/instance/{gl_id}");
-    // Commit in mapped Project A repo referencing PRJB-1 must NOT modify PRJB-1
+    // A commit in Project A's repo that mentions PRJB-1 links it, and must NOT modify PRJB-1
     let cross_push = json!({
         "object_kind": "push",
         "ref": "refs/heads/main",
@@ -1198,7 +1198,7 @@ async fn cross_project_mail_smart_commit_isolation_and_url_scheme_validation(app
             .filter(IssueDevLink::issue_id.eq(issue_b.id))
             .count()
             .await?,
-        0
+        1
     );
     assert_eq!(
         Worklog::query()

@@ -2,6 +2,8 @@ import type { Locale } from '@/types/auth';
 
 /** Short confirmations the server writes in English; `{}` stands for a name or number it fills in. */
 const VI: Record<string, string> = {
+    'Paste the address of a merge request, commit or branch in a GitLab repository connected to this project.':
+        'Hãy dán địa chỉ merge request, commit hoặc nhánh trong một kho GitLab đã kết nối với dự án này.',
     'Welcome to {}!': 'Chào mừng bạn đến với {}!',
     'Workspace setup complete!': 'Đã thiết lập xong không gian làm việc!',
     'Issue {} created.': 'Đã tạo {}.',
