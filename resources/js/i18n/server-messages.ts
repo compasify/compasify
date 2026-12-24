@@ -58,6 +58,8 @@ const VI: Record<string, string> = {
     'Branding asset updated.': 'Đã cập nhật hình ảnh thương hiệu.',
     'Branding asset reset to default.': 'Đã khôi phục hình ảnh thương hiệu mặc định.',
     'Test email sent to {}.': 'Đã gửi email thử tới {}.',
+    'Test email not sent: {} is not in MAIL_ALLOWED_RECIPIENTS.':
+        'Chưa gửi email thử: {} không có trong MAIL_ALLOWED_RECIPIENTS.',
     'Test email failed: {}': 'Không gửi được email thử: {}',
     'Profile updated.': 'Đã cập nhật hồ sơ.',
     'Avatar updated.': 'Đã cập nhật ảnh đại diện.',

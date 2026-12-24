@@ -2,6 +2,7 @@ use laravel::inertia;
 use laravel::mail;
 use laravel::prelude::*;
 
+use crate::config::deployment;
 use crate::mail::SystemTestMail;
 use crate::models::{SystemSetting, User};
 use crate::services::dev_mailbox;
@@ -51,6 +52,13 @@ pub async fn store(
         return Ok(
             Redirect::to("/admin/system-settings?section=mail").with("status", format!("Test email failed: {err}"))
         );
+    }
+
+    if !deployment::may_email(&laravel::config(), &recipient) {
+        return Ok(Redirect::to("/admin/system-settings?section=mail").with(
+            "status",
+            format!("Test email not sent: {recipient} is not in MAIL_ALLOWED_RECIPIENTS."),
+        ));
     }
 
     inertia::flash("toast", format!("Test email sent to {recipient}."))?;

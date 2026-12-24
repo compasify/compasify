@@ -1,5 +1,5 @@
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
-use app::config::deployment::refuse_placeholder_secrets;
+use app::config::deployment::{MailRecipientConfig, may_email, refuse_placeholder_secrets};
 use app::models::{DevIntegration, OrganizationInvitation, SystemSetting, User};
 use compasify_core::support::webhook_signatures::{verify_github_signature, verify_gitlab_token};
 use hmac::{Hmac, KeyInit, Mac};
@@ -34,6 +34,54 @@ fn production_refuses_published_placeholder_secrets() {
     assert!(refuse_placeholder_secrets(&config("staging", PLACEHOLDER_KEY, "private")).is_err());
     assert!(refuse_placeholder_secrets(&config("production", PRIVATE_KEY, "private")).is_ok());
     assert!(refuse_placeholder_secrets(&config("local", PLACEHOLDER_KEY, "compasify-secret")).is_ok());
+}
+
+#[test]
+fn development_emails_only_listed_recipients() {
+    let config = |env: &str, allowed: &str| {
+        let mut config = Config::from_env(&Env::from_iter([("APP_ENV", env)]));
+        config.set(MailRecipientConfig {
+            allowed: allowed.split(',').map(str::to_owned).collect(),
+        });
+        config
+    };
+
+    assert!(!may_email(&config("local", ""), "colleague@example.com"));
+    assert!(!may_email(&config("local", " , "), "colleague@example.com"));
+    assert!(may_email(&config("production", ""), "colleague@example.com"));
+
+    for env in ["local", "production"] {
+        let config = config(env, "dev@example.com, Lead@example.com");
+        assert!(may_email(&config, "DEV@example.com"));
+        assert!(may_email(&config, "lead@example.com"));
+        assert!(!may_email(&config, "colleague@example.com"));
+        assert!(!may_email(&config, "notdev@example.com"));
+    }
+}
+
+/// Port 1 refuses connections, so a message that reaches the SMTP server fails and a held one succeeds.
+#[laravel::test]
+async fn an_unlisted_recipient_never_reaches_the_smtp_server(app: Application) -> laravel::Result<()> {
+    let admin = create!(User::factory() { is_super_admin: true }).await?;
+    let mut settings = SystemSetting::current().await?;
+    update!(settings {
+        mail_driver: "smtp",
+        mail_smtp_host: Some("127.0.0.1"),
+        mail_smtp_port: 1,
+        mail_smtp_encryption: "none",
+    })
+    .await?;
+
+    app.post("/admin/system-settings/test-mail")
+        .acting_as(&admin)
+        .json(json!({ "to": "colleague@example.com" }))
+        .await
+        .assert_session_has(
+            "status",
+            "Test email not sent: colleague@example.com is not in MAIL_ALLOWED_RECIPIENTS.",
+        );
+
+    Ok(())
 }
 
 #[laravel::test]

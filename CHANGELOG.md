@@ -8,6 +8,8 @@ Read [docs/UPGRADE.md](docs/UPGRADE.md) before updating an existing installation
 
 - nginx sample, backup and restore scripts, and a [self-hosting guide](docs/self-hosting.md).
 - Custom CA certificate for the SMTP server in System Settings.
+- `MAIL_ALLOWED_RECIPIENTS`, the only addresses that receive real email. Development instances email nobody until it is set.
+- SMTP through environment variables with `MAIL_MAILER=smtp`.
 - `TRUSTED_PROXIES`, so rate limits see the real client address behind a proxy.
 - Limit of 5 password reset requests a minute for each address.
 - CI builds the Docker image, starts the Compose stack, and runs the whole frontend test suite.

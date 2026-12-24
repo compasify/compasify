@@ -42,6 +42,8 @@ Any variable in `.env` reaches the app containers, except the database, Redis an
 | `BIND_ADDRESS` | `127.0.0.1` | Address that ports 8000 and 8080 are published on. Change it only when the proxy runs on another machine, and firewall the ports. |
 | `APP_PORT`, `REVERB_EXTERNAL_PORT` | `8000`, `8080` | Published ports. |
 | `TRUSTED_PROXIES` | The Compose network gateway | Addresses or networks allowed to report the client address, separated by commas. Set it to the address of a proxy on another machine. Never list your users' network. |
+| `MAIL_MAILER` | `log` | Used while the mail section of System Settings is left on the environment default: `log`, `resend` or `smtp`. `smtp` reads `MAIL_HOST`, `MAIL_PORT`, `MAIL_ENCRYPTION` (`starttls`, `tls` or `none`), `MAIL_USERNAME` and `MAIL_PASSWORD`. |
+| `MAIL_ALLOWED_RECIPIENTS` | Empty | The only addresses that receive real email, separated by commas; mail to anyone else is written to the log. Leave it empty in production to email everyone. With `APP_ENV=local`, empty means nobody. |
 | `OPTIONAL_MODULES` | Empty | Modules beyond issues, documents and timesheets, separated by commas: `crm`, `discovery`, `financials`, `goals`, `governance`, `health`, `resources`, `service-desk`. Modules not listed are hidden and their pages answer "not found"; their data is kept. |
 | `COMPASIFY_MCP_HTTP_ENABLED` | `true` | Lets people connect their AI assistant at `/mcp` with a personal key from their profile. It answers only over HTTPS. Set it to `false` to close it. |
 | `DOCKER_SUBNET`, `DOCKER_GATEWAY` | `172.30.250.0/24`, `172.30.250.1` | Change both if the range is in use on your network. |

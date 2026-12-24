@@ -14,6 +14,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
+use crate::config::deployment;
 use crate::config::services::app_secret_cipher;
 use crate::models::SystemSetting;
 
@@ -81,6 +82,57 @@ pub fn decrypt_smtp_password(encrypted: &str) -> laravel::Result<String> {
         .map_err(|e| mail_err(format!("Failed to decrypt SMTP password: {e}")))
 }
 
+struct SmtpServer {
+    host: Option<String>,
+    port: u16,
+    encryption: String,
+    username: Option<String>,
+    password: Option<String>,
+    custom_ca_pem: Option<String>,
+}
+
+impl SmtpServer {
+    fn from_env() -> laravel::Result<Self> {
+        let var = |name: &str| std::env::var(name).ok().filter(|value| !value.trim().is_empty());
+        let encryption = var("MAIL_ENCRYPTION").unwrap_or_else(|| "starttls".to_owned());
+        if !matches!(
+            encryption.trim().to_ascii_lowercase().as_str(),
+            "starttls" | "tls" | "none"
+        ) {
+            return Err(mail_err("MAIL_ENCRYPTION must be starttls, tls or none."));
+        }
+        Ok(Self {
+            host: var("MAIL_HOST"),
+            port: match var("MAIL_PORT") {
+                Some(port) => port
+                    .trim()
+                    .parse()
+                    .map_err(|_| mail_err("MAIL_PORT is not a valid port."))?,
+                None => 587,
+            },
+            encryption,
+            username: var("MAIL_USERNAME"),
+            password: var("MAIL_PASSWORD"),
+            custom_ca_pem: None,
+        })
+    }
+
+    fn from_settings(settings: &SystemSetting) -> laravel::Result<Self> {
+        Ok(Self {
+            host: settings.mail_smtp_host.clone(),
+            port: u16::try_from(settings.mail_smtp_port).unwrap_or(587),
+            encryption: settings.mail_smtp_encryption.clone(),
+            username: settings.mail_smtp_username.clone(),
+            password: settings
+                .mail_smtp_password_encrypted
+                .as_deref()
+                .map(decrypt_smtp_password)
+                .transpose()?,
+            custom_ca_pem: settings.mail_smtp_custom_ca_pem.clone(),
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SystemMailTransport {
     env_fallback_driver: String,
@@ -115,6 +167,17 @@ impl Transport for SystemMailTransport {
 
         let effective_from = resolve_effective_from(settings.as_ref(), email);
 
+        // One unlisted recipient holds back the whole message, so its headers never name them either.
+        let config = laravel::config();
+        let recipients = email.to().iter().chain(email.cc()).chain(email.bcc());
+        if recipients
+            .into_iter()
+            .any(|to| !deployment::may_email(&config, to.email()))
+        {
+            tracing::warn!("Email not sent: a recipient is not in MAIL_ALLOWED_RECIPIENTS");
+            return Ok(log_email(email, &effective_from));
+        }
+
         match driver {
             MailDriver::Env => match self.env_fallback_driver.as_str() {
                 "resend" => {
@@ -124,6 +187,7 @@ impl Transport for SystemMailTransport {
                         .ok_or_else(|| mail_err("RESEND_API_KEY is not configured."))?;
                     send_via_resend(email, &effective_from, key).await
                 }
+                "smtp" => send_via_smtp(email, &effective_from, SmtpServer::from_env()?).await,
                 _ => Ok(log_email(email, &effective_from)),
             },
             MailDriver::Log => Ok(log_email(email, &effective_from)),
@@ -142,7 +206,7 @@ impl Transport for SystemMailTransport {
                 let s = settings
                     .as_ref()
                     .ok_or_else(|| mail_err("SMTP settings are not configured."))?;
-                send_via_smtp(email, &effective_from, s).await
+                send_via_smtp(email, &effective_from, SmtpServer::from_settings(s)?).await
             }
         }
     }
@@ -250,34 +314,30 @@ async fn send_via_resend(
 async fn send_via_smtp(
     email: &Email,
     effective_from: &(String, Option<String>),
-    settings: &SystemSetting,
+    server: SmtpServer,
 ) -> laravel::Result<SentMessage> {
-    let host = settings
-        .mail_smtp_host
+    let host = server
+        .host
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| mail_err("SMTP host is not configured."))?;
-    let port = u16::try_from(settings.mail_smtp_port).unwrap_or(587);
-    let encryption = settings.mail_smtp_encryption.trim().to_ascii_lowercase();
-    let username = settings
-        .mail_smtp_username
+    let port = server.port;
+    let encryption = server.encryption.trim().to_ascii_lowercase();
+    let username = server
+        .username
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    let password = settings
-        .mail_smtp_password_encrypted
-        .as_deref()
-        .map(decrypt_smtp_password)
-        .transpose()?;
+    let password = server.password;
     let encrypted = matches!(encryption.as_str(), "tls" | "smtps" | "starttls");
     if username.is_some() && !encrypted {
         return Err(mail_err(
             "SMTP sign-in needs an encrypted connection. Choose STARTTLS or TLS, or remove the username.",
         ));
     }
-    let custom_ca_pem = settings.mail_smtp_custom_ca_pem.clone();
+    let custom_ca_pem = server.custom_ca_pem;
 
     let mut raw_mime = email.to_mime().await?;
     if effective_from.0 != email.from().email() || effective_from.1.as_deref() != email.from().name() {

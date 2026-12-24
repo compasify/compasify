@@ -19,6 +19,7 @@ x-app-env: &app-env
     APP_KEY: ${APP_KEY:?Set APP_KEY in .env to base64 followed by a colon and the output of openssl rand -base64 32}
     APP_URL: ${APP_URL:-http://localhost:8000}
     TRUSTED_PROXIES: ${TRUSTED_PROXIES:-${DOCKER_GATEWAY:-172.30.250.1}}
+    MAIL_ALLOWED_RECIPIENTS: ${MAIL_ALLOWED_RECIPIENTS:-}
     OPTIONAL_MODULES: ${OPTIONAL_MODULES:-}
     COMPASIFY_MCP_HTTP_ENABLED: ${COMPASIFY_MCP_HTTP_ENABLED:-true}
     DB_CONNECTION: postgres

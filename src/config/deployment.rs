@@ -10,6 +10,27 @@ pub struct ProxyConfig {
     pub trusted: Vec<String>,
 }
 
+#[derive(Debug, Clone, Section)]
+pub struct MailRecipientConfig {
+    /// The only addresses that receive real email. Empty means everyone when deployed and nobody in development.
+    #[env("MAIL_ALLOWED_RECIPIENTS", separator = ",")]
+    pub allowed: Vec<String>,
+}
+
+/// Development databases hold copies of real people, so nobody is emailed there unless listed.
+pub fn may_email(config: &Config, address: &str) -> bool {
+    let allowed = &config.section::<MailRecipientConfig>().allowed;
+    let mut allowed = allowed
+        .iter()
+        .map(|entry| entry.trim())
+        .filter(|entry| !entry.is_empty())
+        .peekable();
+    if allowed.peek().is_none() {
+        return !is_development(config);
+    }
+    allowed.any(|entry| entry.eq_ignore_ascii_case(address.trim()))
+}
+
 pub fn is_development(config: &Config) -> bool {
     matches!(config.app.env, Environment::Local | Environment::Testing)
 }
