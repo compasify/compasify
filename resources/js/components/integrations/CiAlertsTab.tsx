@@ -1,8 +1,6 @@
 import { Link, router } from '@inertiajs/react';
-import { Activity, AlertTriangle, Check, Copy, ExternalLink, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { toast } from 'sonner';
-import { EmptyState } from '@/components/empty/EmptyState';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -13,17 +11,30 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
 import type { AlertIncidentDto, CiAlertReceiverDto, CiAlertReceiverKind } from '@/types/enterprise-integrations';
 import type { Project } from '@/types/org';
+import { Activity, AlertTriangle, ExternalLink, Plus } from 'lucide-react';
+import {
+    SettingsCard,
+    SettingsField,
+    SettingsNote,
+    SettingsRow,
+    SettingsRows,
+} from '@/components/settings/SettingsPrimitives';
+import {
+    AddressLine,
+    ConnectionControls,
+    ConnectionDetails,
+    FormActions,
+    FormSwitch,
+} from '@/components/integrations/ConnectionParts';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { EmptyState } from '@/components/empty/EmptyState';
 
 const CI_PROVIDERS = [
     { value: 'jenkins', label: 'Jenkins' },
@@ -39,6 +50,10 @@ const ALERT_PROVIDERS = [
     { value: 'generic', label: 'Generic Alert' },
 ];
 
+const PROVIDERS = [...CI_PROVIDERS, ...ALERT_PROVIDERS];
+
+const providerLabel = (provider: string) => PROVIDERS.find((known) => known.value === provider)?.label ?? provider;
+
 export function CiAlertsTab({
     receivers,
     incidents = [],
@@ -49,6 +64,7 @@ export function CiAlertsTab({
     projects: Project[];
 }) {
     const { t } = useTranslation();
+    const id = useId();
 
     const [formOpen, setFormOpen] = useState(false);
     const [editing, setEditing] = useState<CiAlertReceiverDto | null>(null);
@@ -61,7 +77,6 @@ export function CiAlertsTab({
     const [secret, setSecret] = useState('');
     const [isActive, setIsActive] = useState(true);
 
-    const [copiedId, setCopiedId] = useState<number | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<CiAlertReceiverDto | null>(null);
     const [formError, setFormError] = useState<string | null>(null);
 
@@ -133,16 +148,6 @@ export function CiAlertsTab({
         }
     };
 
-    const copyEndpoint = async (rec: CiAlertReceiverDto) => {
-        try {
-            await navigator.clipboard.writeText(rec.webhook_url);
-            setCopiedId(rec.id);
-            setTimeout(() => setCopiedId((p) => (p === rec.id ? null : p)), 2000);
-        } catch {
-            // Clipboard unavailable
-        }
-    };
-
     const confirmDelete = () => {
         if (!deleteTarget) return;
         router.delete(`/admin/ci-alert-receivers/${deleteTarget.id}`, {
@@ -155,180 +160,144 @@ export function CiAlertsTab({
         });
     };
 
+    const severityLabel = (raw: string) => {
+        const known = (['critical', 'high', 'medium', 'low'] as const).find((level) => level === raw.toLowerCase());
+        return known ? t(`integrations.connections.severities.${known}`) : raw;
+    };
+
     const providerOptions = kind === 'ci' ? CI_PROVIDERS : ALERT_PROVIDERS;
 
     return (
         <div className="space-y-6" data-testid="hub-ci-alerts-panel">
-            <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                            {t('enterpriseIntegrations.ciAlerts.title')}
-                        </h2>
-                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                            {t('enterpriseIntegrations.ciAlerts.subtitle')}
-                        </p>
-                    </div>
-                    <Button
-                        type="button"
-                        onClick={openCreate}
-                        disabled={projects.length === 0}
-                        data-testid="add-ci-alert-receiver-btn"
-                    >
-                        <Plus className="mr-1.5 h-4 w-4" />
-                        {t('enterpriseIntegrations.ciAlerts.addReceiver')}
-                    </Button>
-                </div>
-
-                {receivers.length === 0 ? (
-                    <EmptyState
-                        variant="generic"
-                        title={t('enterpriseIntegrations.ciAlerts.title')}
-                        description={t('enterpriseIntegrations.ciAlerts.empty')}
-                        actionLabel={projects.length > 0 ? t('enterpriseIntegrations.ciAlerts.addReceiver') : undefined}
-                        onAction={projects.length > 0 ? openCreate : undefined}
-                    />
-                ) : (
-                    <div className="space-y-3">
+            {receivers.length === 0 ? (
+                <EmptyState
+                    variant="generic"
+                    title={t('enterpriseIntegrations.ciAlerts.empty')}
+                    description={
+                        projects.length > 0
+                            ? t('integrations.connections.receiversHint')
+                            : t('integrations.connections.projectRequired')
+                    }
+                    actionLabel={projects.length > 0 ? t('enterpriseIntegrations.ciAlerts.addReceiver') : undefined}
+                    onAction={projects.length > 0 ? openCreate : undefined}
+                />
+            ) : (
+                <SettingsCard
+                    title={t('integrations.connections.receivers')}
+                    count={receivers.length}
+                    action={
+                        <Button
+                            className="max-sm:h-11"
+                            type="button"
+                            size="sm"
+                            onClick={openCreate}
+                            disabled={projects.length === 0}
+                            data-testid="add-ci-alert-receiver-btn"
+                        >
+                            <Plus className="mr-1.5 h-4 w-4" />
+                            {t('enterpriseIntegrations.ciAlerts.addReceiver')}
+                        </Button>
+                    }
+                >
+                    <SettingsRows>
                         {receivers.map((rec) => (
-                            <Card key={rec.id} data-testid={`ci-alert-receiver-card-${rec.id}`}>
-                                <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-                                    <div className="min-w-0 space-y-1.5">
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            {rec.kind === 'ci' ? (
-                                                <Activity className="h-4 w-4 text-[var(--accent-fg)]" />
-                                            ) : (
-                                                <AlertTriangle className="h-4 w-4 text-[var(--warning-fg)]" />
-                                            )}
-                                            <span className="font-semibold text-[var(--text-primary)]">{rec.name}</span>
-                                            <Badge variant="outline" className="text-[10px] uppercase">
-                                                {rec.kind} · {rec.provider}
-                                            </Badge>
-                                            {rec.project_key && (
-                                                <Badge variant="primary" className="font-mono text-[10px]">
-                                                    {rec.project_key}
-                                                </Badge>
-                                            )}
-                                            <Badge
-                                                variant={rec.is_active ? 'success' : 'default'}
-                                                className="text-[10px]"
-                                            >
-                                                {rec.is_active ? t('common.enabled') : t('common.disabled')}
-                                            </Badge>
-                                        </div>
-                                        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
-                                            <span className="font-medium">
-                                                {t('enterpriseIntegrations.ciAlerts.endpointUrl')}:
-                                            </span>
-                                            <code className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
-                                                {rec.webhook_url}
-                                            </code>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="ghost"
-                                                className="h-6 px-2"
-                                                onClick={() => void copyEndpoint(rec)}
-                                            >
-                                                {copiedId === rec.id ? (
-                                                    <Check className="h-3.5 w-3.5 text-[var(--success-fg)]" />
-                                                ) : (
-                                                    <Copy className="h-3.5 w-3.5" />
-                                                )}
-                                            </Button>
-                                        </div>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="ghost"
-                                            aria-label={t('common.edit')}
-                                            onClick={() => openEdit(rec)}
-                                        >
-                                            <Pencil className="h-3.5 w-3.5" />
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="ghost"
-                                            className="text-[var(--danger-fg)]"
-                                            aria-label={t('common.delete')}
-                                            onClick={() => setDeleteTarget(rec)}
-                                        >
-                                            <Trash2 className="h-3.5 w-3.5" />
-                                        </Button>
-                                    </div>
-                                </CardContent>
-                            </Card>
-                        ))}
-                    </div>
-                )}
-            </div>
-
-            {incidents.length > 0 && (
-                <Card>
-                    <CardHeader className="pb-2">
-                        <CardTitle className="flex items-center gap-2 text-sm">
-                            <AlertTriangle className="h-4 w-4 text-[var(--warning-fg)]" />
-                            <span>
-                                {t('enterpriseIntegrations.ciAlerts.incidentsTitle')} ({incidents.length})
-                            </span>
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent className="divide-y divide-[var(--border-subtle)] text-xs">
-                        {incidents.map((inc) => (
-                            <div
-                                key={inc.id}
-                                className="flex flex-wrap items-center justify-between gap-2 py-2.5"
-                                data-testid={`alert-incident-row-${inc.id}`}
+                            <SettingsRow
+                                key={rec.id}
+                                data-testid={`ci-alert-receiver-card-${rec.id}`}
+                                icon={rec.kind === 'ci' ? Activity : AlertTriangle}
+                                title={rec.name}
+                                meta={
+                                    <span className="flex flex-wrap gap-x-2 text-xs font-normal text-[var(--text-muted)]">
+                                        <span>
+                                            {rec.kind === 'ci'
+                                                ? t('integrations.connections.kindCi')
+                                                : t('integrations.connections.kindAlert')}
+                                            {' · '}
+                                            {providerLabel(rec.provider)}
+                                        </span>
+                                        {rec.project_key && <span className="font-mono">{rec.project_key}</span>}
+                                    </span>
+                                }
+                                inactive={!rec.is_active}
+                                actions={
+                                    <ConnectionControls
+                                        name={rec.name}
+                                        active={Boolean(rec.is_active)}
+                                        onEdit={() => openEdit(rec)}
+                                        onDelete={() => setDeleteTarget(rec)}
+                                    />
+                                }
                             >
-                                <div className="min-w-0 space-y-0.5">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <Badge
-                                            variant={inc.status === 'resolved' ? 'success' : 'danger'}
-                                            className="text-[10px] uppercase"
-                                        >
-                                            {inc.status}
-                                        </Badge>
-                                        <Badge variant="outline" className="text-[10px] uppercase">
-                                            {inc.provider} · {inc.severity}
-                                        </Badge>
-                                        <span className="font-semibold text-[var(--text-primary)]">{inc.title}</span>
-                                    </div>
-                                    <p className="text-[11px] text-[var(--text-muted)]">
-                                        {t('enterpriseIntegrations.ciAlerts.occurrences', {
-                                            count: inc.occurrence_count,
-                                        })}{' '}
-                                        · {new Date(inc.last_seen_at).toLocaleString()}
-                                    </p>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    {inc.issue_key && (
-                                        <Link
-                                            href={`/browse/${inc.issue_key}`}
-                                            className="rounded bg-[var(--accent-subtle)] px-2 py-0.5 font-mono font-semibold text-[var(--accent-fg)] hover:underline"
-                                        >
-                                            {inc.issue_key}
-                                        </Link>
-                                    )}
-                                    {inc.external_url && (
-                                        <a
-                                            href={inc.external_url}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                                        >
-                                            <ExternalLink className="h-3.5 w-3.5" />
-                                        </a>
-                                    )}
-                                </div>
-                            </div>
+                                <ConnectionDetails>
+                                    <AddressLine
+                                        label={t('enterpriseIntegrations.ciAlerts.endpointUrl')}
+                                        name={rec.name}
+                                        value={rec.webhook_url}
+                                    />
+                                </ConnectionDetails>
+                            </SettingsRow>
                         ))}
-                    </CardContent>
-                </Card>
+                    </SettingsRows>
+                </SettingsCard>
             )}
 
+            {incidents.length > 0 && (
+                <SettingsCard title={t('enterpriseIntegrations.ciAlerts.incidentsTitle')} count={incidents.length}>
+                    <SettingsRows>
+                        {incidents.map((inc) => (
+                            <SettingsRow
+                                key={inc.id}
+                                data-testid={`alert-incident-row-${inc.id}`}
+                                title={inc.title}
+                                meta={
+                                    <Badge variant={inc.status === 'resolved' ? 'success' : 'danger'}>
+                                        {inc.status === 'resolved'
+                                            ? t('enterpriseIntegrations.ciAlerts.statusResolved')
+                                            : t('enterpriseIntegrations.ciAlerts.statusFiring')}
+                                    </Badge>
+                                }
+                                description={[
+                                    providerLabel(inc.provider),
+                                    `${t('enterpriseIntegrations.ciAlerts.severity')}: ${severityLabel(inc.severity)}`,
+                                    t('enterpriseIntegrations.ciAlerts.occurrences', { count: inc.occurrence_count }),
+                                    new Date(inc.last_seen_at).toLocaleString(),
+                                ].join(' · ')}
+                                actions={
+                                    (inc.issue_key || inc.external_url) && (
+                                        <>
+                                            {inc.issue_key && (
+                                                <Link
+                                                    href={`/browse/${inc.issue_key}`}
+                                                    className="inline-flex items-center font-mono text-xs font-medium text-[var(--accent-fg)] hover:underline max-sm:min-h-11"
+                                                >
+                                                    {inc.issue_key}
+                                                </Link>
+                                            )}
+                                            {inc.external_url && (
+                                                <Button
+                                                    asChild
+                                                    size="icon"
+                                                    variant="ghost"
+                                                    className="text-[var(--text-muted)] max-sm:size-11"
+                                                >
+                                                    <a
+                                                        href={inc.external_url}
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                        aria-label={`${providerLabel(inc.provider)}: ${inc.title}`}
+                                                    >
+                                                        <ExternalLink className="h-4 w-4" />
+                                                    </a>
+                                                </Button>
+                                            )}
+                                        </>
+                                    )
+                                }
+                            />
+                        ))}
+                    </SettingsRows>
+                </SettingsCard>
+            )}
             <Dialog open={formOpen} onOpenChange={setFormOpen}>
                 <DialogContent className="max-w-md">
                     <DialogHeader>
@@ -340,14 +309,16 @@ export function CiAlertsTab({
                     </DialogHeader>
                     <form onSubmit={submitForm} className="space-y-4">
                         {formError && (
-                            <div className="rounded-md bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]">
+                            <SettingsNote role="alert" tone="danger">
                                 {formError}
-                            </div>
+                            </SettingsNote>
                         )}
-                        <div className="space-y-1">
-                            <Label>{t('enterpriseIntegrations.ciAlerts.projectLabel')}</Label>
+                        <SettingsField
+                            id={`${id}-projectLabel`}
+                            label={t('enterpriseIntegrations.ciAlerts.projectLabel')}
+                        >
                             <Select value={projectId} onValueChange={setProjectId}>
-                                <SelectTrigger>
+                                <SelectTrigger id={`${id}-projectLabel`}>
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -358,10 +329,9 @@ export function CiAlertsTab({
                                     ))}
                                 </SelectContent>
                             </Select>
-                        </div>
+                        </SettingsField>
                         <div className="grid gap-3 sm:grid-cols-2">
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.ciAlerts.kind')}</Label>
+                            <SettingsField id={`${id}-kind`} label={t('enterpriseIntegrations.ciAlerts.kind')}>
                                 <Select
                                     value={kind}
                                     onValueChange={(v) => {
@@ -370,7 +340,7 @@ export function CiAlertsTab({
                                         setProvider(nextKind === 'ci' ? 'jenkins' : 'sentry');
                                     }}
                                 >
-                                    <SelectTrigger>
+                                    <SelectTrigger id={`${id}-kind`}>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -382,11 +352,10 @@ export function CiAlertsTab({
                                         </SelectItem>
                                     </SelectContent>
                                 </Select>
-                            </div>
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.ciAlerts.provider')}</Label>
+                            </SettingsField>
+                            <SettingsField id={`${id}-provider`} label={t('enterpriseIntegrations.ciAlerts.provider')}>
                                 <Select value={provider} onValueChange={setProvider}>
-                                    <SelectTrigger>
+                                    <SelectTrigger id={`${id}-provider`}>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -397,20 +366,20 @@ export function CiAlertsTab({
                                         ))}
                                     </SelectContent>
                                 </Select>
-                            </div>
+                            </SettingsField>
                         </div>
-                        <div className="space-y-1">
-                            <Label>{t('enterpriseIntegrations.ciAlerts.name')}</Label>
+                        <SettingsField id={`${id}-name`} label={t('enterpriseIntegrations.ciAlerts.name')}>
                             <Input
+                                id={`${id}-name`}
                                 value={name}
                                 onChange={(e) => setName(e.target.value)}
                                 placeholder="Production Sentry Alerts"
                                 required
                             />
-                        </div>
-                        <div className="space-y-1">
-                            <Label>{t('enterpriseIntegrations.ciAlerts.secret')}</Label>
+                        </SettingsField>
+                        <SettingsField id={`${id}-secret`} label={t('enterpriseIntegrations.ciAlerts.secret')}>
                             <Input
+                                id={`${id}-secret`}
                                 type="password"
                                 value={secret}
                                 onChange={(e) => setSecret(e.target.value)}
@@ -420,19 +389,13 @@ export function CiAlertsTab({
                                         : '••••••••'
                                 }
                             />
-                        </div>
-                        <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
-                            <Switch checked={isActive} onCheckedChange={setIsActive} />
-                            <span>{t('common.enabled')}</span>
-                        </label>
-                        <div className="flex justify-end gap-2 pt-2">
-                            <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
-                                {t('common.cancel')}
-                            </Button>
+                        </SettingsField>
+                        <FormSwitch label={t('common.enabled')} checked={isActive} onCheckedChange={setIsActive} />
+                        <FormActions onCancel={() => setFormOpen(false)}>
                             <Button type="submit" disabled={saving} data-testid="save-ci-alert-receiver-btn">
                                 {saving ? t('common.saving') : t('common.save')}
                             </Button>
-                        </div>
+                        </FormActions>
                     </form>
                 </DialogContent>
             </Dialog>

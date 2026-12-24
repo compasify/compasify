@@ -2,6 +2,7 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import { History, Pencil, Plus, Trash2, Zap } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { EmptyState } from '@/components/empty/EmptyState';
+import { SettingsCard, SettingsPageHeader, SettingsRow, SettingsRows } from '@/components/settings/SettingsPrimitives';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -14,14 +15,35 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
-import { useTranslation } from '@/i18n';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { AutomationRuleDto } from '@/types/automation';
 import type { SharedPageProps } from '@/types/auth';
 import type { Project } from '@/types/org';
+
+const TRIGGER_LABELS: Record<string, TranslationKey> = {
+    issue_created: 'ui.trigIssueCreated',
+    issue_updated: 'ui.trigIssueUpdated',
+    issue_transitioned: 'ui.trigIssueTransitioned',
+    field_value_changed: 'ui.trigFieldChanged',
+    comment_added: 'ui.trigCommentAdded',
+    sprint_started: 'ui.trigSprintStarted',
+    sprint_completed: 'ui.trigSprintCompleted',
+    scheduled: 'ui.trigScheduled',
+    incoming_webhook: 'ui.trigWebhook',
+    manual_button: 'automationV2.trigManualButton',
+    'release.published': 'docsAutomation.trigReleasePublished',
+    'page.created': 'docsAutomation.trig_page_created',
+    'page.updated': 'docsAutomation.trig_page_updated',
+    'page.published': 'docsAutomation.trig_page_published',
+    'page.commented': 'docsAutomation.trig_page_commented',
+    'page.approval_requested': 'docsAutomation.trig_page_approval_requested',
+    'page.approved': 'docsAutomation.trig_page_approved',
+    'page.verified_expired': 'docsAutomation.trig_page_verified_expired',
+    'page.stale': 'docsAutomation.trig_page_stale',
+};
 
 function Wrapper({ project, children }: { project: Project | null; children: ReactNode }) {
     if (project) {
@@ -39,7 +61,7 @@ export default function AutomationIndex({
     rules: AutomationRuleDto[];
     isGlobal: boolean;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const user = usePage<SharedPageProps>().props.auth.user;
     const basePath = project ? `/projects/${project.id}/automation` : '/admin/automation';
     const [deleteTarget, setDeleteTarget] = useState<AutomationRuleDto | null>(null);
@@ -57,21 +79,26 @@ export default function AutomationIndex({
         });
     };
 
+    const createButton = (label: string) => (
+        <Button asChild size="sm" data-testid="create-automation-rule-btn">
+            <Link href={`${basePath}/builder`}>
+                <Plus className="h-4 w-4" />
+                {label}
+            </Link>
+        </Button>
+    );
+
     return (
         <Wrapper project={project}>
             <Head title={t('platform.automation.title')} />
-            <div className="space-y-5" data-testid="automation-index">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h1 className="flex items-center gap-2 text-xl font-bold text-[var(--text-primary)]">
-                            <Zap className="h-5 w-5 text-[var(--accent-fg)]" />
-                            <span>{t('platform.automation.title')}</span>
-                            {isGlobal && <Badge variant="outline">{t('ui.automationGlobalScope')}</Badge>}
-                        </h1>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">{t('platform.automation.subtitle')}</p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        {project && (
+            <div data-testid="automation-index">
+                <SettingsPageHeader
+                    icon={Zap}
+                    title={t('platform.automation.title')}
+                    subtitle={t('platform.automation.subtitle')}
+                    badges={isGlobal && <Badge variant="outline">{t('ui.automationGlobalScope')}</Badge>}
+                    actions={
+                        project && (
                             <>
                                 <Button variant="outline" size="sm" asChild>
                                     <Link href={`/projects/${project.id}/settings?section=automation&tab=templates`}>
@@ -80,100 +107,117 @@ export default function AutomationIndex({
                                 </Button>
                                 <Button variant="outline" size="sm" asChild>
                                     <Link href={`/projects/${project.id}/automation/audit-log`}>
-                                        <History className="mr-1.5 h-3.5 w-3.5" />
+                                        <History className="h-3.5 w-3.5" />
                                         {t('platform.automation.auditLog')}
                                     </Link>
                                 </Button>
                             </>
-                        )}
-                        <Button asChild data-testid="create-automation-rule-btn">
-                            <Link href={`${basePath}/builder`}>
-                                <Plus className="mr-1.5 h-4 w-4" />
-                                {t('platform.automation.createRule')}
-                            </Link>
-                        </Button>
-                    </div>
-                </div>
+                        )
+                    }
+                />
 
                 {rules.length === 0 ? (
-                    <EmptyState
-                        variant="automation"
-                        actionLabel={t('empty.automation.cta')}
-                        actionHref={`${basePath}/builder`}
-                    />
+                    <EmptyState variant="automation" secondaryAction={createButton(t('empty.automation.cta'))} />
                 ) : (
-                    <div className="space-y-3">
-                        {rules.map((rule) => (
-                            <Card key={rule.id} data-testid={`automation-rule-card-${rule.id}`}>
-                                <CardHeader className="pb-2">
-                                    <div className="flex flex-wrap items-center justify-between gap-3">
-                                        <div className="min-w-0 space-y-1">
-                                            <CardTitle className="flex flex-wrap items-center gap-2 text-base">
-                                                <span>{rule.name}</span>
-                                                <Badge variant="outline" className="font-mono text-[11px]">
-                                                    {rule.trigger_type}
-                                                </Badge>
-                                                <Badge variant={rule.is_enabled ? 'success' : 'default'}>
-                                                    {rule.is_enabled
-                                                        ? t('platform.automation.enabled')
-                                                        : t('platform.automation.disabled')}
-                                                </Badge>
-                                            </CardTitle>
-                                            {rule.description && (
-                                                <p className="text-xs text-[var(--text-muted)]">{rule.description}</p>
-                                            )}
-                                        </div>
-
-                                        <div className="flex items-center gap-2">
-                                            <Switch
-                                                checked={rule.is_enabled}
-                                                disabled={!rule.is_enabled && rule.actor_user_id !== user?.id}
-                                                onCheckedChange={() => toggleRule(rule)}
-                                                aria-label={rule.name}
-                                            />
-                                            <Button variant="outline" size="sm" asChild>
-                                                <Link href={`${basePath}/${rule.id}/runs`}>
-                                                    <History className="mr-1.5 h-3.5 w-3.5" />
-                                                    {t('platform.automation.auditLog')}
-                                                </Link>
-                                            </Button>
-                                            <Button variant="outline" size="sm" asChild>
-                                                <Link href={`${basePath}/${rule.id}/edit`}>
-                                                    <Pencil className="mr-1.5 h-3.5 w-3.5" />
-                                                    {t('common.edit')}
-                                                </Link>
-                                            </Button>
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                onClick={() => setDeleteTarget(rule)}
-                                                aria-label={t('common.delete')}
-                                            >
-                                                <Trash2 className="h-4 w-4 text-[var(--danger-fg)]" />
-                                            </Button>
-                                        </div>
-                                    </div>
-                                </CardHeader>
-                                <CardContent className="pt-0 text-xs text-[var(--text-muted)] flex flex-wrap gap-4">
-                                    <span>
-                                        {t('platform.automation.conditions')}: {rule.condition_count}
-                                    </span>
-                                    <span>
-                                        {t('platform.automation.branches')}: {rule.branch_count}
-                                    </span>
-                                    <span>
-                                        {t('platform.automation.actions')}: {rule.action_count}
-                                    </span>
-                                    <span>
-                                        {t('platform.automation.lastRun')}:{' '}
-                                        {rule.last_triggered_at
-                                            ? new Date(rule.last_triggered_at).toLocaleString()
-                                            : t('platform.automation.neverRun')}
-                                    </span>
-                                </CardContent>
-                            </Card>
-                        ))}
-                    </div>
+                    <SettingsCard
+                        title={t('platform.automation.rulesListTitle')}
+                        count={rules.length}
+                        action={createButton(t('platform.automation.createRule'))}
+                    >
+                        <SettingsRows>
+                            {rules.map((rule) => {
+                                const triggerLabel = TRIGGER_LABELS[rule.trigger_type];
+                                return (
+                                    <SettingsRow
+                                        key={rule.id}
+                                        data-testid={`automation-rule-card-${rule.id}`}
+                                        icon={Zap}
+                                        inactive={!rule.is_enabled}
+                                        title={rule.name}
+                                        meta={
+                                            <span className="text-xs font-normal text-[var(--text-muted)]">
+                                                {triggerLabel ? t(triggerLabel) : rule.trigger_type}
+                                            </span>
+                                        }
+                                        description={
+                                            <>
+                                                {rule.description && <p>{rule.description}</p>}
+                                                <p className="mt-0.5 flex flex-wrap gap-x-3">
+                                                    <span>
+                                                        {t('platform.automation.conditionCount', {
+                                                            count: rule.condition_count,
+                                                        })}
+                                                    </span>
+                                                    <span>
+                                                        {t('platform.automation.branchCount', {
+                                                            count: rule.branch_count,
+                                                        })}
+                                                    </span>
+                                                    <span>
+                                                        {t('platform.automation.actionCount', {
+                                                            count: rule.action_count,
+                                                        })}
+                                                    </span>
+                                                    <span>
+                                                        {t('platform.automation.lastRun')}:{' '}
+                                                        {rule.last_triggered_at
+                                                            ? new Date(rule.last_triggered_at).toLocaleString(locale)
+                                                            : t('platform.automation.neverRun')}
+                                                    </span>
+                                                </p>
+                                            </>
+                                        }
+                                        actions={
+                                            <>
+                                                <Switch
+                                                    checked={rule.is_enabled}
+                                                    disabled={!rule.is_enabled && rule.actor_user_id !== user?.id}
+                                                    onCheckedChange={() => toggleRule(rule)}
+                                                    aria-label={rule.name}
+                                                    className="mr-2 disabled:pointer-events-none disabled:opacity-50"
+                                                />
+                                                <Button
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    className="max-sm:size-10"
+                                                    title={t('platform.automation.auditLog')}
+                                                    aria-label={`${t('platform.automation.auditLog')}: ${rule.name}`}
+                                                    asChild
+                                                >
+                                                    <Link href={`${basePath}/${rule.id}/runs`}>
+                                                        <History className="h-4 w-4" />
+                                                    </Link>
+                                                </Button>
+                                                <Button
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    className="max-sm:size-10"
+                                                    title={t('common.edit')}
+                                                    aria-label={`${t('common.edit')}: ${rule.name}`}
+                                                    asChild
+                                                >
+                                                    <Link href={`${basePath}/${rule.id}/edit`}>
+                                                        <Pencil className="h-4 w-4" />
+                                                    </Link>
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    className="text-[var(--text-muted)] hover:text-[var(--danger-fg)] max-sm:size-10"
+                                                    onClick={() => setDeleteTarget(rule)}
+                                                    title={t('common.delete')}
+                                                    aria-label={`${t('common.delete')}: ${rule.name}`}
+                                                >
+                                                    <Trash2 className="h-4 w-4" />
+                                                </Button>
+                                            </>
+                                        }
+                                    />
+                                );
+                            })}
+                        </SettingsRows>
+                    </SettingsCard>
                 )}
             </div>
 

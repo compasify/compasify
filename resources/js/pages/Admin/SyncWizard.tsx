@@ -1,20 +1,5 @@
-import {
-    AlertTriangle,
-    ArrowRight,
-    CheckCircle2,
-    ChevronDown,
-    Download,
-    ExternalLink,
-    FolderPlus,
-    Info,
-    RefreshCw,
-    ShieldAlert,
-} from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+import type { ReactNode } from 'react';
+import { useId, useCallback, useEffect, useRef, useState } from 'react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { isProvider, providers } from '@/lib/collaborationSync';
@@ -23,6 +8,20 @@ import { grantKey, loadGrants, selectedGrant, sourceLabel, type SourceGrant } fr
 import CollaborationSetup from './CollaborationSetup';
 import JiraSetup from './JiraSetup';
 import RedmineSetup from './RedmineSetup';
+import {
+    AlertTriangle,
+    ArrowRight,
+    CheckCircle2,
+    ChevronDown,
+    Download,
+    ExternalLink,
+    Info,
+    ShieldAlert,
+} from 'lucide-react';
+import { SettingsBody, SettingsCard, SettingsField, SettingsNote } from '@/components/settings/SettingsPrimitives';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 
 type Choice = { id: number; name: string };
 type Source = {
@@ -80,6 +79,7 @@ function runStateVariant(state: Run['state']): 'success' | 'primary' | 'warning'
 
 export default function SyncWizard() {
     const { t } = useTranslation();
+    const fieldId = useId();
     const [open, setOpen] = useState(true);
     const [choiceId, setProvider] = useState('sample');
     const [grants, setGrants] = useState<SourceGrant[]>([]);
@@ -229,10 +229,7 @@ export default function SyncWizard() {
     function choice(field: keyof Mapping, label: string, options: Choice[], test: string, none?: string) {
         if (!mapping) return null;
         return (
-            <div className="space-y-1.5">
-                <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                    {label}
-                </span>
+            <SettingsField id={`${fieldId}-${field}`} label={label}>
                 <Select
                     value={String(mapping[field])}
                     disabled={busy}
@@ -241,7 +238,7 @@ export default function SyncWizard() {
                         setMapping({ ...mapping, [field]: Number(val) });
                     }}
                 >
-                    <SelectTrigger data-testid={'sync-' + test}>
+                    <SelectTrigger id={`${fieldId}-${field}`} data-testid={'sync-' + test}>
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -255,130 +252,95 @@ export default function SyncWizard() {
                         ))}
                     </SelectContent>
                 </Select>
-            </div>
+            </SettingsField>
         );
     }
 
     const runPercent = run && run.total > 0 ? Math.min(100, Math.round((run.processed / run.total) * 100)) : 0;
 
     return (
-        <Card>
-            <CardHeader>
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <RefreshCw className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('syncWizard.title')}</span>
-                        </CardTitle>
-                        <CardDescription>{t('syncWizard.subtitle')}</CardDescription>
-                    </div>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        data-testid="sync-wizard-open"
-                        disabled={busy || run?.state === 'running'}
-                        aria-expanded={open}
-                        onClick={() => {
-                            if (open) {
-                                clearDraft();
-                                setProvider('sample');
-                                setGrants([]);
-                                setLoaded(false);
-                                setFailed(false);
-                            }
-                            setOpen(!open);
-                        }}
-                    >
-                        {open ? t('syncWizard.close') : t('syncWizard.start')}
-                    </Button>
-                </div>
-            </CardHeader>
+        <SettingsCard
+            title={t('syncWizard.title')}
+            description={t('syncWizard.subtitle')}
+            action={
+                <Button
+                    className="max-sm:h-11"
+                    variant="outline"
+                    size="sm"
+                    data-testid="sync-wizard-open"
+                    disabled={busy || run?.state === 'running'}
+                    aria-expanded={open}
+                    onClick={() => {
+                        if (open) {
+                            clearDraft();
+                            setProvider('sample');
+                            setGrants([]);
+                            setLoaded(false);
+                            setFailed(false);
+                        }
+                        setOpen(!open);
+                    }}
+                >
+                    {open ? t('syncWizard.close') : t('syncWizard.start')}
+                </Button>
+            }
+        >
             {open && (
-                <CardContent className="space-y-5">
-                    {/* Quick 3-step guide */}
-                    <div className="grid gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 text-xs sm:grid-cols-3">
-                        <div className="flex items-start gap-2.5">
-                            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] font-semibold text-[var(--accent-fg)]">
-                                1
-                            </span>
-                            <div>
-                                <p className="font-medium text-[var(--text-primary)]">{t('syncWizard.step1Title')}</p>
-                                <p className="mt-0.5 text-[var(--text-muted)]">
-                                    {t('syncWizard.step1Prefix')}
-                                    <a
-                                        href="/admin/integrations?tab=marketplace"
-                                        className="font-medium text-[var(--accent-fg)] hover:underline"
-                                    >
-                                        Marketplace &amp; Apps
-                                    </a>
-                                </p>
-                            </div>
-                        </div>
-                        <div className="flex items-start gap-2.5">
-                            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] font-semibold text-[var(--accent-fg)]">
-                                2
-                            </span>
-                            <div>
-                                <p className="font-medium text-[var(--text-primary)]">{t('syncWizard.step2Title')}</p>
-                                <p className="mt-0.5 text-[var(--text-muted)]">{t('syncWizard.step2Desc')}</p>
-                            </div>
-                        </div>
-                        <div className="flex items-start gap-2.5">
-                            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] font-semibold text-[var(--accent-fg)]">
-                                3
-                            </span>
-                            <div>
-                                <p className="font-medium text-[var(--text-primary)]">{t('syncWizard.step3Title')}</p>
-                                <p className="mt-0.5 text-[var(--text-muted)]">{t('syncWizard.step3Desc')}</p>
-                            </div>
-                        </div>
-                    </div>
+                <SettingsBody className="space-y-5">
+                    <ol className="grid gap-4 border-t border-[var(--border-subtle)] pt-4 text-xs sm:grid-cols-3">
+                        <GuideStep number={1} title={t('syncWizard.step1Title')}>
+                            {t('syncWizard.step1Prefix')}
+                            <a
+                                href="/admin/integrations?tab=marketplace"
+                                className="font-medium text-[var(--accent-fg)] hover:underline"
+                            >
+                                Marketplace &amp; Apps
+                            </a>
+                        </GuideStep>
+                        <GuideStep number={2} title={t('syncWizard.step2Title')}>
+                            {t('syncWizard.step2Desc')}
+                        </GuideStep>
+                        <GuideStep number={3} title={t('syncWizard.step3Title')}>
+                            {t('syncWizard.step3Desc')}
+                        </GuideStep>
+                    </ol>
 
                     {loaded && grants.length === 0 && (
-                        <div
+                        <SettingsNote
                             role="status"
-                            className={`flex items-start gap-2.5 rounded-md border px-3.5 py-2.5 text-xs ${
-                                failed
-                                    ? 'border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] text-[var(--danger-fg)]'
-                                    : 'border-[var(--warning-fg)]/25 bg-[var(--warning-bg)] text-[var(--warning-fg)]'
-                            }`}
+                            icon={failed ? ShieldAlert : Info}
+                            tone={failed ? 'danger' : 'warning'}
                         >
                             {failed ? (
-                                <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+                                t('syncWizard.failure')
                             ) : (
-                                <Info className="mt-0.5 size-4 shrink-0" />
-                            )}
-                            <p>
-                                {failed ? (
-                                    t('syncWizard.failure')
-                                ) : (
-                                    <>
-                                        {t('syncWizard.noLiveConnectors')}{' '}
-                                        <a
-                                            className="font-medium underline"
-                                            href="/admin/integrations?tab=marketplace&app=sync-redmine"
-                                        >
-                                            {t('syncWizard.turnOnRedmine')}
-                                        </a>{' '}
-                                        {t('syncWizard.orAnotherSource')}
-                                    </>
-                                )}{' '}
-                                <a
-                                    className="inline-flex items-center gap-1 font-medium underline"
-                                    href="/admin/integrations?tab=marketplace"
-                                >
-                                    <span>Marketplace &amp; Apps</span>
-                                    <ExternalLink className="size-3" />
-                                </a>
-                            </p>
-                        </div>
+                                <>
+                                    {t('syncWizard.noLiveConnectors')}{' '}
+                                    <a
+                                        className="font-medium underline"
+                                        href="/admin/integrations?tab=marketplace&app=sync-redmine"
+                                    >
+                                        {t('syncWizard.turnOnRedmine')}
+                                    </a>{' '}
+                                    {t('syncWizard.orAnotherSource')}
+                                </>
+                            )}{' '}
+                            <a
+                                className="inline-flex items-center gap-1 font-medium underline"
+                                href="/admin/integrations?tab=marketplace"
+                            >
+                                <span>Marketplace &amp; Apps</span>
+                                <ExternalLink className="size-3" />
+                            </a>
+                        </SettingsNote>
                     )}
 
                     <div className="flex flex-wrap items-end gap-3">
-                        <div className="min-w-[240px] flex-1 space-y-1.5">
-                            <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                {t('syncWizard.source')}
-                            </span>
+                        <SettingsField
+                            id={`${fieldId}-source`}
+                            label={t('syncWizard.source')}
+                            className="w-full sm:max-w-sm sm:flex-1"
+                        >
                             <Select
                                 value={provider}
                                 disabled={busy || run?.state === 'running'}
@@ -387,7 +349,7 @@ export default function SyncWizard() {
                                     setProvider(val);
                                 }}
                             >
-                                <SelectTrigger data-testid="sync-source">
+                                <SelectTrigger id={`${fieldId}-source`} data-testid="sync-source">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -405,7 +367,7 @@ export default function SyncWizard() {
                                     <SelectItem value="sample">{t('syncWizard.sampleSourceOption')}</SelectItem>
                                 </SelectContent>
                             </Select>
-                        </div>
+                        </SettingsField>
                         {provider === 'sample' && !source && (
                             <Button
                                 variant="outline"
@@ -441,166 +403,158 @@ export default function SyncWizard() {
                     ) : null}
 
                     {error && (
-                        <p
-                            role="alert"
-                            className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-xs text-[var(--danger-fg)]"
-                        >
-                            <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-                            <span>{error}</span>
-                        </p>
+                        <SettingsNote role="alert" icon={ShieldAlert} tone="danger">
+                            {error}
+                        </SettingsNote>
                     )}
 
                     {source && mapping && !run && (
                         <>
-                            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-                                <fieldset disabled={busy} className="m-0 min-w-0 space-y-4 border-0 p-0">
-                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
-                                        <span className="text-sm font-semibold text-[var(--text-primary)]">
-                                            {t('syncWizard.readOnly')}
-                                        </span>
-                                        <Badge variant="outline">
-                                            {mode === 'cutover' ? t('syncWizard.cutover') : t('syncWizard.mirror')}
-                                        </Badge>
-                                    </div>
+                            <fieldset
+                                disabled={busy}
+                                className="m-0 min-w-0 space-y-4 border-x-0 border-t border-b-0 border-[var(--border-subtle)] p-0 pt-4"
+                            >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-sm font-semibold text-[var(--text-primary)]">
+                                        {t('syncWizard.readOnly')}
+                                    </span>
+                                    <Badge variant="outline">
+                                        {mode === 'cutover' ? t('syncWizard.cutover') : t('syncWizard.mirror')}
+                                    </Badge>
+                                </div>
 
-                                    <div className="grid gap-4 sm:grid-cols-2">
-                                        {choice('project_id', t('syncWizard.target'), source.projects, 'target')}
-                                        <div className="space-y-1.5">
-                                            <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                                {t('syncWizard.mode')}
-                                            </span>
-                                            <Select
-                                                value={mode}
-                                                disabled={busy}
-                                                onValueChange={(val) => {
-                                                    setMode(val);
-                                                    setPreview(undefined);
-                                                }}
-                                            >
-                                                <SelectTrigger data-testid="sync-mode">
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="mirror">{t('syncWizard.mirror')}</SelectItem>
-                                                    <SelectItem value="cutover">{t('syncWizard.cutover')}</SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                    </div>
-
-                                    <details className="group rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)]">
-                                        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-[var(--text-primary)] select-none hover:bg-[var(--bg-hover)]/50">
-                                            <span className="flex items-center gap-1.5">
-                                                <FolderPlus className="size-3.5 text-[var(--accent-fg)]" />
-                                                <span>{t('syncWizard.newProject')}</span>
-                                            </span>
-                                            <ChevronDown className="size-3.5 text-[var(--text-muted)] transition-transform group-open:rotate-180" />
-                                        </summary>
-                                        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] p-3">
-                                            <Input
-                                                className="max-w-36"
-                                                aria-label={t('syncWizard.key')}
-                                                placeholder={t('syncWizard.key')}
-                                                value={projectKey}
-                                                maxLength={10}
-                                                onChange={(e) => setProjectKey(e.target.value.toUpperCase())}
-                                            />
-                                            <Input
-                                                className="max-w-64"
-                                                aria-label={t('syncWizard.name')}
-                                                placeholder={t('syncWizard.name')}
-                                                value={projectName}
-                                                maxLength={120}
-                                                onChange={(e) => setProjectName(e.target.value)}
-                                            />
-                                            <Button
-                                                variant="outline"
-                                                size="sm"
-                                                disabled={!projectName.trim() || projectKey.length < 2}
-                                                onClick={() =>
-                                                    void perform(async () => {
-                                                        const project = await request<Choice>('projects', {
-                                                            connection_id: source.connection_id,
-                                                            name: projectName,
-                                                            key: projectKey,
-                                                        });
-                                                        setSource({
-                                                            ...source,
-                                                            projects: [...source.projects, project],
-                                                        });
-                                                        setMapping({ ...mapping, project_id: project.id });
-                                                        setPreview(undefined);
-                                                        setProjectKey('');
-                                                        setProjectName('');
-                                                    })
-                                                }
-                                            >
-                                                {t('syncWizard.createProject')}
-                                            </Button>
-                                        </div>
-                                    </details>
-
-                                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                                        {choice(
-                                            'user_id',
-                                            t('syncWizard.user'),
-                                            source.users,
-                                            'user',
-                                            t('syncWizard.historical'),
-                                        )}
-                                        {choice(
-                                            'role_id',
-                                            t('syncWizard.role'),
-                                            source.roles,
-                                            'role',
-                                            t('syncWizard.none'),
-                                        )}
-                                        {choice('status_id', t('syncWizard.status'), source.statuses, 'status')}
-                                        {choice('tracker_id', t('syncWizard.tracker'), source.trackers, 'tracker')}
-                                        {choice('priority_id', t('syncWizard.priority'), source.priorities, 'priority')}
-                                        {choice(
-                                            'custom_field_id',
-                                            t('syncWizard.field'),
-                                            source.fields,
-                                            'field',
-                                            t('syncWizard.none'),
-                                        )}
-                                    </div>
-
-                                    <div className="flex justify-end pt-1">
-                                        <Button
-                                            data-testid="sync-preview"
-                                            disabled={
-                                                !mapping.project_id ||
-                                                !mapping.status_id ||
-                                                !mapping.tracker_id ||
-                                                !mapping.priority_id
-                                            }
-                                            onClick={() => void perform(showPreview)}
+                                <div className="grid gap-4 sm:grid-cols-2">
+                                    {choice('project_id', t('syncWizard.target'), source.projects, 'target')}
+                                    <SettingsField id={`${fieldId}-mode`} label={t('syncWizard.mode')}>
+                                        <Select
+                                            value={mode}
+                                            disabled={busy}
+                                            onValueChange={(val) => {
+                                                setMode(val);
+                                                setPreview(undefined);
+                                            }}
                                         >
-                                            <span>{t('syncWizard.preview')}</span>
-                                            <ArrowRight className="size-4" />
+                                            <SelectTrigger id={`${fieldId}-mode`} data-testid="sync-mode">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="mirror">{t('syncWizard.mirror')}</SelectItem>
+                                                <SelectItem value="cutover">{t('syncWizard.cutover')}</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </SettingsField>
+                                </div>
+
+                                <details className="group">
+                                    <summary className="flex w-fit cursor-pointer list-none items-center gap-1 text-sm font-medium text-[var(--accent-fg)] select-none max-sm:min-h-11 [&::-webkit-details-marker]:hidden">
+                                        {t('syncWizard.newProject')}
+                                        <ChevronDown className="size-4 transition-transform group-open:rotate-180" />
+                                    </summary>
+                                    <div className="flex flex-wrap items-center gap-2 pt-2">
+                                        <Input
+                                            className="max-w-36"
+                                            aria-label={t('syncWizard.key')}
+                                            placeholder={t('syncWizard.key')}
+                                            value={projectKey}
+                                            maxLength={10}
+                                            onChange={(e) => setProjectKey(e.target.value.toUpperCase())}
+                                        />
+                                        <Input
+                                            className="max-w-64"
+                                            aria-label={t('syncWizard.name')}
+                                            placeholder={t('syncWizard.name')}
+                                            value={projectName}
+                                            maxLength={120}
+                                            onChange={(e) => setProjectName(e.target.value)}
+                                        />
+                                        <Button
+                                            className="max-sm:h-11"
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={!projectName.trim() || projectKey.length < 2}
+                                            onClick={() =>
+                                                void perform(async () => {
+                                                    const project = await request<Choice>('projects', {
+                                                        connection_id: source.connection_id,
+                                                        name: projectName,
+                                                        key: projectKey,
+                                                    });
+                                                    setSource({
+                                                        ...source,
+                                                        projects: [...source.projects, project],
+                                                    });
+                                                    setMapping({ ...mapping, project_id: project.id });
+                                                    setPreview(undefined);
+                                                    setProjectKey('');
+                                                    setProjectName('');
+                                                })
+                                            }
+                                        >
+                                            {t('syncWizard.createProject')}
                                         </Button>
                                     </div>
-                                </fieldset>
-                            </div>
+                                </details>
+
+                                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                                    {choice(
+                                        'user_id',
+                                        t('syncWizard.user'),
+                                        source.users,
+                                        'user',
+                                        t('syncWizard.historical'),
+                                    )}
+                                    {choice(
+                                        'role_id',
+                                        t('syncWizard.role'),
+                                        source.roles,
+                                        'role',
+                                        t('syncWizard.none'),
+                                    )}
+                                    {choice('status_id', t('syncWizard.status'), source.statuses, 'status')}
+                                    {choice('tracker_id', t('syncWizard.tracker'), source.trackers, 'tracker')}
+                                    {choice('priority_id', t('syncWizard.priority'), source.priorities, 'priority')}
+                                    {choice(
+                                        'custom_field_id',
+                                        t('syncWizard.field'),
+                                        source.fields,
+                                        'field',
+                                        t('syncWizard.none'),
+                                    )}
+                                </div>
+
+                                <div className="flex justify-end pt-1">
+                                    <Button
+                                        data-testid="sync-preview"
+                                        disabled={
+                                            !mapping.project_id ||
+                                            !mapping.status_id ||
+                                            !mapping.tracker_id ||
+                                            !mapping.priority_id
+                                        }
+                                        onClick={() => void perform(showPreview)}
+                                    >
+                                        <span>{t('syncWizard.preview')}</span>
+                                        <ArrowRight className="size-4" />
+                                    </Button>
+                                </div>
+                            </fieldset>
 
                             {preview && (
-                                <div className="space-y-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4">
+                                <section className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                         <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                                             {t('syncWizard.changes')} · #{preview.revision_id}
                                         </h3>
                                         <Badge variant="default">{preview.items.length}</Badge>
                                     </div>
-                                    <div className="divide-y divide-[var(--border-subtle)] rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                                    <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
                                         {preview.items.map((item) => (
                                             <div
                                                 key={item.kind + item.source_id}
-                                                className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                                                className="flex items-center justify-between gap-2 py-2 text-xs"
                                             >
-                                                <span className="font-mono text-[var(--text-primary)]">
-                                                    {item.kind} #{item.source_id}
+                                                <span className="text-[var(--text-primary)]">
+                                                    {kindLabel(t, item.kind)} #{item.source_id}
                                                 </span>
                                                 <Badge variant={decisionVariant(item.decision)}>
                                                     {t(`syncWizard.${item.decision}`)}
@@ -608,10 +562,9 @@ export default function SyncWizard() {
                                             </div>
                                         ))}
                                     </div>
-                                    <p className="flex items-start gap-2 rounded-md border border-[var(--warning-fg)]/25 bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-fg)]">
-                                        <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                                        <span>{t('syncWizard.warning')}</span>
-                                    </p>
+                                    <SettingsNote icon={AlertTriangle} tone="warning">
+                                        {t('syncWizard.warning')}
+                                    </SettingsNote>
                                     <div className="flex justify-end">
                                         <Button
                                             data-testid="sync-confirm"
@@ -636,16 +589,13 @@ export default function SyncWizard() {
                                             {t('syncWizard.confirm')}
                                         </Button>
                                     </div>
-                                </div>
+                                </section>
                             )}
                         </>
                     )}
 
                     {run && (
-                        <div
-                            className="space-y-4 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4"
-                            data-testid="sync-run"
-                        >
+                        <div className="space-y-4 border-t border-[var(--border-subtle)] pt-4" data-testid="sync-run">
                             <div aria-live="polite" className="space-y-2.5">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                     <div className="flex flex-wrap items-center gap-2">
@@ -660,7 +610,7 @@ export default function SyncWizard() {
                                     </div>
                                     <span className="text-xs font-medium text-[var(--text-muted)]">{runPercent}%</span>
                                 </div>
-                                <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                                     <div
                                         className="h-full bg-[var(--accent-primary)] transition-all duration-300"
                                         style={{ width: `${runPercent}%` }}
@@ -669,15 +619,12 @@ export default function SyncWizard() {
                             </div>
 
                             {Object.keys(run.by_type).length > 0 && (
-                                <div className="grid gap-2 sm:grid-cols-2">
+                                <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
                                     {Object.entries(run.by_type).map(([kind, row]) => (
-                                        <div
-                                            key={kind}
-                                            className="space-y-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs"
-                                        >
+                                        <div key={kind} className="space-y-1 py-2 text-xs">
                                             <div className="flex items-center justify-between gap-2">
                                                 <strong className="font-semibold text-[var(--text-primary)]">
-                                                    {kind}
+                                                    {kindLabel(t, kind)}
                                                 </strong>
                                                 <span className="text-[var(--text-muted)]">
                                                     {row.matched}/{row.source} · {row.operations}{' '}
@@ -697,25 +644,18 @@ export default function SyncWizard() {
                             )}
 
                             {run.state === 'completed' && (
-                                <p
-                                    className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium ${
-                                        run.reconciled
-                                            ? 'border-[var(--status-done-fg)]/25 bg-[var(--status-done-bg)] text-[var(--status-done-fg)]'
-                                            : 'border-[var(--warning-fg)]/25 bg-[var(--warning-bg)] text-[var(--warning-fg)]'
-                                    }`}
+                                <SettingsNote
+                                    icon={run.reconciled ? CheckCircle2 : AlertTriangle}
+                                    tone={run.reconciled ? 'success' : 'warning'}
                                 >
-                                    {run.reconciled ? (
-                                        <CheckCircle2 className="size-4 shrink-0" />
-                                    ) : (
-                                        <AlertTriangle className="size-4 shrink-0" />
-                                    )}
-                                    <span>{run.reconciled ? t('syncWizard.clean') : t('syncWizard.mismatch')}</span>
-                                </p>
+                                    {run.reconciled ? t('syncWizard.clean') : t('syncWizard.mismatch')}
+                                </SettingsNote>
                             )}
 
                             <div className="flex flex-wrap items-center gap-2">
                                 {run.state !== 'completed' && (
                                     <Button
+                                        className="max-sm:h-11"
                                         size="sm"
                                         disabled={busy}
                                         data-testid={run.state === 'running' ? 'sync-pause' : 'sync-resume'}
@@ -737,6 +677,7 @@ export default function SyncWizard() {
                                     </Button>
                                 )}
                                 <Button
+                                    className="max-sm:h-11"
                                     size="sm"
                                     variant="outline"
                                     disabled={busy}
@@ -750,6 +691,7 @@ export default function SyncWizard() {
                                 </Button>
                                 {run.state !== 'running' && run.state !== 'blocked' && (
                                     <Button
+                                        className="max-sm:h-11"
                                         size="sm"
                                         variant="outline"
                                         disabled={busy}
@@ -761,7 +703,7 @@ export default function SyncWizard() {
                                         {t('syncWizard.again')}
                                     </Button>
                                 )}
-                                <Button asChild size="sm" variant="outline">
+                                <Button asChild size="sm" className="max-sm:h-11" variant="outline">
                                     <a
                                         data-testid="sync-report"
                                         href={'/admin/sync/runs/' + run.id + '/report'}
@@ -774,8 +716,29 @@ export default function SyncWizard() {
                             </div>
                         </div>
                     )}
-                </CardContent>
+                </SettingsBody>
             )}
-        </Card>
+        </SettingsCard>
     );
+}
+
+function GuideStep({ number, title, children }: { number: number; title: string; children: ReactNode }) {
+    return (
+        <li className="flex items-start gap-2.5">
+            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--bg-subtle)] font-semibold text-[var(--text-secondary)]">
+                {number}
+            </span>
+            <div>
+                <p className="font-medium text-[var(--text-primary)]">{title}</p>
+                <p className="mt-0.5 text-[var(--text-muted)]">{children}</p>
+            </div>
+        </li>
+    );
+}
+
+const KINDS = ['project', 'issue', 'comment', 'worklog', 'attachment', 'link', 'custom_field'] as const;
+
+function kindLabel(t: ReturnType<typeof useTranslation>['t'], raw: string): string {
+    const known = KINDS.find((kind) => kind === raw);
+    return known ? t(`jiraLive.kinds.${known}`) : raw;
 }

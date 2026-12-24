@@ -9,6 +9,7 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { SettingsNote } from '@/components/settings/SettingsPrimitives';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { buildJsonHeaders } from '@/lib/http';
@@ -131,20 +132,12 @@ export function TestCasesRetention({ request, operation, label, vi, onDone }: Pr
                 </AlertDialogContent>
             </AlertDialog>
             {status === 'unknown' && (
-                <p
-                    role="alert"
-                    className="rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
-                >
+                <SettingsNote role="alert" tone="danger">
                     {t('Not confirmed. Reload and check the request.', 'Chưa xác nhận. Tải lại và kiểm tra yêu cầu.')}
-                </p>
+                </SettingsNote>
             )}
             {status === 'done' && (
-                <p
-                    role="status"
-                    className="rounded-md border border-[var(--status-done-fg)]/25 bg-[var(--status-done-bg)] px-3 py-2 text-xs text-[var(--status-done-fg)]"
-                >
-                    {t('Request complete.', 'Đã xử lý yêu cầu.')}
-                </p>
+                <SettingsNote role="status">{t('Request complete.', 'Đã xử lý yêu cầu.')}</SettingsNote>
             )}
         </div>
     );

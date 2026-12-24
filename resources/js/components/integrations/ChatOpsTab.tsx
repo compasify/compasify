@@ -1,8 +1,6 @@
 import { router } from '@inertiajs/react';
-import { MessageSquare, Pencil, Plus, Send, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { toast } from 'sonner';
-import { EmptyState } from '@/components/empty/EmptyState';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -13,21 +11,35 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type { ChatConnectionDto, ChatPlatform } from '@/types/enterprise-integrations';
+import { MessageSquare, Plus, Send } from 'lucide-react';
+import {
+    SettingsCard,
+    SettingsField,
+    SettingsNote,
+    SettingsRow,
+    SettingsRows,
+} from '@/components/settings/SettingsPrimitives';
+import {
+    AddressLine,
+    ConnectionControls,
+    ConnectionDetails,
+    FormActions,
+    FormSwitch,
+    FormSwitches,
+} from '@/components/integrations/ConnectionParts';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
+import { EmptyState } from '@/components/empty/EmptyState';
 
 export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }) {
     const { t } = useTranslation();
+    const id = useId();
 
     const [formOpen, setFormOpen] = useState(false);
     const [editing, setEditing] = useState<ChatConnectionDto | null>(null);
@@ -182,123 +194,98 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
     };
 
     return (
-        <div className="space-y-4" data-testid="hub-chatops-panel">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                        {t('enterpriseIntegrations.chatops.title')}
-                    </h2>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                        {t('enterpriseIntegrations.chatops.subtitle')}
-                    </p>
-                </div>
-                <Button type="button" onClick={openCreate} data-testid="add-chat-connection-btn">
-                    <Plus className="mr-1.5 h-4 w-4" />
-                    {t('enterpriseIntegrations.chatops.addConnection')}
-                </Button>
-            </div>
-
+        <div className="space-y-6" data-testid="hub-chatops-panel">
             {connections.length === 0 ? (
                 <EmptyState
                     variant="generic"
-                    title={t('enterpriseIntegrations.chatops.title')}
-                    description={t('enterpriseIntegrations.chatops.empty')}
+                    title={t('enterpriseIntegrations.chatops.empty')}
+                    description={t('integrations.connections.chatHint')}
                     actionLabel={t('enterpriseIntegrations.chatops.addConnection')}
                     onAction={openCreate}
                 />
             ) : (
-                <div className="space-y-3">
-                    {connections.map((conn) => (
-                        <Card key={conn.id} data-testid={`chat-connection-card-${conn.id}`}>
-                            <CardHeader className="pb-2">
-                                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                    <div className="space-y-1">
-                                        <CardTitle className="flex flex-wrap items-center gap-2 text-base">
-                                            <MessageSquare className="h-4 w-4 text-[var(--accent-fg)]" />
-                                            <span>{conn.name}</span>
-                                            <Badge variant="outline" className="text-[10px]">
-                                                {t(
-                                                    `enterpriseIntegrations.chatops.platforms.${(conn.platform === 'ms_teams' || conn.platform === 'mattermost' || conn.platform === 'discord' ? conn.platform : 'slack') as ChatPlatform}`,
-                                                )}
-                                            </Badge>
-                                            <Badge
-                                                variant={conn.is_active ? 'success' : 'default'}
-                                                className="text-[10px]"
-                                            >
-                                                {conn.is_active ? t('common.enabled') : t('common.disabled')}
-                                            </Badge>
-                                        </CardTitle>
-                                        {conn.api_base_url && (
-                                            <p className="font-mono text-xs text-[var(--text-muted)]">
-                                                {conn.api_base_url}
-                                            </p>
+                <SettingsCard
+                    title={t('integrations.connections.chat')}
+                    count={connections.length}
+                    action={
+                        <Button
+                            type="button"
+                            size="sm"
+                            className="max-sm:h-11"
+                            onClick={openCreate}
+                            data-testid="add-chat-connection-btn"
+                        >
+                            <Plus className="mr-1.5 h-4 w-4" />
+                            {t('enterpriseIntegrations.chatops.addConnection')}
+                        </Button>
+                    }
+                >
+                    <SettingsRows>
+                        {connections.map((conn) => (
+                            <SettingsRow
+                                key={conn.id}
+                                data-testid={`chat-connection-card-${conn.id}`}
+                                icon={MessageSquare}
+                                title={conn.name}
+                                meta={
+                                    <span className="text-xs font-normal text-[var(--text-muted)]">
+                                        {t(
+                                            `enterpriseIntegrations.chatops.platforms.${(conn.platform === 'ms_teams' || conn.platform === 'mattermost' || conn.platform === 'discord' ? conn.platform : 'slack') as ChatPlatform}`,
                                         )}
-                                    </div>
-                                    <div className="flex flex-wrap items-center gap-2">
+                                    </span>
+                                }
+                                description={
+                                    conn.api_base_url && <span className="font-mono">{conn.api_base_url}</span>
+                                }
+                                inactive={!conn.is_active}
+                                actions={
+                                    <ConnectionControls
+                                        name={conn.name}
+                                        active={Boolean(conn.is_active)}
+                                        onEdit={() => openEdit(conn)}
+                                        onDelete={() => setDeleteTarget(conn)}
+                                    >
                                         <Button
                                             type="button"
                                             size="sm"
                                             variant="outline"
+                                            className="max-sm:h-11"
                                             onClick={() => setTestTarget(conn)}
                                             data-testid={`test-chat-btn-${conn.id}`}
                                         >
-                                            <Send className="mr-1 h-3.5 w-3.5" />
+                                            <Send className="mr-1.5 h-3.5 w-3.5" />
                                             {t('enterpriseIntegrations.chatops.sendTestMessage')}
                                         </Button>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="ghost"
-                                            aria-label={t('common.edit')}
-                                            onClick={() => openEdit(conn)}
-                                        >
-                                            <Pencil className="h-3.5 w-3.5" />
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="ghost"
-                                            className="text-[var(--danger-fg)]"
-                                            aria-label={t('common.delete')}
-                                            onClick={() => setDeleteTarget(conn)}
-                                        >
-                                            <Trash2 className="h-3.5 w-3.5" />
-                                        </Button>
-                                    </div>
-                                </div>
-                            </CardHeader>
-                            <CardContent className="border-t border-[var(--border-subtle)] pt-3 text-[11px] text-[var(--text-muted)] space-y-1">
-                                <div>
-                                    <span className="font-semibold">
-                                        {t('enterpriseIntegrations.chatops.commandsEndpoint')}:
-                                    </span>{' '}
-                                    <code className="font-mono">
-                                        {conn.commands_url ?? `/webhooks/chat/${conn.platform}/${conn.id}/commands`}
-                                    </code>
-                                </div>
-                                <div>
-                                    <span className="font-semibold">
-                                        {t('enterpriseIntegrations.chatops.interactionsEndpoint')}:
-                                    </span>{' '}
-                                    <code className="font-mono">
-                                        {conn.interactions_url ??
-                                            `/webhooks/chat/${conn.platform}/${conn.id}/interactions`}
-                                    </code>
-                                </div>
-                                <div>
-                                    <span className="font-semibold">
-                                        {t('enterpriseIntegrations.chatops.eventsEndpoint')}:
-                                    </span>{' '}
-                                    <code className="font-mono">
-                                        {conn.events_url ?? `/webhooks/chat/${conn.platform}/${conn.id}/events`}
-                                    </code>
-                                </div>
-                            </CardContent>
-                        </Card>
-                    ))}
-                </div>
+                                    </ConnectionControls>
+                                }
+                            >
+                                <ConnectionDetails>
+                                    <AddressLine
+                                        label={t('enterpriseIntegrations.chatops.commandsEndpoint')}
+                                        name={conn.name}
+                                        value={
+                                            conn.commands_url ?? `/webhooks/chat/${conn.platform}/${conn.id}/commands`
+                                        }
+                                    />
+                                    <AddressLine
+                                        label={t('enterpriseIntegrations.chatops.interactionsEndpoint')}
+                                        name={conn.name}
+                                        value={
+                                            conn.interactions_url ??
+                                            `/webhooks/chat/${conn.platform}/${conn.id}/interactions`
+                                        }
+                                    />
+                                    <AddressLine
+                                        label={t('enterpriseIntegrations.chatops.eventsEndpoint')}
+                                        name={conn.name}
+                                        value={conn.events_url ?? `/webhooks/chat/${conn.platform}/${conn.id}/events`}
+                                    />
+                                </ConnectionDetails>
+                            </SettingsRow>
+                        ))}
+                    </SettingsRows>
+                </SettingsCard>
             )}
-
             <Dialog open={formOpen} onOpenChange={setFormOpen}>
                 <DialogContent
                     className="max-w-xl"
@@ -314,15 +301,14 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                 >
                     <form onSubmit={submitForm} className="space-y-4">
                         {formError && (
-                            <div className="rounded-md bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]">
+                            <SettingsNote role="alert" tone="danger">
                                 {formError}
-                            </div>
+                            </SettingsNote>
                         )}
                         <div className="grid gap-3 sm:grid-cols-2">
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.chatops.platform')}</Label>
+                            <SettingsField id={`${id}-platform`} label={t('enterpriseIntegrations.chatops.platform')}>
                                 <Select value={platform} onValueChange={(v) => setPlatform(v as ChatPlatform)}>
-                                    <SelectTrigger>
+                                    <SelectTrigger id={`${id}-platform`}>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -340,19 +326,23 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                                         </SelectItem>
                                     </SelectContent>
                                 </Select>
-                            </div>
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.chatops.name')}</Label>
+                            </SettingsField>
+                            <SettingsField id={`${id}-name`} label={t('enterpriseIntegrations.chatops.name')}>
                                 <Input
+                                    id={`${id}-name`}
                                     value={name}
                                     onChange={(e) => setName(e.target.value)}
                                     placeholder="Engineering Slack"
                                     required
                                 />
-                            </div>
-                            <div className="space-y-1 sm:col-span-2">
-                                <Label>{t('enterpriseIntegrations.chatops.webhookUrl')}</Label>
+                            </SettingsField>
+                            <SettingsField
+                                id={`${id}-webhookUrl`}
+                                label={t('enterpriseIntegrations.chatops.webhookUrl')}
+                                className="sm:col-span-2"
+                            >
                                 <Input
+                                    id={`${id}-webhookUrl`}
                                     type="password"
                                     value={webhookUrl}
                                     onChange={(e) => setWebhookUrl(e.target.value)}
@@ -362,18 +352,21 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                                             : 'https://hooks.slack.com/services/...'
                                     }
                                 />
-                            </div>
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.chatops.apiBaseUrl')}</Label>
+                            </SettingsField>
+                            <SettingsField
+                                id={`${id}-apiBaseUrl`}
+                                label={t('enterpriseIntegrations.chatops.apiBaseUrl')}
+                            >
                                 <Input
+                                    id={`${id}-apiBaseUrl`}
                                     value={apiBaseUrl}
                                     onChange={(e) => setApiBaseUrl(e.target.value)}
                                     placeholder="https://mattermost.company.internal"
                                 />
-                            </div>
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.chatops.botToken')}</Label>
+                            </SettingsField>
+                            <SettingsField id={`${id}-botToken`} label={t('enterpriseIntegrations.chatops.botToken')}>
                                 <Input
+                                    id={`${id}-botToken`}
                                     type="password"
                                     value={botToken}
                                     onChange={(e) => setBotToken(e.target.value)}
@@ -383,10 +376,13 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                                             : 'xoxb-...'
                                     }
                                 />
-                            </div>
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.chatops.signingSecret')}</Label>
+                            </SettingsField>
+                            <SettingsField
+                                id={`${id}-signingSecret`}
+                                label={t('enterpriseIntegrations.chatops.signingSecret')}
+                            >
                                 <Input
+                                    id={`${id}-signingSecret`}
                                     type="password"
                                     value={signingSecret}
                                     onChange={(e) => setSigningSecret(e.target.value)}
@@ -396,58 +392,62 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                                             : '...'
                                     }
                                 />
-                            </div>
+                            </SettingsField>
                             {platform === 'discord' && (
-                                <div className="space-y-1">
-                                    <Label>{t('enterpriseIntegrations.chatops.publicKeyHex')}</Label>
+                                <SettingsField
+                                    id={`${id}-publicKeyHex`}
+                                    label={t('enterpriseIntegrations.chatops.publicKeyHex')}
+                                >
                                     <Input
+                                        id={`${id}-publicKeyHex`}
                                         value={publicKeyHex}
                                         onChange={(e) => setPublicKeyHex(e.target.value)}
                                         className="font-mono text-xs"
                                     />
-                                </div>
+                                </SettingsField>
                             )}
                         </div>
 
-                        <div className="space-y-1">
-                            <Label>{t('enterpriseIntegrations.confluence.ssrfAllowlist')}</Label>
+                        <SettingsField
+                            id={`${id}-ssrfAllowlist`}
+                            label={t('enterpriseIntegrations.confluence.ssrfAllowlist')}
+                        >
                             <Textarea
+                                id={`${id}-ssrfAllowlist`}
                                 rows={2}
                                 value={ssrfAllowlistText}
                                 onChange={(e) => setSsrfAllowlistText(e.target.value)}
                                 className="font-mono text-xs"
                             />
-                        </div>
+                        </SettingsField>
 
-                        <div className="space-y-1">
-                            <Label>{t('enterpriseIntegrations.confluence.customCaPem')}</Label>
+                        <SettingsField
+                            id={`${id}-customCaPem`}
+                            label={t('enterpriseIntegrations.confluence.customCaPem')}
+                        >
                             <Textarea
+                                id={`${id}-customCaPem`}
                                 rows={2}
                                 value={customCaPem}
                                 onChange={(e) => setCustomCaPem(e.target.value)}
                                 className="font-mono text-xs"
                             />
-                        </div>
+                        </SettingsField>
 
-                        <div className="flex flex-wrap items-center gap-6">
-                            <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
-                                <Switch checked={allowInsecureTls} onCheckedChange={setAllowInsecureTls} />
-                                <span>{t('enterpriseIntegrations.confluence.allowInsecureTls')}</span>
-                            </label>
-                            <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
-                                <Switch checked={isActive} onCheckedChange={setIsActive} />
-                                <span>{t('common.enabled')}</span>
-                            </label>
-                        </div>
+                        <FormSwitches>
+                            <FormSwitch
+                                label={t('enterpriseIntegrations.confluence.allowInsecureTls')}
+                                checked={allowInsecureTls}
+                                onCheckedChange={setAllowInsecureTls}
+                            />
+                            <FormSwitch label={t('common.enabled')} checked={isActive} onCheckedChange={setIsActive} />
+                        </FormSwitches>
 
-                        <div className="flex justify-end gap-2 pt-2">
-                            <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
-                                {t('common.cancel')}
-                            </Button>
+                        <FormActions onCancel={() => setFormOpen(false)}>
                             <Button type="submit" disabled={saving} data-testid="save-chat-connection-btn">
                                 {saving ? t('common.saving') : t('common.save')}
                             </Button>
-                        </div>
+                        </FormActions>
                     </form>
                 </DialogContent>
             </Dialog>
@@ -460,26 +460,30 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                         </DialogTitle>
                     </DialogHeader>
                     <form onSubmit={(e) => void sendTest(e)} className="space-y-3">
-                        <div className="space-y-1">
-                            <Label>{t('enterpriseIntegrations.chatops.channelId')}</Label>
+                        <SettingsField id={`${id}-channelId`} label={t('enterpriseIntegrations.chatops.channelId')}>
                             <Input
+                                id={`${id}-channelId`}
                                 value={testChannel}
                                 onChange={(e) => setTestChannel(e.target.value)}
                                 placeholder={t('enterpriseIntegrations.chatops.testChannelPlaceholder')}
                             />
-                        </div>
-                        <div className="space-y-1">
-                            <Label>{t('enterpriseIntegrations.automation.chatMessageLabel')}</Label>
-                            <Textarea rows={2} value={testMessage} onChange={(e) => setTestMessage(e.target.value)} />
-                        </div>
-                        <div className="flex justify-end gap-2">
-                            <Button type="button" variant="ghost" onClick={() => setTestTarget(null)}>
-                                {t('common.cancel')}
-                            </Button>
+                        </SettingsField>
+                        <SettingsField
+                            id={`${id}-chatMessageLabel`}
+                            label={t('enterpriseIntegrations.automation.chatMessageLabel')}
+                        >
+                            <Textarea
+                                id={`${id}-chatMessageLabel`}
+                                rows={2}
+                                value={testMessage}
+                                onChange={(e) => setTestMessage(e.target.value)}
+                            />
+                        </SettingsField>
+                        <FormActions onCancel={() => setTestTarget(null)}>
                             <Button type="submit" disabled={testing}>
                                 {t('enterpriseIntegrations.chatops.sendTestMessage')}
                             </Button>
-                        </div>
+                        </FormActions>
                     </form>
                 </DialogContent>
             </Dialog>

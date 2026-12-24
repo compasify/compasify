@@ -1,12 +1,13 @@
-import { Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type { GitLabInstanceDto } from '@/types/enterprise-integrations';
+import { Plus, Trash2 } from 'lucide-react';
+import { SettingsNote } from '@/components/settings/SettingsPrimitives';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 
 type LinkRow = { key: number; member_email: string; gitlab_username: string; commit_email: string };
 type LinkDto = { member_email: string; gitlab_username: string | null; commit_email: string | null };
@@ -102,12 +103,9 @@ export function GitLabUserLinksDialog({ instance, onClose }: { instance: GitLabI
                         {t('enterpriseIntegrations.gitlab.userLinksDesc')}
                     </p>
                     {error && (
-                        <div
-                            role="alert"
-                            className="rounded-md bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
-                        >
+                        <SettingsNote role="alert" tone="danger">
                             {error}
-                        </div>
+                        </SettingsNote>
                     )}
                     {rows?.length === 0 && (
                         <p className="text-xs text-[var(--text-muted)]">
@@ -115,13 +113,17 @@ export function GitLabUserLinksDialog({ instance, onClose }: { instance: GitLabI
                         </p>
                     )}
                     {rows?.map((row) => (
-                        <div key={row.key} className="grid items-center gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
+                        <div
+                            key={row.key}
+                            className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-t border-[var(--border-subtle)] pt-3 sm:grid-cols-[1fr_1fr_1fr_auto] sm:border-t-0 sm:pt-0"
+                        >
                             {fields.map(([field, label, type, required]) => (
                                 <Input
                                     key={field}
                                     type={type}
                                     required={required}
                                     value={row[field]}
+                                    className="max-sm:col-start-1"
                                     aria-label={t(`enterpriseIntegrations.gitlab.${label}`)}
                                     placeholder={t(`enterpriseIntegrations.gitlab.${label}`)}
                                     onChange={(event) => change(row.key, { [field]: event.target.value })}
@@ -131,7 +133,7 @@ export function GitLabUserLinksDialog({ instance, onClose }: { instance: GitLabI
                                 type="button"
                                 size="icon"
                                 variant="ghost"
-                                className="text-[var(--danger-fg)]"
+                                className="text-[var(--text-muted)] hover:text-[var(--danger-fg)] max-sm:col-start-2 max-sm:row-start-1 max-sm:size-11"
                                 aria-label={t('common.delete')}
                                 onClick={() => setRows(rows.filter((other) => other.key !== row.key))}
                             >
@@ -139,8 +141,9 @@ export function GitLabUserLinksDialog({ instance, onClose }: { instance: GitLabI
                             </Button>
                         </div>
                     ))}
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                         <Button
+                            className="max-sm:h-11"
                             type="button"
                             size="sm"
                             variant="outline"

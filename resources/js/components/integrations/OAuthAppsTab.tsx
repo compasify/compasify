@@ -1,8 +1,6 @@
 import { router } from '@inertiajs/react';
-import { Check, Copy, KeyRound, Pencil, Plus, ShieldAlert, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { toast } from 'sonner';
-import { EmptyState } from '@/components/empty/EmptyState';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -13,18 +11,33 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type { OauthAppDto, OauthCreatedAppResponse } from '@/types/integrations';
+import { Check, Copy, KeyRound, Plus, ShieldAlert } from 'lucide-react';
+import {
+    SettingsCard,
+    SettingsField,
+    SettingsNote,
+    SettingsRow,
+    SettingsRows,
+} from '@/components/settings/SettingsPrimitives';
+import {
+    AddressLine,
+    ConnectionDetails,
+    DeleteButton,
+    EditButton,
+    FormActions,
+    FormSwitch,
+    FormSwitches,
+} from '@/components/integrations/ConnectionParts';
+import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
+import { EmptyState } from '@/components/empty/EmptyState';
 
 const OAUTH_SCOPES = [
     'read:user',
@@ -56,6 +69,7 @@ const SCOPE_TRANSLATION_KEY: Record<
 
 export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
     const { t } = useTranslation();
+    const id = useId();
 
     const [formOpen, setFormOpen] = useState(false);
     const [editing, setEditing] = useState<OauthAppDto | null>(null);
@@ -194,106 +208,87 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
     };
 
     return (
-        <div className="space-y-4" data-testid="hub-oauth-panel">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                        {t('integrations.oauth.title')}
-                    </h2>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">{t('integrations.oauth.subtitle')}</p>
-                </div>
-                <Button type="button" onClick={openCreate} data-testid="add-oauth-app-btn">
-                    <Plus className="mr-1.5 h-4 w-4" />
-                    {t('integrations.oauth.addApp')}
-                </Button>
-            </div>
-
+        <div className="space-y-6" data-testid="hub-oauth-panel">
             {apps.length === 0 ? (
                 <EmptyState
                     variant="generic"
-                    title={t('integrations.oauth.title')}
-                    description={t('integrations.oauth.empty')}
+                    title={t('integrations.oauth.empty')}
+                    description={t('integrations.connections.oauthHint')}
                     actionLabel={t('integrations.oauth.addApp')}
                     onAction={openCreate}
                 />
             ) : (
-                <div className="space-y-3">
-                    {apps.map((app) => (
-                        <Card key={app.id} data-testid={`oauth-app-card-${app.id}`}>
-                            <CardHeader className="pb-2">
-                                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                    <div className="space-y-1 min-w-0">
-                                        <CardTitle className="flex flex-wrap items-center gap-2 text-base">
-                                            <KeyRound className="h-4 w-4 text-[var(--accent-fg)]" />
-                                            <span>{app.name}</span>
-                                            <Badge variant="outline" className="text-[10px]">
-                                                {app.is_confidential
-                                                    ? t('integrations.oauth.confidentialBadge')
-                                                    : t('integrations.oauth.publicPkceBadge')}
-                                            </Badge>
-                                            <Badge
-                                                variant={app.is_active ? 'success' : 'default'}
-                                                className="text-[10px]"
-                                            >
-                                                {app.is_active ? t('common.enabled') : t('common.disabled')}
-                                            </Badge>
-                                        </CardTitle>
-                                        {app.description && (
-                                            <p className="text-xs text-[var(--text-muted)]">{app.description}</p>
-                                        )}
-                                        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
-                                            <span>{t('integrations.oauth.clientId')}:</span>
-                                            <code className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
-                                                {app.client_id}
-                                            </code>
-                                        </div>
-                                    </div>
-
-                                    <div className="flex items-center gap-2">
-                                        <Switch
-                                            checked={app.is_active}
-                                            onCheckedChange={() => toggleActive(app)}
-                                            aria-label={t('integrations.oauth.isActive')}
-                                        />
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="ghost"
-                                            aria-label={t('common.edit')}
-                                            onClick={() => openEdit(app)}
-                                        >
-                                            <Pencil className="h-3.5 w-3.5" />
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="ghost"
-                                            className="text-[var(--danger-fg)]"
-                                            aria-label={t('common.delete')}
-                                            onClick={() => setDeleteTarget(app)}
-                                        >
-                                            <Trash2 className="h-3.5 w-3.5" />
-                                        </Button>
-                                    </div>
-                                </div>
-                            </CardHeader>
-                            <CardContent className="space-y-2 border-t border-[var(--border-subtle)] pt-3 text-xs">
-                                <div className="flex flex-wrap gap-1.5">
-                                    {(app.allowed_scopes ?? []).map((sc) => (
-                                        <Badge key={sc} variant="outline" className="font-mono text-[10px]">
-                                            {sc}
-                                        </Badge>
+                <SettingsCard
+                    title={t('integrations.connections.oauthApps')}
+                    count={apps.length}
+                    action={
+                        <Button
+                            type="button"
+                            size="sm"
+                            className="max-sm:h-11"
+                            onClick={openCreate}
+                            data-testid="add-oauth-app-btn"
+                        >
+                            <Plus className="mr-1.5 h-4 w-4" />
+                            {t('integrations.oauth.addApp')}
+                        </Button>
+                    }
+                >
+                    <SettingsRows>
+                        {apps.map((app) => (
+                            <SettingsRow
+                                key={app.id}
+                                data-testid={`oauth-app-card-${app.id}`}
+                                icon={KeyRound}
+                                title={app.name}
+                                meta={
+                                    <span className="text-xs font-normal text-[var(--text-muted)]">
+                                        {app.is_confidential
+                                            ? t('integrations.oauth.confidentialBadge')
+                                            : t('integrations.oauth.publicPkceBadge')}
+                                    </span>
+                                }
+                                description={app.description}
+                                inactive={!app.is_active}
+                                actions={
+                                    <>
+                                        <span className="flex items-center max-sm:min-h-11">
+                                            <Switch
+                                                checked={app.is_active}
+                                                onCheckedChange={() => toggleActive(app)}
+                                                aria-label={`${t('integrations.oauth.isActive')}: ${app.name}`}
+                                            />
+                                        </span>
+                                        <EditButton name={app.name} onClick={() => openEdit(app)} />
+                                        <DeleteButton name={app.name} onClick={() => setDeleteTarget(app)} />
+                                    </>
+                                }
+                            >
+                                <ConnectionDetails>
+                                    <AddressLine
+                                        label={t('integrations.oauth.clientId')}
+                                        name={app.name}
+                                        value={app.client_id}
+                                    />
+                                    {(app.redirect_uris ?? []).map((uri) => (
+                                        <p key={uri} className="font-mono text-[11px] break-all">
+                                            {uri}
+                                        </p>
                                     ))}
-                                </div>
-                                <div className="text-[11px] text-[var(--text-muted)] font-mono">
-                                    {(app.redirect_uris ?? []).join(' · ')}
-                                </div>
-                            </CardContent>
-                        </Card>
-                    ))}
-                </div>
+                                    {(app.allowed_scopes ?? []).length > 0 && (
+                                        <p>
+                                            {t('integrations.oauth.allowedScopes')}:{' '}
+                                            <span className="font-mono text-[11px] text-[var(--text-secondary)]">
+                                                {(app.allowed_scopes ?? []).join(', ')}
+                                            </span>
+                                        </p>
+                                    )}
+                                </ConnectionDetails>
+                            </SettingsRow>
+                        ))}
+                    </SettingsRows>
+                </SettingsCard>
             )}
-
             {/* Create / Edit Dialog */}
             <Dialog open={formOpen} onOpenChange={setFormOpen}>
                 <DialogContent
@@ -306,33 +301,41 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
                     }
                 >
                     <form onSubmit={(e) => void submitForm(e)} className="space-y-4">
-                        <div className="space-y-1">
-                            <Label className="text-xs">{t('integrations.oauth.name')}</Label>
-                            <Input value={name} onChange={(e) => setName(e.target.value)} required />
-                        </div>
-                        <div className="space-y-1">
-                            <Label className="text-xs">{t('integrations.oauth.description')}</Label>
-                            <Input value={description} onChange={(e) => setDescription(e.target.value)} />
-                        </div>
-                        <div className="space-y-1">
-                            <Label className="text-xs">{t('integrations.oauth.redirectUris')}</Label>
+                        <SettingsField id={`${id}-name`} label={t('integrations.oauth.name')}>
+                            <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} required />
+                        </SettingsField>
+                        <SettingsField id={`${id}-description`} label={t('integrations.oauth.description')}>
+                            <Input
+                                id={`${id}-description`}
+                                value={description}
+                                onChange={(e) => setDescription(e.target.value)}
+                            />
+                        </SettingsField>
+                        <SettingsField
+                            id={`${id}-redirectUris`}
+                            label={t('integrations.oauth.redirectUris')}
+                            hint={t('integrations.oauth.redirectUrisHint')}
+                        >
                             <Textarea
+                                id={`${id}-redirectUris`}
                                 rows={3}
                                 value={redirectUrisText}
                                 onChange={(e) => setRedirectUrisText(e.target.value)}
                                 className="font-mono text-xs"
                                 required
                             />
-                            <p className="text-[11px] text-[var(--text-muted)]">
-                                {t('integrations.oauth.redirectUrisHint')}
-                            </p>
-                        </div>
+                        </SettingsField>
 
-                        <div className="space-y-2">
-                            <Label className="text-xs">{t('integrations.oauth.allowedScopes')}</Label>
-                            <div className="grid gap-2 rounded-md border border-[var(--border-subtle)] p-3">
+                        <fieldset>
+                            <legend className="mb-1.5 text-xs font-semibold tracking-wide text-[var(--text-secondary)]">
+                                {t('integrations.oauth.allowedScopes')}
+                            </legend>
+                            <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
                                 {OAUTH_SCOPES.map((scope) => (
-                                    <label key={scope} className="flex items-center gap-2 text-xs cursor-pointer">
+                                    <label
+                                        key={scope}
+                                        className="flex cursor-pointer items-center gap-2 py-1 text-sm max-sm:min-h-11"
+                                    >
                                         <Checkbox
                                             checked={allowedScopes.includes(scope)}
                                             onCheckedChange={() => toggleScope(scope)}
@@ -341,29 +344,32 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
                                     </label>
                                 ))}
                             </div>
-                        </div>
+                        </fieldset>
 
-                        <div className="grid gap-2 rounded-md border border-[var(--border-subtle)] p-3 sm:grid-cols-2">
-                            <label className="flex items-center justify-between gap-2 text-xs">
-                                <span>{t('integrations.oauth.isConfidential')}</span>
-                                <Switch checked={isConfidential} onCheckedChange={setIsConfidential} />
-                            </label>
-                            <label className="flex items-center justify-between gap-2 text-xs">
-                                <span>{t('integrations.oauth.isActive')}</span>
-                                <Switch checked={isActive} onCheckedChange={setIsActive} />
-                            </label>
-                        </div>
+                        <FormSwitches>
+                            <FormSwitch
+                                label={t('integrations.oauth.isConfidential')}
+                                checked={isConfidential}
+                                onCheckedChange={setIsConfidential}
+                            />
+                            <FormSwitch
+                                label={t('integrations.oauth.isActive')}
+                                checked={isActive}
+                                onCheckedChange={setIsActive}
+                            />
+                        </FormSwitches>
 
-                        {formError && <p className="text-xs text-[var(--danger-fg)]">{formError}</p>}
+                        {formError && (
+                            <SettingsNote role="alert" tone="danger">
+                                {formError}
+                            </SettingsNote>
+                        )}
 
-                        <div className="flex justify-end gap-2">
-                            <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
-                                {t('common.cancel')}
-                            </Button>
+                        <FormActions onCancel={() => setFormOpen(false)}>
                             <Button type="submit" disabled={saving} data-testid="save-oauth-app-btn">
                                 {t('common.save')}
                             </Button>
-                        </div>
+                        </FormActions>
                     </form>
                 </DialogContent>
             </Dialog>
@@ -377,24 +383,25 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
                     </DialogHeader>
                     {createdSecret && (
                         <div className="space-y-3">
-                            <div className="rounded-md border border-[var(--warning-fg)]/30 bg-[var(--warning-bg)] p-2.5 text-xs text-[var(--warning-fg)] flex items-start gap-2">
-                                <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
-                                <span>{t('integrations.oauth.secretModalWarning')}</span>
-                            </div>
+                            <SettingsNote icon={ShieldAlert} tone="warning">
+                                {t('integrations.oauth.secretModalWarning')}
+                            </SettingsNote>
 
-                            <div className="space-y-1">
-                                <Label className="text-xs">{t('integrations.oauth.clientId')}</Label>
+                            <SettingsField id={`${id}-clientId`} label={t('integrations.oauth.clientId')}>
                                 <div className="flex items-center gap-1.5">
                                     <Input
+                                        id={`${id}-clientId`}
                                         readOnly
                                         value={createdSecret.clientId}
                                         className="font-mono text-xs"
                                         data-testid="oauth-created-client-id"
                                     />
                                     <Button
+                                        className="max-sm:h-11"
                                         type="button"
                                         size="sm"
                                         variant="outline"
+                                        aria-label={`${t('common.copy')} ${t('integrations.oauth.clientId')}`}
                                         onClick={() => void copyValue(createdSecret.clientId, 'id')}
                                     >
                                         {copiedField === 'id' ? (
@@ -404,21 +411,26 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
                                         )}
                                     </Button>
                                 </div>
-                            </div>
+                            </SettingsField>
 
-                            <div className="space-y-1">
-                                <Label className="text-xs">{t('integrations.oauth.clientSecretLabel')}</Label>
+                            <SettingsField
+                                id={`${id}-clientSecretLabel`}
+                                label={t('integrations.oauth.clientSecretLabel')}
+                            >
                                 <div className="flex items-center gap-1.5">
                                     <Input
+                                        id={`${id}-clientSecretLabel`}
                                         readOnly
                                         value={createdSecret.clientSecret}
                                         className="font-mono text-xs"
                                         data-testid="oauth-created-client-secret"
                                     />
                                     <Button
+                                        className="max-sm:h-11"
                                         type="button"
                                         size="sm"
                                         variant="outline"
+                                        aria-label={`${t('common.copy')} ${t('integrations.oauth.clientSecretLabel')}`}
                                         onClick={() => void copyValue(createdSecret.clientSecret, 'secret')}
                                     >
                                         {copiedField === 'secret' ? (
@@ -428,7 +440,7 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
                                         )}
                                     </Button>
                                 </div>
-                            </div>
+                            </SettingsField>
 
                             <div className="flex justify-end pt-2">
                                 <Button type="button" onClick={() => setCreatedSecret(null)}>

@@ -1,13 +1,23 @@
 import { Head, router, usePage } from '@inertiajs/react';
-import { Lock, Plus, Trash2 } from 'lucide-react';
+import { Lock, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
+import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
 import { EmptyState } from '@/components/empty/EmptyState';
+import {
+    SettingsCard,
+    SettingsField,
+    SettingsPageHeader,
+    SettingsRow,
+    SettingsRows,
+} from '@/components/settings/SettingsPrimitives';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
-import { useTranslation } from '@/i18n';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { IssueSecuritySchemeDto, SecurityMemberType } from '@/types/search';
 import type { GroupDto, Organization, ProjectRole } from '@/types/org';
@@ -29,12 +39,22 @@ interface DraftLevel {
     members: { member_type: SecurityMemberType; member_id: number | null }[];
 }
 
+const MEMBER_TYPES: Record<SecurityMemberType, TranslationKey> = {
+    reporter: 'issues.reporter',
+    assignee: 'issues.assignee',
+    project_lead: 'projects.projectLead',
+    user: 'projects.subjectUser',
+    group: 'projects.subjectGroup',
+    project_role: 'notificationSchemes.recipients.project_role',
+};
+
 export default function AdminSecuritySchemes() {
     const { t } = useTranslation();
     const { schemes, users, groups, roles, canManage } = usePage<SecuritySchemesPageProps>().props;
 
     const [open, setOpen] = useState(false);
     const [editing, setEditing] = useState<IssueSecuritySchemeDto | null>(null);
+    const [deleteTarget, setDeleteTarget] = useState<IssueSecuritySchemeDto | null>(null);
     const [name, setName] = useState('');
     const [description, setDescription] = useState('');
     const [levels, setLevels] = useState<DraftLevel[]>([]);
@@ -77,14 +97,30 @@ export default function AdminSecuritySchemes() {
         setLevels((prev) => [...prev, { name: 'Restricted', description: '', is_default: false, members: [] }]);
     };
 
-    const addMember = (levelIdx: number) => {
-        setLevels((prev) =>
-            prev.map((lv, idx) =>
-                idx === levelIdx
-                    ? { ...lv, members: [...lv.members, { member_type: 'reporter', member_id: null }] }
-                    : lv,
-            ),
-        );
+    const updateLevel = (levelIdx: number, change: (level: DraftLevel) => DraftLevel) => {
+        setLevels((prev) => prev.map((lv, idx) => (idx === levelIdx ? change(lv) : lv)));
+    };
+
+    const updateMember = (levelIdx: number, memberIdx: number, member: DraftLevel['members'][number]) => {
+        updateLevel(levelIdx, (lv) => ({
+            ...lv,
+            members: lv.members.map((m, idx) => (idx === memberIdx ? member : m)),
+        }));
+    };
+
+    const subjectsOf = (type: SecurityMemberType): { id: number; name: string }[] | null =>
+        type === 'user' ? users : type === 'group' ? groups : type === 'project_role' ? roles : null;
+
+    const memberLabel = (type: SecurityMemberType, id: number | null) => {
+        const typeLabel = t(MEMBER_TYPES[type]);
+        if (!id) return typeLabel;
+        return `${typeLabel}: ${subjectsOf(type)?.find((subject) => subject.id === id)?.name ?? id}`;
+    };
+
+    const confirmDelete = () => {
+        if (!deleteTarget) return;
+        router.delete(`/admin/security-schemes/${deleteTarget.id}`, { preserveScroll: true });
+        setDeleteTarget(null);
     };
 
     const saveScheme = () => {
@@ -114,103 +150,88 @@ export default function AdminSecuritySchemes() {
     return (
         <OrgAdminLayout>
             <Head title={t('search.admin.securitySchemesTitle')} />
-
-            <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:px-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h1 className="text-xl font-semibold text-[var(--text-primary)]">
-                            {t('search.admin.securitySchemesTitle')}
-                        </h1>
-                        <p className="text-xs text-[var(--text-muted)]">{t('search.admin.securitySchemesSubtitle')}</p>
-                    </div>
-                    {canManage && (
-                        <Button size="sm" onClick={openCreate} className="gap-1.5 text-xs">
-                            <Plus className="h-3.5 w-3.5" />
+            <SettingsPageHeader
+                icon={Lock}
+                title={t('search.admin.securitySchemesTitle')}
+                subtitle={t('search.admin.securitySchemesSubtitle')}
+                actions={
+                    canManage &&
+                    schemes.length > 0 && (
+                        <Button type="button" size="sm" onClick={openCreate}>
+                            <Plus className="h-4 w-4" />
                             {t('search.admin.newSecurityScheme')}
                         </Button>
-                    )}
-                </div>
+                    )
+                }
+            />
 
-                <div className="space-y-3">
-                    {schemes.length === 0 ? (
-                        <EmptyState
-                            variant="generic"
-                            title={t('ui.noSecuritySchemes')}
-                            description={t('search.admin.securitySchemesSubtitle')}
-                            actionLabel={canManage ? t('search.admin.newSecurityScheme') : undefined}
-                            onAction={canManage ? openCreate : undefined}
-                        />
-                    ) : (
-                        schemes.map((s) => (
-                            <div
-                                key={s.id}
-                                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-xs"
-                            >
-                                <div className="flex items-start justify-between gap-3">
-                                    <div>
-                                        <div className="flex items-center gap-2 text-sm font-semibold">
-                                            <Lock className="h-4 w-4 text-amber-500" />
-                                            <span>{s.name}</span>
-                                        </div>
-                                        {s.description && (
-                                            <p className="mt-0.5 text-xs text-[var(--text-muted)]">{s.description}</p>
-                                        )}
-                                    </div>
-                                    {canManage && (
-                                        <div className="flex items-center gap-1.5">
-                                            <Button
-                                                size="sm"
-                                                variant="outline"
-                                                onClick={() => openEdit(s)}
-                                                className="h-7 text-xs"
-                                            >
-                                                {t('common.edit')}
-                                            </Button>
-                                            <Button
-                                                size="sm"
-                                                variant="ghost"
-                                                className="h-7 w-7 p-0 text-rose-500"
-                                                onClick={() =>
-                                                    router.delete(`/admin/security-schemes/${s.id}`, {
-                                                        preserveScroll: true,
-                                                    })
-                                                }
-                                            >
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            </Button>
-                                        </div>
-                                    )}
-                                </div>
-
-                                <div className="mt-3 space-y-2 border-t border-[var(--border-subtle)] pt-3 text-xs">
-                                    {(s.levels ?? []).map((lv) => (
-                                        <div
-                                            key={lv.id}
-                                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--bg-subtle)] px-3 py-2"
+            {schemes.length === 0 ? (
+                <EmptyState
+                    variant="generic"
+                    title={t('ui.noSecuritySchemes')}
+                    description={t('search.admin.securitySchemesSubtitle')}
+                    actionLabel={canManage ? t('search.admin.newSecurityScheme') : undefined}
+                    onAction={canManage ? openCreate : undefined}
+                />
+            ) : (
+                <div className="space-y-6">
+                    {schemes.map((s) => (
+                        <SettingsCard
+                            key={s.id}
+                            title={s.name}
+                            description={s.description}
+                            action={
+                                canManage && (
+                                    <>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            aria-label={`${t('common.edit')}: ${s.name}`}
+                                            onClick={() => openEdit(s)}
                                         >
-                                            <div>
-                                                <span className="font-semibold">{lv.name}</span>
-                                                {lv.is_default && (
-                                                    <span className="ml-2 rounded bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-fg)]">
-                                                        {t('search.admin.defaultLevel')}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <div className="text-[11px] text-[var(--text-muted)]">
-                                                {(lv.members ?? [])
-                                                    .map((m) =>
-                                                        m.member_id ? `${m.member_type}:${m.member_id}` : m.member_type,
-                                                    )
-                                                    .join(', ') || t('ui.noMembers')}
-                                            </div>
-                                        </div>
+                                            {t('common.edit')}
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            size="icon"
+                                            variant="ghost"
+                                            title={t('common.delete')}
+                                            aria-label={`${t('common.delete')}: ${s.name}`}
+                                            className="text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                                            onClick={() => setDeleteTarget(s)}
+                                        >
+                                            <Trash2 className="h-4 w-4" />
+                                        </Button>
+                                    </>
+                                )
+                            }
+                        >
+                            {(s.levels ?? []).length > 0 && (
+                                <SettingsRows>
+                                    {s.levels.map((lv) => (
+                                        <SettingsRow
+                                            key={lv.id}
+                                            icon={Lock}
+                                            title={lv.name}
+                                            meta={
+                                                lv.is_default && (
+                                                    <Badge variant="primary">{t('search.admin.defaultLevel')}</Badge>
+                                                )
+                                            }
+                                            description={
+                                                (lv.members ?? [])
+                                                    .map((m) => memberLabel(m.member_type, m.member_id))
+                                                    .join(', ') || t('ui.noMembers')
+                                            }
+                                        />
                                     ))}
-                                </div>
-                            </div>
-                        ))
-                    )}
+                                </SettingsRows>
+                            )}
+                        </SettingsCard>
+                    ))}
                 </div>
-            </div>
+            )}
 
             <Dialog open={open} onOpenChange={setOpen}>
                 <DialogContent
@@ -223,207 +244,204 @@ export default function AdminSecuritySchemes() {
                         </DialogHeader>
                     }
                 >
-                    <div className="space-y-3 text-xs">
-                        <div>
-                            <label className="mb-1 block font-medium">{t('common.name')}</label>
-                            <Input value={name} onChange={(e) => setName(e.target.value)} />
-                        </div>
-                        <div>
-                            <label className="mb-1 block font-medium">{t('common.description')}</label>
-                            <Input value={description} onChange={(e) => setDescription(e.target.value)} />
+                    <div className="space-y-4">
+                        <div className="grid gap-4 sm:grid-cols-2">
+                            <SettingsField id="security-scheme-name" label={t('common.name')}>
+                                <Input
+                                    id="security-scheme-name"
+                                    value={name}
+                                    onChange={(e) => setName(e.target.value)}
+                                />
+                            </SettingsField>
+                            <SettingsField id="security-scheme-description" label={t('common.description')}>
+                                <Input
+                                    id="security-scheme-description"
+                                    value={description}
+                                    onChange={(e) => setDescription(e.target.value)}
+                                />
+                            </SettingsField>
                         </div>
 
-                        <div className="space-y-2.5 pt-2">
-                            <div className="flex items-center justify-between">
-                                <span className="font-semibold">{t('ui.securityLevels')}</span>
-                                <Button size="sm" variant="outline" onClick={addLevel} className="h-7 gap-1 text-xs">
-                                    <Plus className="h-3 w-3" />
+                        <div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+                                <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                                    {t('ui.securityLevels')}
+                                </span>
+                                <Button type="button" size="sm" variant="outline" onClick={addLevel}>
+                                    <Plus className="h-3.5 w-3.5" />
                                     {t('search.admin.addLevel')}
                                 </Button>
                             </div>
 
-                            {levels.map((lv, li) => (
-                                <div key={li} className="space-y-2 rounded-lg border border-[var(--border-subtle)] p-3">
-                                    <div className="flex items-center gap-2">
-                                        <Input
-                                            value={lv.name}
-                                            onChange={(e) =>
-                                                setLevels((prev) =>
-                                                    prev.map((x, idx) =>
-                                                        idx === li ? { ...x, name: e.target.value } : x,
-                                                    ),
-                                                )
-                                            }
-                                            placeholder={t('ui.levelNamePlaceholder')}
-                                            className="h-8 text-xs"
-                                        />
-                                        <label className="inline-flex shrink-0 items-center gap-1">
-                                            <input
-                                                type="checkbox"
-                                                checked={lv.is_default}
+                            <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                                {levels.map((lv, li) => (
+                                    <div key={li} className="space-y-3 py-4">
+                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                                            <Input
+                                                value={lv.name}
                                                 onChange={(e) =>
-                                                    setLevels((prev) =>
-                                                        prev.map((x, idx) =>
-                                                            idx === li ? { ...x, is_default: e.target.checked } : x,
-                                                        ),
-                                                    )
+                                                    updateLevel(li, (x) => ({ ...x, name: e.target.value }))
                                                 }
+                                                placeholder={t('ui.levelNamePlaceholder')}
+                                                aria-label={t('ui.levelNamePlaceholder')}
+                                                className="min-w-0 flex-1 basis-48"
                                             />
-                                            <span>{t('search.admin.defaultLevel')}</span>
-                                        </label>
-                                        <Button
-                                            size="sm"
-                                            variant="ghost"
-                                            className="h-7 w-7 p-0 text-rose-500"
-                                            onClick={() => setLevels((prev) => prev.filter((_, idx) => idx !== li))}
-                                        >
-                                            <Trash2 className="h-3.5 w-3.5" />
-                                        </Button>
-                                    </div>
-
-                                    <div className="space-y-1.5 pl-2">
-                                        {lv.members.map((m, mi) => (
-                                            <div key={mi} className="flex items-center gap-2">
-                                                <Select
-                                                    value={m.member_type}
-                                                    onValueChange={(raw) => {
-                                                        const mt = raw as SecurityMemberType;
-                                                        setLevels((prev) =>
-                                                            prev.map((x, idx) =>
-                                                                idx === li
-                                                                    ? {
-                                                                          ...x,
-                                                                          members: x.members.map((mm, mIdx) =>
-                                                                              mIdx === mi
-                                                                                  ? { member_type: mt, member_id: null }
-                                                                                  : mm,
-                                                                          ),
-                                                                      }
-                                                                    : x,
-                                                            ),
-                                                        );
-                                                    }}
-                                                >
-                                                    <SelectTrigger className="h-7 w-36 text-xs">
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value="reporter">{t('issues.reporter')}</SelectItem>
-                                                        <SelectItem value="assignee">{t('issues.assignee')}</SelectItem>
-                                                        <SelectItem value="project_lead">
-                                                            {t('projects.projectLead')}
-                                                        </SelectItem>
-                                                        <SelectItem value="user">
-                                                            {t('projects.subjectUser')}
-                                                        </SelectItem>
-                                                        <SelectItem value="group">
-                                                            {t('projects.subjectGroup')}
-                                                        </SelectItem>
-                                                        <SelectItem value="project_role">
-                                                            {t('notificationSchemes.recipients.project_role')}
-                                                        </SelectItem>
-                                                    </SelectContent>
-                                                </Select>
-
-                                                {(m.member_type === 'user' ||
-                                                    m.member_type === 'group' ||
-                                                    m.member_type === 'project_role') && (
-                                                    <Select
-                                                        value={m.member_id ? String(m.member_id) : '__none__'}
-                                                        onValueChange={(raw) => {
-                                                            const val = raw === '__none__' ? null : Number(raw);
-                                                            setLevels((prev) =>
-                                                                prev.map((x, idx) =>
-                                                                    idx === li
-                                                                        ? {
-                                                                              ...x,
-                                                                              members: x.members.map((mm, mIdx) =>
-                                                                                  mIdx === mi
-                                                                                      ? { ...mm, member_id: val }
-                                                                                      : mm,
-                                                                              ),
-                                                                          }
-                                                                        : x,
-                                                                ),
-                                                            );
-                                                        }}
-                                                    >
-                                                        <SelectTrigger className="h-7 flex-1 text-xs">
-                                                            <SelectValue />
-                                                        </SelectTrigger>
-                                                        <SelectContent>
-                                                            <SelectItem value="__none__">
-                                                                {t('common.selectPlaceholder')}
-                                                            </SelectItem>
-                                                            {m.member_type === 'user' &&
-                                                                users.map((u) => (
-                                                                    <SelectItem key={u.id} value={String(u.id)}>
-                                                                        {u.name}
-                                                                    </SelectItem>
-                                                                ))}
-                                                            {m.member_type === 'group' &&
-                                                                groups.map((g) => (
-                                                                    <SelectItem key={g.id} value={String(g.id)}>
-                                                                        {g.name}
-                                                                    </SelectItem>
-                                                                ))}
-                                                            {m.member_type === 'project_role' &&
-                                                                roles.map((r) => (
-                                                                    <SelectItem key={r.id} value={String(r.id)}>
-                                                                        {r.name}
-                                                                    </SelectItem>
-                                                                ))}
-                                                        </SelectContent>
-                                                    </Select>
-                                                )}
-
-                                                <Button
-                                                    size="sm"
-                                                    variant="ghost"
-                                                    className="h-6 w-6 p-0 text-rose-500"
-                                                    onClick={() =>
-                                                        setLevels((prev) =>
-                                                            prev.map((x, idx) =>
-                                                                idx === li
-                                                                    ? {
-                                                                          ...x,
-                                                                          members: x.members.filter(
-                                                                              (_, mIdx) => mIdx !== mi,
-                                                                          ),
-                                                                      }
-                                                                    : x,
-                                                            ),
-                                                        )
+                                            <label className="inline-flex shrink-0 cursor-pointer items-center gap-2 py-1.5 text-sm">
+                                                <Checkbox
+                                                    checked={lv.is_default}
+                                                    onCheckedChange={(v) =>
+                                                        updateLevel(li, (x) => ({ ...x, is_default: Boolean(v) }))
                                                     }
-                                                >
-                                                    ×
-                                                </Button>
-                                            </div>
-                                        ))}
-                                        <Button
-                                            size="sm"
-                                            variant="ghost"
-                                            onClick={() => addMember(li)}
-                                            className="h-6 px-2 text-[11px]"
-                                        >
-                                            + {t('search.admin.addMember')}
-                                        </Button>
+                                                />
+                                                <span>{t('search.admin.defaultLevel')}</span>
+                                            </label>
+                                            <Button
+                                                type="button"
+                                                size="icon"
+                                                variant="ghost"
+                                                title={t('common.remove')}
+                                                aria-label={`${t('common.remove')}: ${lv.name}`}
+                                                className="text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                                                onClick={() => setLevels((prev) => prev.filter((_, idx) => idx !== li))}
+                                            >
+                                                <Trash2 className="h-4 w-4" />
+                                            </Button>
+                                        </div>
+
+                                        <div className="space-y-2 sm:pl-4">
+                                            {lv.members.map((m, mi) => {
+                                                const subjects = subjectsOf(m.member_type);
+                                                return (
+                                                    <div key={mi} className="flex items-center gap-2">
+                                                        <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row">
+                                                            <Select
+                                                                value={m.member_type}
+                                                                onValueChange={(raw) =>
+                                                                    updateMember(li, mi, {
+                                                                        member_type: raw as SecurityMemberType,
+                                                                        member_id: null,
+                                                                    })
+                                                                }
+                                                            >
+                                                                <SelectTrigger
+                                                                    className="sm:w-44 sm:shrink-0"
+                                                                    aria-label={`${t('common.member')} ${mi + 1}: ${lv.name}`}
+                                                                >
+                                                                    <SelectValue />
+                                                                </SelectTrigger>
+                                                                <SelectContent>
+                                                                    {(
+                                                                        Object.keys(
+                                                                            MEMBER_TYPES,
+                                                                        ) as SecurityMemberType[]
+                                                                    ).map((type) => (
+                                                                        <SelectItem key={type} value={type}>
+                                                                            {t(MEMBER_TYPES[type])}
+                                                                        </SelectItem>
+                                                                    ))}
+                                                                </SelectContent>
+                                                            </Select>
+
+                                                            {subjects && (
+                                                                <Select
+                                                                    value={
+                                                                        m.member_id ? String(m.member_id) : '__none__'
+                                                                    }
+                                                                    onValueChange={(raw) =>
+                                                                        updateMember(li, mi, {
+                                                                            ...m,
+                                                                            member_id:
+                                                                                raw === '__none__' ? null : Number(raw),
+                                                                        })
+                                                                    }
+                                                                >
+                                                                    <SelectTrigger
+                                                                        className="min-w-0 flex-1 max-sm:flex-none"
+                                                                        aria-label={t(MEMBER_TYPES[m.member_type])}
+                                                                    >
+                                                                        <SelectValue />
+                                                                    </SelectTrigger>
+                                                                    <SelectContent>
+                                                                        <SelectItem value="__none__">
+                                                                            {t('common.selectPlaceholder')}
+                                                                        </SelectItem>
+                                                                        {subjects.map((subject) => (
+                                                                            <SelectItem
+                                                                                key={subject.id}
+                                                                                value={String(subject.id)}
+                                                                            >
+                                                                                {subject.name}
+                                                                            </SelectItem>
+                                                                        ))}
+                                                                    </SelectContent>
+                                                                </Select>
+                                                            )}
+                                                        </div>
+
+                                                        <Button
+                                                            type="button"
+                                                            size="icon"
+                                                            variant="ghost"
+                                                            title={t('common.remove')}
+                                                            aria-label={`${t('common.remove')}: ${memberLabel(m.member_type, m.member_id)}`}
+                                                            className="shrink-0 text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                                                            onClick={() =>
+                                                                updateLevel(li, (x) => ({
+                                                                    ...x,
+                                                                    members: x.members.filter((_, idx) => idx !== mi),
+                                                                }))
+                                                            }
+                                                        >
+                                                            <X className="h-4 w-4" />
+                                                        </Button>
+                                                    </div>
+                                                );
+                                            })}
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="ghost"
+                                                onClick={() =>
+                                                    updateLevel(li, (x) => ({
+                                                        ...x,
+                                                        members: [
+                                                            ...x.members,
+                                                            { member_type: 'reporter', member_id: null },
+                                                        ],
+                                                    }))
+                                                }
+                                            >
+                                                <Plus className="h-3.5 w-3.5" />
+                                                {t('search.admin.addMember')}
+                                            </Button>
+                                        </div>
                                     </div>
-                                </div>
-                            ))}
+                                ))}
+                            </div>
                         </div>
 
-                        <div className="flex justify-end gap-2 pt-2">
-                            <Button variant="outline" size="sm" onClick={() => setOpen(false)}>
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
                                 {t('common.cancel')}
                             </Button>
-                            <Button size="sm" onClick={saveScheme}>
+                            <Button type="button" onClick={saveScheme}>
                                 {t('common.save')}
                             </Button>
                         </div>
                     </div>
                 </DialogContent>
             </Dialog>
+
+            <ConfirmDialog
+                open={deleteTarget !== null}
+                onOpenChange={(next) => !next && setDeleteTarget(null)}
+                title={deleteTarget ? `${t('common.delete')}: ${deleteTarget.name}` : ''}
+                description={t('common.confirmDeleteDesc')}
+                confirmLabel={t('common.delete')}
+                cancelLabel={t('common.cancel')}
+                destructive
+                onConfirm={confirmDelete}
+            />
         </OrgAdminLayout>
     );
 }

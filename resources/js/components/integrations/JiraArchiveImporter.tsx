@@ -1,14 +1,24 @@
 import { router } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
-import { FileUp, Upload } from 'lucide-react';
-import { type FormEvent, useEffect, useState } from 'react';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+import { useId, type FormEvent, useEffect, useState } from 'react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import type { ImportJobDto } from '@/types/automation';
+import { Upload } from 'lucide-react';
+import {
+    SettingsBody,
+    SettingsCard,
+    SettingsEmpty,
+    SettingsField,
+    SettingsFooter,
+    SettingsNote,
+    SettingsRows,
+} from '@/components/settings/SettingsPrimitives';
+import { stateLabel } from '@/components/integrations/ConnectionParts';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
 
 interface ImportProgressPayload {
     import_job_id: number;
@@ -35,35 +45,31 @@ function ImportJobLiveRow({
     const summary = job.summary ?? {};
 
     return (
-        <div
-            className="space-y-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4"
-            data-testid={`import-job-${job.id}`}
-        >
+        <li className="space-y-2.5 px-5 py-3.5" data-testid={`import-job-${job.id}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs text-[var(--text-muted)]">#{job.id}</span>
-                    <Badge variant="outline" className="uppercase">
-                        {job.source_type === 'jira_json' ? 'Jira JSON' : 'Jira CSV'}
-                    </Badge>
+                <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+                    <span>
+                        #{job.id} · {job.source_type === 'jira_json' ? 'Jira JSON' : 'Jira CSV'}
+                    </span>
                     <Badge
                         variant={
                             job.status === 'completed' ? 'success' : job.status === 'failed' ? 'danger' : 'warning'
                         }
                     >
-                        {job.status}
+                        {stateLabel(t, job.status)}
                     </Badge>
                 </div>
-                <span className="text-xs font-medium text-[var(--text-muted)]">{job.progress_percent}%</span>
+                <span className="text-xs text-[var(--text-muted)] tabular-nums">{job.progress_percent}%</span>
             </div>
 
-            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                 <div
                     className="h-full bg-[var(--accent-primary)] transition-all duration-300"
                     style={{ width: `${Math.min(100, Math.max(0, job.progress_percent))}%` }}
                 />
             </div>
 
-            <div className="flex flex-wrap gap-4 text-xs text-[var(--text-muted)]">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-muted)]">
                 <span>
                     {t('ui.importerProjectsCreated')} {summary.projects_created ?? 0}
                 </span>
@@ -88,16 +94,17 @@ function ImportJobLiveRow({
             </div>
 
             {Array.isArray(job.error_log) && job.error_log.length > 0 && (
-                <pre className="max-h-56 overflow-auto rounded bg-amber-500/10 p-2.5 font-sans text-xs break-words whitespace-pre-wrap text-[var(--text-primary)]">
+                <SettingsNote tone="warning" className="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere">
                     {job.error_log.join('\n')}
-                </pre>
+                </SettingsNote>
             )}
-        </div>
+        </li>
     );
 }
 
 export function JiraArchiveImporter({ initialJobs }: { initialJobs: ImportJobDto[] }) {
     const { t } = useTranslation();
+    const id = useId();
     const [jobs, setJobs] = useState<ImportJobDto[]>(initialJobs);
     const [sourceType, setSourceType] = useState<'jira_json' | 'jira_csv'>('jira_json');
     const [file, setFile] = useState<File | null>(null);
@@ -156,26 +163,16 @@ export function JiraArchiveImporter({ initialJobs }: { initialJobs: ImportJobDto
 
     return (
         <div className="space-y-6" data-testid="jira-archive-importer">
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                        <FileUp className="size-4 text-[var(--accent-fg)]" />
-                        <span>{t('platform.importer.title')}</span>
-                    </CardTitle>
-                    <CardDescription>{t('platform.importer.subtitle')}</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <form onSubmit={submit} className="space-y-4">
-                        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                            <div>
-                                <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                    {t('platform.importer.sourceType')}
-                                </label>
+            <SettingsCard title={t('platform.importer.title')} description={t('platform.importer.subtitle')}>
+                <form onSubmit={submit}>
+                    <SettingsBody>
+                        <div className="grid gap-4 sm:grid-cols-2">
+                            <SettingsField id={`${id}-format`} label={t('platform.importer.sourceType')}>
                                 <Select
                                     value={sourceType}
                                     onValueChange={(val) => setSourceType(val as 'jira_json' | 'jira_csv')}
                                 >
-                                    <SelectTrigger>
+                                    <SelectTrigger id={`${id}-format`}>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -183,66 +180,60 @@ export function JiraArchiveImporter({ initialJobs }: { initialJobs: ImportJobDto
                                         <SelectItem value="jira_csv">{t('ui.importerSourceCsv')}</SelectItem>
                                     </SelectContent>
                                 </Select>
-                            </div>
-                            <div>
-                                <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                    {t('platform.importer.fileLabel')}
-                                </label>
+                            </SettingsField>
+                            <SettingsField id={`${id}-project`} label={t('platform.importer.defaultProjectKey')}>
                                 <Input
-                                    type="file"
-                                    accept=".json,.csv,application/json,text/csv"
-                                    onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-                                />
-                            </div>
-                            <div>
-                                <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                    {t('platform.importer.defaultProjectKey')}
-                                </label>
-                                <Input
+                                    id={`${id}-project`}
                                     value={defaultProjectKey}
                                     onChange={(e) => setDefaultProjectKey(e.target.value)}
                                     placeholder="IMP"
                                 />
-                            </div>
+                            </SettingsField>
                         </div>
-
-                        <div>
-                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                {t('platform.importer.payloadLabel')}
-                            </label>
-                            <textarea
+                        <SettingsField id={`${id}-file`} label={t('platform.importer.fileLabel')}>
+                            <Input
+                                id={`${id}-file`}
+                                type="file"
+                                accept=".json,.csv,application/json,text/csv"
+                                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                            />
+                        </SettingsField>
+                        <SettingsField id={`${id}-payload`} label={t('platform.importer.payloadLabel')}>
+                            <Textarea
+                                id={`${id}-payload`}
                                 rows={6}
                                 value={payload}
                                 onChange={(e) => setPayload(e.target.value)}
                                 placeholder='{"projects":[{"key":"LEGACY","name":"Legacy Jira","issues":[...]}]}'
-                                className="w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 font-mono text-xs text-[var(--text-primary)]"
+                                className="font-mono text-xs"
                             />
-                        </div>
+                        </SettingsField>
+                    </SettingsBody>
+                    <SettingsFooter>
+                        <Button
+                            type="submit"
+                            size="sm"
+                            className="max-sm:h-11"
+                            disabled={submitting || (!file && !payload.trim())}
+                        >
+                            <Upload className="mr-1.5 h-4 w-4" />
+                            {t('platform.importer.startImport')}
+                        </Button>
+                    </SettingsFooter>
+                </form>
+            </SettingsCard>
 
-                        <div className="flex justify-end">
-                            <Button type="submit" disabled={submitting || (!file && !payload.trim())}>
-                                <Upload className="mr-1.5 h-4 w-4" />
-                                {t('platform.importer.startImport')}
-                            </Button>
-                        </div>
-                    </form>
-                </CardContent>
-            </Card>
-
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-base">{t('platform.importer.historyTitle')}</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                    {jobs.length === 0 ? (
-                        <p className="py-6 text-center text-sm text-[var(--text-muted)]">
-                            {t('platform.importer.empty')}
-                        </p>
-                    ) : (
-                        jobs.map((job) => <ImportJobLiveRow key={job.id} job={job} onProgress={handleProgress} />)
-                    )}
-                </CardContent>
-            </Card>
+            <SettingsCard title={t('platform.importer.historyTitle')} count={jobs.length > 0 ? jobs.length : undefined}>
+                {jobs.length === 0 ? (
+                    <SettingsEmpty>{t('platform.importer.empty')}</SettingsEmpty>
+                ) : (
+                    <SettingsRows>
+                        {jobs.map((job) => (
+                            <ImportJobLiveRow key={job.id} job={job} onProgress={handleProgress} />
+                        ))}
+                    </SettingsRows>
+                )}
+            </SettingsCard>
         </div>
     );
 }

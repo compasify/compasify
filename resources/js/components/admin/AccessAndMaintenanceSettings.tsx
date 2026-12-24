@@ -1,11 +1,14 @@
 import { router } from '@inertiajs/react';
-import { AlertTriangle, CheckCircle2, KeyRound, Lock, Shield, UserPlus, Wrench } from 'lucide-react';
+import { KeyRound, Shield, UserPlus, Wrench } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import {
+    SettingsCard,
+    SettingsField,
+    SettingsNote,
+    SettingsSaveBar,
+    SettingsToggle,
+} from '@/components/settings/SettingsPrimitives';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 
@@ -88,53 +91,23 @@ export function AccessAndMaintenanceSettings({ settings }: { settings: SystemAcc
     }
 
     return (
-        <form onSubmit={handleSubmit} className="space-y-6">
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                        <UserPlus className="size-4 text-[var(--accent-fg)]" />
-                        <span>{t('systemSettings.access.registrationTitle')}</span>
-                    </CardTitle>
-                    <CardDescription>{t('systemSettings.access.registrationDesc')}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="flex items-start justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-                        <div className="space-y-1">
-                            <Label htmlFor="allow-public-registration" className="text-sm font-medium">
-                                {t('systemSettings.access.publicRegistrationLabel')}
-                            </Label>
-                            <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-                                {t('systemSettings.access.publicRegistrationHelp')}
-                            </p>
-                        </div>
-                        <Switch
-                            id="allow-public-registration"
-                            checked={allowPublicRegistration}
-                            onCheckedChange={setAllowPublicRegistration}
-                        />
-                    </div>
-
-                    <div
-                        className={`flex items-start gap-2.5 rounded-md border px-3.5 py-2.5 text-xs ${
-                            allowPublicRegistration
-                                ? 'border-[var(--success-fg)]/25 bg-[var(--success-bg)] text-[var(--success-fg)]'
-                                : 'border-[var(--border-default)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                        }`}
+        <form onSubmit={handleSubmit}>
+            <SettingsCard>
+                <SettingsToggle
+                    id="allow-public-registration"
+                    icon={UserPlus}
+                    label={t('systemSettings.access.publicRegistrationLabel')}
+                    description={t('systemSettings.access.publicRegistrationHelp')}
+                    checked={allowPublicRegistration}
+                    onCheckedChange={setAllowPublicRegistration}
+                    className="border-t-0"
+                >
+                    <SettingsField
+                        id="allowed-signup-domains"
+                        label={t('systemSettings.access.allowedDomainsLabel')}
+                        hint={t('systemSettings.access.allowedDomainsHelp')}
+                        error={errors.allowed_signup_domains}
                     >
-                        {allowPublicRegistration ? (
-                            <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
-                        ) : (
-                            <Lock className="mt-0.5 size-4 shrink-0 text-[var(--text-muted)]" />
-                        )}
-                        <span>
-                            {allowPublicRegistration
-                                ? t('systemSettings.access.registrationOpenNote')
-                                : t('systemSettings.access.registrationClosedNote')}
-                        </span>
-                    </div>
-
-                    <div className="space-y-1.5">
-                        <Label htmlFor="allowed-signup-domains">{t('systemSettings.access.allowedDomainsLabel')}</Label>
                         <Textarea
                             id="allowed-signup-domains"
                             rows={3}
@@ -143,88 +116,46 @@ export function AccessAndMaintenanceSettings({ settings }: { settings: SystemAcc
                             placeholder={'company.com\nsubsidiary.vn'}
                             className="font-mono text-xs"
                         />
-                        <p className="text-xs text-[var(--text-muted)]">
-                            {t('systemSettings.access.allowedDomainsHelp')}
-                        </p>
-                        {parsedDomains.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5 pt-1">
-                                {parsedDomains.map((domain) => (
-                                    <Badge key={domain} variant="outline" className="font-mono text-[11px]">
-                                        @{domain}
-                                    </Badge>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-                </CardContent>
-            </Card>
-
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                        <KeyRound className="size-4 text-[var(--accent-fg)]" />
-                        <span>{t('systemSettings.access.passwordLoginTitle')}</span>
-                    </CardTitle>
-                    <CardDescription>{t('systemSettings.access.passwordLoginDesc')}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                    <div className="flex items-start justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-                        <div className="space-y-1">
-                            <Label htmlFor="allow-password-login" className="text-sm font-medium">
-                                {t('systemSettings.access.passwordLoginLabel')}
-                            </Label>
-                            <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-                                {t('systemSettings.access.passwordLoginHelp')}
-                            </p>
+                    </SettingsField>
+                    {parsedDomains.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                            {parsedDomains.map((domain) => (
+                                <Badge key={domain} variant="outline" className="font-mono text-[11px] break-all">
+                                    @{domain}
+                                </Badge>
+                            ))}
                         </div>
-                        <Switch
-                            id="allow-password-login"
-                            checked={allowPasswordLogin}
-                            onCheckedChange={setAllowPasswordLogin}
-                        />
-                    </div>
+                    )}
+                </SettingsToggle>
 
+                <SettingsToggle
+                    id="allow-password-login"
+                    icon={KeyRound}
+                    label={t('systemSettings.access.passwordLoginLabel')}
+                    description={t('systemSettings.access.passwordLoginHelp')}
+                    checked={allowPasswordLogin}
+                    onCheckedChange={setAllowPasswordLogin}
+                >
                     {!allowPasswordLogin && (
-                        <div className="flex items-start gap-2.5 rounded-md border border-[var(--warning-fg)]/25 bg-[var(--warning-bg)] px-3.5 py-2.5 text-xs text-[var(--warning-fg)]">
-                            <Shield className="mt-0.5 size-4 shrink-0" />
-                            <span>{t('systemSettings.access.passwordBreakGlassNote')}</span>
-                        </div>
+                        <SettingsNote icon={Shield} tone="warning">
+                            {t('systemSettings.access.passwordBreakGlassNote')}
+                        </SettingsNote>
                     )}
-                </CardContent>
-            </Card>
+                </SettingsToggle>
 
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                        <Wrench className="size-4 text-[var(--warning-fg)]" />
-                        <span>{t('systemSettings.access.maintenanceTitle')}</span>
-                    </CardTitle>
-                    <CardDescription>{t('systemSettings.access.maintenanceDesc')}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="flex items-start justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-                        <div className="space-y-1">
-                            <Label htmlFor="maintenance-mode" className="text-sm font-medium">
-                                {t('systemSettings.access.maintenanceToggleLabel')}
-                            </Label>
-                            <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-                                {t('systemSettings.access.maintenanceToggleHelp')}
-                            </p>
-                        </div>
-                        <Switch id="maintenance-mode" checked={maintenanceMode} onCheckedChange={setMaintenanceMode} />
-                    </div>
-
-                    {maintenanceMode && (
-                        <div className="flex items-start gap-2.5 rounded-md border border-[var(--warning-fg)]/25 bg-[var(--warning-bg)] px-3.5 py-2.5 text-xs text-[var(--warning-fg)]">
-                            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                            <span>{t('systemSettings.access.maintenanceActiveNote')}</span>
-                        </div>
-                    )}
-
-                    <div className="space-y-1.5">
-                        <Label htmlFor="maintenance-message">
-                            {t('systemSettings.access.maintenanceMessageLabel')}
-                        </Label>
+                <SettingsToggle
+                    id="maintenance-mode"
+                    icon={Wrench}
+                    label={t('systemSettings.access.maintenanceToggleLabel')}
+                    description={t('systemSettings.access.maintenanceToggleHelp')}
+                    checked={maintenanceMode}
+                    onCheckedChange={setMaintenanceMode}
+                >
+                    <SettingsField
+                        id="maintenance-message"
+                        label={t('systemSettings.access.maintenanceMessageLabel')}
+                        error={errors.maintenance_message}
+                    >
                         <Textarea
                             id="maintenance-message"
                             rows={3}
@@ -233,33 +164,16 @@ export function AccessAndMaintenanceSettings({ settings }: { settings: SystemAcc
                             placeholder={t('maintenance.defaultMessage')}
                             maxLength={1000}
                         />
-                        {errors.maintenance_message && (
-                            <p className="text-xs text-[var(--danger-fg)]">{errors.maintenance_message}</p>
-                        )}
-                    </div>
-                </CardContent>
+                    </SettingsField>
+                </SettingsToggle>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 px-5 py-3">
-                    <span className="text-xs text-[var(--text-muted)]">
-                        {isDirty ? t('systemSettings.actions.unsavedHint') : '\u00A0'}
-                    </span>
-                    <div className="flex items-center gap-2">
-                        {isDirty && (
-                            <Button type="button" size="sm" variant="ghost" onClick={resetForm} disabled={saving}>
-                                {t('systemSettings.actions.discard')}
-                            </Button>
-                        )}
-                        <Button
-                            type="submit"
-                            size="sm"
-                            disabled={saving || !isDirty}
-                            data-testid="save-access-settings"
-                        >
-                            {saving ? t('common.saving') : t('common.save')}
-                        </Button>
-                    </div>
-                </div>
-            </Card>
+                <SettingsSaveBar
+                    dirty={isDirty}
+                    processing={saving}
+                    onDiscard={resetForm}
+                    data-testid="save-access-settings"
+                />
+            </SettingsCard>
         </form>
     );
 }

@@ -169,14 +169,15 @@ export default function SystemSettings({
 
     const activeSocialCount = socialProviders.filter((p) => p.effective_mode === 'live').length;
     const socialBadge = socialProviders.length > 0 ? `${activeSocialCount}/${socialProviders.length}` : undefined;
-    const storageDriverLabel = storageSettings.storage_driver === 's3' ? 'S3' : 'Local';
+    const storageDriverLabel =
+        storageSettings.storage_driver === 's3' ? 'S3' : t('systemSettings.storage.driverLocalShort');
     const mailDriverLabel =
         mailSettings.mail_driver === 'smtp'
             ? 'SMTP'
             : mailSettings.mail_driver === 'resend'
               ? 'Resend'
               : mailSettings.mail_driver === 'log'
-                ? 'Log'
+                ? t('systemSettings.mail.driverLogShort')
                 : 'Env';
 
     const sectionMeta: Record<SystemSettingsInlineSection, { title: string; subtitle: string }> = {

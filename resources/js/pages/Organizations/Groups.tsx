@@ -1,11 +1,20 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { Plus, Trash2, UserPlus } from 'lucide-react';
+import { Plus, Trash2, UserPlus, UsersRound, X } from 'lucide-react';
 import { useState } from 'react';
+import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
+import { EmptyState } from '@/components/empty/EmptyState';
+import {
+    SettingsCard,
+    SettingsField,
+    SettingsPageHeader,
+    SettingsRow,
+    SettingsRows,
+} from '@/components/settings/SettingsPrimitives';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
@@ -24,160 +33,233 @@ export default function OrganizationGroups({
     canManage: boolean;
 }) {
     const { t } = useTranslation();
-    const [selectedUsers, setSelectedUsers] = useState<Record<number, string>>({});
+    const [creating, setCreating] = useState(false);
+    const [deleteTarget, setDeleteTarget] = useState<GroupDto | null>(null);
 
-    const form = useForm({
-        name: '',
-        description: '',
-    });
-
-    const submitGroup = (e: React.FormEvent) => {
-        e.preventDefault();
-        form.post('/organizations/groups', {
-            onSuccess: () => form.reset(),
-        });
-    };
-
-    const addMember = (groupId: number) => {
-        const uid = selectedUsers[groupId] || (orgUsers[0]?.id ? String(orgUsers[0].id) : '');
-        if (!uid) return;
-        router.post(`/organizations/groups/${groupId}/members`, { user_id: Number(uid) });
+    const confirmDelete = () => {
+        if (!deleteTarget) return;
+        router.delete(`/organizations/groups/${deleteTarget.id}`);
+        setDeleteTarget(null);
     };
 
     return (
         <OrgAdminLayout>
             <Head title={t('orgs.groupsTitle')} />
-            <div className="space-y-6">
-                <div>
-                    <h1 className="text-2xl font-bold tracking-tight">{t('orgs.groupsTitle')}</h1>
-                    <p className="text-sm text-[var(--text-muted)]">
-                        {organization.name} · {t('orgs.groupsSubtitle')}
-                    </p>
-                </div>
+            <SettingsPageHeader
+                icon={UsersRound}
+                title={t('orgs.groupsTitle')}
+                subtitle={`${organization.name} · ${t('orgs.groupsSubtitle')}`}
+            />
 
-                {canManage && (
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>{t('orgs.createGroup')}</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <form onSubmit={submitGroup} className="grid gap-3 sm:grid-cols-3">
-                                <div className="space-y-1">
-                                    <Label htmlFor="grp-name">{t('common.name')}</Label>
-                                    <Input
-                                        id="grp-name"
-                                        value={form.data.name}
-                                        onChange={(e) => form.setData('name', e.target.value)}
-                                        placeholder="qa-engineers"
-                                        required
-                                    />
-                                    {form.errors.name && (
-                                        <p className="text-xs text-[var(--danger-fg)]">{form.errors.name}</p>
-                                    )}
-                                </div>
-                                <div className="space-y-1">
-                                    <Label htmlFor="grp-desc">{t('common.description')}</Label>
-                                    <Input
-                                        id="grp-desc"
-                                        value={form.data.description}
-                                        onChange={(e) => form.setData('description', e.target.value)}
-                                    />
-                                </div>
-                                <div className="flex items-end">
-                                    <Button type="submit" size="sm" disabled={form.processing}>
-                                        <Plus className="h-4 w-4" />
-                                        <span>{t('orgs.createGroup')}</span>
-                                    </Button>
-                                </div>
-                            </form>
-                        </CardContent>
-                    </Card>
-                )}
-
-                <div className="space-y-4">
-                    {groups.map((group) => (
-                        <Card key={group.id}>
-                            <CardHeader className="flex-row items-center justify-between space-y-0">
-                                <div>
-                                    <CardTitle className="flex items-center gap-2 text-base">
-                                        <span>{group.name}</span>
-                                        <Badge variant="outline" className="font-mono text-[11px]">
+            {groups.length === 0 ? (
+                <EmptyState
+                    variant="teams"
+                    title={t('orgs.noGroups')}
+                    description={t('orgs.groupsSubtitle')}
+                    actionLabel={canManage ? t('orgs.createGroup') : undefined}
+                    onAction={canManage ? () => setCreating(true) : undefined}
+                />
+            ) : (
+                <SettingsCard
+                    title={t('orgs.allGroups')}
+                    count={groups.length}
+                    action={
+                        canManage && (
+                            <Button type="button" size="sm" onClick={() => setCreating(true)}>
+                                <Plus className="h-4 w-4" />
+                                {t('orgs.createGroup')}
+                            </Button>
+                        )
+                    }
+                >
+                    <SettingsRows>
+                        {groups.map((group) => (
+                            <SettingsRow
+                                key={group.id}
+                                icon={UsersRound}
+                                title={group.name}
+                                meta={
+                                    <>
+                                        <span className="font-mono text-xs font-normal text-[var(--text-muted)] wrap-anywhere">
                                             {group.slug}
-                                        </Badge>
-                                        {group.is_system && <Badge variant="primary">{t('common.system')}</Badge>}
-                                    </CardTitle>
-                                    {group.description && <CardDescription>{group.description}</CardDescription>}
-                                </div>
-                                {canManage && !group.is_system && (
-                                    <Button
-                                        type="button"
-                                        size="icon"
-                                        variant="ghost"
-                                        onClick={() => router.delete(`/organizations/groups/${group.id}`)}
-                                    >
-                                        <Trash2 className="h-4 w-4 text-[var(--danger-fg)]" />
-                                    </Button>
-                                )}
-                            </CardHeader>
-                            <CardContent className="space-y-3">
-                                {canManage && orgUsers.length > 0 && (
-                                    <div className="flex items-center gap-2">
-                                        <div className="w-64">
-                                            <Select
-                                                value={selectedUsers[group.id] || String(orgUsers[0].id)}
-                                                onValueChange={(val) =>
-                                                    setSelectedUsers((prev) => ({ ...prev, [group.id]: val }))
-                                                }
-                                            >
-                                                <SelectTrigger>
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {orgUsers.map((u) => (
-                                                        <SelectItem key={u.id} value={String(u.id)}>
-                                                            {u.name}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            onClick={() => addMember(group.id)}
-                                        >
-                                            <UserPlus className="h-3.5 w-3.5" />
-                                            <span>{t('common.add')}</span>
-                                        </Button>
-                                    </div>
-                                )}
-
-                                <div className="flex flex-wrap gap-2">
-                                    {group.members.map((m) => (
-                                        <Badge key={m.id} variant="default" className="gap-1.5 py-1 px-2.5">
-                                            <span>{m.name}</span>
-                                            {canManage && (
-                                                <button
+                                        </span>
+                                        {group.is_system && <Badge>{t('common.system')}</Badge>}
+                                    </>
+                                }
+                                description={group.description}
+                                actions={
+                                    canManage && (
+                                        <>
+                                            {orgUsers.length > 0 && <AddMember group={group} users={orgUsers} />}
+                                            {!group.is_system && (
+                                                <Button
                                                     type="button"
-                                                    onClick={() =>
-                                                        router.delete(
-                                                            `/organizations/groups/${group.id}/members/${m.user_id}`,
-                                                        )
-                                                    }
-                                                    className="ml-1 text-[var(--text-muted)] hover:text-[var(--danger-fg)] cursor-pointer"
+                                                    size="icon"
+                                                    variant="ghost"
+                                                    title={t('common.delete')}
+                                                    aria-label={`${t('common.delete')}: ${group.name}`}
+                                                    className="text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                                                    onClick={() => setDeleteTarget(group)}
                                                 >
-                                                    ×
-                                                </button>
+                                                    <Trash2 className="h-4 w-4" />
+                                                </Button>
                                             )}
-                                        </Badge>
-                                    ))}
-                                </div>
-                            </CardContent>
-                        </Card>
-                    ))}
-                </div>
-            </div>
+                                        </>
+                                    )
+                                }
+                            >
+                                <GroupMembers group={group} canManage={canManage} />
+                            </SettingsRow>
+                        ))}
+                    </SettingsRows>
+                </SettingsCard>
+            )}
+
+            {canManage && <CreateGroupDialog open={creating} onOpenChange={setCreating} />}
+
+            <ConfirmDialog
+                open={deleteTarget !== null}
+                onOpenChange={(open) => !open && setDeleteTarget(null)}
+                title={deleteTarget ? `${t('common.delete')}: ${deleteTarget.name}` : ''}
+                description={t('common.confirmDeleteDesc')}
+                confirmLabel={t('common.delete')}
+                cancelLabel={t('common.cancel')}
+                destructive
+                onConfirm={confirmDelete}
+            />
         </OrgAdminLayout>
+    );
+}
+
+function GroupMembers({ group, canManage }: { group: GroupDto; canManage: boolean }) {
+    const { t } = useTranslation();
+
+    if (group.members.length === 0) {
+        return <p className="mt-2 text-xs text-[var(--text-muted)] sm:pl-12">{t('ui.noMembers')}</p>;
+    }
+
+    return (
+        <ul className="mt-2.5 flex flex-wrap gap-1.5 sm:pl-12">
+            {group.members.map((m) => (
+                <li
+                    key={m.id}
+                    className="inline-flex min-h-7 items-center rounded-md bg-[var(--bg-subtle)] pl-2.5 text-xs font-medium text-[var(--text-secondary)]"
+                >
+                    <span className={canManage ? undefined : 'pr-2.5'}>{m.name}</span>
+                    {canManage && (
+                        <button
+                            type="button"
+                            title={t('common.remove')}
+                            aria-label={`${t('common.remove')}: ${m.name}`}
+                            onClick={() => router.delete(`/organizations/groups/${group.id}/members/${m.user_id}`)}
+                            className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--danger-fg)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:outline-none max-sm:size-9"
+                        >
+                            <X className="size-3" />
+                        </button>
+                    )}
+                </li>
+            ))}
+        </ul>
+    );
+}
+
+function AddMember({ group, users }: { group: GroupDto; users: UserSummary[] }) {
+    const { t } = useTranslation();
+    const [open, setOpen] = useState(false);
+    const [userId, setUserId] = useState(String(users[0].id));
+
+    const add = () => {
+        router.post(`/organizations/groups/${group.id}/members`, { user_id: Number(userId) });
+        setOpen(false);
+    };
+
+    return (
+        <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+                <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    aria-label={`${t('search.admin.addMember')}: ${group.name}`}
+                >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    {t('search.admin.addMember')}
+                </Button>
+            </PopoverTrigger>
+            <PopoverContent className="flex w-72 max-w-[calc(100vw-2rem)] items-center gap-2 p-3" align="end">
+                <Select value={userId} onValueChange={setUserId}>
+                    <SelectTrigger className="min-w-0 flex-1" aria-label={t('common.member')}>
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {users.map((u) => (
+                            <SelectItem key={u.id} value={String(u.id)}>
+                                {u.name}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+                <Button type="button" onClick={add}>
+                    {t('common.add')}
+                </Button>
+            </PopoverContent>
+        </Popover>
+    );
+}
+
+function CreateGroupDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+    const { t } = useTranslation();
+    const form = useForm({
+        name: '',
+        description: '',
+    });
+
+    const submit = (e: React.FormEvent) => {
+        e.preventDefault();
+        form.post('/organizations/groups', {
+            onSuccess: () => {
+                form.reset();
+                onOpenChange(false);
+            },
+        });
+    };
+
+    return (
+        <Dialog open={open} onOpenChange={onOpenChange}>
+            <DialogContent
+                header={
+                    <DialogHeader>
+                        <DialogTitle>{t('orgs.createGroup')}</DialogTitle>
+                    </DialogHeader>
+                }
+            >
+                <form onSubmit={submit} className="space-y-4">
+                    <SettingsField id="grp-name" label={t('common.name')} error={form.errors.name}>
+                        <Input
+                            id="grp-name"
+                            value={form.data.name}
+                            onChange={(e) => form.setData('name', e.target.value)}
+                            placeholder="qa-engineers"
+                            required
+                        />
+                    </SettingsField>
+                    <SettingsField id="grp-desc" label={t('common.description')} error={form.errors.description}>
+                        <Input
+                            id="grp-desc"
+                            value={form.data.description}
+                            onChange={(e) => form.setData('description', e.target.value)}
+                        />
+                    </SettingsField>
+                    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                        <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+                            {t('common.cancel')}
+                        </Button>
+                        <Button type="submit" disabled={form.processing}>
+                            {t('orgs.createGroup')}
+                        </Button>
+                    </div>
+                </form>
+            </DialogContent>
+        </Dialog>
     );
 }

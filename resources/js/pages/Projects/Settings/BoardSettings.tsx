@@ -1,16 +1,25 @@
 import { Head, router } from '@inertiajs/react';
-import { ArrowDown, ArrowUp, Plus, Save, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { quickFilterJqlMode, readWipLimits, toggleColumnStatus } from '@/components/boards/boardView';
-import { Badge } from '@/components/ui/badge';
+import { StatusCategoryIcon } from '@/components/issues/StatusWorkflowModals';
+import {
+    SettingsBody,
+    SettingsCard,
+    SettingsEmpty,
+    SettingsField,
+    SettingsNote,
+    SettingsRows,
+    SettingsSaveBar,
+    SettingsToggle,
+} from '@/components/settings/SettingsPrimitives';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { useTranslation } from '@/i18n';
-import { ProjectLayout } from '@/layouts/ProjectLayout';
+import { type TranslationKey, useTranslation } from '@/i18n';
+import { ProjectSettingsLayout } from '@/layouts/ProjectSettingsLayout';
+import { cn } from '@/lib/utils';
 import type {
     BoardColumnDto,
     BoardDto,
@@ -19,8 +28,16 @@ import type {
     ExtendedBoardCardLayout,
     SwimlaneQueryItem,
 } from '@/types/board';
-import type { StatusDto } from '@/types/issue';
+import type { StatusCategory, StatusDto } from '@/types/issue';
 import type { Project } from '@/types/org';
+
+const CATEGORY_KEYS: Record<StatusCategory, TranslationKey> = {
+    to_do: 'agile.board.categoryToDo',
+    in_progress: 'agile.board.categoryInProgress',
+    done: 'agile.board.categoryDone',
+};
+
+const DELETE_BUTTON = 'text-[var(--text-muted)] hover:text-[var(--danger-fg)] max-sm:size-10';
 
 export default function BoardSettingsPage({
     project,
@@ -88,6 +105,9 @@ export default function BoardSettingsPage({
     const [conflict, setConflict] = useState(false);
     const [expectedSnapshot] = useState({ metadataFingerprint, columnsFingerprint, quickFiltersFingerprint });
 
+    const draft = JSON.stringify({ boardName, swimlaneBy, swimlaneQueries, cardLayout, columns, quickFilters });
+    const [savedDraft] = useState(draft);
+
     const moveColumn = (idx: number, dir: -1 | 1) => {
         const nextIdx = idx + dir;
         if (nextIdx < 0 || nextIdx >= columns.length) return;
@@ -101,6 +121,17 @@ export default function BoardSettingsPage({
     const mappedStatuses = columns.flatMap((column) => column.status_ids);
     const duplicateStatuses = new Set(mappedStatuses).size !== mappedStatuses.length;
     const invalidColumns = duplicateStatuses || limits.includes(null);
+
+    type ColumnDraft = (typeof columns)[number];
+    const updateColumn = (idx: number, patch: Partial<ColumnDraft>) =>
+        setColumns((prev) => prev.map((column, i) => (i === idx ? { ...column, ...patch } : column)));
+
+    type QuickFilterDraft = (typeof quickFilters)[number];
+    const updateQuickFilter = (idx: number, patch: Partial<QuickFilterDraft>) =>
+        setQuickFilters((prev) => prev.map((filter, i) => (i === idx ? { ...filter, ...patch } : filter)));
+
+    const updateSwimlaneQuery = (idx: number, patch: Partial<SwimlaneQueryItem>) =>
+        setSwimlaneQueries((prev) => prev.map((query, i) => (i === idx ? { ...query, ...patch } : query)));
 
     const addColumn = () => {
         setColumns((prev) => [...prev, { name: t('ui.newColumnDefault'), min_wip: '', max_wip: '', status_ids: [] }]);
@@ -207,60 +238,35 @@ export default function BoardSettingsPage({
     ];
 
     return (
-        <ProjectLayout project={project}>
+        <ProjectSettingsLayout
+            project={project}
+            activeSection="board-settings"
+            onSelectSection={(section) => router.visit(`/projects/${project.id}/settings?section=${section}`)}
+            canAdminister={canAdminister}
+            title={<span data-testid="board-settings-title">{t('agile.boardSettings.title')}</span>}
+            subtitle={t('agile.boardSettings.subtitle')}
+        >
             <Head title={`${project.key} · ${t('agile.boardSettings.title')}`} />
             <form onSubmit={handleSave} className="space-y-6">
-                <div className="flex items-center justify-between gap-3">
-                    <div>
-                        <h1 className="text-2xl font-bold tracking-tight" data-testid="board-settings-title">
-                            {t('agile.boardSettings.title')}
-                        </h1>
-                        <p className="text-sm text-[var(--text-muted)]">
-                            {project.name} ({project.key})
-                        </p>
-                    </div>
-                    {canAdminister && (
-                        <Button
-                            type="submit"
-                            disabled={saving || invalidColumns || conflict}
-                            data-testid="save-board-settings-btn"
-                            className="gap-1.5"
-                        >
-                            <Save className="h-4 w-4" />
-                            <span>{saving ? t('common.saving') : t('agile.boardSettings.saveSettings')}</span>
-                        </Button>
-                    )}
-                </div>
-                {conflict && (
-                    <p role="alert" className="text-sm text-[var(--danger-fg)]">
-                        {t('agile.boardSettings.concurrentChange')}
-                    </p>
-                )}
-
-                {/* General & Swimlanes */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="text-base">{t('agile.boardSettings.generalTitle')}</CardTitle>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
+                <SettingsCard title={t('agile.boardSettings.generalTitle')}>
+                    <SettingsBody>
                         <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="space-y-1">
-                                <Label>{t('agile.boardSettings.boardName')}</Label>
+                            <SettingsField id="board-name" label={t('agile.boardSettings.boardName')}>
                                 <Input
+                                    id="board-name"
                                     disabled={!canAdminister}
                                     value={boardName}
                                     onChange={(e) => setBoardName(e.target.value)}
                                     required
                                 />
-                            </div>
-                            <div className="space-y-1">
-                                <Label>{t('agile.board.swimlanes')}</Label>
+                            </SettingsField>
+                            <SettingsField id="board-swimlanes" label={t('agile.board.swimlanes')}>
                                 <Select
                                     disabled={!canAdminister}
                                     value={swimlaneBy}
                                     onValueChange={(v: BoardSwimlaneBy) => setSwimlaneBy(v)}
                                 >
-                                    <SelectTrigger data-testid="swimlane-select">
+                                    <SelectTrigger id="board-swimlanes" data-testid="swimlane-select">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -277,143 +283,156 @@ export default function BoardSettingsPage({
                                         <SelectItem value="query">{t('agile.board.swimlaneQuery')}</SelectItem>
                                     </SelectContent>
                                 </Select>
-                            </div>
+                            </SettingsField>
                         </div>
+                    </SettingsBody>
 
-                        {swimlaneBy === 'query' && (
-                            <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-                                <div className="flex items-center justify-between">
-                                    <Label className="text-xs">{t('ui.querySwimlanes')}</Label>
-                                    {canAdminister && (
-                                        <Button type="button" size="sm" variant="outline" onClick={addSwimlaneQuery}>
-                                            <Plus className="h-3.5 w-3.5 mr-1" />
-                                            {t('ui.addQueryLane')}
-                                        </Button>
-                                    )}
-                                </div>
-                                {swimlaneQueries.map((sq, idx) => (
-                                    <div key={idx} className="flex items-center gap-2">
-                                        <Input
-                                            disabled={!canAdminister}
-                                            value={sq.name}
-                                            onChange={(e) =>
-                                                setSwimlaneQueries((prev) =>
-                                                    prev.map((q, i) =>
-                                                        i === idx ? { ...q, name: e.target.value } : q,
-                                                    ),
-                                                )
-                                            }
-                                            placeholder={t('ui.laneNamePlaceholder')}
-                                            className="h-8 text-xs"
-                                        />
-                                        <Input
-                                            disabled={!canAdminister}
-                                            value={String((sq.filter_spec?.priority as string) ?? '')}
-                                            onChange={(e) =>
-                                                setSwimlaneQueries((prev) =>
-                                                    prev.map((q, i) =>
-                                                        i === idx
-                                                            ? { ...q, filter_spec: { priority: e.target.value } }
-                                                            : q,
-                                                    ),
-                                                )
-                                            }
-                                            placeholder={t('ui.prioritySlugPlaceholder')}
-                                            className="h-8 text-xs"
-                                        />
-                                        <Input
-                                            disabled={!canAdminister}
-                                            value={sq.jql ?? ''}
-                                            onChange={(e) =>
-                                                setSwimlaneQueries((prev) =>
-                                                    prev.map((q, i) => (i === idx ? { ...q, jql: e.target.value } : q)),
-                                                )
-                                            }
-                                            placeholder="JQL (e.g. priority = High)"
-                                            className="h-8 font-mono text-xs"
-                                        />
-                                        {canAdminister && (
-                                            <Button
-                                                type="button"
-                                                size="icon"
-                                                variant="ghost"
-                                                aria-label={t('ui.deleteSwimlane')}
-                                                title={t('ui.deleteSwimlane')}
-                                                onClick={() =>
-                                                    setSwimlaneQueries((prev) => prev.filter((_, i) => i !== idx))
-                                                }
-                                                className="h-8 w-8 text-[var(--danger-fg)]"
-                                            >
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            </Button>
-                                        )}
-                                    </div>
-                                ))}
+                    {swimlaneBy === 'query' && (
+                        <>
+                            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] px-5 py-3">
+                                <h3 className="text-xs font-semibold text-[var(--text-primary)]">
+                                    {t('ui.querySwimlanes')}
+                                </h3>
+                                {canAdminister && (
+                                    <Button type="button" size="sm" variant="outline" onClick={addSwimlaneQuery}>
+                                        <Plus className="size-3.5" />
+                                        {t('ui.addQueryLane')}
+                                    </Button>
+                                )}
                             </div>
-                        )}
-                    </CardContent>
-                </Card>
+                            {swimlaneQueries.length === 0 ? (
+                                <SettingsEmpty>{t('agile.boardSettings.noQueryLanes')}</SettingsEmpty>
+                            ) : (
+                                <SettingsRows>
+                                    {swimlaneQueries.map((sq, idx) => (
+                                        <li key={idx} className="flex items-end gap-2 px-5 py-4">
+                                            <div className="grid min-w-0 flex-1 gap-3 sm:grid-cols-3">
+                                                <SettingsField
+                                                    id={`lane-name-${idx}`}
+                                                    label={t('ui.laneNamePlaceholder')}
+                                                >
+                                                    <Input
+                                                        id={`lane-name-${idx}`}
+                                                        disabled={!canAdminister}
+                                                        value={sq.name}
+                                                        onChange={(e) =>
+                                                            updateSwimlaneQuery(idx, { name: e.target.value })
+                                                        }
+                                                    />
+                                                </SettingsField>
+                                                <SettingsField
+                                                    id={`lane-priority-${idx}`}
+                                                    label={t('ui.prioritySlugPlaceholder')}
+                                                >
+                                                    <Input
+                                                        id={`lane-priority-${idx}`}
+                                                        disabled={!canAdminister}
+                                                        value={String((sq.filter_spec?.priority as string) ?? '')}
+                                                        onChange={(e) =>
+                                                            updateSwimlaneQuery(idx, {
+                                                                filter_spec: { priority: e.target.value },
+                                                            })
+                                                        }
+                                                    />
+                                                </SettingsField>
+                                                <SettingsField id={`lane-jql-${idx}`} label={'JQL'}>
+                                                    <Input
+                                                        id={`lane-jql-${idx}`}
+                                                        disabled={!canAdminister}
+                                                        value={sq.jql ?? ''}
+                                                        onChange={(e) =>
+                                                            updateSwimlaneQuery(idx, { jql: e.target.value })
+                                                        }
+                                                        placeholder="priority = High"
+                                                        className="font-mono text-xs"
+                                                    />
+                                                </SettingsField>
+                                            </div>
+                                            {canAdminister && (
+                                                <Button
+                                                    type="button"
+                                                    size="icon"
+                                                    variant="ghost"
+                                                    aria-label={t('ui.deleteSwimlane')}
+                                                    title={t('ui.deleteSwimlane')}
+                                                    onClick={() =>
+                                                        setSwimlaneQueries((prev) => prev.filter((_, i) => i !== idx))
+                                                    }
+                                                    className={DELETE_BUTTON}
+                                                >
+                                                    <Trash2 className="size-4" />
+                                                </Button>
+                                            )}
+                                        </li>
+                                    ))}
+                                </SettingsRows>
+                            )}
+                        </>
+                    )}
+                </SettingsCard>
 
-                {/* Columns & Multi-status mapping & WIP */}
-                <Card id="board-columns">
-                    <CardHeader className="flex flex-row items-center justify-between">
-                        <CardTitle className="text-base">{t('agile.boardSettings.columnsTitle')}</CardTitle>
-                        {canAdminister && (
+                <SettingsCard
+                    id="board-columns"
+                    className="scroll-mt-20"
+                    title={t('agile.boardSettings.columnsTitle')}
+                    count={columns.length}
+                    action={
+                        canAdminister && (
                             <Button type="button" size="sm" variant="outline" onClick={addColumn}>
-                                <Plus className="h-3.5 w-3.5 mr-1" />
+                                <Plus className="size-3.5" />
                                 {t('agile.boardSettings.addColumn')}
                             </Button>
-                        )}
-                    </CardHeader>
-                    <CardContent className="space-y-3">
+                        )
+                    }
+                >
+                    {duplicateStatuses && (
+                        <SettingsBody>
+                            <SettingsNote role="alert" tone="danger">
+                                {t('agile.board.duplicateStatusMapping')}
+                            </SettingsNote>
+                        </SettingsBody>
+                    )}
+                    <SettingsRows>
                         {columns.map((col, idx) => (
-                            <div
-                                key={idx}
-                                className="rounded-lg border border-[var(--border-default)] p-3 space-y-3"
-                                data-testid={`settings-column-${idx}`}
-                            >
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <Input
-                                        disabled={!canAdminister}
-                                        value={col.name}
-                                        onChange={(e) =>
-                                            setColumns((prev) =>
-                                                prev.map((c, i) => (i === idx ? { ...c, name: e.target.value } : c)),
-                                            )
-                                        }
-                                        className="w-48 h-8 text-xs font-semibold"
-                                        placeholder={t('agile.boardSettings.columnName')}
-                                        required
-                                    />
-                                    <Input
-                                        type="number"
-                                        min="0"
-                                        disabled={!canAdminister}
-                                        value={col.min_wip}
-                                        onChange={(e) =>
-                                            setColumns((prev) =>
-                                                prev.map((c, i) => (i === idx ? { ...c, min_wip: e.target.value } : c)),
-                                            )
-                                        }
-                                        className="w-24 h-8 text-xs"
-                                        placeholder={t('agile.boardSettings.minWip')}
-                                    />
-                                    <Input
-                                        type="number"
-                                        min="0"
-                                        disabled={!canAdminister}
-                                        value={col.max_wip}
-                                        onChange={(e) =>
-                                            setColumns((prev) =>
-                                                prev.map((c, i) => (i === idx ? { ...c, max_wip: e.target.value } : c)),
-                                            )
-                                        }
-                                        className="w-24 h-8 text-xs"
-                                        placeholder={t('agile.boardSettings.maxWip')}
-                                    />
-
+                            <li key={idx} className="space-y-3 px-5 py-4" data-testid={`settings-column-${idx}`}>
+                                <div className="flex flex-wrap items-end gap-3">
+                                    <div className="grid min-w-0 flex-1 basis-64 grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1fr)_7rem_7rem]">
+                                        <SettingsField
+                                            id={`column-name-${idx}`}
+                                            label={t('agile.boardSettings.columnName')}
+                                            className="max-sm:col-span-2"
+                                        >
+                                            <Input
+                                                id={`column-name-${idx}`}
+                                                disabled={!canAdminister}
+                                                value={col.name}
+                                                onChange={(e) => updateColumn(idx, { name: e.target.value })}
+                                                required
+                                            />
+                                        </SettingsField>
+                                        <SettingsField id={`column-min-${idx}`} label={t('agile.boardSettings.minWip')}>
+                                            <Input
+                                                id={`column-min-${idx}`}
+                                                disabled={!canAdminister}
+                                                value={col.min_wip}
+                                                onChange={(e) => updateColumn(idx, { min_wip: e.target.value })}
+                                                type="number"
+                                                min="0"
+                                            />
+                                        </SettingsField>
+                                        <SettingsField id={`column-max-${idx}`} label={t('agile.boardSettings.maxWip')}>
+                                            <Input
+                                                id={`column-max-${idx}`}
+                                                disabled={!canAdminister}
+                                                value={col.max_wip}
+                                                onChange={(e) => updateColumn(idx, { max_wip: e.target.value })}
+                                                type="number"
+                                                min="0"
+                                            />
+                                        </SettingsField>
+                                    </div>
                                     {canAdminister && (
-                                        <div className="ml-auto flex items-center gap-1">
+                                        <div className="flex items-center gap-1 max-sm:ml-auto">
                                             <Button
                                                 type="button"
                                                 size="icon"
@@ -422,9 +441,9 @@ export default function BoardSettingsPage({
                                                 title={t('ui.moveUp')}
                                                 onClick={() => moveColumn(idx, -1)}
                                                 disabled={idx === 0}
-                                                className="h-7 w-7"
+                                                className="max-sm:size-10"
                                             >
-                                                <ArrowUp className="h-3.5 w-3.5" />
+                                                <ArrowUp className="size-4" />
                                             </Button>
                                             <Button
                                                 type="button"
@@ -434,222 +453,240 @@ export default function BoardSettingsPage({
                                                 title={t('ui.moveDown')}
                                                 onClick={() => moveColumn(idx, 1)}
                                                 disabled={idx === columns.length - 1}
-                                                className="h-7 w-7"
+                                                className="max-sm:size-10"
                                             >
-                                                <ArrowDown className="h-3.5 w-3.5" />
+                                                <ArrowDown className="size-4" />
                                             </Button>
                                             {columns.length > 1 && (
                                                 <Button
                                                     type="button"
                                                     size="icon"
                                                     variant="ghost"
+                                                    aria-label={`${t('common.delete')}: ${col.name}`}
+                                                    title={t('common.delete')}
                                                     onClick={() =>
                                                         setColumns((prev) => prev.filter((_, i) => i !== idx))
                                                     }
-                                                    className="h-7 w-7 text-[var(--danger-fg)]"
+                                                    className={DELETE_BUTTON}
                                                 >
-                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                    <Trash2 className="size-4" />
                                                 </Button>
                                             )}
                                         </div>
                                     )}
-                                </div>
-
-                                <div className="flex flex-wrap gap-2">
-                                    {statuses.map((st) => {
-                                        const checked = col.status_ids.includes(st.id);
-                                        return (
-                                            <button
-                                                key={st.id}
-                                                type="button"
-                                                disabled={!canAdminister}
-                                                aria-pressed={checked}
-                                                onClick={() =>
-                                                    setColumns((current) => toggleColumnStatus(current, idx, st.id))
-                                                }
-                                                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs cursor-pointer ${
-                                                    checked
-                                                        ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                                        : 'border-[var(--border-default)] text-[var(--text-muted)]'
-                                                }`}
-                                            >
-                                                <span>{st.name}</span>
-                                                <Badge variant="outline" className="text-[9px] px-1 py-0">
-                                                    {st.category}
-                                                </Badge>
-                                            </button>
-                                        );
-                                    })}
                                 </div>
                                 {!limits[idx] && (
                                     <p role="alert" className="text-xs text-[var(--danger-fg)]">
                                         {t('agile.board.limitInvalid')}
                                     </p>
                                 )}
-                            </div>
-                        ))}
-                        {duplicateStatuses && (
-                            <p role="alert" className="text-xs text-[var(--danger-fg)]">
-                                {t('agile.board.duplicateStatusMapping')}
-                            </p>
-                        )}
-                    </CardContent>
-                </Card>
 
-                {/* Quick Filters */}
-                <Card id="board-quick-filters">
-                    <CardHeader className="flex flex-row items-center justify-between">
-                        <CardTitle className="text-base">{t('agile.boardSettings.quickFiltersTitle')}</CardTitle>
-                        {canAdminister && (
+                                <div
+                                    role="group"
+                                    aria-label={`${t('agile.boardSettings.mappedStatuses')}: ${col.name}`}
+                                >
+                                    <p className="mb-1.5 text-xs text-[var(--text-muted)]">
+                                        {t('agile.boardSettings.mappedStatuses')}
+                                    </p>
+                                    <div className="flex flex-wrap gap-2">
+                                        {statuses.map((st) => {
+                                            const checked = col.status_ids.includes(st.id);
+                                            const category = CATEGORY_KEYS[st.category]
+                                                ? t(CATEGORY_KEYS[st.category])
+                                                : st.category;
+                                            return (
+                                                <button
+                                                    key={st.id}
+                                                    type="button"
+                                                    disabled={!canAdminister}
+                                                    aria-pressed={checked}
+                                                    title={category}
+                                                    onClick={() =>
+                                                        setColumns((current) => toggleColumnStatus(current, idx, st.id))
+                                                    }
+                                                    className={cn(
+                                                        'inline-flex min-h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:outline-none max-sm:min-h-10',
+                                                        canAdminister ? 'cursor-pointer' : 'opacity-70',
+                                                        checked
+                                                            ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] font-medium text-[var(--accent-fg)]'
+                                                            : 'border-[var(--border-default)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]',
+                                                    )}
+                                                >
+                                                    <StatusCategoryIcon category={st.category} />
+                                                    {st.name}
+                                                    <span className="sr-only">({category})</span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            </li>
+                        ))}
+                    </SettingsRows>
+                </SettingsCard>
+
+                <SettingsCard
+                    id="board-quick-filters"
+                    className="scroll-mt-20"
+                    title={t('agile.boardSettings.quickFiltersTitle')}
+                    count={quickFilters.length || undefined}
+                    action={
+                        canAdminister && (
                             <Button type="button" size="sm" variant="outline" onClick={addQuickFilter}>
-                                <Plus className="h-3.5 w-3.5 mr-1" />
+                                <Plus className="size-3.5" />
                                 {t('agile.boardSettings.addQuickFilter')}
                             </Button>
-                        )}
-                    </CardHeader>
-                    <CardContent className="space-y-2.5">
-                        {quickFilters.map((qf, idx) => (
-                            <div key={idx} className="flex flex-wrap items-center gap-2">
-                                <Input
-                                    disabled={!canAdminister}
-                                    value={qf.name}
-                                    onChange={(e) =>
-                                        setQuickFilters((prev) =>
-                                            prev.map((item, i) =>
-                                                i === idx ? { ...item, name: e.target.value } : item,
-                                            ),
-                                        )
-                                    }
-                                    className="w-44 h-8 text-xs"
-                                    placeholder={t('agile.boardSettings.filterName')}
-                                    required
-                                />
-                                <Select
-                                    disabled={!canAdminister}
-                                    value={qf.preset}
-                                    onValueChange={(v) =>
-                                        setQuickFilters((prev) =>
-                                            prev.map((item, i) => (i === idx ? { ...item, preset: v } : item)),
-                                        )
-                                    }
-                                >
-                                    <SelectTrigger className="w-44 h-8 text-xs">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="only_my_issues">{t('ui.presetOnlyMyIssues')}</SelectItem>
-                                        <SelectItem value="recently_updated">
-                                            {t('ui.presetRecentlyUpdated')}
-                                        </SelectItem>
-                                        <SelectItem value="blocked">{t('ui.presetBlocked')}</SelectItem>
-                                        <SelectItem value="custom">{t('ui.presetCustomRule')}</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                                {qf.preset === 'custom' && (
-                                    <>
-                                        <Input
-                                            disabled={!canAdminister}
-                                            value={qf.priority}
-                                            onChange={(e) =>
-                                                setQuickFilters((prev) =>
-                                                    prev.map((item, i) =>
-                                                        i === idx ? { ...item, priority: e.target.value } : item,
-                                                    ),
-                                                )
-                                            }
-                                            placeholder={t('ui.prioritySlugPlaceholder')}
-                                            className="w-32 h-8 text-xs"
-                                        />
-                                        <Input
-                                            disabled={!canAdminister}
-                                            value={qf.text}
-                                            onChange={(e) =>
-                                                setQuickFilters((prev) =>
-                                                    prev.map((item, i) =>
-                                                        i === idx ? { ...item, text: e.target.value } : item,
-                                                    ),
-                                                )
-                                            }
-                                            placeholder={t('common.search')}
-                                            className="w-36 h-8 text-xs"
-                                        />
-                                        <Input
-                                            disabled={!canAdminister}
-                                            value={qf.jql}
-                                            onChange={(e) =>
-                                                setQuickFilters((prev) =>
-                                                    prev.map((item, i) =>
-                                                        i === idx ? { ...item, jql: e.target.value } : item,
-                                                    ),
-                                                )
-                                            }
-                                            placeholder="JQL (e.g. assignee = currentUser())"
-                                            className="min-w-48 flex-1 h-8 font-mono text-xs"
-                                        />
-                                    </>
-                                )}
-                                {canAdminister && quickFilterJqlMode(qf) === 'confirm-custom' && (
-                                    <label className="flex items-center gap-2 text-xs">
-                                        <Checkbox
-                                            checked={qf.clearCustomJql ?? false}
-                                            onCheckedChange={(checked) =>
-                                                setQuickFilters((prev) =>
-                                                    prev.map((item, i) =>
-                                                        i === idx
-                                                            ? { ...item, clearCustomJql: checked === true }
-                                                            : item,
-                                                    ),
-                                                )
-                                            }
-                                        />
-                                        {t('agile.boardSettings.replaceCustomJql')}
-                                    </label>
-                                )}
-                                {canAdminister && (
-                                    <Button
-                                        type="button"
-                                        size="icon"
-                                        variant="ghost"
-                                        aria-label={t('ui.deleteQuickFilter')}
-                                        title={t('ui.deleteQuickFilter')}
-                                        onClick={() => setQuickFilters((prev) => prev.filter((_, i) => i !== idx))}
-                                        className="h-8 w-8 text-[var(--danger-fg)]"
-                                    >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                    </Button>
-                                )}
-                            </div>
-                        ))}
-                    </CardContent>
-                </Card>
+                        )
+                    }
+                >
+                    {quickFilters.length === 0 ? (
+                        <SettingsEmpty>{t('agile.boardSettings.noQuickFilters')}</SettingsEmpty>
+                    ) : (
+                        <SettingsRows>
+                            {quickFilters.map((qf, idx) => (
+                                <li key={idx} className="flex items-start gap-2 px-5 py-4">
+                                    <div className="grid min-w-0 flex-1 gap-3 sm:grid-cols-2">
+                                        <SettingsField
+                                            id={`filter-name-${idx}`}
+                                            label={t('agile.boardSettings.filterName')}
+                                        >
+                                            <Input
+                                                id={`filter-name-${idx}`}
+                                                disabled={!canAdminister}
+                                                value={qf.name}
+                                                onChange={(e) => updateQuickFilter(idx, { name: e.target.value })}
+                                                required
+                                            />
+                                        </SettingsField>
+                                        <SettingsField
+                                            id={`filter-preset-${idx}`}
+                                            label={t('agile.boardSettings.filterPreset')}
+                                        >
+                                            <Select
+                                                disabled={!canAdminister}
+                                                value={qf.preset}
+                                                onValueChange={(v) => updateQuickFilter(idx, { preset: v })}
+                                            >
+                                                <SelectTrigger id={`filter-preset-${idx}`}>
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="only_my_issues">
+                                                        {t('ui.presetOnlyMyIssues')}
+                                                    </SelectItem>
+                                                    <SelectItem value="recently_updated">
+                                                        {t('ui.presetRecentlyUpdated')}
+                                                    </SelectItem>
+                                                    <SelectItem value="blocked">{t('ui.presetBlocked')}</SelectItem>
+                                                    <SelectItem value="custom">{t('ui.presetCustomRule')}</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </SettingsField>
+                                        {qf.preset === 'custom' && (
+                                            <>
+                                                <SettingsField
+                                                    id={`filter-priority-${idx}`}
+                                                    label={t('ui.prioritySlugPlaceholder')}
+                                                >
+                                                    <Input
+                                                        id={`filter-priority-${idx}`}
+                                                        disabled={!canAdminister}
+                                                        value={qf.priority}
+                                                        onChange={(e) =>
+                                                            updateQuickFilter(idx, { priority: e.target.value })
+                                                        }
+                                                    />
+                                                </SettingsField>
+                                                <SettingsField id={`filter-text-${idx}`} label={t('common.search')}>
+                                                    <Input
+                                                        id={`filter-text-${idx}`}
+                                                        disabled={!canAdminister}
+                                                        value={qf.text}
+                                                        onChange={(e) =>
+                                                            updateQuickFilter(idx, { text: e.target.value })
+                                                        }
+                                                    />
+                                                </SettingsField>
+                                                <SettingsField
+                                                    id={`filter-jql-${idx}`}
+                                                    label={'JQL'}
+                                                    className="sm:col-span-2"
+                                                >
+                                                    <Input
+                                                        id={`filter-jql-${idx}`}
+                                                        disabled={!canAdminister}
+                                                        value={qf.jql}
+                                                        onChange={(e) =>
+                                                            updateQuickFilter(idx, { jql: e.target.value })
+                                                        }
+                                                        placeholder="assignee = currentUser()"
+                                                        className="font-mono text-xs"
+                                                    />
+                                                </SettingsField>
+                                            </>
+                                        )}
+                                        {canAdminister && quickFilterJqlMode(qf) === 'confirm-custom' && (
+                                            <label className="flex cursor-pointer items-start gap-2 text-xs text-[var(--text-secondary)] sm:col-span-2">
+                                                <Checkbox
+                                                    checked={qf.clearCustomJql ?? false}
+                                                    onCheckedChange={(checked) =>
+                                                        updateQuickFilter(idx, { clearCustomJql: checked === true })
+                                                    }
+                                                />
+                                                {t('agile.boardSettings.replaceCustomJql')}
+                                            </label>
+                                        )}
+                                    </div>
+                                    {canAdminister && (
+                                        <Button
+                                            type="button"
+                                            size="icon"
+                                            variant="ghost"
+                                            aria-label={t('ui.deleteQuickFilter')}
+                                            title={t('ui.deleteQuickFilter')}
+                                            onClick={() => setQuickFilters((prev) => prev.filter((_, i) => i !== idx))}
+                                            className={cn('mt-5', DELETE_BUTTON)}
+                                        >
+                                            <Trash2 className="size-4" />
+                                        </Button>
+                                    )}
+                                </li>
+                            ))}
+                        </SettingsRows>
+                    )}
+                </SettingsCard>
 
-                {/* Card Layout */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="text-base">{t('agile.boardSettings.cardLayoutTitle')}</CardTitle>
-                    </CardHeader>
-                    <CardContent className="grid gap-3 sm:grid-cols-3">
-                        {layoutToggles.map((item) => {
-                            const checked = cardLayout[item.key] !== false;
-                            return (
-                                <label
-                                    key={item.key}
-                                    className="flex items-center gap-2 rounded-md border border-[var(--border-default)] px-3 py-2 text-xs cursor-pointer"
-                                >
-                                    <Checkbox
-                                        disabled={!canAdminister}
-                                        checked={checked}
-                                        onCheckedChange={(v) =>
-                                            setCardLayout((prev) => ({ ...prev, [item.key]: Boolean(v) }))
-                                        }
-                                    />
-                                    <span>{item.label}</span>
-                                </label>
-                            );
-                        })}
-                    </CardContent>
-                </Card>
+                <SettingsCard title={t('agile.boardSettings.cardLayoutTitle')}>
+                    {layoutToggles.map((item) => (
+                        <SettingsToggle
+                            key={item.key}
+                            id={`card-layout-${item.key}`}
+                            label={item.label}
+                            className="py-2.5"
+                            disabled={!canAdminister}
+                            checked={cardLayout[item.key] !== false}
+                            onCheckedChange={(checked) => setCardLayout((prev) => ({ ...prev, [item.key]: checked }))}
+                        />
+                    ))}
+                </SettingsCard>
+
+                {canAdminister && (
+                    <SettingsCard className="sticky bottom-4 z-10 shadow-sm [&>div:last-child]:border-t-0">
+                        {conflict && (
+                            <SettingsNote role="alert" tone="danger" className="rounded-none px-5 py-3">
+                                {t('agile.boardSettings.concurrentChange')}
+                            </SettingsNote>
+                        )}
+                        <SettingsSaveBar
+                            dirty={draft !== savedDraft}
+                            processing={saving}
+                            disabled={invalidColumns || conflict}
+                            saveLabel={t('agile.boardSettings.saveSettings')}
+                            data-testid="save-board-settings-btn"
+                        />
+                    </SettingsCard>
+                )}
             </form>
-        </ProjectLayout>
+        </ProjectSettingsLayout>
     );
 }

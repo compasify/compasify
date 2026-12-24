@@ -1,7 +1,15 @@
 import { Head, router } from '@inertiajs/react';
 import { Eye, FolderGit2, Layers, Pencil, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useId, useState } from 'react';
 import { toast } from 'sonner';
+import { EmptyState } from '@/components/empty/EmptyState';
+import {
+    SettingsCard,
+    SettingsField,
+    SettingsPageHeader,
+    SettingsRow,
+    SettingsRows,
+} from '@/components/settings/SettingsPrimitives';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -14,13 +22,11 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { useTranslation } from '@/i18n';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import { apiRequest } from '@/lib/http';
 import type { Organization, Project } from '@/types/org';
@@ -40,6 +46,7 @@ const BUNDLE_VIEW_KEYS = [
 ] as const;
 
 type BundleViewKey = (typeof BUNDLE_VIEW_KEYS)[number];
+type DefaultAssignee = 'unassigned' | 'project_lead';
 
 const DEFAULT_SELECTED_VIEWS: BundleViewKey[] = ['board', 'issues', 'timeline', 'calendar'];
 
@@ -80,8 +87,15 @@ function parseEnabledViews(config: Record<string, unknown>): string[] {
     return valid.length > 0 ? valid : DEFAULT_SELECTED_VIEWS;
 }
 
-function parseDefaultAssignee(config: Record<string, unknown>): 'unassigned' | 'project_lead' {
+function parseDefaultAssignee(config: Record<string, unknown>): DefaultAssignee {
     return config.default_assignee === 'project_lead' ? 'project_lead' : 'unassigned';
+}
+
+function toggleView(list: string[], viewKey: string, checked: boolean): string[] {
+    if (checked) {
+        return list.includes(viewKey) ? list : [...list, viewKey];
+    }
+    return list.filter((v) => v !== viewKey);
 }
 
 export default function GovernanceBundlesAdmin({
@@ -95,7 +109,7 @@ export default function GovernanceBundlesAdmin({
     projects: Project[];
     syncRuns: SyncRunDto[];
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const [bundles, setBundles] = useState<GovernanceBundleDto[]>(initialBundles);
     const [syncRuns, setSyncRuns] = useState<SyncRunDto[]>(initialRuns);
 
@@ -111,14 +125,14 @@ export default function GovernanceBundlesAdmin({
     const [name, setName] = useState('');
     const [description, setDescription] = useState('');
     const [selectedViews, setSelectedViews] = useState<string[]>(DEFAULT_SELECTED_VIEWS);
-    const [defaultAssignee, setDefaultAssignee] = useState<'unassigned' | 'project_lead'>('unassigned');
+    const [defaultAssignee, setDefaultAssignee] = useState<DefaultAssignee>('unassigned');
     const [creating, setCreating] = useState(false);
 
     const [editTarget, setEditTarget] = useState<GovernanceBundleDto | null>(null);
     const [editName, setEditName] = useState('');
     const [editDescription, setEditDescription] = useState('');
     const [editViews, setEditViews] = useState<string[]>(DEFAULT_SELECTED_VIEWS);
-    const [editDefaultAssignee, setEditDefaultAssignee] = useState<'unassigned' | 'project_lead'>('unassigned');
+    const [editDefaultAssignee, setEditDefaultAssignee] = useState<DefaultAssignee>('unassigned');
     const [updating, setUpdating] = useState(false);
 
     const [deleteTarget, setDeleteTarget] = useState<GovernanceBundleDto | null>(null);
@@ -136,19 +150,25 @@ export default function GovernanceBundlesAdmin({
 
     const [busyId, setBusyId] = useState<number | null>(null);
 
-    const viewLabel = (viewKey: string): string => {
-        const key = `projects.views.${viewKey}` as Parameters<typeof t>[0];
-        return t(key);
+    const viewLabel = (viewKey: string): string => t(`projects.views.${viewKey}` as TranslationKey);
+
+    const assigneeLabel = (value: unknown): string =>
+        value === 'project_lead' ? t('projects.projectLead') : t('projects.unassigned');
+
+    const changeFieldLabel = (field: string): string => {
+        const key = `governanceBundles.changeFields.${field}`;
+        const label = t(key as TranslationKey);
+        return label === key ? field : label;
     };
 
-    const toggleView = (list: string[], viewKey: string, checked: boolean): string[] => {
-        if (checked) {
-            return list.includes(viewKey) ? list : [...list, viewKey];
-        }
-        return list.filter((v) => v !== viewKey);
+    const changeValue = (field: string, value: unknown): string => {
+        if (value === null || value === undefined) return t('common.none');
+        if (field === 'enabled_views' && Array.isArray(value)) return value.map((v) => viewLabel(String(v))).join(', ');
+        if (field === 'default_assignee') return assigneeLabel(value);
+        return typeof value === 'string' || typeof value === 'number' ? `#${value}` : JSON.stringify(value);
     };
 
-    const handleCreate = async (e: React.FormEvent) => {
+    const handleCreate = async (e: FormEvent) => {
         e.preventDefault();
         if (!name.trim() || selectedViews.length === 0) return;
         setCreating(true);
@@ -189,7 +209,7 @@ export default function GovernanceBundlesAdmin({
         setEditDefaultAssignee(parseDefaultAssignee(bundle.bundle_config));
     };
 
-    const handleUpdate = async (e: React.FormEvent) => {
+    const handleUpdate = async (e: FormEvent) => {
         e.preventDefault();
         if (!editTarget || !editName.trim() || editViews.length === 0) return;
         setUpdating(true);
@@ -370,90 +390,66 @@ export default function GovernanceBundlesAdmin({
     };
 
     return (
-        <OrgAdminLayout maxWidth="max-w-5xl">
+        <OrgAdminLayout>
             <Head title={`${organization.name} · ${t('governanceBundles.title')}`} />
+            <SettingsPageHeader
+                icon={Layers}
+                title={t('governanceBundles.title')}
+                subtitle={t('governanceBundles.subtitle')}
+            />
             <div className="space-y-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-                            <Layers className="h-5 w-5 text-[var(--accent-fg)]" />
-                            <span>{t('governanceBundles.title')}</span>
-                        </h1>
-                        <p className="text-sm text-[var(--text-muted)]">{t('governanceBundles.subtitle')}</p>
-                    </div>
-                    <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
-                        <Plus className="h-4 w-4" />
-                        <span>{t('governanceBundles.createButton')}</span>
-                    </Button>
-                </div>
-
                 {bundles.length === 0 ? (
-                    <Card>
-                        <CardContent className="py-10 text-center text-sm text-[var(--text-muted)]">
-                            {t('governanceBundles.empty')}
-                        </CardContent>
-                    </Card>
+                    <EmptyState
+                        variant="generic"
+                        title={t('governanceBundles.empty')}
+                        description={t('governanceBundles.subtitle')}
+                        actionLabel={t('governanceBundles.createButton')}
+                        onAction={() => setCreateOpen(true)}
+                    />
                 ) : (
-                    <div className="grid gap-4 md:grid-cols-2">
-                        {bundles.map((bundle) => {
-                            const views = parseEnabledViews(bundle.bundle_config);
-                            const assigneePolicy = parseDefaultAssignee(bundle.bundle_config);
-                            return (
-                                <Card key={bundle.id}>
-                                    <CardHeader className="space-y-1.5">
-                                        <div className="flex items-start justify-between gap-2">
-                                            <CardTitle className="text-base">{bundle.name}</CardTitle>
-                                            <div className="flex items-center gap-1.5">
-                                                <Badge variant="outline">
-                                                    {t('governanceBundles.versionBadge', { version: bundle.version })}
-                                                </Badge>
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="ghost"
-                                                    className="h-7 px-2"
-                                                    onClick={() => openEdit(bundle)}
-                                                    aria-label={t('governanceBundles.editButton')}
-                                                    title={t('governanceBundles.editButton')}
-                                                >
-                                                    <Pencil className="h-3.5 w-3.5" />
-                                                </Button>
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="ghost"
-                                                    className="h-7 px-2 text-[var(--danger-fg)] hover:text-[var(--danger-fg)]"
-                                                    onClick={() => setDeleteTarget(bundle)}
-                                                    aria-label={t('governanceBundles.deleteButton')}
-                                                    title={t('governanceBundles.deleteButton')}
-                                                >
-                                                    <Trash2 className="h-3.5 w-3.5" />
-                                                </Button>
-                                            </div>
-                                        </div>
-                                        {bundle.description && <CardDescription>{bundle.description}</CardDescription>}
-                                    </CardHeader>
-                                    <CardContent className="space-y-3">
-                                        <div className="flex flex-wrap items-center gap-1.5">
-                                            {views.map((v) => (
-                                                <Badge key={v} variant="default" className="text-[11px] font-normal">
-                                                    {viewLabel(v)}
-                                                </Badge>
-                                            ))}
-                                        </div>
-                                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-                                            <span>
-                                                {t('governanceBundles.boundProjects', {
-                                                    count: bundle.bound_projects_count,
-                                                })}
-                                            </span>
-                                            <span>
-                                                {assigneePolicy === 'project_lead'
-                                                    ? t('projects.projectLead')
-                                                    : t('projects.unassigned')}
-                                            </span>
-                                        </div>
-                                        <div className="flex flex-wrap items-center gap-2">
+                    <SettingsCard
+                        title={t('governanceBundles.listTitle')}
+                        count={bundles.length}
+                        action={
+                            <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
+                                <Plus className="h-4 w-4" />
+                                <span>{t('governanceBundles.createButton')}</span>
+                            </Button>
+                        }
+                    >
+                        <SettingsRows>
+                            {bundles.map((bundle) => (
+                                <SettingsRow
+                                    key={bundle.id}
+                                    icon={Layers}
+                                    title={bundle.name}
+                                    meta={
+                                        <span className="text-xs font-normal text-[var(--text-muted)]">
+                                            {t('governanceBundles.versionBadge', { version: bundle.version })}
+                                        </span>
+                                    }
+                                    description={
+                                        <>
+                                            {bundle.description && <p>{bundle.description}</p>}
+                                            <p className="mt-0.5 flex flex-wrap gap-x-3">
+                                                <span>
+                                                    {t('governanceBundles.boundProjects', {
+                                                        count: bundle.bound_projects_count,
+                                                    })}
+                                                </span>
+                                                <span>
+                                                    {t('governanceBundles.defaultAssigneeLabel')}:{' '}
+                                                    {assigneeLabel(parseDefaultAssignee(bundle.bundle_config))}
+                                                </span>
+                                            </p>
+                                            <p className="mt-0.5">
+                                                {t('governanceBundles.selectViewsLabel')}:{' '}
+                                                {parseEnabledViews(bundle.bundle_config).map(viewLabel).join(', ')}
+                                            </p>
+                                        </>
+                                    }
+                                    actions={
+                                        <>
                                             <Button
                                                 type="button"
                                                 size="sm"
@@ -476,127 +472,126 @@ export default function GovernanceBundlesAdmin({
                                             <Button
                                                 type="button"
                                                 size="sm"
+                                                variant="outline"
                                                 disabled={busyId === bundle.id}
                                                 onClick={() => void handleSync(bundle)}
                                             >
                                                 <RefreshCw className="h-3.5 w-3.5" />
                                                 <span>{t('governanceBundles.syncButton')}</span>
                                             </Button>
-                                        </div>
-                                    </CardContent>
-                                </Card>
-                            );
-                        })}
-                    </div>
+                                            <Button
+                                                type="button"
+                                                size="icon"
+                                                variant="ghost"
+                                                onClick={() => openEdit(bundle)}
+                                                aria-label={`${t('governanceBundles.editButton')}: ${bundle.name}`}
+                                                title={t('governanceBundles.editButton')}
+                                            >
+                                                <Pencil className="h-4 w-4" />
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                size="icon"
+                                                variant="ghost"
+                                                className="text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                                                onClick={() => setDeleteTarget(bundle)}
+                                                aria-label={`${t('governanceBundles.deleteButton')}: ${bundle.name}`}
+                                                title={t('governanceBundles.deleteButton')}
+                                            >
+                                                <Trash2 className="h-4 w-4" />
+                                            </Button>
+                                        </>
+                                    }
+                                />
+                            ))}
+                        </SettingsRows>
+                    </SettingsCard>
                 )}
 
                 {syncRuns.length > 0 && (
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-sm">{t('governanceBundles.syncHistoryTitle')}</CardTitle>
-                        </CardHeader>
-                        <CardContent className="divide-y divide-[var(--border-subtle)] p-0">
+                    <SettingsCard title={t('governanceBundles.syncHistoryTitle')} count={syncRuns.length}>
+                        <SettingsRows>
                             {syncRuns.map((run) => (
-                                <div
+                                <SettingsRow
                                     key={run.id}
-                                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs"
-                                >
-                                    <div className="flex items-center gap-2">
-                                        <Badge
-                                            variant={
-                                                run.status === 'applied'
-                                                    ? 'success'
+                                    title={bundles.find((b) => b.id === run.bundle_id)?.name ?? `#${run.bundle_id}`}
+                                    meta={
+                                        <>
+                                            <span className="text-xs font-normal text-[var(--text-muted)]">
+                                                {t('governanceBundles.versionBadge', { version: run.bundle_version })}
+                                            </span>
+                                            <Badge
+                                                variant={
+                                                    run.status === 'applied'
+                                                        ? 'success'
+                                                        : run.status === 'rolled_back'
+                                                          ? 'warning'
+                                                          : 'default'
+                                                }
+                                            >
+                                                {run.status === 'applied'
+                                                    ? t('governanceBundles.statusApplied')
                                                     : run.status === 'rolled_back'
-                                                      ? 'warning'
-                                                      : 'outline'
-                                            }
-                                        >
-                                            {run.status === 'applied'
-                                                ? t('governanceBundles.statusApplied')
-                                                : run.status === 'rolled_back'
-                                                  ? t('governanceBundles.statusRolledBack')
-                                                  : t('governanceBundles.statusPreviewed')}
-                                        </Badge>
-                                        <span className="font-mono">v{run.bundle_version}</span>
-                                        <span className="text-[var(--text-muted)]">
-                                            {t('governanceBundles.affectedProjects', {
-                                                count: run.affected_projects_count,
-                                            })}
+                                                      ? t('governanceBundles.statusRolledBack')
+                                                      : t('governanceBundles.statusPreviewed')}
+                                            </Badge>
+                                        </>
+                                    }
+                                    description={
+                                        <span className="flex flex-wrap gap-x-3">
+                                            <span>{new Date(run.created_at).toLocaleString(locale)}</span>
+                                            <span>
+                                                {t('governanceBundles.runProjects', {
+                                                    count: run.affected_projects_count,
+                                                })}
+                                            </span>
                                         </span>
-                                    </div>
-                                    {run.status === 'applied' && (
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            disabled={busyId === run.id}
-                                            onClick={() => setRollbackTarget(run)}
-                                            className="h-7 gap-1 text-xs"
-                                        >
-                                            <RotateCcw className="h-3 w-3" />
-                                            <span>{t('governanceBundles.rollbackButton')}</span>
-                                        </Button>
-                                    )}
-                                </div>
+                                    }
+                                    actions={
+                                        run.status === 'applied' && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                disabled={busyId === run.id}
+                                                onClick={() => setRollbackTarget(run)}
+                                            >
+                                                <RotateCcw className="h-3.5 w-3.5" />
+                                                <span>{t('governanceBundles.rollbackButton')}</span>
+                                            </Button>
+                                        )
+                                    }
+                                />
                             ))}
-                        </CardContent>
-                    </Card>
+                        </SettingsRows>
+                    </SettingsCard>
                 )}
             </div>
 
             <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-                <DialogContent className="max-w-lg">
-                    <DialogHeader>
-                        <DialogTitle>{t('governanceBundles.createTitle')}</DialogTitle>
-                    </DialogHeader>
+                <DialogContent
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>{t('governanceBundles.createTitle')}</DialogTitle>
+                        </DialogHeader>
+                    }
+                >
                     <form onSubmit={(e) => void handleCreate(e)} className="space-y-4">
-                        <div className="space-y-1">
-                            <Label>{t('governanceBundles.nameLabel')}</Label>
-                            <Input value={name} onChange={(e) => setName(e.target.value)} required />
-                        </div>
-                        <div className="space-y-1">
-                            <Label>{t('common.description')}</Label>
-                            <Input value={description} onChange={(e) => setDescription(e.target.value)} />
-                        </div>
-                        <div className="space-y-2">
-                            <Label>{t('governanceBundles.selectViewsLabel')}</Label>
-                            <div className="grid grid-cols-2 gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 sm:grid-cols-3">
-                                {BUNDLE_VIEW_KEYS.map((viewKey) => {
-                                    const checked = selectedViews.includes(viewKey);
-                                    return (
-                                        <label
-                                            key={viewKey}
-                                            className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]"
-                                        >
-                                            <Checkbox
-                                                checked={checked}
-                                                onCheckedChange={(c) =>
-                                                    setSelectedViews((prev) => toggleView(prev, viewKey, c === true))
-                                                }
-                                            />
-                                            <span className="truncate">{viewLabel(viewKey)}</span>
-                                        </label>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                        <div className="space-y-1">
-                            <Label>{t('governanceBundles.defaultAssigneeLabel')}</Label>
-                            <Select
-                                value={defaultAssignee}
-                                onValueChange={(v) => setDefaultAssignee(v as 'unassigned' | 'project_lead')}
-                            >
-                                <SelectTrigger>
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="unassigned">{t('projects.unassigned')}</SelectItem>
-                                    <SelectItem value="project_lead">{t('projects.projectLead')}</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        <div className="flex justify-end gap-2">
-                            <Button type="button" variant="ghost" onClick={() => setCreateOpen(false)}>
+                        <BundleFields
+                            name={name}
+                            onNameChange={setName}
+                            description={description}
+                            onDescriptionChange={setDescription}
+                            views={selectedViews}
+                            onViewToggle={(viewKey, checked) =>
+                                setSelectedViews((prev) => toggleView(prev, viewKey, checked))
+                            }
+                            defaultAssignee={defaultAssignee}
+                            onDefaultAssigneeChange={setDefaultAssignee}
+                            viewLabel={viewLabel}
+                        />
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" disabled={creating || !name.trim() || selectedViews.length === 0}>
@@ -608,58 +603,29 @@ export default function GovernanceBundlesAdmin({
             </Dialog>
 
             <Dialog open={editTarget !== null} onOpenChange={(o) => !o && setEditTarget(null)}>
-                <DialogContent className="max-w-lg">
-                    <DialogHeader>
-                        <DialogTitle>{t('governanceBundles.editTitle')}</DialogTitle>
-                    </DialogHeader>
+                <DialogContent
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>{t('governanceBundles.editTitle')}</DialogTitle>
+                        </DialogHeader>
+                    }
+                >
                     <form onSubmit={(e) => void handleUpdate(e)} className="space-y-4">
-                        <div className="space-y-1">
-                            <Label>{t('governanceBundles.nameLabel')}</Label>
-                            <Input value={editName} onChange={(e) => setEditName(e.target.value)} required />
-                        </div>
-                        <div className="space-y-1">
-                            <Label>{t('common.description')}</Label>
-                            <Input value={editDescription} onChange={(e) => setEditDescription(e.target.value)} />
-                        </div>
-                        <div className="space-y-2">
-                            <Label>{t('governanceBundles.selectViewsLabel')}</Label>
-                            <div className="grid grid-cols-2 gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 sm:grid-cols-3">
-                                {BUNDLE_VIEW_KEYS.map((viewKey) => {
-                                    const checked = editViews.includes(viewKey);
-                                    return (
-                                        <label
-                                            key={viewKey}
-                                            className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]"
-                                        >
-                                            <Checkbox
-                                                checked={checked}
-                                                onCheckedChange={(c) =>
-                                                    setEditViews((prev) => toggleView(prev, viewKey, c === true))
-                                                }
-                                            />
-                                            <span className="truncate">{viewLabel(viewKey)}</span>
-                                        </label>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                        <div className="space-y-1">
-                            <Label>{t('governanceBundles.defaultAssigneeLabel')}</Label>
-                            <Select
-                                value={editDefaultAssignee}
-                                onValueChange={(v) => setEditDefaultAssignee(v as 'unassigned' | 'project_lead')}
-                            >
-                                <SelectTrigger>
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="unassigned">{t('projects.unassigned')}</SelectItem>
-                                    <SelectItem value="project_lead">{t('projects.projectLead')}</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        <div className="flex justify-end gap-2">
-                            <Button type="button" variant="ghost" onClick={() => setEditTarget(null)}>
+                        <BundleFields
+                            name={editName}
+                            onNameChange={setEditName}
+                            description={editDescription}
+                            onDescriptionChange={setEditDescription}
+                            views={editViews}
+                            onViewToggle={(viewKey, checked) =>
+                                setEditViews((prev) => toggleView(prev, viewKey, checked))
+                            }
+                            defaultAssignee={editDefaultAssignee}
+                            onDefaultAssigneeChange={setEditDefaultAssignee}
+                            viewLabel={viewLabel}
+                        />
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button type="button" variant="outline" onClick={() => setEditTarget(null)}>
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" disabled={updating || !editName.trim() || editViews.length === 0}>
@@ -674,15 +640,19 @@ export default function GovernanceBundlesAdmin({
                 <DialogContent className="max-w-md">
                     <DialogHeader>
                         <DialogTitle>{t('governanceBundles.bindTitle')}</DialogTitle>
+                        {bindTarget && <DialogDescription>{bindTarget.name}</DialogDescription>}
                     </DialogHeader>
-                    <div className="max-h-72 space-y-2 overflow-y-auto py-1">
+                    <div className="-mx-2 max-h-[50dvh] overflow-y-auto scrollbar-thin">
                         {projects.length === 0 ? (
                             <p className="py-4 text-center text-sm text-[var(--text-muted)]">{t('common.noResults')}</p>
                         ) : (
                             projects.map((p) => {
                                 const checked = selectedProjectIds.includes(p.id);
                                 return (
-                                    <label key={p.id} className="flex cursor-pointer items-center gap-2.5 text-sm">
+                                    <label
+                                        key={p.id}
+                                        className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm hover:bg-[var(--bg-hover)]"
+                                    >
                                         <Checkbox
                                             checked={checked}
                                             onCheckedChange={(c) => {
@@ -702,8 +672,8 @@ export default function GovernanceBundlesAdmin({
                             })
                         )}
                     </div>
-                    <div className="flex justify-end gap-2">
-                        <Button type="button" variant="ghost" onClick={() => setBindTarget(null)}>
+                    <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                        <Button type="button" variant="outline" onClick={() => setBindTarget(null)}>
                             {t('common.cancel')}
                         </Button>
                         <Button type="button" disabled={bindingBusy} onClick={() => void handleBindSubmit()}>
@@ -725,26 +695,25 @@ export default function GovernanceBundlesAdmin({
                 <DialogContent className="max-w-lg">
                     <DialogHeader>
                         <DialogTitle>{t('governanceBundles.previewTitle')}</DialogTitle>
-                    </DialogHeader>
-                    {previewReport && (
-                        <div className="space-y-3 text-xs">
-                            <p className="font-medium text-[var(--text-primary)]">
+                        {previewReport && (
+                            <DialogDescription>
                                 {t('governanceBundles.affectedProjects', {
                                     count: previewReport.affected_projects_count,
                                 })}
-                            </p>
-                            <div className="max-h-72 space-y-2 overflow-y-auto">
-                                {previewReport.projects.length === 0 ? (
-                                    <p className="py-4 text-center text-[var(--text-muted)]">
-                                        {t('governanceBundles.noChanges')}
-                                    </p>
-                                ) : (
-                                    previewReport.projects.map((p) => (
-                                        <div
-                                            key={p.project_id}
-                                            className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5"
-                                        >
-                                            <p className="font-semibold text-[var(--text-primary)]">
+                            </DialogDescription>
+                        )}
+                    </DialogHeader>
+                    {previewReport && (
+                        <div className="text-xs">
+                            {previewReport.projects.length === 0 ? (
+                                <p className="py-6 text-center text-sm text-[var(--text-muted)]">
+                                    {t('governanceBundles.noChanges')}
+                                </p>
+                            ) : (
+                                <ul className="max-h-[50dvh] divide-y divide-[var(--border-subtle)] overflow-y-auto border-y border-[var(--border-subtle)] scrollbar-thin">
+                                    {previewReport.projects.map((p) => (
+                                        <li key={p.project_id} className="py-3">
+                                            <p className="text-sm font-medium wrap-anywhere text-[var(--text-primary)]">
                                                 {p.project_key} · {p.project_name}
                                             </p>
                                             {p.changes.length === 0 ? (
@@ -752,24 +721,29 @@ export default function GovernanceBundlesAdmin({
                                                     {t('governanceBundles.noChanges')}
                                                 </p>
                                             ) : (
-                                                <ul className="mt-1 space-y-0.5 font-mono text-[11px] text-[var(--text-secondary)]">
-                                                    {p.changes.map((c, i) => (
-                                                        <li key={i}>
-                                                            {c.field}: {JSON.stringify(c.before)} →{' '}
-                                                            {JSON.stringify(c.after)}
-                                                        </li>
+                                                <dl className="mt-1 space-y-1.5">
+                                                    {p.changes.map((c) => (
+                                                        <div key={c.field}>
+                                                            <dt className="text-[var(--text-muted)]">
+                                                                {changeFieldLabel(c.field)}
+                                                            </dt>
+                                                            <dd className="wrap-anywhere text-[var(--text-secondary)]">
+                                                                {changeValue(c.field, c.before)} →{' '}
+                                                                {changeValue(c.field, c.after)}
+                                                            </dd>
+                                                        </div>
                                                     ))}
-                                                </ul>
+                                                </dl>
                                             )}
-                                        </div>
-                                    ))
-                                )}
-                            </div>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
                             {previewBundle && (
-                                <div className="flex justify-end gap-2 pt-2">
+                                <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                                     <Button
                                         type="button"
-                                        variant="ghost"
+                                        variant="outline"
                                         onClick={() => {
                                             setPreviewReport(null);
                                             setPreviewBundle(null);
@@ -796,7 +770,14 @@ export default function GovernanceBundlesAdmin({
                 <AlertDialogContent>
                     <AlertDialogHeader>
                         <AlertDialogTitle>{t('governanceBundles.deleteConfirmTitle')}</AlertDialogTitle>
-                        <AlertDialogDescription>{t('governanceBundles.deleteConfirmDesc')}</AlertDialogDescription>
+                        <AlertDialogDescription>
+                            {deleteTarget && (
+                                <span className="mb-1 block font-medium wrap-anywhere text-[var(--text-primary)]">
+                                    {deleteTarget.name}
+                                </span>
+                            )}
+                            {t('governanceBundles.deleteConfirmDesc')}
+                        </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel disabled={deleting}>{t('common.cancel')}</AlertDialogCancel>
@@ -837,5 +818,74 @@ export default function GovernanceBundlesAdmin({
                 </AlertDialogContent>
             </AlertDialog>
         </OrgAdminLayout>
+    );
+}
+
+function BundleFields({
+    name,
+    onNameChange,
+    description,
+    onDescriptionChange,
+    views,
+    onViewToggle,
+    defaultAssignee,
+    onDefaultAssigneeChange,
+    viewLabel,
+}: {
+    name: string;
+    onNameChange: (value: string) => void;
+    description: string;
+    onDescriptionChange: (value: string) => void;
+    views: string[];
+    onViewToggle: (viewKey: string, checked: boolean) => void;
+    defaultAssignee: DefaultAssignee;
+    onDefaultAssigneeChange: (value: DefaultAssignee) => void;
+    viewLabel: (viewKey: string) => string;
+}) {
+    const { t } = useTranslation();
+    const id = useId();
+    return (
+        <>
+            <SettingsField id={`${id}-name`} label={t('governanceBundles.nameLabel')}>
+                <Input id={`${id}-name`} value={name} onChange={(e) => onNameChange(e.target.value)} required />
+            </SettingsField>
+            <SettingsField id={`${id}-description`} label={t('common.description')}>
+                <Input
+                    id={`${id}-description`}
+                    value={description}
+                    onChange={(e) => onDescriptionChange(e.target.value)}
+                />
+            </SettingsField>
+            <fieldset className="min-w-0">
+                <legend className="mb-1 text-xs font-semibold text-[var(--text-secondary)]">
+                    {t('governanceBundles.selectViewsLabel')}
+                </legend>
+                <div className="grid grid-cols-2 gap-x-3 sm:grid-cols-3">
+                    {BUNDLE_VIEW_KEYS.map((viewKey) => (
+                        <label
+                            key={viewKey}
+                            className="flex min-h-9 min-w-0 cursor-pointer items-center gap-2 text-sm text-[var(--text-primary)]"
+                        >
+                            <Checkbox
+                                checked={views.includes(viewKey)}
+                                onCheckedChange={(c) => onViewToggle(viewKey, c === true)}
+                            />
+                            <span className="truncate">{viewLabel(viewKey)}</span>
+                        </label>
+                    ))}
+                </div>
+            </fieldset>
+            <SettingsField id={`${id}-assignee`} label={t('governanceBundles.defaultAssigneeLabel')}>
+                <Select value={defaultAssignee} onValueChange={(v) => onDefaultAssigneeChange(v as DefaultAssignee)}>
+                    <SelectTrigger id={`${id}-assignee`}>
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="unassigned">{t('projects.unassigned')}</SelectItem>
+                        <SelectItem value="project_lead">{t('projects.projectLead')}</SelectItem>
+                    </SelectContent>
+                </Select>
+            </SettingsField>
+        </>
     );
 }

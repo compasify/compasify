@@ -1,10 +1,8 @@
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import {
     Activity,
     Blocks,
     BookOpen,
-    Check,
-    Copy,
     FileText,
     GitBranch,
     GitMerge,
@@ -12,18 +10,16 @@ import {
     KeyRound,
     Mail,
     MessageSquare,
-    Plus,
     RefreshCw,
     Server,
-    Trash2,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useState } from 'react';
-import { EmptyState } from '@/components/empty/EmptyState';
+import { useEffect, useState } from 'react';
 import { CatalogAndAppsTab } from '@/components/integrations/CatalogAndAppsTab';
 import { ChatOpsTab } from '@/components/integrations/ChatOpsTab';
 import { CiAlertsTab } from '@/components/integrations/CiAlertsTab';
 import { ConfluenceTab } from '@/components/integrations/ConfluenceTab';
 import { DirectoryTab } from '@/components/integrations/DirectoryTab';
+import { GitConnectionsTab } from '@/components/integrations/GitConnectionsTab';
 import { GitLabTab } from '@/components/integrations/GitLabTab';
 import { JiraArchiveImporter } from '@/components/integrations/JiraArchiveImporter';
 import { LogsTab } from '@/components/integrations/LogsTab';
@@ -31,26 +27,11 @@ import { MailIngestTab } from '@/components/integrations/MailIngestTab';
 import { OAuthAppsTab } from '@/components/integrations/OAuthAppsTab';
 import { OidcSsoTab } from '@/components/integrations/OidcSsoTab';
 import { OrganizationDomainsCard } from '@/components/integrations/OrganizationDomainsCard';
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { SettingsPageHeader } from '@/components/settings/SettingsPrimitives';
 import { useTranslation } from '@/i18n';
 import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
-import type { DevIntegrationDto, DevProvider } from '@/types/automation';
+import type { DevIntegrationDto } from '@/types/automation';
 import type {
     DirectoryConfigDto,
     IntegrationDeliveryLogDto,
@@ -150,9 +131,6 @@ export default function AdminIntegrations({
 }) {
     const { t } = useTranslation();
     const [activeTab, setActiveTab] = useState<string>(getInitialTab);
-    const [copiedId, setCopiedId] = useState<number | null>(null);
-    const [showForm, setShowForm] = useState(integrations.length === 0);
-    const [deleteTarget, setDeleteTarget] = useState<DevIntegrationDto | null>(null);
 
     const tabHeaderMeta: Record<string, { title: string; subtitle: string; icon: typeof Blocks }> = {
         marketplace: {
@@ -238,78 +216,11 @@ export default function AdminIntegrations({
 
     const resolvedEnvDefaults = ldapEnvDefaults ?? ldapEnvStatus ?? null;
 
-    const form = useForm<{
-        provider: DevProvider;
-        name: string;
-        webhook_secret: string;
-        api_token: string;
-        repo_filter: string;
-        smart_transitions_enabled: boolean;
-        is_active: boolean;
-    }>({
-        provider: 'github',
-        name: '',
-        webhook_secret: '',
-        api_token: '',
-        repo_filter: '',
-        smart_transitions_enabled: true,
-        is_active: true,
-    });
-
-    const submit = (e: FormEvent) => {
-        e.preventDefault();
-        form.post('/admin/integrations', {
-            preserveScroll: true,
-            onSuccess: () => {
-                form.reset('name', 'webhook_secret', 'api_token', 'repo_filter');
-                setShowForm(false);
-            },
-        });
-    };
-
-    const toggleSmartTransitions = (item: DevIntegrationDto) => {
-        router.patch(
-            `/admin/integrations/${item.id}`,
-            { smart_transitions_enabled: !item.smart_transitions_enabled },
-            { preserveScroll: true },
-        );
-    };
-
-    const toggleActive = (item: DevIntegrationDto) => {
-        router.patch(`/admin/integrations/${item.id}`, { is_active: !item.is_active }, { preserveScroll: true });
-    };
-
-    const confirmRemove = () => {
-        if (!deleteTarget) return;
-        router.delete(`/admin/integrations/${deleteTarget.id}`, {
-            preserveScroll: true,
-            onFinish: () => setDeleteTarget(null),
-        });
-    };
-
-    const copyUrl = async (item: DevIntegrationDto) => {
-        try {
-            await navigator.clipboard.writeText(item.webhook_url);
-            setCopiedId(item.id);
-            setTimeout(() => setCopiedId((prev) => (prev === item.id ? null : prev)), 2000);
-        } catch {
-            // Clipboard may be unavailable in insecure contexts
-        }
-    };
-
     return (
         <OrgAdminLayout activeIntegrationTab={activeTab} onSelectIntegrationTab={selectTab}>
             <Head title={currentHeader.title} />
-            <div className="space-y-6" data-testid="admin-integrations-page">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-5">
-                    <div>
-                        <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-                            <HeaderIcon className="h-5 w-5 text-[var(--accent-fg)]" />
-                            <span>{currentHeader.title}</span>
-                        </h1>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">{currentHeader.subtitle}</p>
-                    </div>
-                </div>
+            <div data-testid="admin-integrations-page">
+                <SettingsPageHeader icon={HeaderIcon} title={currentHeader.title} subtitle={currentHeader.subtitle} />
 
                 <Tabs value={activeTab} onValueChange={selectTab} className="w-full">
                     <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 md:hidden">
@@ -414,211 +325,8 @@ export default function AdminIntegrations({
                         <CiAlertsTab receivers={ciAlertReceivers} incidents={alertIncidents} projects={projects} />
                     </TabsContent>
 
-                    <TabsContent value="git" className="space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                            <div>
-                                <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                                    {t('platform.integrations.title')}
-                                </h2>
-                                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                                    {t('platform.integrations.subtitle')}
-                                </p>
-                            </div>
-                            <Button
-                                type="button"
-                                onClick={() => setShowForm((v) => !v)}
-                                data-testid="toggle-add-integration-btn"
-                            >
-                                <Plus className="mr-1.5 h-4 w-4" />
-                                {t('platform.integrations.create')}
-                            </Button>
-                        </div>
-
-                        {showForm && (
-                            <Card>
-                                <CardHeader>
-                                    <CardTitle className="text-base">{t('platform.integrations.create')}</CardTitle>
-                                </CardHeader>
-                                <CardContent>
-                                    <form onSubmit={submit} className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                                        <div>
-                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                                {t('platform.integrations.provider')}
-                                            </label>
-                                            <Select
-                                                value={form.data.provider}
-                                                onValueChange={(val) => form.setData('provider', val as DevProvider)}
-                                            >
-                                                <SelectTrigger>
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="github">GitHub</SelectItem>
-                                                    <SelectItem value="gitlab">GitLab</SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                        <div>
-                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                                {t('platform.integrations.name')}
-                                            </label>
-                                            <Input
-                                                value={form.data.name}
-                                                onChange={(e) => form.setData('name', e.target.value)}
-                                                placeholder="Core Engineering GitHub"
-                                                required
-                                            />
-                                            {form.errors.name && (
-                                                <p className="mt-1 text-xs text-[var(--danger-fg)]">
-                                                    {form.errors.name}
-                                                </p>
-                                            )}
-                                        </div>
-                                        <div>
-                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                                {t('platform.integrations.webhookSecret')}
-                                            </label>
-                                            <Input
-                                                type="password"
-                                                value={form.data.webhook_secret}
-                                                onChange={(e) => form.setData('webhook_secret', e.target.value)}
-                                                placeholder={t('ui.integrationSecretPlaceholder')}
-                                                required
-                                            />
-                                            {form.errors.webhook_secret && (
-                                                <p className="mt-1 text-xs text-[var(--danger-fg)]">
-                                                    {form.errors.webhook_secret}
-                                                </p>
-                                            )}
-                                        </div>
-                                        <div>
-                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                                {t('platform.integrations.repoFilter')}
-                                            </label>
-                                            <Input
-                                                value={form.data.repo_filter}
-                                                onChange={(e) => form.setData('repo_filter', e.target.value)}
-                                                placeholder="acme/*"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                                {t('ui.apiTokenOptional')}
-                                            </label>
-                                            <Input
-                                                type="password"
-                                                value={form.data.api_token}
-                                                onChange={(e) => form.setData('api_token', e.target.value)}
-                                                placeholder="PAT"
-                                            />
-                                        </div>
-                                        <div className="flex items-end gap-6 pb-1">
-                                            <label className="flex items-center gap-2 text-sm text-[var(--text-primary)]">
-                                                <Switch
-                                                    checked={form.data.smart_transitions_enabled}
-                                                    onCheckedChange={(checked) =>
-                                                        form.setData('smart_transitions_enabled', checked)
-                                                    }
-                                                />
-                                                <span>{t('platform.integrations.smartTransitions')}</span>
-                                            </label>
-                                        </div>
-                                        <div className="md:col-span-2 flex justify-end gap-2">
-                                            <Button type="button" variant="ghost" onClick={() => setShowForm(false)}>
-                                                {t('common.cancel')}
-                                            </Button>
-                                            <Button type="submit" disabled={form.processing}>
-                                                {t('common.save')}
-                                            </Button>
-                                        </div>
-                                    </form>
-                                </CardContent>
-                            </Card>
-                        )}
-
-                        <div className="space-y-3">
-                            {integrations.length === 0 ? (
-                                <EmptyState
-                                    variant="generic"
-                                    title={t('platform.integrations.empty')}
-                                    description={t('platform.integrations.subtitle')}
-                                    actionLabel={!showForm ? t('platform.integrations.create') : undefined}
-                                    onAction={!showForm ? () => setShowForm(true) : undefined}
-                                />
-                            ) : (
-                                integrations.map((item) => (
-                                    <Card key={item.id} data-testid={`integration-card-${item.id}`}>
-                                        <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-                                            <div className="min-w-0 space-y-1.5">
-                                                <div className="flex flex-wrap items-center gap-2">
-                                                    <Badge variant="outline" className="uppercase">
-                                                        {item.provider}
-                                                    </Badge>
-                                                    <span className="font-semibold text-[var(--text-primary)]">
-                                                        {item.name}
-                                                    </span>
-                                                    {item.repo_filter && (
-                                                        <Badge variant="outline" className="font-mono text-xs">
-                                                            {item.repo_filter}
-                                                        </Badge>
-                                                    )}
-                                                    <Badge variant={item.is_active ? 'success' : 'default'}>
-                                                        {item.is_active ? t('common.enabled') : t('common.disabled')}
-                                                    </Badge>
-                                                </div>
-                                                <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
-                                                    <span className="font-medium">
-                                                        {t('platform.integrations.webhookUrl')}:
-                                                    </span>
-                                                    <code className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
-                                                        {item.webhook_url}
-                                                    </code>
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        variant="ghost"
-                                                        className="h-6 px-2"
-                                                        onClick={() => void copyUrl(item)}
-                                                    >
-                                                        {copiedId === item.id ? (
-                                                            <Check className="h-3.5 w-3.5 text-[var(--success-fg)]" />
-                                                        ) : (
-                                                            <Copy className="h-3.5 w-3.5" />
-                                                        )}
-                                                    </Button>
-                                                </div>
-                                            </div>
-                                            <div className="flex flex-wrap items-center gap-4">
-                                                <label className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-                                                    <Switch
-                                                        checked={item.smart_transitions_enabled}
-                                                        onCheckedChange={() => toggleSmartTransitions(item)}
-                                                    />
-                                                    <span>{t('platform.integrations.smartTransitions')}</span>
-                                                </label>
-                                                <label className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-                                                    <Switch
-                                                        checked={item.is_active}
-                                                        onCheckedChange={() => toggleActive(item)}
-                                                    />
-                                                    <span>{t('common.enabled')}</span>
-                                                </label>
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="ghost"
-                                                    aria-label={t('common.delete')}
-                                                    className="text-[var(--danger-fg)]"
-                                                    onClick={() => setDeleteTarget(item)}
-                                                >
-                                                    <Trash2 className="h-4 w-4" />
-                                                </Button>
-                                            </div>
-                                        </CardContent>
-                                    </Card>
-                                ))
-                            )}
-                        </div>
+                    <TabsContent value="git">
+                        <GitConnectionsTab integrations={integrations} />
                     </TabsContent>
 
                     <TabsContent value="logs">
@@ -626,19 +334,6 @@ export default function AdminIntegrations({
                     </TabsContent>
                 </Tabs>
             </div>
-
-            <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>{t('ui.integrationDeleteTitle')}</AlertDialogTitle>
-                        <AlertDialogDescription>{t('ui.integrationDeleteDesc')}</AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-                        <AlertDialogAction onClick={confirmRemove}>{t('common.delete')}</AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
         </OrgAdminLayout>
     );
 }

@@ -1,17 +1,29 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Bot, CheckCircle2, Cpu, Pause, Play, Plus, RotateCcw, Server, Sliders } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Bot, CheckCircle2, Cpu, Pause, Play, Plus, RotateCcw, Server } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
 import { toast } from 'sonner';
+import { StatTile } from '@/components/admin/StatTile';
+import {
+    SettingsCard,
+    SettingsColumns,
+    SettingsEmpty,
+    SettingsField,
+    SettingsNote,
+    SettingsPageHeader,
+    SettingsRow,
+    SettingsRows,
+} from '@/components/settings/SettingsPrimitives';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { useTranslation } from '@/i18n';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import { apiRequest } from '@/lib/http';
+import { cn } from '@/lib/utils';
 
 interface AgentSessionDto {
     id: number;
@@ -69,6 +81,9 @@ interface BudgetDraft {
 
 const AUTH_MODES = ['none', 'bearer', 'header'] as const;
 const AI_PROVIDERS = ['ollama', 'openai', 'gemini', 'local'] as const;
+const AI_PROVIDER_NAMES: Record<string, string> = { ollama: 'Ollama', openai: 'OpenAI', gemini: 'Gemini' };
+
+const BUDGET_COLUMNS = 'xl:grid xl:grid-cols-[minmax(0,1fr)_9rem_8rem_10rem_3.5rem_7rem] xl:items-center xl:gap-4';
 
 function buildBudgetDrafts(projects: FleetProjectDto[], budgets: ProjectAiBudgetDto[]): Record<number, BudgetDraft> {
     const map: Record<number, BudgetDraft> = {};
@@ -91,10 +106,12 @@ export default function AgentFleet({
     organization: { id: number; name: string };
     fleet: FleetPayload;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
+    const id = useId();
     const projects = fleet.projects ?? [];
     const budgets = fleet.ai_budgets ?? [];
 
+    const [mcpOpen, setMcpOpen] = useState(false);
     const [mcpName, setMcpName] = useState('');
     const [mcpUrl, setMcpUrl] = useState('');
     const [mcpAuthMode, setMcpAuthMode] = useState<string>('none');
@@ -138,6 +155,7 @@ export default function AgentFleet({
             setMcpUrl('');
             setMcpAuthMode('none');
             setMcpRequireApproval(true);
+            setMcpOpen(false);
             toast.success(t('agentFleetHub.mcpRegisteredToast'));
             router.reload({ only: ['fleet'] });
         } finally {
@@ -211,132 +229,82 @@ export default function AgentFleet({
         }
     };
 
+    const translated = (group: 'sessionStatus' | 'authModes', value: string) => {
+        const key = `agentFleetHub.${group}.${value}`;
+        const label = t(key as TranslationKey);
+        return label === key ? value : label;
+    };
+
     return (
-        <OrgAdminLayout maxWidth="max-w-5xl">
+        <OrgAdminLayout>
             <Head title={`${organization.name} · ${t('agentFleetHub.title')}`} />
+            <SettingsPageHeader icon={Bot} title={t('agentFleetHub.title')} subtitle={t('agentFleetHub.subtitle')} />
             <div className="space-y-6">
-                <div>
-                    <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-                        <Bot className="h-5 w-5 text-[var(--accent-fg)]" />
-                        <span>{t('agentFleetHub.title')}</span>
-                    </h1>
-                    <p className="text-sm text-[var(--text-muted)]">{t('agentFleetHub.subtitle')}</p>
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+                    <StatTile label={t('agentFleetHub.activeAgentsCount')} value={fleet.agents_count} />
+                    <StatTile
+                        label={t('agentFleetHub.totalTokens')}
+                        value={fleet.total_tokens_used.toLocaleString(locale)}
+                    />
+                    <StatTile label={t('agentFleetHub.approvalsAccepted')} value={fleet.approval_stats.approved} />
+                    <StatTile label={t('agentFleetHub.approvalsRejected')} value={fleet.approval_stats.rejected} />
+                    <StatTile label={t('agentFleetHub.memoryEntries')} value={fleet.memory_entries_count} />
                 </div>
 
-                {/* KPI Strip */}
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-xs text-[var(--text-muted)]">
-                                {t('agentFleetHub.activeAgentsCount')}
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent className="text-xl font-semibold text-[var(--text-primary)]">
-                            {fleet.agents_count}
-                        </CardContent>
-                    </Card>
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-xs text-[var(--text-muted)]">
-                                {t('agentFleetHub.totalTokens')}
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent className="text-xl font-semibold text-[var(--text-primary)]">
-                            {fleet.total_tokens_used.toLocaleString()}
-                        </CardContent>
-                    </Card>
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-xs text-[var(--text-muted)]">
-                                {t('agentFleetHub.approvalsAccepted')}
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent className="text-xl font-semibold text-[var(--text-primary)]">
-                            {fleet.approval_stats.approved}
-                        </CardContent>
-                    </Card>
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-xs text-[var(--text-muted)]">
-                                {t('agentFleetHub.approvalsRejected')}
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent className="text-xl font-semibold text-[var(--text-primary)]">
-                            {fleet.approval_stats.rejected}
-                        </CardContent>
-                    </Card>
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-xs text-[var(--text-muted)]">
-                                {t('agentFleetHub.memoryEntries')}
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent className="text-xl font-semibold text-[var(--text-primary)]">
-                            {fleet.memory_entries_count}
-                        </CardContent>
-                    </Card>
-                </div>
-
-                <div className="grid gap-6 lg:grid-cols-2">
-                    {/* Recent Agent Sessions */}
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2 text-base">
-                                <Cpu className="h-4 w-4 text-[var(--accent-fg)]" />
-                                <span>{t('agentFleetHub.liveSessions')}</span>
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent className="space-y-2.5">
-                            {fleet.sessions.length === 0 ? (
-                                <p className="rounded-md border border-dashed border-[var(--border-subtle)] py-6 text-center text-xs text-[var(--text-muted)]">
-                                    {t('agentFleetHub.emptySessions')}
-                                </p>
-                            ) : (
-                                fleet.sessions.map((s) => {
-                                    const isTerminal = s.status === 'completed' || s.status === 'rolled_back';
-                                    const isPaused = s.status === 'paused';
-                                    return (
-                                        <div
-                                            key={s.id}
-                                            className="space-y-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-sm"
-                                        >
-                                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                                <div>
-                                                    {s.issue_key ? (
-                                                        <Link
-                                                            href={`/browse/${s.issue_key}`}
-                                                            className="font-medium text-[var(--accent-fg)] hover:underline"
-                                                        >
-                                                            {s.issue_key}
-                                                        </Link>
-                                                    ) : (
-                                                        <div className="font-medium text-[var(--text-primary)]">
-                                                            {t('agentFleetHub.issueLabel')} #{s.issue_id}
-                                                        </div>
-                                                    )}
-                                                    <div className="text-xs text-[var(--text-muted)]">
-                                                        {s.current_step || s.status}
-                                                    </div>
-                                                </div>
-                                                <div className="flex items-center gap-2">
-                                                    <Badge variant="outline">{s.status}</Badge>
-                                                    <span className="text-xs text-[var(--text-muted)]">
-                                                        {s.tokens_used} {t('agentFleetHub.tokensShort')}
+                <SettingsCard title={t('agentFleetHub.liveSessions')} count={fleet.sessions.length}>
+                    {fleet.sessions.length === 0 ? (
+                        <SettingsEmpty>{t('agentFleetHub.emptySessions')}</SettingsEmpty>
+                    ) : (
+                        <SettingsRows>
+                            {fleet.sessions.map((s) => {
+                                const isTerminal = s.status === 'completed' || s.status === 'rolled_back';
+                                const isPaused = s.status === 'paused';
+                                return (
+                                    <SettingsRow
+                                        key={s.id}
+                                        icon={Cpu}
+                                        title={
+                                            s.issue_key ? (
+                                                <Link
+                                                    href={`/browse/${s.issue_key}`}
+                                                    className="text-[var(--accent-fg)] hover:underline"
+                                                >
+                                                    {s.issue_key}
+                                                </Link>
+                                            ) : (
+                                                `${t('agentFleetHub.issueLabel')} #${s.issue_id}`
+                                            )
+                                        }
+                                        meta={
+                                            <Badge variant={s.status === 'waiting_approval' ? 'warning' : 'default'}>
+                                                {translated('sessionStatus', s.status)}
+                                            </Badge>
+                                        }
+                                        description={
+                                            <span className="flex flex-wrap gap-x-3">
+                                                {s.current_step && s.current_step !== s.status && (
+                                                    <span className="min-w-0 wrap-anywhere">
+                                                        {translated('sessionStatus', s.current_step)}
                                                     </span>
-                                                </div>
-                                            </div>
-                                            {!isTerminal && (
-                                                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                                )}
+                                                <span className="tabular-nums">
+                                                    {s.tokens_used.toLocaleString(locale)}{' '}
+                                                    {t('agentFleetHub.tokensShort')}
+                                                </span>
+                                            </span>
+                                        }
+                                        actions={
+                                            !isTerminal && (
+                                                <>
                                                     {isPaused ? (
                                                         <Button
                                                             type="button"
                                                             size="sm"
                                                             variant="outline"
-                                                            className="h-7 gap-1 text-xs"
                                                             disabled={sessionBusyId === s.id}
                                                             onClick={() => void updateSessionStatus(s, 'thinking')}
                                                         >
-                                                            <Play className="h-3 w-3" />
+                                                            <Play className="h-3.5 w-3.5" />
                                                             <span>{t('agentFleetHub.resumeSession')}</span>
                                                         </Button>
                                                     ) : (
@@ -344,11 +312,10 @@ export default function AgentFleet({
                                                             type="button"
                                                             size="sm"
                                                             variant="outline"
-                                                            className="h-7 gap-1 text-xs"
                                                             disabled={sessionBusyId === s.id}
                                                             onClick={() => void updateSessionStatus(s, 'paused')}
                                                         >
-                                                            <Pause className="h-3 w-3" />
+                                                            <Pause className="h-3.5 w-3.5" />
                                                             <span>{t('agentFleetHub.pauseSession')}</span>
                                                         </Button>
                                                     )}
@@ -356,245 +323,272 @@ export default function AgentFleet({
                                                         type="button"
                                                         size="sm"
                                                         variant="outline"
-                                                        className="h-7 gap-1 text-xs"
                                                         disabled={sessionBusyId === s.id}
                                                         onClick={() => void updateSessionStatus(s, 'completed')}
                                                     >
-                                                        <CheckCircle2 className="h-3 w-3" />
+                                                        <CheckCircle2 className="h-3.5 w-3.5" />
                                                         <span>{t('agentFleetHub.completeSession')}</span>
                                                     </Button>
                                                     <Button
                                                         type="button"
                                                         size="sm"
                                                         variant="outline"
-                                                        className="h-7 gap-1 text-xs text-[var(--danger-fg)]"
+                                                        className="text-[var(--danger-fg)]"
                                                         disabled={sessionBusyId === s.id}
                                                         onClick={() => void updateSessionStatus(s, 'rolled_back')}
                                                     >
-                                                        <RotateCcw className="h-3 w-3" />
+                                                        <RotateCcw className="h-3.5 w-3.5" />
                                                         <span>{t('agentFleetHub.rollbackSession')}</span>
                                                     </Button>
-                                                </div>
-                                            )}
-                                        </div>
-                                    );
-                                })
-                            )}
-                        </CardContent>
-                    </Card>
-
-                    {/* External MCP Servers */}
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2 text-base">
-                                <Server className="h-4 w-4 text-[var(--accent-fg)]" />
-                                <span>{t('agentFleetHub.mcpSectionTitle')}</span>
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            <form onSubmit={(e) => void registerMcp(e)} className="space-y-3">
-                                <div className="grid gap-2 sm:grid-cols-2">
-                                    <Input
-                                        value={mcpName}
-                                        onChange={(e) => setMcpName(e.target.value)}
-                                        placeholder={t('agentFleetHub.mcpNamePlaceholder')}
-                                        required
+                                                </>
+                                            )
+                                        }
                                     />
-                                    <Input
-                                        value={mcpUrl}
-                                        onChange={(e) => {
-                                            setMcpUrl(e.target.value);
-                                            if (mcpError) setMcpError(null);
-                                        }}
-                                        placeholder={t('agentFleetHub.mcpUrlPlaceholder')}
-                                        required
-                                    />
-                                </div>
-                                <div className="flex flex-wrap items-center justify-between gap-3">
-                                    <div className="flex items-center gap-2">
-                                        <Label className="text-xs text-[var(--text-secondary)]">
-                                            {t('agentFleetHub.authModeLabel')}
-                                        </Label>
-                                        <Select value={mcpAuthMode} onValueChange={setMcpAuthMode}>
-                                            <SelectTrigger className="h-8 w-32">
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {AUTH_MODES.map((mode) => (
-                                                    <SelectItem key={mode} value={mode}>
-                                                        {mode}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <Switch
-                                            id="mcp-require-approval"
-                                            checked={mcpRequireApproval}
-                                            onCheckedChange={setMcpRequireApproval}
-                                        />
-                                        <Label htmlFor="mcp-require-approval" className="cursor-pointer text-xs">
-                                            {t('agentFleetHub.requireApprovalLabel')}
-                                        </Label>
-                                    </div>
-                                    <Button
-                                        type="submit"
-                                        size="sm"
-                                        disabled={mcpBusy || !mcpName.trim() || !mcpUrl.trim()}
-                                    >
-                                        <Plus className="h-4 w-4" />
-                                        <span>{t('agentFleetHub.addMcpServer')}</span>
-                                    </Button>
-                                </div>
-                                {mcpError && (
-                                    <p className="rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-2.5 py-1.5 text-xs text-[var(--danger-fg)]">
-                                        {mcpError}
-                                    </p>
-                                )}
-                            </form>
-
-                            {fleet.mcp_servers.length === 0 ? (
-                                <p className="rounded-md border border-dashed border-[var(--border-subtle)] py-6 text-center text-xs text-[var(--text-muted)]">
-                                    {t('agentFleetHub.emptyMcp')}
-                                </p>
-                            ) : (
-                                <div className="space-y-2">
-                                    {fleet.mcp_servers.map((srv) => (
-                                        <div
-                                            key={srv.id}
-                                            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-sm"
-                                        >
-                                            <div className="min-w-0">
-                                                <div className="font-medium text-[var(--text-primary)]">{srv.name}</div>
-                                                <div className="truncate font-mono text-xs text-[var(--text-muted)]">
-                                                    {srv.endpoint_url}
-                                                </div>
-                                            </div>
-                                            <div className="flex items-center gap-1.5">
-                                                {srv.auth_mode && <Badge variant="default">{srv.auth_mode}</Badge>}
-                                                <Badge variant="outline">
-                                                    {srv.require_approval
-                                                        ? t('agentFleetHub.approvalRequired')
-                                                        : t('agentFleetHub.directMode')}
-                                                </Badge>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </CardContent>
-                    </Card>
-                </div>
-
-                {/* Project AI Budgets */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Sliders className="h-4 w-4 text-[var(--accent-fg)]" />
-                            <span>{t('agentFleetHub.aiBudgetsTitle')}</span>
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent className="space-y-3">
-                        {projects.length === 0 ? (
-                            <p className="rounded-md border border-dashed border-[var(--border-subtle)] py-6 text-center text-xs text-[var(--text-muted)]">
-                                {t('agentFleetHub.emptyBudgets')}
-                            </p>
-                        ) : (
-                            projects.map((project) => {
-                                const existing = budgets.find((b) => b.project_id === project.id);
-                                const draft = budgetDrafts[project.id] ?? {
-                                    monthly_token_limit: '500000',
-                                    provider: 'ollama',
-                                    model_name: 'llama3.2',
-                                    is_enabled: true,
-                                };
-                                return (
-                                    <div
-                                        key={project.id}
-                                        className="grid gap-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5 md:grid-cols-12 md:items-end"
-                                    >
-                                        <div className="md:col-span-3">
-                                            <div className="text-xs text-[var(--text-muted)]">{project.key}</div>
-                                            <div className="font-medium text-sm text-[var(--text-primary)]">
-                                                {project.name}
-                                            </div>
-                                            {existing && (
-                                                <div className="text-[11px] text-[var(--text-muted)]">
-                                                    {existing.tokens_used.toLocaleString()}{' '}
-                                                    {t('agentFleetHub.tokensShort')}
-                                                </div>
-                                            )}
-                                        </div>
-                                        <div className="space-y-1 md:col-span-2">
-                                            <Label className="text-xs">{t('agentFleetHub.monthlyLimitLabel')}</Label>
-                                            <Input
-                                                type="number"
-                                                min={0}
-                                                value={draft.monthly_token_limit}
-                                                onChange={(e) =>
-                                                    updateDraft(project.id, { monthly_token_limit: e.target.value })
-                                                }
-                                            />
-                                        </div>
-                                        <div className="space-y-1 md:col-span-2">
-                                            <Label className="text-xs">{t('aiSettings.providerLabel')}</Label>
-                                            <Select
-                                                value={draft.provider}
-                                                onValueChange={(val) => updateDraft(project.id, { provider: val })}
-                                            >
-                                                <SelectTrigger>
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {AI_PROVIDERS.map((prov) => (
-                                                        <SelectItem key={prov} value={prov}>
-                                                            {prov}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                        <div className="space-y-1 md:col-span-2">
-                                            <Label className="text-xs">{t('aiSettings.chatModelLabel')}</Label>
-                                            <Input
-                                                value={draft.model_name}
-                                                onChange={(e) =>
-                                                    updateDraft(project.id, { model_name: e.target.value })
-                                                }
-                                            />
-                                        </div>
-                                        <div className="flex items-center gap-2 pb-1.5 md:col-span-1">
-                                            <Switch
-                                                checked={draft.is_enabled}
-                                                onCheckedChange={(checked) =>
-                                                    updateDraft(project.id, { is_enabled: checked })
-                                                }
-                                                aria-label={
-                                                    draft.is_enabled ? t('common.enabled') : t('common.disabled')
-                                                }
-                                            />
-                                        </div>
-                                        <div className="flex justify-end md:col-span-2">
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                className="w-full md:w-auto"
-                                                disabled={budgetBusyId === project.id}
-                                                onClick={() => void saveProjectBudget(project.id)}
-                                            >
-                                                {budgetBusyId === project.id
-                                                    ? t('common.saving')
-                                                    : t('agentFleetHub.saveBudget')}
-                                            </Button>
-                                        </div>
-                                    </div>
                                 );
-                            })
-                        )}
-                    </CardContent>
-                </Card>
+                            })}
+                        </SettingsRows>
+                    )}
+                </SettingsCard>
+
+                <SettingsCard
+                    title={t('agentFleetHub.mcpSectionTitle')}
+                    count={fleet.mcp_servers.length}
+                    action={
+                        <Button type="button" size="sm" onClick={() => setMcpOpen(true)}>
+                            <Plus className="h-4 w-4" />
+                            <span>{t('agentFleetHub.addMcpServer')}</span>
+                        </Button>
+                    }
+                >
+                    {fleet.mcp_servers.length === 0 ? (
+                        <SettingsEmpty>{t('agentFleetHub.emptyMcp')}</SettingsEmpty>
+                    ) : (
+                        <SettingsRows>
+                            {fleet.mcp_servers.map((srv) => (
+                                <SettingsRow
+                                    key={srv.id}
+                                    icon={Server}
+                                    title={srv.name}
+                                    description={<span className="font-mono break-all">{srv.endpoint_url}</span>}
+                                    actions={
+                                        <span className="text-xs text-[var(--text-secondary)]">
+                                            {srv.auth_mode && `${translated('authModes', srv.auth_mode)} · `}
+                                            {srv.require_approval
+                                                ? t('agentFleetHub.approvalRequired')
+                                                : t('agentFleetHub.directMode')}
+                                        </span>
+                                    }
+                                />
+                            ))}
+                        </SettingsRows>
+                    )}
+                </SettingsCard>
+
+                <SettingsCard title={t('agentFleetHub.aiBudgetsTitle')} count={projects.length}>
+                    {projects.length === 0 ? (
+                        <SettingsEmpty>{t('agentFleetHub.emptyBudgets')}</SettingsEmpty>
+                    ) : (
+                        <>
+                            <SettingsColumns className={BUDGET_COLUMNS}>
+                                <span>{t('agentFleetHub.projectLabel')}</span>
+                                <span>{t('agentFleetHub.monthlyLimitLabel')}</span>
+                                <span>{t('aiSettings.providerLabel')}</span>
+                                <span>{t('aiSettings.chatModelLabel')}</span>
+                                <span>{t('common.enabled')}</span>
+                                <span />
+                            </SettingsColumns>
+                            <SettingsRows>
+                                {projects.map((project) => {
+                                    const existing = budgets.find((b) => b.project_id === project.id);
+                                    const draft = budgetDrafts[project.id] ?? {
+                                        monthly_token_limit: '500000',
+                                        provider: 'ollama',
+                                        model_name: 'llama3.2',
+                                        is_enabled: true,
+                                    };
+                                    // A project without a budget can save the defaults as its first one.
+                                    const canSave =
+                                        !existing ||
+                                        draft.monthly_token_limit !== String(existing.monthly_token_limit) ||
+                                        draft.provider !== existing.provider ||
+                                        draft.model_name !== existing.model_name ||
+                                        draft.is_enabled !== existing.is_enabled;
+                                    const fieldId = `${id}-budget-${project.id}`;
+                                    return (
+                                        <li
+                                            key={project.id}
+                                            className={cn(
+                                                'grid gap-3 px-5 py-3.5 transition-colors hover:bg-[var(--bg-surface)] sm:grid-cols-3',
+                                                BUDGET_COLUMNS,
+                                            )}
+                                        >
+                                            <div className="min-w-0 sm:col-span-3 xl:col-span-1">
+                                                <div className="text-sm font-medium wrap-anywhere text-[var(--text-primary)]">
+                                                    {project.name}
+                                                </div>
+                                                <div className="text-xs text-[var(--text-muted)]">
+                                                    {project.key}
+                                                    {existing &&
+                                                        ` · ${existing.tokens_used.toLocaleString(locale)} ${t('agentFleetHub.tokensShort')}`}
+                                                </div>
+                                            </div>
+                                            <div className="min-w-0 space-y-1.5 xl:space-y-0">
+                                                <Label htmlFor={`${fieldId}-limit`} className="xl:sr-only">
+                                                    {t('agentFleetHub.monthlyLimitLabel')}
+                                                </Label>
+                                                <Input
+                                                    id={`${fieldId}-limit`}
+                                                    type="number"
+                                                    min={0}
+                                                    value={draft.monthly_token_limit}
+                                                    onChange={(e) =>
+                                                        updateDraft(project.id, { monthly_token_limit: e.target.value })
+                                                    }
+                                                />
+                                            </div>
+                                            <div className="min-w-0 space-y-1.5 xl:space-y-0">
+                                                <Label htmlFor={`${fieldId}-provider`} className="xl:sr-only">
+                                                    {t('aiSettings.providerLabel')}
+                                                </Label>
+                                                <Select
+                                                    value={draft.provider}
+                                                    onValueChange={(val) => updateDraft(project.id, { provider: val })}
+                                                >
+                                                    <SelectTrigger id={`${fieldId}-provider`}>
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        {AI_PROVIDERS.map((prov) => (
+                                                            <SelectItem key={prov} value={prov}>
+                                                                {AI_PROVIDER_NAMES[prov] ??
+                                                                    t('agentFleetHub.providerLocal')}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+                                            <div className="min-w-0 space-y-1.5 xl:space-y-0">
+                                                <Label htmlFor={`${fieldId}-model`} className="xl:sr-only">
+                                                    {t('aiSettings.chatModelLabel')}
+                                                </Label>
+                                                <Input
+                                                    id={`${fieldId}-model`}
+                                                    value={draft.model_name}
+                                                    onChange={(e) =>
+                                                        updateDraft(project.id, { model_name: e.target.value })
+                                                    }
+                                                />
+                                            </div>
+                                            <label className="flex cursor-pointer items-center justify-between gap-3 text-xs text-[var(--text-secondary)] sm:justify-start">
+                                                <span className="xl:sr-only">{t('common.enabled')}</span>
+                                                <Switch
+                                                    checked={draft.is_enabled}
+                                                    onCheckedChange={(checked) =>
+                                                        updateDraft(project.id, { is_enabled: checked })
+                                                    }
+                                                    aria-label={`${draft.is_enabled ? t('common.enabled') : t('common.disabled')}: ${project.name}`}
+                                                />
+                                            </label>
+                                            <div className="flex justify-end sm:col-span-2 xl:col-span-1">
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    className="w-full sm:w-auto"
+                                                    disabled={!canSave || budgetBusyId === project.id}
+                                                    onClick={() => void saveProjectBudget(project.id)}
+                                                >
+                                                    {budgetBusyId === project.id
+                                                        ? t('common.saving')
+                                                        : t('agentFleetHub.saveBudget')}
+                                                </Button>
+                                            </div>
+                                        </li>
+                                    );
+                                })}
+                            </SettingsRows>
+                        </>
+                    )}
+                </SettingsCard>
             </div>
+
+            <Dialog open={mcpOpen} onOpenChange={setMcpOpen}>
+                <DialogContent
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>{t('agentFleetHub.addMcpServer')}</DialogTitle>
+                            <DialogDescription>{t('agentFleetHub.mcpSectionTitle')}</DialogDescription>
+                        </DialogHeader>
+                    }
+                >
+                    <form onSubmit={(e) => void registerMcp(e)} className="space-y-4">
+                        <div className="grid gap-4 sm:grid-cols-2">
+                            <SettingsField id={`${id}-mcp-name`} label={t('common.name')}>
+                                <Input
+                                    id={`${id}-mcp-name`}
+                                    value={mcpName}
+                                    onChange={(e) => setMcpName(e.target.value)}
+                                    placeholder={t('agentFleetHub.mcpNamePlaceholder')}
+                                    required
+                                />
+                            </SettingsField>
+                            <SettingsField id={`${id}-mcp-auth`} label={t('agentFleetHub.authModeLabel')}>
+                                <Select value={mcpAuthMode} onValueChange={setMcpAuthMode}>
+                                    <SelectTrigger id={`${id}-mcp-auth`}>
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {AUTH_MODES.map((mode) => (
+                                            <SelectItem key={mode} value={mode}>
+                                                {translated('authModes', mode)}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </SettingsField>
+                        </div>
+                        <SettingsField id={`${id}-mcp-url`} label="URL">
+                            <Input
+                                id={`${id}-mcp-url`}
+                                value={mcpUrl}
+                                onChange={(e) => {
+                                    setMcpUrl(e.target.value);
+                                    if (mcpError) setMcpError(null);
+                                }}
+                                placeholder={t('agentFleetHub.mcpUrlPlaceholder')}
+                                className="font-mono"
+                                required
+                            />
+                        </SettingsField>
+                        <div className="flex min-h-9 items-center justify-between gap-4">
+                            <Label
+                                htmlFor="mcp-require-approval"
+                                className="cursor-pointer text-sm font-medium tracking-normal text-[var(--text-primary)]"
+                            >
+                                {t('agentFleetHub.requireApprovalLabel')}
+                            </Label>
+                            <Switch
+                                id="mcp-require-approval"
+                                checked={mcpRequireApproval}
+                                onCheckedChange={setMcpRequireApproval}
+                            />
+                        </div>
+                        {mcpError && (
+                            <SettingsNote tone="danger" role="alert">
+                                {mcpError}
+                            </SettingsNote>
+                        )}
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button type="button" variant="outline" onClick={() => setMcpOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit" disabled={mcpBusy || !mcpName.trim() || !mcpUrl.trim()}>
+                                {t('agentFleetHub.addMcpServer')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
         </OrgAdminLayout>
     );
 }

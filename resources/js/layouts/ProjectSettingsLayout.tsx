@@ -29,6 +29,7 @@ import {
 import { type ComponentType, type MouseEvent, type ReactNode, useState } from 'react';
 import { IssueTypeIcon, ProjectAvatar } from '@/components/icons/JiraIcons';
 import { Badge } from '@/components/ui/badge';
+import { SettingsPageHeader } from '@/components/settings/SettingsPrimitives';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { isModuleEnabled } from '@/lib/modules';
@@ -106,11 +107,10 @@ export function ProjectSettingsLayout({
     title,
     subtitle,
     headerActions,
-    maxWidth = 'max-w-5xl',
     children,
 }: {
     project: Project;
-    activeSection: ProjectSettingsSection;
+    activeSection: ProjectSettingsSection | 'board-settings';
     onSelectSection: (section: ProjectSettingsSection) => void;
     issueTypes?: IssueTypeDto[];
     selectedWorkTypeId?: number | null;
@@ -120,10 +120,9 @@ export function ProjectSettingsLayout({
     emailAuditIssuesCount?: number;
     policiesCount?: number;
     canAdminister?: boolean;
-    title: string;
+    title: ReactNode;
     subtitle?: string;
     headerActions?: ReactNode;
-    maxWidth?: string;
     children: ReactNode;
 }) {
     const { t } = useTranslation();
@@ -324,6 +323,8 @@ export function ProjectSettingsLayout({
             router.visit(href);
         }
     }
+
+    const hasWorkTypeMenu = activeWorkTypes.length > 0 || (canAdminister && Boolean(onOpenAddWorkType));
 
     const navItemClass = (active: boolean) =>
         cn(
@@ -546,13 +547,14 @@ export function ProjectSettingsLayout({
                                             <span className="flex-1 truncate text-left">
                                                 {t('projects.settingsNav.issues')}
                                             </span>
-                                            {workTypesOpen ? (
-                                                <ChevronDown className="size-3.5 shrink-0 text-[var(--text-muted)]" />
-                                            ) : (
-                                                <ChevronRight className="size-3.5 shrink-0 text-[var(--text-muted)]" />
-                                            )}
+                                            {hasWorkTypeMenu &&
+                                                (workTypesOpen ? (
+                                                    <ChevronDown className="size-3.5 shrink-0 text-[var(--text-muted)]" />
+                                                ) : (
+                                                    <ChevronRight className="size-3.5 shrink-0 text-[var(--text-muted)]" />
+                                                ))}
                                         </button>
-                                        {workTypesOpen && (
+                                        {workTypesOpen && hasWorkTypeMenu && (
                                             <div className="mt-0.5 ml-3 space-y-0.5 border-l border-[var(--border-subtle)] pl-2.5">
                                                 {activeWorkTypes.map((wt) => {
                                                     const wtActive =
@@ -619,24 +621,27 @@ export function ProjectSettingsLayout({
 
                 {/* Main content pane */}
                 <main className="min-w-0 flex-1 bg-[var(--bg-canvas)]">
-                    <div className={cn('mx-auto w-full px-5 py-6 sm:px-8 sm:py-8', maxWidth)}>
-                        <header className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
-                            <div className="min-w-0 space-y-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-                                        {title}
-                                    </h1>
-                                    <Badge variant="outline" className="font-mono text-[11px]">
+                    <div className="mx-auto w-full max-w-5xl px-5 py-6 sm:px-8 sm:py-8">
+                        <SettingsPageHeader
+                            icon={
+                                activeSection === 'approvals'
+                                    ? FileCheck2
+                                    : mobileItems.find((item) => item.id === activeSection)?.icon
+                            }
+                            title={title}
+                            subtitle={subtitle}
+                            badges={
+                                <>
+                                    <Badge variant="outline" className="font-mono">
                                         {project.key}
                                     </Badge>
                                     {project.archived_at && (
                                         <Badge variant="warning">{t('projects.archivedBadge')}</Badge>
                                     )}
-                                </div>
-                                {subtitle && <p className="text-sm text-[var(--text-muted)]">{subtitle}</p>}
-                            </div>
-                            {headerActions && <div className="flex shrink-0 items-center gap-2">{headerActions}</div>}
-                        </header>
+                                </>
+                            }
+                            actions={headerActions}
+                        />
                         {children}
                     </div>
                 </main>

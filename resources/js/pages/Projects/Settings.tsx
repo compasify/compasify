@@ -31,6 +31,7 @@ import {
 } from '@/components/projects/settings/NotificationsAndFieldsSections';
 import { ProjectIntegrationsSection } from '@/components/projects/settings/ProjectIntegrationsSection';
 import type { AgentRuntimeSetting } from '@/components/settings/AgentRuntimePreference';
+import { SettingsField } from '@/components/settings/SettingsPrimitives';
 import { DeleteProjectDialog } from '@/components/shell/ProjectTabs';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -41,7 +42,6 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
@@ -532,14 +532,21 @@ export default function ProjectSettings({
             <DeleteProjectDialog project={project} open={deleteProjectOpen} onOpenChange={setDeleteProjectOpen} />
 
             <Dialog open={saveTemplateOpen} onOpenChange={setSaveTemplateOpen}>
-                <DialogContent data-testid="save-template-dialog">
-                    <DialogHeader>
-                        <DialogTitle>{t('templates.saveTemplateTitle')}</DialogTitle>
-                        <DialogDescription>{t('templates.saveTemplateSubtitle')}</DialogDescription>
-                    </DialogHeader>
+                <DialogContent
+                    data-testid="save-template-dialog"
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>{t('templates.saveTemplateTitle')}</DialogTitle>
+                            <DialogDescription>{t('templates.saveTemplateSubtitle')}</DialogDescription>
+                        </DialogHeader>
+                    }
+                >
                     <form onSubmit={submitSaveTemplate} className="space-y-4">
-                        <div className="space-y-1.5">
-                            <Label htmlFor="tpl-name">{t('templates.templateNameLabel')}</Label>
+                        <SettingsField
+                            id="tpl-name"
+                            label={t('templates.templateNameLabel')}
+                            error={templateForm.errors.name}
+                        >
                             <Input
                                 id="tpl-name"
                                 data-testid="save-template-name-input"
@@ -547,12 +554,8 @@ export default function ProjectSettings({
                                 onChange={(e) => templateForm.setData('name', e.target.value)}
                                 required
                             />
-                            {templateForm.errors.name && (
-                                <p className="text-xs text-[var(--danger-fg)]">{templateForm.errors.name}</p>
-                            )}
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="tpl-cat">{t('templates.templateCategoryLabel')}</Label>
+                        </SettingsField>
+                        <SettingsField id="tpl-cat" label={t('templates.templateCategoryLabel')}>
                             <Select
                                 value={templateForm.data.category}
                                 onValueChange={(v) => templateForm.setData('category', v)}
@@ -568,18 +571,17 @@ export default function ProjectSettings({
                                     ))}
                                 </SelectContent>
                             </Select>
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="tpl-desc">{t('templates.templateDescLabel')}</Label>
+                        </SettingsField>
+                        <SettingsField id="tpl-desc" label={t('templates.templateDescLabel')}>
                             <Textarea
                                 id="tpl-desc"
                                 value={templateForm.data.description}
                                 onChange={(e) => templateForm.setData('description', e.target.value)}
                                 rows={3}
                             />
-                        </div>
-                        <div className="flex justify-end gap-2 pt-2">
-                            <Button type="button" variant="ghost" onClick={() => setSaveTemplateOpen(false)}>
+                        </SettingsField>
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button type="button" variant="outline" onClick={() => setSaveTemplateOpen(false)}>
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" disabled={templateForm.processing} data-testid="save-template-submit">

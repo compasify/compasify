@@ -1,12 +1,7 @@
-import { ArrowRight, Globe, Loader2, Lock, Pencil, RefreshCw, Search, ShieldAlert, Trash2, X } from 'lucide-react';
-import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { useId, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { addProjectTree, redmineProtocol, type RedmineProject } from '@/lib/redmine';
 import { request } from '@/lib/sync';
@@ -14,6 +9,13 @@ import type { SourceGrant } from '@/lib/syncApps';
 import RedmineConflicts from './RedmineConflicts';
 import RedmineImportPanel from './RedmineImportPanel';
 import { RedmineAccessHelp } from './RedmineImportRun';
+import { ArrowRight, Loader2, Lock, Pencil, RefreshCw, Search, ShieldAlert, Trash2, X } from 'lucide-react';
+import { SettingsField, SettingsNote, SettingsTable } from '@/components/settings/SettingsPrimitives';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
 
 type Resource =
     | 'projects'
@@ -86,9 +88,7 @@ function connectionStateVariant(state: Scan['state']): 'success' | 'primary' | '
     return 'default';
 }
 
-const control =
-    'block w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 py-2 text-sm';
-const panel = 'space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4';
+const panel = 'space-y-3 border-t border-[var(--border-subtle)] pt-4 text-sm';
 const muted = 'text-sm text-[var(--text-muted)]';
 
 function ConnectionForm({
@@ -111,6 +111,7 @@ function ConnectionForm({
     onDelete?: (target: { id: number; base_url?: string | null }) => void;
 }) {
     const { t } = useTranslation();
+    const fieldId = useId();
     const [url, setUrl] = useState(initialUrl ?? '');
     const [installationId, setInstallationId] = useState(() =>
         scopes.length === 1 ? String(scopes[0].installation) : '',
@@ -193,10 +194,13 @@ function ConnectionForm({
                 <div className={panel}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                            <h3 className="font-medium text-[var(--text-primary)]">{t('redmine.connections.title')}</h3>
+                            <h3 className="font-semibold text-[var(--text-primary)]">
+                                {t('redmine.connections.title')}
+                            </h3>
                             {Array.isArray(saved) && <Badge variant="default">{saved.length}</Badge>}
                         </div>
                         <Button
+                            className="max-sm:h-11"
                             type="button"
                             size="sm"
                             variant="outline"
@@ -213,72 +217,59 @@ function ConnectionForm({
                         </p>
                     )}
                     {saved === null && (
-                        <div
+                        <SettingsNote
                             role="alert"
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
+                            tone="danger"
+                            className="[&>div]:flex [&>div]:flex-wrap [&>div]:items-center [&>div]:justify-between [&>div]:gap-2"
                         >
                             <span>{t('redmine.listFailed')}</span>
-                            <Button type="button" size="sm" variant="outline" onClick={reloadSaved}>
+                            <Button
+                                type="button"
+                                size="sm"
+                                className="max-sm:h-11"
+                                variant="outline"
+                                onClick={reloadSaved}
+                            >
                                 {t('redmine.connections.retry')}
                             </Button>
-                        </div>
+                        </SettingsNote>
                     )}
                     {Array.isArray(saved) && saved.length === 0 && (
-                        <p className="rounded-md border border-dashed border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 py-6 text-center text-xs text-[var(--text-muted)]">
+                        <p className="py-6 text-center text-sm text-[var(--text-muted)]">
                             {t('redmine.connections.empty')}
                         </p>
                     )}
                     {Array.isArray(saved) && saved.length > 0 && (
-                        <div className="overflow-x-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-                            <table className="w-full text-left text-sm" data-testid="redmine-connections-table">
-                                <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs uppercase text-[var(--text-muted)]">
+                        <SettingsTable className="-mx-5">
+                            <table data-testid="redmine-connections-table">
+                                <thead>
                                     <tr>
-                                        <th className="px-3 py-2 font-medium">{t('redmine.connections.columns.id')}</th>
-                                        <th className="px-3 py-2 font-medium">
-                                            {t('redmine.connections.columns.host')}
-                                        </th>
-                                        <th className="px-3 py-2 font-medium">
-                                            {t('redmine.connections.columns.status')}
-                                        </th>
-                                        <th className="px-3 py-2 font-medium">
-                                            {t('redmine.connections.columns.scope')}
-                                        </th>
-                                        <th className="px-3 py-2 text-right font-medium">
-                                            {t('redmine.connections.columns.action')}
-                                        </th>
+                                        <th>{t('redmine.connections.columns.id')}</th>
+                                        <th>{t('redmine.connections.columns.host')}</th>
+                                        <th>{t('redmine.connections.columns.status')}</th>
+                                        <th>{t('redmine.connections.columns.scope')}</th>
+                                        <th className="text-right">{t('redmine.connections.columns.action')}</th>
                                     </tr>
                                 </thead>
-                                <tbody className="divide-y divide-[var(--border-subtle)]">
+                                <tbody>
                                     {saved.map((conn) => {
                                         const isHttp = conn.base_url?.startsWith('http://') ?? false;
                                         const approvedProjects = conn.approved_projects ?? 0;
                                         const stagedIssues = conn.staged_issues ?? 0;
                                         return (
-                                            <tr
-                                                key={conn.id}
-                                                onClick={() => open(conn.id)}
-                                                className="cursor-pointer transition-colors hover:bg-[var(--bg-hover)]/50"
-                                            >
-                                                <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs font-medium text-[var(--text-muted)]">
+                                            <tr key={conn.id} onClick={() => open(conn.id)} className="cursor-pointer">
+                                                <td className="whitespace-nowrap font-mono text-xs font-medium text-[var(--text-muted)]">
                                                     #{conn.id}
                                                 </td>
-                                                <td className="px-3 py-2.5">
+                                                <td>
                                                     <div className="flex flex-wrap items-center gap-1.5">
-                                                        <Globe className="size-3.5 shrink-0 text-[var(--text-muted)]" />
                                                         <span className="font-mono text-xs break-all text-[var(--text-primary)]">
                                                             {conn.base_url || '—'}
                                                         </span>
-                                                        {isHttp && (
-                                                            <Badge
-                                                                variant="warning"
-                                                                className="px-1.5 py-0 text-[10px]"
-                                                            >
-                                                                HTTP
-                                                            </Badge>
-                                                        )}
+                                                        {isHttp && <Badge variant="warning">HTTP</Badge>}
                                                     </div>
                                                 </td>
-                                                <td className="whitespace-nowrap px-3 py-2.5">
+                                                <td className="whitespace-nowrap">
                                                     <div className="flex flex-wrap items-center gap-1.5">
                                                         <Badge variant={connectionStateVariant(conn.state)}>
                                                             {t(`redmine.state.${conn.state}`)}
@@ -290,7 +281,7 @@ function ConnectionForm({
                                                         </span>
                                                     </div>
                                                 </td>
-                                                <td className="whitespace-nowrap px-3 py-2.5 text-xs text-[var(--text-secondary)]">
+                                                <td className="whitespace-nowrap text-xs text-[var(--text-secondary)]">
                                                     {approvedProjects > 0 ? (
                                                         t('redmine.connections.scopeSummary', {
                                                             projects: approvedProjects,
@@ -302,10 +293,11 @@ function ConnectionForm({
                                                         </span>
                                                     )}
                                                 </td>
-                                                <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                                                <td className="whitespace-nowrap text-right">
                                                     <div className="inline-flex items-center justify-end gap-1">
                                                         {onEdit && (
                                                             <Button
+                                                                className="max-sm:h-11"
                                                                 type="button"
                                                                 size="sm"
                                                                 variant="ghost"
@@ -324,7 +316,7 @@ function ConnectionForm({
                                                                 type="button"
                                                                 size="sm"
                                                                 variant="ghost"
-                                                                className="text-[var(--danger-fg)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger-fg)]"
+                                                                className="max-sm:h-11 text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
                                                                 aria-label={t('redmine.connections.deleteAction')}
                                                                 title={t('redmine.connections.deleteAction')}
                                                                 data-testid={`redmine-delete-${conn.id}`}
@@ -337,6 +329,7 @@ function ConnectionForm({
                                                             </Button>
                                                         )}
                                                         <Button
+                                                            className="max-sm:h-11"
                                                             type="button"
                                                             size="sm"
                                                             variant="outline"
@@ -356,7 +349,7 @@ function ConnectionForm({
                                     })}
                                 </tbody>
                             </table>
-                        </div>
+                        </SettingsTable>
                     )}
                 </div>
             )}
@@ -364,13 +357,10 @@ function ConnectionForm({
                 {reauthenticateId ? (
                     <p className="text-sm">{t('redmine.renewHint')}</p>
                 ) : (
-                    <h3 className="font-medium">{t('redmine.new')}</h3>
+                    <h3 className="font-semibold text-[var(--text-primary)]">{t('redmine.new')}</h3>
                 )}
                 <div className="grid gap-3 text-sm sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                        <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                            {t('redmine.installation')}
-                        </span>
+                    <SettingsField id={`${fieldId}-installation`} label={t('redmine.installation')}>
                         <Select
                             name="installation"
                             required
@@ -380,7 +370,7 @@ function ConnectionForm({
                                 if (password.current) password.current.value = '';
                             }}
                         >
-                            <SelectTrigger className="w-full">
+                            <SelectTrigger id={`${fieldId}-installation`} className="w-full">
                                 <SelectValue placeholder={t('redmine.selectScope')} />
                             </SelectTrigger>
                             <SelectContent>
@@ -394,12 +384,10 @@ function ConnectionForm({
                                 ))}
                             </SelectContent>
                         </Select>
-                    </div>
-                    <label className="space-y-1.5">
-                        <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                            {t('redmine.url')}
-                        </span>
+                    </SettingsField>
+                    <SettingsField id={`${fieldId}-url`} label={t('redmine.url')}>
                         <Input
+                            id={`${fieldId}-url`}
                             data-testid="redmine-url"
                             required
                             type="url"
@@ -413,11 +401,8 @@ function ConnectionForm({
                                 setAcknowledged(false);
                             }}
                         />
-                    </label>
-                    <div className="space-y-1.5">
-                        <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                            {t('redmine.auth')}
-                        </span>
+                    </SettingsField>
+                    <SettingsField id={`${fieldId}-auth`} label={t('redmine.auth')}>
                         <Select
                             value={basic ? 'basic' : 'api_key'}
                             onValueChange={(val) => {
@@ -425,7 +410,7 @@ function ConnectionForm({
                                 setAcknowledged(false);
                             }}
                         >
-                            <SelectTrigger className="w-full" data-testid="redmine-auth">
+                            <SelectTrigger id={`${fieldId}-auth`} className="w-full" data-testid="redmine-auth">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -433,13 +418,11 @@ function ConnectionForm({
                                 <SelectItem value="basic">{t('redmine.basic')}</SelectItem>
                             </SelectContent>
                         </Select>
-                    </div>
+                    </SettingsField>
                     {basic && (
-                        <label className="space-y-1.5">
-                            <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                {t('redmine.username')}
-                            </span>
+                        <SettingsField id={`${fieldId}-username`} label={t('redmine.username')}>
                             <Input
+                                id={`${fieldId}-username`}
                                 key={url}
                                 name="username"
                                 data-testid="redmine-username"
@@ -447,13 +430,14 @@ function ConnectionForm({
                                 maxLength={256}
                                 autoComplete="off"
                             />
-                        </label>
+                        </SettingsField>
                     )}
-                    <label className="space-y-1.5">
-                        <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                            {basic ? t('redmine.password') : t('redmine.apiKey')}
-                        </span>
+                    <SettingsField
+                        id={`${fieldId}-password`}
+                        label={basic ? t('redmine.password') : t('redmine.apiKey')}
+                    >
                         <Input
+                            id={`${fieldId}-password`}
                             key={url + String(basic)}
                             ref={password}
                             data-testid="redmine-password"
@@ -462,15 +446,15 @@ function ConnectionForm({
                             required
                             autoComplete="off"
                         />
-                    </label>
+                    </SettingsField>
                 </div>
                 {url && !protocol && (
-                    <p role="alert" className="text-sm text-red-600">
+                    <SettingsNote role="alert" tone="danger">
                         {t('redmine.badUrl')}
-                    </p>
+                    </SettingsNote>
                 )}
                 {http ? (
-                    <div className="space-y-2 rounded-md bg-amber-500/10 p-3 text-sm">
+                    <SettingsNote tone="warning" className="[&>div]:space-y-2">
                         <p role="alert">{t('redmine.plaintext')}</p>
                         <label className="flex items-start gap-2">
                             <input
@@ -483,13 +467,13 @@ function ConnectionForm({
                             />
                             {t('redmine.ack')}
                         </label>
-                    </div>
+                    </SettingsNote>
                 ) : (
                     <details>
                         <summary className="cursor-pointer text-sm">{t('redmine.ca')}</summary>
-                        <textarea
+                        <Textarea
                             key={url}
-                            className={control + ' mt-2 font-mono'}
+                            className="mt-2 font-mono text-xs"
                             data-testid="redmine-ca"
                             rows={4}
                             maxLength={65536}
@@ -560,7 +544,7 @@ function ProjectScope({
         <div className={panel}>
             <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                    <h3 className="font-medium text-[var(--text-primary)]">
+                    <h3 className="font-semibold text-[var(--text-primary)]">
                         {editing ? t('redmine.connections.editProjectsTitle') : t('redmine.scope')}
                     </h3>
                     <p className={muted}>
@@ -575,6 +559,7 @@ function ProjectScope({
                     </span>
                     {onReloadProjects && (
                         <Button
+                            className="max-sm:h-11"
                             type="button"
                             size="sm"
                             variant="outline"
@@ -608,7 +593,7 @@ function ProjectScope({
                     </button>
                 )}
             </div>
-            <div className="max-h-72 divide-y divide-[var(--border-default)] overflow-y-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3">
+            <div className="max-h-72 divide-y divide-[var(--border-subtle)] overflow-y-auto border-y border-[var(--border-subtle)] scrollbar-thin">
                 {filtered.length === 0 ? (
                     <p className="py-6 text-center text-xs text-[var(--text-muted)]">
                         {t('redmine.noMatchingProjects')}
@@ -642,6 +627,7 @@ function ProjectScope({
                             </label>
                             {parents.has(id) && (
                                 <Button
+                                    className="max-sm:h-11"
                                     type="button"
                                     size="sm"
                                     variant="outline"
@@ -662,9 +648,9 @@ function ProjectScope({
                 {ids.map((id) => '#' + id).join(', ') || '—'}
             </p>
             {ids.length > 100 && (
-                <p className="text-sm text-red-600" role="alert">
+                <SettingsNote role="alert" tone="danger">
                     {t('redmine.limit')}
-                </p>
+                </SettingsNote>
             )}
             <label className="flex items-start gap-2 text-sm">
                 <input
@@ -840,7 +826,7 @@ function ScanStatus({
         <div className={panel}>
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-medium text-[var(--text-primary)]">{t('redmine.frozen')}</h3>
+                    <h3 className="font-semibold text-[var(--text-primary)]">{t('redmine.frozen')}</h3>
                     {activeCount < rows.length ? (
                         <Badge variant={activeCount > 0 ? 'primary' : 'default'}>
                             {t('redmine.scanTable.activeCountBadge', { active: activeCount, total: rows.length })}
@@ -874,6 +860,7 @@ function ScanStatus({
                 <div className="flex flex-wrap items-center gap-2">
                     {!active && scan.state !== 'denied' && (
                         <Button
+                            className="max-sm:h-11"
                             type="button"
                             size="sm"
                             disabled={activeCount === 0}
@@ -885,6 +872,7 @@ function ScanStatus({
                     )}
                     {!scan.scheduled && scan.state === 'complete' && scan.schedule_seal && activeCount > 0 && (
                         <Button
+                            className="max-sm:h-11"
                             type="button"
                             size="sm"
                             data-testid="redmine-reschedule"
@@ -896,6 +884,7 @@ function ScanStatus({
                     )}
                     {scan.state !== 'denied' && (active || scan.scheduled) && (
                         <Button
+                            className="max-sm:h-11"
                             type="button"
                             size="sm"
                             variant="outline"
@@ -907,6 +896,7 @@ function ScanStatus({
                     )}
                     {onEditProjects && (
                         <Button
+                            className="max-sm:h-11"
                             type="button"
                             size="sm"
                             variant="outline"
@@ -920,11 +910,7 @@ function ScanStatus({
                     )}
                 </div>
             </div>
-            {rows.length > 0 && activeCount === 0 && (
-                <p className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-muted)]">
-                    {t('redmine.scanTable.allLockedHint')}
-                </p>
-            )}
+            {rows.length > 0 && activeCount === 0 && <p className={muted}>{t('redmine.scanTable.allLockedHint')}</p>}
             {active && totalIssues > 0 && (
                 <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
@@ -936,7 +922,7 @@ function ScanStatus({
                             })}
                         </span>
                     </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                         <div
                             className="h-full rounded-full bg-[var(--accent-primary)] transition-all duration-300"
                             style={{ width: `${detailPercent}%` }}
@@ -966,16 +952,10 @@ function ScanStatus({
                             ? 'redmine.permission'
                             : (scan.error && knownScanErrors[scan.error]) || 'redmine.interrupted';
                     return (
-                        <div
-                            role="alert"
-                            className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
-                        >
-                            <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-                            <div className="min-w-0 space-y-0.5">
-                                <p>{t(messageKey)}</p>
-                                {scan.error && <p className="font-mono text-[11px] opacity-80">code: {scan.error}</p>}
-                            </div>
-                        </div>
+                        <SettingsNote role="alert" icon={ShieldAlert} tone="danger">
+                            <p>{t(messageKey)}</p>
+                            {scan.error && <p className="font-mono text-[11px] opacity-80">code: {scan.error}</p>}
+                        </SettingsNote>
                     );
                 })()}
             {rows.length > 5 && (
@@ -1000,31 +980,20 @@ function ScanStatus({
                     )}
                 </div>
             )}
-            <div
-                className="max-h-80 overflow-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
-                data-testid="redmine-preview"
-            >
-                <table className="w-full text-left text-sm" data-testid="redmine-streams">
-                    <thead className="sticky top-0 z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs uppercase text-[var(--text-muted)]">
+            <SettingsTable className="-mx-5 max-h-80 overflow-auto" data-testid="redmine-preview">
+                <table data-testid="redmine-streams">
+                    <thead className="sticky top-0 z-10">
                         <tr>
-                            <th className="w-16 px-3 py-2 text-center font-medium">
-                                {t('redmine.scanTable.columns.sync')}
-                            </th>
-                            <th className="px-3 py-2 font-medium">{t('redmine.scanTable.columns.project')}</th>
-                            <th className="px-3 py-2 text-right font-medium">
-                                {t('redmine.scanTable.columns.issues')}
-                            </th>
-                            <th className="px-3 py-2 font-medium">{t('redmine.scanTable.columns.details')}</th>
-                            <th className="px-3 py-2 font-medium">{t('redmine.scanTable.columns.status')}</th>
-                            <th className="px-3 py-2 text-right font-medium">
-                                {t('redmine.scanTable.columns.lastSynced')}
-                            </th>
-                            <th className="w-12 px-2 py-2 text-right font-medium">
-                                {t('redmine.scanTable.columns.actions')}
-                            </th>
+                            <th className="w-16">{t('redmine.scanTable.columns.sync')}</th>
+                            <th>{t('redmine.scanTable.columns.project')}</th>
+                            <th className="text-right">{t('redmine.scanTable.columns.issues')}</th>
+                            <th>{t('redmine.scanTable.columns.details')}</th>
+                            <th>{t('redmine.scanTable.columns.status')}</th>
+                            <th className="text-right">{t('redmine.scanTable.columns.lastSynced')}</th>
+                            <th className="w-12 text-right">{t('redmine.scanTable.columns.actions')}</th>
                         </tr>
                     </thead>
-                    <tbody className="divide-y divide-[var(--border-subtle)]">
+                    <tbody>
                         {filteredRows.map((row) => {
                             const displayName = row.name ?? `#${row.projectId}`;
                             const toggleLabel = row.enabled
@@ -1032,15 +1001,8 @@ function ScanStatus({
                                 : t('redmine.scanTable.toggleEnableLabel', { name: displayName });
                             const showCounts = row.issues > 0 || row.wasScanned;
                             return (
-                                <tr
-                                    key={row.projectId}
-                                    className={`transition-colors ${
-                                        row.enabled
-                                            ? 'hover:bg-[var(--bg-hover)]/40'
-                                            : 'bg-[var(--bg-surface)]/45 opacity-65'
-                                    }`}
-                                >
-                                    <td className="px-3 py-2.5 text-center align-middle">
+                                <tr key={row.projectId} className={row.enabled ? undefined : 'opacity-60'}>
+                                    <td className="align-middle">
                                         {onToggleProject && (
                                             <div
                                                 className="inline-flex items-center justify-center"
@@ -1059,7 +1021,7 @@ function ScanStatus({
                                             </div>
                                         )}
                                     </td>
-                                    <td className="px-3 py-2.5 align-middle text-xs">
+                                    <td className="align-middle text-xs">
                                         <div>
                                             <span className="font-medium text-[var(--text-primary)]">
                                                 <bdi>{displayName}</bdi>
@@ -1078,14 +1040,14 @@ function ScanStatus({
                                             </p>
                                         )}
                                     </td>
-                                    <td className="whitespace-nowrap px-3 py-2.5 text-right align-middle text-xs tabular-nums text-[var(--text-primary)]">
+                                    <td className="whitespace-nowrap text-right align-middle text-xs tabular-nums text-[var(--text-primary)]">
                                         {showCounts ? (
                                             row.issues.toLocaleString()
                                         ) : (
                                             <span className="text-[var(--text-muted)]">—</span>
                                         )}
                                     </td>
-                                    <td className="whitespace-nowrap px-3 py-2.5 align-middle text-xs">
+                                    <td className="whitespace-nowrap align-middle text-xs">
                                         {row.issues > 0 ? (
                                             <div className="flex items-center gap-2">
                                                 <div className="h-1.5 w-20 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
@@ -1108,26 +1070,26 @@ function ScanStatus({
                                             </span>
                                         )}
                                     </td>
-                                    <td className="whitespace-nowrap px-3 py-2.5 align-middle">
+                                    <td className="whitespace-nowrap align-middle">
                                         <Badge variant={row.badgeVariant} className="gap-1">
                                             {!row.enabled && <Lock className="size-3" />}
                                             <span>{t(row.statusKey)}</span>
                                         </Badge>
                                     </td>
                                     <td
-                                        className="whitespace-nowrap px-3 py-2.5 text-right align-middle text-xs tabular-nums text-[var(--text-muted)]"
+                                        className="whitespace-nowrap text-right align-middle text-xs tabular-nums text-[var(--text-muted)]"
                                         title={row.watermark ?? undefined}
                                     >
                                         {formatScanTimestamp(row.watermark)}
                                     </td>
-                                    <td className="whitespace-nowrap px-2 py-2.5 text-right align-middle">
+                                    <td className="whitespace-nowrap text-right align-middle">
                                         {onRequestRemoveProject && (
                                             <Button
                                                 type="button"
-                                                size="sm"
+                                                size="icon"
                                                 variant="ghost"
                                                 disabled={controlsLocked || togglingProjectId === row.projectId}
-                                                className="h-7 px-1.5 text-[var(--text-muted)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger-fg)]"
+                                                className="text-[var(--text-muted)] hover:text-[var(--danger-fg)] max-sm:size-11"
                                                 title={t('redmine.scanTable.removeAction', { name: displayName })}
                                                 aria-label={t('redmine.scanTable.removeAction', { name: displayName })}
                                                 data-testid={`redmine-remove-proj-${row.projectId}`}
@@ -1199,7 +1161,7 @@ function ScanStatus({
                         </tfoot>
                     )}
                 </table>
-            </div>
+            </SettingsTable>
         </div>
     );
 }
@@ -1214,6 +1176,7 @@ function EditConnectionDialog({
     onSaved: (discovery: Discovery) => void;
 }) {
     const { t } = useTranslation();
+    const fieldId = useId();
     const initialAuth = target?.auth_type ?? 'api_key';
     const [authType, setAuthType] = useState<'api_key' | 'basic'>(initialAuth);
     const [username, setUsername] = useState(target?.username ?? '');
@@ -1299,32 +1262,24 @@ function EditConnectionDialog({
                 </DialogHeader>
                 <form className="space-y-4" autoComplete="off" onSubmit={(e) => void handleSubmit(e)}>
                     {dialogError && (
-                        <p
-                            role="alert"
-                            className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
-                        >
-                            <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-                            <span>{dialogError}</span>
-                        </p>
+                        <SettingsNote role="alert" icon={ShieldAlert} tone="danger">
+                            {dialogError}
+                        </SettingsNote>
                     )}
-                    <div className="space-y-1.5">
-                        <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                            {t('redmine.url')}
-                        </span>
+                    <SettingsField
+                        id={`${fieldId}-url`}
+                        label={t('redmine.url')}
+                        hint={t('redmine.connections.urlLockedHint')}
+                    >
                         <Input
+                            id={`${fieldId}-url`}
                             readOnly
                             value={target?.base_url ?? '—'}
                             className="bg-[var(--bg-subtle)] font-mono text-xs text-[var(--text-muted)]"
                         />
-                        <p className="text-[11px] leading-snug text-[var(--text-muted)]">
-                            {t('redmine.connections.urlLockedHint')}
-                        </p>
-                    </div>
+                    </SettingsField>
                     <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="space-y-1.5">
-                            <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                {t('redmine.auth')}
-                            </span>
+                        <SettingsField id={`${fieldId}-auth`} label={t('redmine.auth')}>
                             <Select
                                 value={authType}
                                 onValueChange={(val) => {
@@ -1332,7 +1287,11 @@ function EditConnectionDialog({
                                     setDialogError('');
                                 }}
                             >
-                                <SelectTrigger className="w-full" data-testid="redmine-edit-auth">
+                                <SelectTrigger
+                                    id={`${fieldId}-auth`}
+                                    className="w-full"
+                                    data-testid="redmine-edit-auth"
+                                >
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent className="z-[60]">
@@ -1340,27 +1299,26 @@ function EditConnectionDialog({
                                     <SelectItem value="basic">{t('redmine.basic')}</SelectItem>
                                 </SelectContent>
                             </Select>
-                        </div>
+                        </SettingsField>
                         {authType === 'basic' && (
-                            <label className="space-y-1.5">
-                                <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                    {t('redmine.username')}
-                                </span>
+                            <SettingsField id={`${fieldId}-username`} label={t('redmine.username')}>
                                 <Input
+                                    id={`${fieldId}-username`}
                                     required
                                     maxLength={256}
                                     autoComplete="off"
                                     value={username}
                                     onChange={(e) => setUsername(e.target.value)}
                                 />
-                            </label>
+                            </SettingsField>
                         )}
                     </div>
-                    <label className="block space-y-1.5">
-                        <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                            {authType === 'basic' ? t('redmine.password') : t('redmine.apiKey')}
-                        </span>
+                    <SettingsField
+                        id={`${fieldId}-password`}
+                        label={authType === 'basic' ? t('redmine.password') : t('redmine.apiKey')}
+                    >
                         <Input
+                            id={`${fieldId}-password`}
                             ref={passwordRef}
                             data-testid="redmine-edit-password"
                             type="password"
@@ -1373,9 +1331,9 @@ function EditConnectionDialog({
                                     : t('redmine.connections.keepSecretPlaceholder')
                             }
                         />
-                    </label>
+                    </SettingsField>
                     {isHttp ? (
-                        <div className="space-y-2 rounded-md bg-amber-500/10 p-3 text-xs">
+                        <SettingsNote tone="warning" className="[&>div]:space-y-2">
                             <p>{t('redmine.plaintext')}</p>
                             <label className="flex items-start gap-2">
                                 <input
@@ -1387,11 +1345,11 @@ function EditConnectionDialog({
                                 />
                                 <span>{t('redmine.ack')}</span>
                             </label>
-                        </div>
+                        </SettingsNote>
                     ) : (
                         <div className="space-y-2">
                             {target?.has_custom_ca && (
-                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                                     <Badge variant="outline">{t('redmine.connections.savedCaBadge')}</Badge>
                                     <label className="flex items-center gap-1.5 text-[var(--text-secondary)]">
                                         <input
@@ -1410,9 +1368,9 @@ function EditConnectionDialog({
                                             ? t('redmine.connections.replaceCaSummary')
                                             : t('redmine.ca')}
                                     </summary>
-                                    <textarea
+                                    <Textarea
                                         ref={caRef}
-                                        className={control + ' mt-2 font-mono text-xs'}
+                                        className="mt-2 font-mono text-xs"
                                         rows={4}
                                         maxLength={65536}
                                         autoComplete="off"
@@ -1422,7 +1380,7 @@ function EditConnectionDialog({
                             )}
                         </div>
                     )}
-                    <div className="flex justify-end gap-2 pt-2">
+                    <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
                         <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
                             {t('redmine.cancel')}
                         </Button>
@@ -1493,21 +1451,14 @@ function DeleteConnectionDialog({
                 </DialogHeader>
                 <div className="space-y-4">
                     {target?.base_url && (
-                        <div className="flex items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-xs break-all text-[var(--text-primary)]">
-                            <Globe className="size-3.5 shrink-0 text-[var(--text-muted)]" />
-                            <span>{target.base_url}</span>
-                        </div>
+                        <p className="font-mono text-xs break-all text-[var(--text-primary)]">{target.base_url}</p>
                     )}
                     {dialogError && (
-                        <p
-                            role="alert"
-                            className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
-                        >
-                            <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-                            <span>{dialogError}</span>
-                        </p>
+                        <SettingsNote role="alert" icon={ShieldAlert} tone="danger">
+                            {dialogError}
+                        </SettingsNote>
                     )}
-                    <div className="flex justify-end gap-2 pt-2">
+                    <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
                         <Button type="button" variant="outline" disabled={deleting} onClick={onClose}>
                             {t('redmine.cancel')}
                         </Button>
@@ -1600,12 +1551,12 @@ function RemoveProjectDialog({
                 <div className="space-y-3 text-xs">
                     {importedCount > 0 ? (
                         <>
-                            <p className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-[var(--text-secondary)]">
+                            <p className="text-[var(--text-secondary)]">
                                 {t('redmine.scanTable.removeDialog.keepImportedNote', {
                                     count: importedCount.toLocaleString(),
                                 })}
                             </p>
-                            <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)]/50 px-3 py-2.5 text-[var(--danger-fg)]">
+                            <label className="flex cursor-pointer items-start gap-2.5 rounded-md bg-[var(--danger-bg)] px-3 py-2.5 text-[var(--danger-fg)]">
                                 <input
                                     type="checkbox"
                                     className="mt-0.5 size-3.5 shrink-0 accent-[var(--danger-fg)]"
@@ -1630,15 +1581,11 @@ function RemoveProjectDialog({
                         <p className="text-[var(--text-muted)]">{t('redmine.scanTable.removeDialog.noImportedNote')}</p>
                     )}
                     {dialogError && (
-                        <p
-                            role="alert"
-                            className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
-                        >
-                            <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-                            <span>{dialogError}</span>
-                        </p>
+                        <SettingsNote role="alert" icon={ShieldAlert} tone="danger">
+                            {dialogError}
+                        </SettingsNote>
                     )}
-                    <div className="flex justify-end gap-2 pt-2">
+                    <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
                         <Button type="button" variant="outline" disabled={removing} onClick={onClose}>
                             {t('redmine.cancel')}
                         </Button>
@@ -1883,10 +1830,10 @@ export default function RedmineSetup({
                     </p>
                 )}
                 {error && (
-                    <p className="text-sm text-red-600" role="alert">
+                    <SettingsNote role="alert" tone="danger">
                         {error}
                         {error === t('redmine.forbidden') && <RedmineAccessHelp />}
-                    </p>
+                    </SettingsNote>
                 )}
                 {!source ? (
                     <ConnectionForm
@@ -1899,7 +1846,7 @@ export default function RedmineSetup({
                     />
                 ) : renewing ? (
                     <>
-                        <h3 className="font-medium">
+                        <h3 className="font-semibold text-[var(--text-primary)]">
                             {t('redmine.renew')} #{source.connection_id}
                         </h3>
                         <p className="text-sm">
@@ -1927,19 +1874,19 @@ export default function RedmineSetup({
                     <>
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="min-w-0 space-y-0.5">
-                                <h3 className="font-medium text-[var(--text-primary)]">
+                                <h3 className="font-semibold text-[var(--text-primary)]">
                                     {t('redmine.connection')} #{source.connection_id} · {t('redmine.version')}{' '}
                                     {source.version ?? t('redmine.unknown')}
                                 </h3>
                                 {source.base_url && (
-                                    <p className="flex items-center gap-1.5 font-mono text-xs break-all text-[var(--text-muted)]">
-                                        <Globe className="size-3.5 shrink-0" />
+                                    <p className="font-mono text-xs break-all text-[var(--text-muted)]">
                                         <span>{source.base_url}</span>
                                     </p>
                                 )}
                             </div>
                             <div className="flex flex-wrap gap-2">
                                 <Button
+                                    className="max-sm:h-11"
                                     variant="outline"
                                     size="sm"
                                     type="button"
@@ -1959,6 +1906,7 @@ export default function RedmineSetup({
                                     <span>{t('redmine.connections.editAction')}</span>
                                 </Button>
                                 <Button
+                                    className="max-sm:h-11"
                                     variant="outline"
                                     size="sm"
                                     type="button"
@@ -1971,7 +1919,7 @@ export default function RedmineSetup({
                                     variant="outline"
                                     size="sm"
                                     type="button"
-                                    className="text-[var(--danger-fg)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger-fg)]"
+                                    className="max-sm:h-11 text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
                                     data-testid="redmine-delete-current"
                                     onClick={() =>
                                         setDeletingTarget({ id: source.connection_id, base_url: source.base_url })
@@ -1981,6 +1929,7 @@ export default function RedmineSetup({
                                     <span>{t('redmine.connections.deleteAction')}</span>
                                 </Button>
                                 <Button
+                                    className="max-sm:h-11"
                                     variant="outline"
                                     size="sm"
                                     type="button"
@@ -1996,9 +1945,9 @@ export default function RedmineSetup({
                             </div>
                         </div>
                         {source.plaintext && (
-                            <p role="alert" className="rounded-md bg-amber-500/10 p-3 text-sm">
+                            <SettingsNote role="alert" tone="warning">
                                 {t('redmine.plaintext')}
-                            </p>
+                            </SettingsNote>
                         )}
                         <dl className="grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
                             {(Object.keys(source.capabilities) as Resource[]).map((key) => (

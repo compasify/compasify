@@ -1,17 +1,24 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { Check, Plus, RotateCcw, Shield, Trash2 } from 'lucide-react';
+import { Plus, Shield, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
+import {
+    SettingsCard,
+    SettingsField,
+    SettingsPageHeader,
+    SettingsSaveBar,
+    SettingsTable,
+} from '@/components/settings/SettingsPrimitives';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { type TranslationKey, useTranslation } from '@/i18n';
 import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
+import { cn } from '@/lib/utils';
 import type { UserSummary } from '@/types/auth';
 import type {
     GranteeType,
@@ -134,6 +141,7 @@ export default function OrganizationPermissionSchemes({
     // Modals for creating Role / Scheme
     const [roleModalOpen, setRoleModalOpen] = useState(false);
     const [schemeModalOpen, setSchemeModalOpen] = useState(false);
+    const [deleteTarget, setDeleteTarget] = useState<{ title: string; url: string } | null>(null);
 
     const roleForm = useForm({
         name: '',
@@ -271,6 +279,12 @@ export default function OrganizationPermissionSchemes({
         }
     };
 
+    const confirmDelete = () => {
+        if (!deleteTarget) return;
+        router.delete(deleteTarget.url);
+        setDeleteTarget(null);
+    };
+
     const formatExtraGrantee = (g: DraftGrant) => {
         if (g.grantee_type === 'any_logged_in') return t('ui.granteeAnyLoggedIn');
         if (g.grantee_type === 'project_lead') return t('ui.granteeProjectLead');
@@ -331,18 +345,13 @@ export default function OrganizationPermissionSchemes({
     return (
         <OrgAdminLayout>
             <Head title={t('orgs.schemesTitle')} />
-            <div className="space-y-5">
-                {/* Page header + quick actions */}
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                        <h1 className="text-2xl font-bold tracking-tight">{t('orgs.schemesTitle')}</h1>
-                        <p className="text-sm text-[var(--text-muted)]">
-                            {organization.name} · {t('orgs.schemesSubtitle')}
-                        </p>
-                    </div>
-
-                    {canManage && (
-                        <div className="flex flex-wrap items-center gap-2">
+            <SettingsPageHeader
+                icon={Shield}
+                title={t('orgs.schemesTitle')}
+                subtitle={`${organization.name} · ${t('orgs.schemesSubtitle')}`}
+                actions={
+                    canManage && (
+                        <>
                             <Button
                                 type="button"
                                 size="sm"
@@ -350,250 +359,203 @@ export default function OrganizationPermissionSchemes({
                                 onClick={() => setRoleModalOpen(true)}
                                 data-testid="open-create-role-btn"
                             >
-                                <Plus className="mr-1.5 h-3.5 w-3.5" />
+                                <Plus className="h-3.5 w-3.5" />
                                 {t('orgs.createRole')}
                             </Button>
                             <Button
                                 type="button"
                                 size="sm"
-                                variant="outline"
                                 onClick={() => setSchemeModalOpen(true)}
                                 data-testid="open-create-scheme-btn"
                             >
-                                <Plus className="mr-1.5 h-3.5 w-3.5" />
+                                <Plus className="h-3.5 w-3.5" />
                                 {t('orgs.createScheme')}
                             </Button>
-                        </div>
-                    )}
-                </div>
+                        </>
+                    )
+                }
+            />
 
-                {/* Scheme switcher (when multiple schemes exist) */}
+            <div className="space-y-6">
                 {schemes.length > 1 && (
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex w-fit max-w-full flex-wrap gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1">
                         {schemes.map((scheme) => {
                             const selected = activeScheme?.id === scheme.id;
                             return (
-                                <Button
+                                <button
                                     key={scheme.id}
                                     type="button"
-                                    size="sm"
-                                    variant={selected ? 'default' : 'outline'}
+                                    aria-pressed={selected}
                                     onClick={() => setActiveSchemeId(scheme.id)}
-                                >
-                                    <Shield className="mr-1.5 h-3.5 w-3.5" />
-                                    <span>{scheme.name}</span>
-                                    {scheme.is_default && (
-                                        <span className="ml-1.5 text-[10px] opacity-80">({t('ui.defaultLabel')})</span>
+                                    className={cn(
+                                        'min-w-0 cursor-pointer rounded-sm px-3 py-1.5 text-left text-[13px] font-medium wrap-anywhere transition-colors focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:outline-none',
+                                        selected
+                                            ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs'
+                                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
                                     )}
-                                </Button>
+                                >
+                                    {scheme.name}
+                                </button>
                             );
                         })}
                     </div>
                 )}
 
-                {/* Active Scheme Permission Matrix */}
                 {activeScheme && (
-                    <Card>
-                        <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-3">
-                            <div className="flex flex-wrap items-center gap-2">
-                                <Shield className="h-4 w-4 text-[var(--accent-fg)]" />
-                                <CardTitle className="text-base">{activeScheme.name}</CardTitle>
-                                {activeScheme.is_default && <Badge variant="primary">{t('ui.defaultLabel')}</Badge>}
-                                {activeScheme.description && (
-                                    <span className="text-xs text-[var(--text-muted)]">
-                                        · {activeScheme.description}
-                                    </span>
-                                )}
-                            </div>
+                    // `overflow-clip` keeps the rounded corners without stopping the save bar from sticking to the page.
+                    <SettingsCard
+                        className="overflow-clip"
+                        title={activeScheme.name}
+                        badges={activeScheme.is_default && <Badge variant="primary">{t('ui.defaultLabel')}</Badge>}
+                        description={activeScheme.description}
+                        action={
+                            canManage &&
+                            !activeScheme.is_default && (
+                                <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="ghost"
+                                    aria-label={t('ui.deleteScheme')}
+                                    title={t('ui.deleteScheme')}
+                                    className="text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                                    onClick={() =>
+                                        setDeleteTarget({
+                                            title: `${t('ui.deleteScheme')}: ${activeScheme.name}`,
+                                            url: `/organizations/permission-schemes/${activeScheme.id}`,
+                                        })
+                                    }
+                                >
+                                    <Trash2 className="h-4 w-4" />
+                                </Button>
+                            )
+                        }
+                    >
+                        <SettingsTable className="[&_td]:py-2">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th className="sticky left-0 z-10 min-w-40 bg-[var(--bg-surface)] sm:min-w-60">
+                                            {t('orgs.permissionLabel')}
+                                        </th>
+                                        {roles.map((role) => {
+                                            const checkedCount = permissions.filter((p) =>
+                                                hasRolePermission(role.id, p),
+                                            ).length;
+                                            const allChecked =
+                                                permissions.length > 0 && checkedCount === permissions.length;
+                                            const someChecked = checkedCount > 0 && !allChecked;
 
-                            <div className="flex items-center gap-2">
-                                {canManage && diffSummary.hasChanges && (
-                                    <div className="flex items-center gap-2" data-testid="matrix-unsaved-bar">
+                                            return (
+                                                <th key={role.id} className="min-w-28 text-center">
+                                                    <div className="flex flex-col items-center gap-1.5">
+                                                        <div className="flex items-center gap-0.5">
+                                                            <span>{role.name}</span>
+                                                            {canManage && !role.is_system && (
+                                                                <button
+                                                                    type="button"
+                                                                    aria-label={t('ui.deleteRole')}
+                                                                    title={t('ui.deleteRole')}
+                                                                    onClick={() =>
+                                                                        setDeleteTarget({
+                                                                            title: `${t('ui.deleteRole')}: ${role.name}`,
+                                                                            url: `/organizations/project-roles/${role.id}`,
+                                                                        })
+                                                                    }
+                                                                    className="inline-flex size-6 cursor-pointer items-center justify-center rounded hover:text-[var(--danger-fg)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:outline-none"
+                                                                >
+                                                                    <Trash2 className="size-3" />
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                        {canManage && (
+                                                            <Checkbox
+                                                                checked={
+                                                                    allChecked
+                                                                        ? true
+                                                                        : someChecked
+                                                                          ? 'indeterminate'
+                                                                          : false
+                                                                }
+                                                                onCheckedChange={(v) =>
+                                                                    setRolePermissions(role.id, permissions, Boolean(v))
+                                                                }
+                                                                aria-label={`${role.name} — select all`}
+                                                            />
+                                                        )}
+                                                    </div>
+                                                </th>
+                                            );
+                                        })}
+                                        <th className="min-w-52">{t('orgs.matrixOtherGrants')}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {groupedPermissions.map((section) => (
+                                        <SectionRows
+                                            key={section.id}
+                                            section={section}
+                                            roles={roles}
+                                            canManage={canManage}
+                                            hasRolePermission={hasRolePermission}
+                                            setRolePermissions={setRolePermissions}
+                                            permissionLabel={permissionLabel}
+                                            extraGrantsByPermission={extraGrantsByPermission}
+                                            formatExtraGrantee={formatExtraGrantee}
+                                            removeExtraGrant={removeExtraGrant}
+                                            extraPopoverPerm={extraPopoverPerm}
+                                            setExtraPopoverPerm={setExtraPopoverPerm}
+                                            extraType={extraType}
+                                            setExtraType={setExtraType}
+                                            extraTargetId={extraTargetId}
+                                            setExtraTargetId={setExtraTargetId}
+                                            addExtraGrant={addExtraGrant}
+                                            groups={groups}
+                                            users={users}
+                                            t={t}
+                                        />
+                                    ))}
+                                </tbody>
+                            </table>
+                        </SettingsTable>
+
+                        {canManage && (
+                            <div
+                                className={cn(diffSummary.hasChanges && 'sticky bottom-0 z-20')}
+                                data-testid={diffSummary.hasChanges ? 'matrix-unsaved-bar' : undefined}
+                            >
+                                <SettingsSaveBar
+                                    dirty={diffSummary.hasChanges}
+                                    processing={savingMatrix}
+                                    onDiscard={discardMatrix}
+                                    onSave={saveMatrix}
+                                    data-testid="save-permission-matrix-btn"
+                                >
+                                    {diffSummary.hasChanges && (
                                         <span className="text-xs text-[var(--text-muted)]">
                                             {t('orgs.matrixUnsavedCount', {
                                                 added: String(diffSummary.added),
                                                 removed: String(diffSummary.removed),
                                             })}
                                         </span>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="ghost"
-                                            disabled={savingMatrix}
-                                            onClick={discardMatrix}
-                                        >
-                                            <RotateCcw className="mr-1 h-3.5 w-3.5" />
-                                            {t('orgs.matrixDiscard')}
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            disabled={savingMatrix}
-                                            onClick={saveMatrix}
-                                            data-testid="save-permission-matrix-btn"
-                                        >
-                                            <Check className="mr-1 h-3.5 w-3.5" />
-                                            {t('common.save')}
-                                        </Button>
-                                    </div>
-                                )}
-
-                                {canManage && !activeScheme.is_default && (
-                                    <Button
-                                        type="button"
-                                        size="icon"
-                                        variant="ghost"
-                                        aria-label={t('ui.deleteScheme')}
-                                        title={t('ui.deleteScheme')}
-                                        onClick={() =>
-                                            router.delete(`/organizations/permission-schemes/${activeScheme.id}`)
-                                        }
-                                    >
-                                        <Trash2 className="h-4 w-4 text-[var(--danger-fg)]" />
-                                    </Button>
-                                )}
+                                    )}
+                                </SettingsSaveBar>
                             </div>
-                        </CardHeader>
-
-                        <CardContent className="p-0">
-                            <div className="overflow-x-auto">
-                                <table className="w-full border-collapse text-left text-xs">
-                                    <thead>
-                                        <tr className="border-y border-[var(--border-default)] bg-[var(--bg-subtle)]">
-                                            <th className="sticky left-0 z-10 min-w-[230px] bg-[var(--bg-subtle)] px-4 py-2.5 font-semibold text-[var(--text-primary)]">
-                                                {t('orgs.permissionLabel')}
-                                            </th>
-                                            {roles.map((role) => {
-                                                const checkedCount = permissions.filter((p) =>
-                                                    hasRolePermission(role.id, p),
-                                                ).length;
-                                                const allChecked =
-                                                    permissions.length > 0 && checkedCount === permissions.length;
-                                                const someChecked = checkedCount > 0 && !allChecked;
-
-                                                return (
-                                                    <th
-                                                        key={role.id}
-                                                        className="min-w-[110px] px-3 py-2.5 text-center font-semibold text-[var(--text-primary)]"
-                                                    >
-                                                        <div className="flex flex-col items-center gap-1.5">
-                                                            <div className="flex items-center gap-1">
-                                                                <span>{role.name}</span>
-                                                                {canManage && !role.is_system && (
-                                                                    <button
-                                                                        type="button"
-                                                                        aria-label={t('ui.deleteRole')}
-                                                                        title={t('ui.deleteRole')}
-                                                                        onClick={() =>
-                                                                            router.delete(
-                                                                                `/organizations/project-roles/${role.id}`,
-                                                                            )
-                                                                        }
-                                                                        className="rounded px-1 text-[var(--danger-fg)] hover:bg-[var(--danger-bg)] cursor-pointer"
-                                                                    >
-                                                                        ×
-                                                                    </button>
-                                                                )}
-                                                            </div>
-                                                            {canManage && (
-                                                                <Checkbox
-                                                                    checked={
-                                                                        allChecked
-                                                                            ? true
-                                                                            : someChecked
-                                                                              ? 'indeterminate'
-                                                                              : false
-                                                                    }
-                                                                    onCheckedChange={(v) =>
-                                                                        setRolePermissions(
-                                                                            role.id,
-                                                                            permissions,
-                                                                            Boolean(v),
-                                                                        )
-                                                                    }
-                                                                    aria-label={`${role.name} — select all`}
-                                                                />
-                                                            )}
-                                                        </div>
-                                                    </th>
-                                                );
-                                            })}
-                                            <th className="min-w-[200px] px-4 py-2.5 font-semibold text-[var(--text-primary)]">
-                                                {t('orgs.matrixOtherGrants')}
-                                            </th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {groupedPermissions.map((section) => (
-                                            <SectionRows
-                                                key={section.id}
-                                                section={section}
-                                                roles={roles}
-                                                canManage={canManage}
-                                                hasRolePermission={hasRolePermission}
-                                                setRolePermissions={setRolePermissions}
-                                                permissionLabel={permissionLabel}
-                                                extraGrantsByPermission={extraGrantsByPermission}
-                                                formatExtraGrantee={formatExtraGrantee}
-                                                removeExtraGrant={removeExtraGrant}
-                                                extraPopoverPerm={extraPopoverPerm}
-                                                setExtraPopoverPerm={setExtraPopoverPerm}
-                                                extraType={extraType}
-                                                setExtraType={setExtraType}
-                                                extraTargetId={extraTargetId}
-                                                setExtraTargetId={setExtraTargetId}
-                                                addExtraGrant={addExtraGrant}
-                                                groups={groups}
-                                                users={users}
-                                                t={t}
-                                            />
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-
-                            {canManage && diffSummary.hasChanges && (
-                                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-default)] bg-[var(--bg-subtle)] px-4 py-2.5">
-                                    <span className="text-xs text-[var(--text-muted)]">
-                                        {t('orgs.matrixUnsavedCount', {
-                                            added: String(diffSummary.added),
-                                            removed: String(diffSummary.removed),
-                                        })}
-                                    </span>
-                                    <div className="flex items-center gap-2">
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="ghost"
-                                            disabled={savingMatrix}
-                                            onClick={discardMatrix}
-                                        >
-                                            <RotateCcw className="mr-1 h-3.5 w-3.5" />
-                                            {t('orgs.matrixDiscard')}
-                                        </Button>
-                                        <Button type="button" size="sm" disabled={savingMatrix} onClick={saveMatrix}>
-                                            <Check className="mr-1 h-3.5 w-3.5" />
-                                            {t('common.save')}
-                                        </Button>
-                                    </div>
-                                </div>
-                            )}
-                        </CardContent>
-                    </Card>
+                        )}
+                    </SettingsCard>
                 )}
             </div>
 
-            {/* Create Project Role Modal (with Clone from existing role) */}
             <Dialog open={roleModalOpen} onOpenChange={setRoleModalOpen}>
-                <DialogContent className="max-w-md">
-                    <DialogHeader>
-                        <DialogTitle>{t('orgs.createRole')}</DialogTitle>
-                    </DialogHeader>
+                <DialogContent
+                    className="max-w-md"
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>{t('orgs.createRole')}</DialogTitle>
+                        </DialogHeader>
+                    }
+                >
                     <form onSubmit={submitCreateRole} className="space-y-4">
-                        <div className="space-y-1">
-                            <Label htmlFor="role-name" className="text-xs">
-                                {t('common.name')} <span className="text-[var(--danger-fg)]">*</span>
-                            </Label>
+                        <SettingsField id="role-name" label={t('common.name')} error={roleForm.errors.name}>
                             <Input
                                 id="role-name"
                                 value={roleForm.data.name}
@@ -602,23 +564,17 @@ export default function OrganizationPermissionSchemes({
                                 required
                                 data-testid="create-role-name-input"
                             />
-                            {roleForm.errors.name && (
-                                <p className="text-xs text-[var(--danger-fg)]">{roleForm.errors.name}</p>
-                            )}
-                        </div>
+                        </SettingsField>
 
-                        <div className="space-y-1">
-                            <Label className="text-xs">
-                                {t('orgs.copyPermissionsFrom')}{' '}
-                                <span className="font-normal text-[var(--text-muted)]">
-                                    ({t('integrations.directory.optionalTag')})
-                                </span>
-                            </Label>
+                        <SettingsField
+                            id="role-copy-from"
+                            label={`${t('orgs.copyPermissionsFrom')} (${t('integrations.directory.optionalTag')})`}
+                        >
                             <Select
                                 value={roleForm.data.copy_from_role_id}
                                 onValueChange={(v) => roleForm.setData('copy_from_role_id', v)}
                             >
-                                <SelectTrigger data-testid="copy-role-select">
+                                <SelectTrigger id="role-copy-from" data-testid="copy-role-select">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -630,10 +586,10 @@ export default function OrganizationPermissionSchemes({
                                     ))}
                                 </SelectContent>
                             </Select>
-                        </div>
+                        </SettingsField>
 
-                        <div className="flex justify-end gap-2">
-                            <Button type="button" variant="ghost" onClick={() => setRoleModalOpen(false)}>
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button type="button" variant="outline" onClick={() => setRoleModalOpen(false)}>
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" disabled={roleForm.processing} data-testid="submit-create-role-btn">
@@ -644,17 +600,17 @@ export default function OrganizationPermissionSchemes({
                 </DialogContent>
             </Dialog>
 
-            {/* Create Permission Scheme Modal */}
             <Dialog open={schemeModalOpen} onOpenChange={setSchemeModalOpen}>
-                <DialogContent className="max-w-md">
-                    <DialogHeader>
-                        <DialogTitle>{t('orgs.createScheme')}</DialogTitle>
-                    </DialogHeader>
+                <DialogContent
+                    className="max-w-md"
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>{t('orgs.createScheme')}</DialogTitle>
+                        </DialogHeader>
+                    }
+                >
                     <form onSubmit={submitCreateScheme} className="space-y-4">
-                        <div className="space-y-1">
-                            <Label htmlFor="scheme-name" className="text-xs">
-                                {t('common.name')} <span className="text-[var(--danger-fg)]">*</span>
-                            </Label>
+                        <SettingsField id="scheme-name" label={t('common.name')} error={schemeForm.errors.name}>
                             <Input
                                 id="scheme-name"
                                 value={schemeForm.data.name}
@@ -662,22 +618,20 @@ export default function OrganizationPermissionSchemes({
                                 placeholder={t('ui.permissionSchemeExample')}
                                 required
                             />
-                        </div>
-                        <div className="space-y-1">
-                            <Label htmlFor="scheme-desc" className="text-xs">
-                                {t('common.description')}{' '}
-                                <span className="font-normal text-[var(--text-muted)]">
-                                    ({t('integrations.directory.optionalTag')})
-                                </span>
-                            </Label>
+                        </SettingsField>
+                        <SettingsField
+                            id="scheme-desc"
+                            label={`${t('common.description')} (${t('integrations.directory.optionalTag')})`}
+                            error={schemeForm.errors.description}
+                        >
                             <Input
                                 id="scheme-desc"
                                 value={schemeForm.data.description}
                                 onChange={(e) => schemeForm.setData('description', e.target.value)}
                             />
-                        </div>
-                        <div className="flex justify-end gap-2">
-                            <Button type="button" variant="ghost" onClick={() => setSchemeModalOpen(false)}>
+                        </SettingsField>
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button type="button" variant="outline" onClick={() => setSchemeModalOpen(false)}>
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" disabled={schemeForm.processing}>
@@ -687,6 +641,17 @@ export default function OrganizationPermissionSchemes({
                     </form>
                 </DialogContent>
             </Dialog>
+
+            <ConfirmDialog
+                open={deleteTarget !== null}
+                onOpenChange={(open) => !open && setDeleteTarget(null)}
+                title={deleteTarget?.title ?? ''}
+                description={t('common.confirmDeleteDesc')}
+                confirmLabel={t('common.delete')}
+                cancelLabel={t('common.cancel')}
+                destructive
+                onConfirm={confirmDelete}
+            />
         </OrgAdminLayout>
     );
 }
@@ -735,8 +700,8 @@ function SectionRows({
     return (
         <>
             {/* Group header row with per-column Select-All checkboxes */}
-            <tr className="border-t border-[var(--border-default)] bg-[var(--bg-surface)]/70">
-                <td className="sticky left-0 z-10 bg-[var(--bg-surface)] px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+            <tr className="bg-[var(--bg-surface)]">
+                <td className="sticky left-0 z-10 bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-secondary)]">
                     {section.label}
                 </td>
                 {roles.map((role) => {
@@ -745,7 +710,7 @@ function SectionRows({
                     const some = count > 0 && !all;
 
                     return (
-                        <td key={role.id} className="px-3 py-2 text-center">
+                        <td key={role.id} className="text-center">
                             {canManage && (
                                 <Checkbox
                                     checked={all ? true : some ? 'indeterminate' : false}
@@ -756,28 +721,26 @@ function SectionRows({
                         </td>
                     );
                 })}
-                <td className="px-4 py-2" />
+                <td />
             </tr>
 
             {/* Individual permission rows */}
             {section.keys.map((perm) => {
                 const extras = extraGrantsByPermission.get(perm) ?? [];
                 return (
-                    <tr
-                        key={perm}
-                        className="border-t border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]/40 transition-colors"
-                    >
-                        <td className="sticky left-0 z-10 bg-[var(--bg-elevated)] px-4 py-2.5 font-medium text-[var(--text-primary)]">
+                    <tr key={perm} className="group">
+                        <td className="sticky left-0 z-10 bg-[var(--bg-elevated)] text-[13px] text-[var(--text-primary)] group-hover:bg-[var(--bg-surface)]">
                             {permissionLabel(perm)}
                         </td>
 
                         {roles.map((role) => {
                             const checked = hasRolePermission(role.id, perm);
                             return (
-                                <td key={role.id} className="px-3 py-2.5 text-center">
+                                <td key={role.id} className="text-center">
                                     <Checkbox
                                         checked={checked}
                                         disabled={!canManage}
+                                        aria-label={`${role.name} — ${permissionLabel(perm)}`}
                                         onCheckedChange={(v) => setRolePermissions(role.id, [perm], Boolean(v))}
                                         data-testid={`matrix-${perm}-role-${role.id}`}
                                     />
@@ -785,23 +748,19 @@ function SectionRows({
                             );
                         })}
 
-                        <td className="px-4 py-2">
+                        <td>
                             <div className="flex flex-wrap items-center gap-1.5">
                                 {extras.map((g) => (
-                                    <Badge
-                                        key={grantKey(g)}
-                                        variant="outline"
-                                        className="gap-1 py-0.5 text-[11px] font-normal"
-                                    >
+                                    <Badge key={grantKey(g)} variant="outline" className="py-0.5 font-normal">
                                         <span>{formatExtraGrantee(g)}</span>
                                         {canManage && (
                                             <button
                                                 type="button"
                                                 aria-label={t('common.remove')}
                                                 onClick={() => removeExtraGrant(g)}
-                                                className="ml-0.5 text-[var(--danger-fg)] cursor-pointer"
+                                                className="-mr-1.5 inline-flex size-6 cursor-pointer items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--danger-fg)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:outline-none"
                                             >
-                                                ×
+                                                <X className="size-3" />
                                             </button>
                                         )}
                                     </Badge>
@@ -823,8 +782,9 @@ function SectionRows({
                                                 type="button"
                                                 size="icon"
                                                 variant="ghost"
-                                                className="h-6 w-6"
+                                                className="size-7"
                                                 title={t('orgs.addGrant')}
+                                                aria-label={`${t('orgs.addGrant')}: ${permissionLabel(perm)}`}
                                             >
                                                 <Plus className="h-3.5 w-3.5" />
                                             </Button>

@@ -1,8 +1,18 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
 import { EmptyState } from '@/components/empty/EmptyState';
+import {
+    SettingsCard,
+    SettingsField,
+    SettingsPageHeader,
+    SettingsRow,
+    SettingsRows,
+} from '@/components/settings/SettingsPrimitives';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -43,6 +53,7 @@ export default function AdminCustomFields() {
 
     const [open, setOpen] = useState(false);
     const [editing, setEditing] = useState<CustomFieldDto | null>(null);
+    const [deleteTarget, setDeleteTarget] = useState<CustomFieldDto | null>(null);
     const [name, setName] = useState('');
     const [fieldKey, setFieldKey] = useState('');
     const [fieldType, setFieldType] = useState<CustomFieldType>('short_text');
@@ -121,227 +132,253 @@ export default function AdminCustomFields() {
         }
     };
 
+    const confirmDelete = () => {
+        if (!deleteTarget) return;
+        router.delete(`/admin/custom-fields/${deleteTarget.id}`, { preserveScroll: true });
+        setDeleteTarget(null);
+    };
+
     return (
         <OrgAdminLayout>
             <Head title={t('search.admin.customFieldsTitle')} />
+            <SettingsPageHeader
+                icon={SlidersHorizontal}
+                title={t('search.admin.customFieldsTitle')}
+                subtitle={t('search.admin.customFieldsSubtitle')}
+            />
 
-            <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:px-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h1 className="text-xl font-semibold text-[var(--text-primary)]">
-                            {t('search.admin.customFieldsTitle')}
-                        </h1>
-                        <p className="text-xs text-[var(--text-muted)]">{t('search.admin.customFieldsSubtitle')}</p>
-                    </div>
-                    {canManage && (
-                        <Button size="sm" onClick={openCreate} className="gap-1.5 text-xs">
-                            <Plus className="h-3.5 w-3.5" />
-                            {t('search.admin.newCustomField')}
-                        </Button>
-                    )}
-                </div>
-
-                <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs">
-                    {customFields.length === 0 ? (
-                        <EmptyState
-                            variant="generic"
-                            title={t('ui.noCustomFields')}
-                            description={t('search.admin.customFieldsSubtitle')}
-                            actionLabel={canManage ? t('search.admin.newCustomField') : undefined}
-                            onAction={canManage ? openCreate : undefined}
-                            className="border-0"
-                        />
-                    ) : (
-                        customFields.map((cf) => (
-                            <div key={cf.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                                <div className="space-y-1">
-                                    <div className="flex items-center gap-2">
-                                        <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
-                                        <span className="text-sm font-semibold text-[var(--text-primary)]">
-                                            {cf.name}
+            {customFields.length === 0 ? (
+                <EmptyState
+                    variant="generic"
+                    title={t('ui.noCustomFields')}
+                    description={t('search.admin.customFieldsSubtitle')}
+                    actionLabel={canManage ? t('search.admin.newCustomField') : undefined}
+                    onAction={canManage ? openCreate : undefined}
+                />
+            ) : (
+                <SettingsCard
+                    title={t('search.admin.allCustomFields')}
+                    count={customFields.length}
+                    action={
+                        canManage && (
+                            <Button type="button" size="sm" onClick={openCreate}>
+                                <Plus className="h-4 w-4" />
+                                {t('search.admin.newCustomField')}
+                            </Button>
+                        )
+                    }
+                >
+                    <SettingsRows>
+                        {customFields.map((cf) => (
+                            <SettingsRow
+                                key={cf.id}
+                                icon={SlidersHorizontal}
+                                title={cf.name}
+                                meta={
+                                    <>
+                                        <span className="text-xs font-normal text-[var(--text-muted)]">
+                                            {t(`search.admin.fieldTypes.${cf.field_type}`)}
                                         </span>
-                                        <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-muted)]">
-                                            cf[{cf.id}] · {cf.field_key}
-                                        </span>
-                                        <span className="rounded bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent-fg)]">
-                                            {cf.field_type}
-                                        </span>
-                                    </div>
-                                    {cf.description && (
-                                        <p className="text-xs text-[var(--text-secondary)]">{cf.description}</p>
-                                    )}
-                                    <div className="text-[11px] text-[var(--text-muted)]">
-                                        {t('ui.contextsCount', { count: cf.contexts?.length ?? 0 })}
-                                        {cf.contexts?.some((c) => c.is_required) && ` · ${t('ui.requiredBadge')}`}
-                                    </div>
-                                </div>
-
-                                {canManage && (
-                                    <div className="flex items-center gap-1.5">
-                                        <Button
-                                            size="sm"
-                                            variant="outline"
-                                            onClick={() => openEdit(cf)}
-                                            className="h-7 text-xs"
-                                        >
-                                            {t('common.edit')}
-                                        </Button>
-                                        <Button
-                                            size="sm"
-                                            variant="ghost"
-                                            aria-label={t('common.delete')}
-                                            title={t('common.delete')}
-                                            className="h-7 w-7 p-0 text-rose-500"
-                                            onClick={() =>
-                                                router.delete(`/admin/custom-fields/${cf.id}`, { preserveScroll: true })
-                                            }
-                                        >
-                                            <Trash2 className="h-3.5 w-3.5" />
-                                        </Button>
-                                    </div>
-                                )}
-                            </div>
-                        ))
-                    )}
-                </div>
-            </div>
+                                        {cf.contexts?.some((c) => c.is_required) && (
+                                            <Badge>{t('ui.requiredBadge')}</Badge>
+                                        )}
+                                    </>
+                                }
+                                description={
+                                    <>
+                                        {cf.description && (
+                                            <p className="text-[var(--text-secondary)]">{cf.description}</p>
+                                        )}
+                                        <p>
+                                            <span className="font-mono">
+                                                cf[{cf.id}] · {cf.field_key}
+                                            </span>{' '}
+                                            · {t('ui.contextsCount', { count: cf.contexts?.length ?? 0 })}
+                                        </p>
+                                    </>
+                                }
+                                actions={
+                                    canManage && (
+                                        <>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                aria-label={`${t('common.edit')}: ${cf.name}`}
+                                                onClick={() => openEdit(cf)}
+                                            >
+                                                {t('common.edit')}
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                size="icon"
+                                                variant="ghost"
+                                                aria-label={`${t('common.delete')}: ${cf.name}`}
+                                                title={t('common.delete')}
+                                                className="text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                                                onClick={() => setDeleteTarget(cf)}
+                                            >
+                                                <Trash2 className="h-4 w-4" />
+                                            </Button>
+                                        </>
+                                    )
+                                }
+                            />
+                        ))}
+                    </SettingsRows>
+                </SettingsCard>
+            )}
 
             <Dialog open={open} onOpenChange={setOpen}>
-                <DialogContent className="max-w-lg">
-                    <DialogHeader>
-                        <DialogTitle>
-                            {editing ? `${t('common.edit')}: ${editing.name}` : t('search.admin.newCustomField')}
-                        </DialogTitle>
-                    </DialogHeader>
-                    <div className="space-y-3 text-xs">
-                        <div className="grid grid-cols-2 gap-2">
-                            <div>
-                                <label className="mb-1 block font-medium">{t('search.admin.fieldName')}</label>
-                                <Input value={name} onChange={(e) => setName(e.target.value)} />
-                            </div>
+                <DialogContent
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>
+                                {editing ? `${t('common.edit')}: ${editing.name}` : t('search.admin.newCustomField')}
+                            </DialogTitle>
+                        </DialogHeader>
+                    }
+                >
+                    <div className="space-y-4">
+                        <div className="grid gap-4 sm:grid-cols-2">
+                            <SettingsField
+                                id="custom-field-name"
+                                label={t('search.admin.fieldName')}
+                                className={editing ? 'sm:col-span-2' : undefined}
+                            >
+                                <Input id="custom-field-name" value={name} onChange={(e) => setName(e.target.value)} />
+                            </SettingsField>
                             {!editing && (
-                                <div>
-                                    <label className="mb-1 block font-medium">{t('search.admin.fieldKey')}</label>
+                                <SettingsField id="custom-field-key" label={t('search.admin.fieldKey')}>
                                     <Input
+                                        id="custom-field-key"
                                         value={fieldKey}
                                         onChange={(e) => setFieldKey(e.target.value)}
                                         placeholder="severity"
                                         className="font-mono"
                                     />
-                                </div>
+                                </SettingsField>
                             )}
                         </div>
 
                         {!editing && (
-                            <div>
-                                <label className="mb-1 block font-medium">{t('search.admin.fieldType')}</label>
+                            <SettingsField id="custom-field-type" label={t('search.admin.fieldType')}>
                                 <Select value={fieldType} onValueChange={(val) => setFieldType(val as CustomFieldType)}>
-                                    <SelectTrigger className="h-9 text-xs">
+                                    <SelectTrigger id="custom-field-type">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
                                         {CUSTOM_FIELD_TYPES.map((ft) => (
                                             <SelectItem key={ft} value={ft}>
-                                                {ft}
+                                                {t(`search.admin.fieldTypes.${ft}`)}
                                             </SelectItem>
                                         ))}
                                     </SelectContent>
                                 </Select>
-                            </div>
+                            </SettingsField>
                         )}
 
-                        <div>
-                            <label className="mb-1 block font-medium">{t('common.description')}</label>
-                            <Input value={description} onChange={(e) => setDescription(e.target.value)} />
-                        </div>
+                        <SettingsField id="custom-field-description" label={t('common.description')}>
+                            <Input
+                                id="custom-field-description"
+                                value={description}
+                                onChange={(e) => setDescription(e.target.value)}
+                            />
+                        </SettingsField>
 
                         {(fieldType === 'single_select' ||
                             fieldType === 'multi_select' ||
                             fieldType === 'checkbox' ||
                             fieldType === 'radio') && (
-                            <div>
-                                <label className="mb-1 block font-medium">{t('search.admin.optionsLabel')}</label>
+                            <SettingsField id="custom-field-options" label={t('search.admin.optionsLabel')}>
                                 <Input
+                                    id="custom-field-options"
                                     value={optionsCsv}
                                     onChange={(e) => setOptionsCsv(e.target.value)}
                                     placeholder={t('ui.customFieldOptionsExample')}
                                 />
-                            </div>
+                            </SettingsField>
                         )}
 
-                        <div className="space-y-2 rounded-lg bg-[var(--bg-subtle)] p-3">
-                            <div className="font-semibold">
-                                {t('search.admin.contexts')} {t('ui.emptyMeansGlobal')}
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                                {projects.map((p) => {
-                                    const checked = ctxProjectIds.includes(p.id);
-                                    return (
-                                        <label
-                                            key={p.id}
-                                            className="inline-flex items-center gap-1 rounded bg-[var(--bg-surface)] px-2 py-0.5"
-                                        >
-                                            <input
-                                                type="checkbox"
-                                                checked={checked}
-                                                onChange={(e) =>
-                                                    setCtxProjectIds((prev) =>
-                                                        e.target.checked
-                                                            ? [...prev, p.id]
-                                                            : prev.filter((x) => x !== p.id),
-                                                    )
-                                                }
-                                            />
-                                            <span>{p.key}</span>
-                                        </label>
-                                    );
-                                })}
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                                {issueTypes.map((it) => {
-                                    const checked = ctxTypeIds.includes(it.id);
-                                    return (
-                                        <label
-                                            key={it.id}
-                                            className="inline-flex items-center gap-1 rounded bg-[var(--bg-surface)] px-2 py-0.5"
-                                        >
-                                            <input
-                                                type="checkbox"
-                                                checked={checked}
-                                                onChange={(e) =>
-                                                    setCtxTypeIds((prev) =>
-                                                        e.target.checked
-                                                            ? [...prev, it.id]
-                                                            : prev.filter((x) => x !== it.id),
-                                                    )
-                                                }
-                                            />
-                                            <span>{it.name}</span>
-                                        </label>
-                                    );
-                                })}
-                            </div>
-                            <label className="flex items-center gap-2 pt-1">
-                                <input
-                                    type="checkbox"
-                                    checked={ctxRequired}
-                                    onChange={(e) => setCtxRequired(e.target.checked)}
-                                />
-                                <span>{t('search.admin.required')}</span>
-                            </label>
+                        <div className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
+                            <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                                {t('search.admin.contexts')}{' '}
+                                <span className="font-normal text-[var(--text-muted)]">{t('ui.emptyMeansGlobal')}</span>
+                            </p>
+                            <ContextChoices
+                                label={t('nav.projects')}
+                                items={projects.map((p) => ({ id: p.id, label: p.key }))}
+                                selected={ctxProjectIds}
+                                onChange={setCtxProjectIds}
+                            />
+                            <ContextChoices
+                                label={t('projects.issueTypesTitle')}
+                                items={issueTypes.map((it) => ({ id: it.id, label: it.name }))}
+                                selected={ctxTypeIds}
+                                onChange={setCtxTypeIds}
+                            />
                         </div>
 
-                        <div className="flex justify-end gap-2 pt-2">
-                            <Button variant="outline" size="sm" onClick={() => setOpen(false)}>
+                        <label className="flex cursor-pointer items-center gap-2 border-t border-[var(--border-subtle)] pt-4 text-sm">
+                            <Checkbox checked={ctxRequired} onCheckedChange={(v) => setCtxRequired(Boolean(v))} />
+                            <span>{t('search.admin.required')}</span>
+                        </label>
+
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
                                 {t('common.cancel')}
                             </Button>
-                            <Button size="sm" onClick={handleSubmit}>
+                            <Button type="button" onClick={handleSubmit}>
                                 {t('common.save')}
                             </Button>
                         </div>
                     </div>
                 </DialogContent>
             </Dialog>
+
+            <ConfirmDialog
+                open={deleteTarget !== null}
+                onOpenChange={(next) => !next && setDeleteTarget(null)}
+                title={deleteTarget ? `${t('common.delete')}: ${deleteTarget.name}` : ''}
+                description={t('common.confirmDeleteDesc')}
+                confirmLabel={t('common.delete')}
+                cancelLabel={t('common.cancel')}
+                destructive
+                onConfirm={confirmDelete}
+            />
         </OrgAdminLayout>
+    );
+}
+
+function ContextChoices({
+    label,
+    items,
+    selected,
+    onChange,
+}: {
+    label: string;
+    items: { id: number; label: string }[];
+    selected: number[];
+    onChange: (ids: number[]) => void;
+}) {
+    if (items.length === 0) return null;
+
+    return (
+        <div role="group" aria-label={label}>
+            <p className="text-xs text-[var(--text-muted)]">{label}</p>
+            <div className="mt-1 flex flex-wrap gap-x-4">
+                {items.map((item) => (
+                    <label key={item.id} className="inline-flex cursor-pointer items-center gap-2 py-1.5 text-sm">
+                        <Checkbox
+                            checked={selected.includes(item.id)}
+                            onCheckedChange={(v) =>
+                                onChange(v ? [...selected, item.id] : selected.filter((id) => id !== item.id))
+                            }
+                        />
+                        <span>{item.label}</span>
+                    </label>
+                ))}
+            </div>
+        </div>
     );
 }

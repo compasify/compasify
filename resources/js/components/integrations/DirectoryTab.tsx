@@ -1,25 +1,7 @@
 import { router } from '@inertiajs/react';
-import {
-    AlertTriangle,
-    CheckCircle2,
-    ChevronDown,
-    ChevronRight,
-    Download,
-    Eye,
-    KeyRound,
-    Pencil,
-    Play,
-    Plus,
-    RefreshCw,
-    Server,
-    ShieldAlert,
-    SlidersHorizontal,
-    Trash2,
-    XCircle,
-} from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import type { ReactNode } from 'react';
 import { toast } from 'sonner';
-import { EmptyState } from '@/components/empty/EmptyState';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -30,15 +12,8 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type {
@@ -48,6 +23,42 @@ import type {
     LdapEnvStatusDto,
     SyncSummary,
 } from '@/types/integrations';
+import {
+    AlertTriangle,
+    ChevronDown,
+    ChevronRight,
+    Download,
+    Eye,
+    KeyRound,
+    Play,
+    Plus,
+    RefreshCw,
+    Server,
+    ShieldAlert,
+} from 'lucide-react';
+import {
+    SettingsCard,
+    SettingsField,
+    SettingsNote,
+    SettingsRow,
+    SettingsRows,
+    SettingsTable,
+} from '@/components/settings/SettingsPrimitives';
+import {
+    ConnectionControls,
+    ConnectionDetails,
+    ConnectionReport,
+    FormActions,
+    FormSwitch,
+    FormSwitches,
+    stateLabel,
+} from '@/components/integrations/ConnectionParts';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
+import { EmptyState } from '@/components/empty/EmptyState';
+import { cn } from '@/lib/utils';
 
 const DEFAULT_USER_FILTER = '(&(objectClass=inetOrgPerson)(|(uid={login})(mail={login})))';
 const DEFAULT_GROUP_FILTER = '(objectClass=groupOfNames)';
@@ -135,6 +146,7 @@ export function DirectoryTab({
     ldapEnvDefaults: LdapEnvStatusDto | null;
 }) {
     const { t } = useTranslation();
+    const id = useId();
 
     const [formOpen, setFormOpen] = useState(false);
     const [editing, setEditing] = useState<DirectoryConfigDto | null>(null);
@@ -491,347 +503,184 @@ export function DirectoryTab({
         });
     };
 
-    return (
-        <div className="space-y-4" data-testid="hub-directory-panel">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                        {t('integrations.directory.title')}
-                    </h2>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">{t('integrations.directory.subtitle')}</p>
-                </div>
-                <Button type="button" onClick={openCreate} data-testid="add-directory-btn">
-                    <Plus className="mr-1.5 h-4 w-4" />
-                    {t('integrations.directory.addDirectory')}
-                </Button>
-            </div>
+    const flavorLabel = (raw: string) => {
+        const known = (['generic', 'active_directory', 'open_ldap', 'free_ipa'] as const).find(
+            (option) => option === raw,
+        );
+        return known ? t(`integrations.directory.flavors.${known}`) : raw;
+    };
 
+    const tlsLabel = (raw: string) => {
+        const known = (['start_tls', 'ldaps', 'none'] as const).find((option) => option === raw);
+        return known ? t(`integrations.directory.tlsModes.${known}`) : raw;
+    };
+
+    return (
+        <div className="space-y-6" data-testid="hub-directory-panel">
             {configs.length === 0 ? (
                 <EmptyState
                     variant="generic"
-                    title={t('integrations.directory.title')}
-                    description={t('integrations.directory.empty')}
+                    title={t('integrations.directory.empty')}
+                    description={t('integrations.connections.directoryHint')}
                     actionLabel={t('integrations.directory.addDirectory')}
                     onAction={openCreate}
                 />
             ) : (
-                <div className="space-y-4">
-                    {configs.map((cfg) => {
-                        const report = connReports[cfg.id];
-                        const preview = syncPreviews[cfg.id];
-                        const busy = busyId === cfg.id;
+                <SettingsCard
+                    title={t('integrations.connections.directories')}
+                    count={configs.length}
+                    action={
+                        <Button
+                            type="button"
+                            size="sm"
+                            className="max-sm:h-11"
+                            onClick={openCreate}
+                            data-testid="add-directory-btn"
+                        >
+                            <Plus className="mr-1.5 h-4 w-4" />
+                            {t('integrations.directory.addDirectory')}
+                        </Button>
+                    }
+                >
+                    <SettingsRows>
+                        {configs.map((cfg) => {
+                            const report = connReports[cfg.id];
+                            const preview = syncPreviews[cfg.id];
+                            const busy = busyId === cfg.id;
 
-                        return (
-                            <Card key={cfg.id} data-testid={`directory-card-${cfg.id}`}>
-                                <CardHeader className="pb-2">
-                                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                        <div className="space-y-1">
-                                            <CardTitle className="flex flex-wrap items-center gap-2 text-base">
-                                                <Server className="h-4 w-4 text-[var(--accent-fg)]" />
-                                                <span>{cfg.name}</span>
-                                                <Badge variant="outline" className="text-[10px] uppercase">
-                                                    {cfg.directory_flavor}
-                                                </Badge>
-                                                <Badge
-                                                    variant={cfg.is_active ? 'success' : 'default'}
-                                                    className="text-[10px]"
-                                                >
-                                                    {cfg.is_active ? t('common.enabled') : t('common.disabled')}
-                                                </Badge>
-                                            </CardTitle>
-                                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-muted)] font-mono">
-                                                <span>{cfg.ldap_url}</span>
-                                                <span>·</span>
-                                                <span>{cfg.base_dn}</span>
-                                                <span>·</span>
-                                                <span>TLS: {cfg.tls_mode}</span>
-                                            </div>
-                                            <p className="text-[11px] text-[var(--text-muted)]">
-                                                {t('integrations.directory.lastSynced')}:{' '}
-                                                {cfg.last_synced_at
-                                                    ? new Date(cfg.last_synced_at).toLocaleString()
-                                                    : t('integrations.directory.neverSynced')}
-                                                {cfg.last_sync_status ? ` (${cfg.last_sync_status})` : ''}
-                                            </p>
-                                        </div>
-
-                                        <div className="flex flex-wrap items-center gap-2">
+                            return (
+                                <SettingsRow
+                                    key={cfg.id}
+                                    data-testid={`directory-card-${cfg.id}`}
+                                    icon={Server}
+                                    title={cfg.name}
+                                    meta={
+                                        <span className="text-xs font-normal text-[var(--text-muted)]">
+                                            {flavorLabel(cfg.directory_flavor)}
+                                        </span>
+                                    }
+                                    description={
+                                        <span className="font-mono">
+                                            {cfg.ldap_url} · {cfg.base_dn}
+                                        </span>
+                                    }
+                                    inactive={!cfg.is_active}
+                                    actions={
+                                        <ConnectionControls
+                                            name={cfg.name}
+                                            active={Boolean(cfg.is_active)}
+                                            busy={busy}
+                                            menu={[
+                                                {
+                                                    key: 'connection',
+                                                    label: t('integrations.directory.testConnection'),
+                                                    icon: Play,
+                                                    testId: `test-connection-btn-${cfg.id}`,
+                                                    onSelect: () => void testConnection(cfg),
+                                                },
+                                                {
+                                                    key: 'auth',
+                                                    label: t('integrations.directory.testAuth'),
+                                                    icon: KeyRound,
+                                                    testId: `test-auth-btn-${cfg.id}`,
+                                                    onSelect: () => {
+                                                        setAuthTarget(cfg);
+                                                        setAuthUsername('');
+                                                        setAuthPassword('');
+                                                        setAuthResult(null);
+                                                    },
+                                                },
+                                                {
+                                                    key: 'preview',
+                                                    label: t('integrations.directory.dryRunPreview'),
+                                                    icon: Eye,
+                                                    testId: `dry-run-sync-btn-${cfg.id}`,
+                                                    onSelect: () => void runDryRun(cfg),
+                                                },
+                                            ]}
+                                            onEdit={() => openEdit(cfg)}
+                                            onDelete={() => setDeleteTarget(cfg)}
+                                        >
                                             <Button
                                                 type="button"
                                                 size="sm"
                                                 variant="outline"
-                                                disabled={busy}
-                                                onClick={() => void testConnection(cfg)}
-                                                data-testid={`test-connection-btn-${cfg.id}`}
-                                            >
-                                                <Play className="mr-1 h-3.5 w-3.5" />
-                                                {t('integrations.directory.testConnection')}
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="outline"
-                                                disabled={busy}
-                                                onClick={() => {
-                                                    setAuthTarget(cfg);
-                                                    setAuthUsername('');
-                                                    setAuthPassword('');
-                                                    setAuthResult(null);
-                                                }}
-                                                data-testid={`test-auth-btn-${cfg.id}`}
-                                            >
-                                                <KeyRound className="mr-1 h-3.5 w-3.5" />
-                                                {t('integrations.directory.testAuth')}
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="outline"
-                                                disabled={busy}
-                                                onClick={() => void runDryRun(cfg)}
-                                                data-testid={`dry-run-sync-btn-${cfg.id}`}
-                                            >
-                                                <Eye className="mr-1 h-3.5 w-3.5" />
-                                                {t('integrations.directory.dryRunPreview')}
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
+                                                className="max-sm:h-11"
                                                 disabled={busy}
                                                 onClick={() => setSyncConfirmTarget(cfg)}
                                                 data-testid={`sync-now-btn-${cfg.id}`}
                                             >
-                                                <RefreshCw className="mr-1 h-3.5 w-3.5" />
+                                                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
                                                 {t('integrations.directory.syncNow')}
                                             </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="ghost"
-                                                aria-label={t('common.edit')}
-                                                onClick={() => openEdit(cfg)}
-                                            >
-                                                <Pencil className="h-3.5 w-3.5" />
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="ghost"
-                                                className="text-[var(--danger-fg)]"
-                                                aria-label={t('common.delete')}
-                                                onClick={() => setDeleteTarget(cfg)}
-                                            >
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            </Button>
-                                        </div>
-                                    </div>
-                                </CardHeader>
-
-                                {(report || preview) && (
-                                    <CardContent className="space-y-3 border-t border-[var(--border-subtle)] pt-3">
+                                        </ConnectionControls>
+                                    }
+                                >
+                                    <ConnectionDetails>
+                                        <p>
+                                            {t('integrations.directory.lastSynced')}:{' '}
+                                            {cfg.last_synced_at
+                                                ? new Date(cfg.last_synced_at).toLocaleString()
+                                                : t('integrations.directory.neverSynced')}
+                                            {cfg.last_sync_status && ` · ${stateLabel(t, cfg.last_sync_status)}`}
+                                            {` · ${tlsLabel(cfg.tls_mode)}`}
+                                        </p>
                                         {report && (
-                                            <div
-                                                className="rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3 text-xs space-y-2"
+                                            <ConnectionReport
                                                 data-testid={`connection-report-${cfg.id}`}
+                                                ok={report.reachable && report.bind_ok}
+                                                message={
+                                                    report.reachable && report.bind_ok
+                                                        ? t('integrations.directory.connectionOk')
+                                                        : t('integrations.directory.connectionFailed')
+                                                }
+                                                facts={`${t('integrations.directory.latencyMs')}: ${report.latency_ms} ms`}
                                             >
-                                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                                    <span className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                                                        {report.reachable && report.bind_ok ? (
-                                                            <CheckCircle2 className="h-4 w-4 text-[var(--success-fg)]" />
-                                                        ) : (
-                                                            <XCircle className="h-4 w-4 text-[var(--danger-fg)]" />
-                                                        )}
-                                                        <span>
-                                                            {report.reachable && report.bind_ok
-                                                                ? t('integrations.directory.connectionOk')
-                                                                : t('integrations.directory.connectionFailed')}
-                                                        </span>
-                                                    </span>
-                                                    <span className="font-mono text-[var(--text-muted)]">
-                                                        {t('integrations.directory.latencyMs')}: {report.latency_ms}ms
-                                                    </span>
-                                                </div>
-                                                <div className="flex flex-wrap gap-2">
-                                                    <Badge variant={report.reachable ? 'success' : 'danger'}>
-                                                        {t('integrations.directory.reachable')}:{' '}
-                                                        {report.reachable ? 'OK' : 'FAIL'}
-                                                    </Badge>
-                                                    <Badge variant={report.bind_ok ? 'success' : 'danger'}>
-                                                        {t('integrations.directory.bindOk')}:{' '}
-                                                        {report.bind_ok ? 'OK' : 'FAIL'}
-                                                    </Badge>
-                                                    <Badge variant={report.tls_active ? 'success' : 'warning'}>
-                                                        {t('integrations.directory.tlsActive')}:{' '}
+                                                <dl className="flex flex-wrap gap-x-5 gap-y-1">
+                                                    <Fact
+                                                        label={t('integrations.directory.reachable')}
+                                                        tone={report.reachable ? 'success' : 'danger'}
+                                                    >
+                                                        {stateLabel(t, report.reachable ? 'ok' : 'failed')}
+                                                    </Fact>
+                                                    <Fact
+                                                        label={t('integrations.directory.bindOk')}
+                                                        tone={report.bind_ok ? 'success' : 'danger'}
+                                                    >
+                                                        {stateLabel(t, report.bind_ok ? 'ok' : 'failed')}
+                                                    </Fact>
+                                                    <Fact
+                                                        label={t('integrations.directory.tlsActive')}
+                                                        tone={report.tls_active ? 'success' : 'warning'}
+                                                    >
                                                         {report.tls_active
                                                             ? 'TLS'
                                                             : t('integrations.directory.tlsPlain')}
-                                                    </Badge>
-                                                    <Badge variant="outline">
-                                                        {t('integrations.directory.sampleUsers')}:{' '}
+                                                    </Fact>
+                                                    <Fact label={t('integrations.directory.sampleUsers')}>
                                                         {report.sample_user_count}
-                                                    </Badge>
-                                                    <Badge variant="outline">
-                                                        {t('integrations.directory.sampleGroups')}:{' '}
+                                                    </Fact>
+                                                    <Fact label={t('integrations.directory.sampleGroups')}>
                                                         {report.sample_group_count}
-                                                    </Badge>
-                                                </div>
+                                                    </Fact>
+                                                </dl>
                                                 {report.diagnostics.length > 0 && (
-                                                    <ul className="list-disc pl-4 text-[11px] text-[var(--text-muted)] space-y-0.5">
+                                                    <ul className="list-disc space-y-0.5 pl-4 wrap-anywhere">
                                                         {report.diagnostics.map((d, i) => (
                                                             <li key={i}>{d}</li>
                                                         ))}
                                                     </ul>
                                                 )}
-                                            </div>
+                                            </ConnectionReport>
                                         )}
-
-                                        {preview && (
-                                            <div
-                                                className="rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3 text-xs space-y-2.5"
-                                                data-testid={`sync-preview-${cfg.id}`}
-                                            >
-                                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                                    <span className="font-semibold text-[var(--text-primary)]">
-                                                        {t('integrations.directory.previewTitle')}
-                                                    </span>
-                                                    <Badge variant={preview.dry_run ? 'warning' : 'success'}>
-                                                        {preview.dry_run
-                                                            ? t('integrations.directory.dryRunBadge')
-                                                            : t('integrations.directory.liveSyncBadge')}
-                                                    </Badge>
-                                                </div>
-
-                                                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-7">
-                                                    <div className="rounded bg-[var(--bg-elevated)] p-2">
-                                                        <div className="text-[10px] text-[var(--text-muted)]">
-                                                            {t('integrations.directory.scanned')}
-                                                        </div>
-                                                        <div className="font-semibold text-[var(--text-primary)]">
-                                                            {preview.users_scanned}
-                                                        </div>
-                                                    </div>
-                                                    <div className="rounded bg-[var(--bg-elevated)] p-2">
-                                                        <div className="text-[10px] text-[var(--text-muted)]">
-                                                            {t('integrations.directory.created')}
-                                                        </div>
-                                                        <div className="font-semibold text-[var(--success-fg)]">
-                                                            {preview.users_created}
-                                                        </div>
-                                                    </div>
-                                                    <div className="rounded bg-[var(--bg-elevated)] p-2">
-                                                        <div className="text-[10px] text-[var(--text-muted)]">
-                                                            {t('integrations.directory.updated')}
-                                                        </div>
-                                                        <div className="font-semibold text-[var(--accent-fg)]">
-                                                            {preview.users_updated}
-                                                        </div>
-                                                    </div>
-                                                    <div className="rounded bg-[var(--bg-elevated)] p-2">
-                                                        <div className="text-[10px] text-[var(--text-muted)]">
-                                                            {t('integrations.directory.suspended')}
-                                                        </div>
-                                                        <div className="font-semibold text-[var(--danger-fg)]">
-                                                            {preview.users_suspended}
-                                                        </div>
-                                                    </div>
-                                                    <div className="rounded bg-[var(--bg-elevated)] p-2">
-                                                        <div className="text-[10px] text-[var(--text-muted)]">
-                                                            {t('integrations.directory.reactivated')}
-                                                        </div>
-                                                        <div className="font-semibold text-[var(--text-primary)]">
-                                                            {preview.users_reactivated}
-                                                        </div>
-                                                    </div>
-                                                    <div className="rounded bg-[var(--bg-elevated)] p-2">
-                                                        <div className="text-[10px] text-[var(--text-muted)]">
-                                                            {t('integrations.directory.groupsSynced')}
-                                                        </div>
-                                                        <div className="font-semibold text-[var(--text-primary)]">
-                                                            {preview.groups_synced}
-                                                        </div>
-                                                    </div>
-                                                    <div className="rounded bg-[var(--bg-elevated)] p-2">
-                                                        <div className="text-[10px] text-[var(--text-muted)]">
-                                                            {t('integrations.directory.membershipsAdded')} /{' '}
-                                                            {t('integrations.directory.membershipsRemoved')}
-                                                        </div>
-                                                        <div className="font-semibold text-[var(--text-primary)]">
-                                                            +{preview.memberships_added} / -
-                                                            {preview.memberships_removed}
-                                                        </div>
-                                                    </div>
-                                                </div>
-
-                                                {preview.warnings.length > 0 && (
-                                                    <div className="rounded border border-[var(--warning-fg)]/30 bg-[var(--warning-bg)] p-2 text-[var(--warning-fg)] space-y-1">
-                                                        <div className="flex items-center gap-1 font-semibold">
-                                                            <AlertTriangle className="h-3.5 w-3.5" />
-                                                            <span>
-                                                                {t('integrations.directory.warnings')} (
-                                                                {preview.warnings.length})
-                                                            </span>
-                                                        </div>
-                                                        <ul className="list-disc pl-4 text-[11px] space-y-0.5">
-                                                            {preview.warnings.map((w, i) => (
-                                                                <li key={i}>{w}</li>
-                                                            ))}
-                                                        </ul>
-                                                    </div>
-                                                )}
-
-                                                {preview.diff_preview.length === 0 ? (
-                                                    <p className="text-[11px] text-[var(--text-muted)]">
-                                                        {t('integrations.directory.diffEmpty')}
-                                                    </p>
-                                                ) : (
-                                                    <div className="max-h-56 overflow-auto rounded border border-[var(--border-default)] bg-[var(--bg-elevated)]">
-                                                        <table className="w-full text-left text-xs">
-                                                            <thead className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)] text-[10px] uppercase text-[var(--text-muted)]">
-                                                                <tr>
-                                                                    <th className="px-2.5 py-1.5">
-                                                                        {t('integrations.directory.colKind')}
-                                                                    </th>
-                                                                    <th className="px-2.5 py-1.5">
-                                                                        {t('integrations.directory.colSubject')}
-                                                                    </th>
-                                                                    <th className="px-2.5 py-1.5">
-                                                                        {t('integrations.directory.colDetail')}
-                                                                    </th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody className="divide-y divide-[var(--border-subtle)]">
-                                                                {preview.diff_preview.map((item, idx) => (
-                                                                    <tr key={idx}>
-                                                                        <td className="px-2.5 py-1.5 font-mono text-[11px]">
-                                                                            <Badge
-                                                                                variant="outline"
-                                                                                className="text-[10px]"
-                                                                            >
-                                                                                {item.kind}
-                                                                            </Badge>
-                                                                        </td>
-                                                                        <td className="px-2.5 py-1.5 font-medium text-[var(--text-primary)]">
-                                                                            {item.subject}
-                                                                        </td>
-                                                                        <td className="px-2.5 py-1.5 text-[var(--text-muted)]">
-                                                                            {item.detail}
-                                                                        </td>
-                                                                    </tr>
-                                                                ))}
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        )}
-                                    </CardContent>
-                                )}
-                            </Card>
-                        );
-                    })}
-                </div>
+                                        {preview && <SyncResult id={cfg.id} preview={preview} />}
+                                    </ConnectionDetails>
+                                </SettingsRow>
+                            );
+                        })}
+                    </SettingsRows>
+                </SettingsCard>
             )}
-
             {/* Add / Edit Directory Dialog */}
             <Dialog open={formOpen} onOpenChange={setFormOpen}>
                 <DialogContent
@@ -852,6 +701,7 @@ export function DirectoryTab({
                         ) && (
                             <div className="flex justify-end">
                                 <Button
+                                    className="max-sm:h-11"
                                     type="button"
                                     size="sm"
                                     variant="outline"
@@ -866,25 +716,34 @@ export function DirectoryTab({
 
                         {/* Basic connection settings */}
                         <div className="grid gap-3 sm:grid-cols-2">
-                            <div className="space-y-1">
-                                <Label className="text-xs">
-                                    {t('integrations.directory.name')}{' '}
-                                    <span className="text-[var(--danger-fg)]">*</span>
-                                </Label>
+                            <SettingsField
+                                id={`${id}-name`}
+                                label={
+                                    <>
+                                        {t('integrations.directory.name')}{' '}
+                                        <span className="text-[var(--danger-fg)]">*</span>
+                                    </>
+                                }
+                            >
                                 <Input
+                                    id={`${id}-name`}
                                     value={name}
                                     onChange={(e) => setName(e.target.value)}
                                     placeholder="Corporate Active Directory"
                                     required
                                 />
-                            </div>
-                            <div className="space-y-1">
-                                <Label className="text-xs">
-                                    {t('integrations.directory.flavor')}{' '}
-                                    <span className="text-[var(--danger-fg)]">*</span>
-                                </Label>
+                            </SettingsField>
+                            <SettingsField
+                                id={`${id}-flavor`}
+                                label={
+                                    <>
+                                        {t('integrations.directory.flavor')}{' '}
+                                        <span className="text-[var(--danger-fg)]">*</span>
+                                    </>
+                                }
+                            >
                                 <Select value={flavor} onValueChange={(v) => applyFlavorPreset(v)}>
-                                    <SelectTrigger>
+                                    <SelectTrigger id={`${id}-flavor`}>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -902,13 +761,19 @@ export function DirectoryTab({
                                         </SelectItem>
                                     </SelectContent>
                                 </Select>
-                            </div>
-                            <div className="space-y-1 sm:col-span-2">
-                                <Label className="text-xs">
-                                    {t('integrations.directory.ldapUrl')}{' '}
-                                    <span className="text-[var(--danger-fg)]">*</span>
-                                </Label>
+                            </SettingsField>
+                            <SettingsField
+                                id={`${id}-ldapUrl`}
+                                label={
+                                    <>
+                                        {t('integrations.directory.ldapUrl')}{' '}
+                                        <span className="text-[var(--danger-fg)]">*</span>
+                                    </>
+                                }
+                                className="sm:col-span-2"
+                            >
                                 <Input
+                                    id={`${id}-ldapUrl`}
                                     value={ldapUrl}
                                     onChange={(e) => handleLdapUrlChange(e.target.value)}
                                     placeholder="ldap://192.168.1.10:389"
@@ -924,49 +789,54 @@ export function DirectoryTab({
                                         return null;
                                     }
                                     return (
-                                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--warning-fg)]/30 bg-[var(--warning-bg)] px-2.5 py-1.5 text-[11px] text-[var(--warning-fg)]">
-                                            <span className="flex items-center gap-1.5">
-                                                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-                                                <span>
+                                        <SettingsNote icon={ShieldAlert} tone="warning">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <span className="min-w-0 flex-1 basis-48">
                                                     {t('integrations.directory.privateHostNotice', {
                                                         host: privateHost,
                                                     })}
                                                 </span>
-                                            </span>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="outline"
-                                                className="h-6 px-2 text-[11px]"
-                                                onClick={() => {
-                                                    const existing = ssrfAllowlistText.trim();
-                                                    setSsrfAllowlistText(
-                                                        existing ? `${existing}\n${privateHost}` : privateHost,
-                                                    );
-                                                }}
-                                            >
-                                                {t('integrations.directory.allowPrivateHost', { host: privateHost })}
-                                            </Button>
-                                        </div>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    className="max-sm:h-11"
+                                                    onClick={() => {
+                                                        const existing = ssrfAllowlistText.trim();
+                                                        setSsrfAllowlistText(
+                                                            existing ? `${existing}\n${privateHost}` : privateHost,
+                                                        );
+                                                    }}
+                                                >
+                                                    {t('integrations.directory.allowPrivateHost', {
+                                                        host: privateHost,
+                                                    })}
+                                                </Button>
+                                            </div>
+                                        </SettingsNote>
                                     );
                                 })()}
-                            </div>
-                            <div className="space-y-1">
-                                <Label className="text-xs">
-                                    {t('integrations.directory.baseDn')}{' '}
-                                    <span className="text-[var(--danger-fg)]">*</span>
-                                </Label>
+                            </SettingsField>
+                            <SettingsField
+                                id={`${id}-baseDn`}
+                                label={
+                                    <>
+                                        {t('integrations.directory.baseDn')}{' '}
+                                        <span className="text-[var(--danger-fg)]">*</span>
+                                    </>
+                                }
+                            >
                                 <Input
+                                    id={`${id}-baseDn`}
                                     value={baseDn}
                                     onChange={(e) => setBaseDn(e.target.value)}
                                     placeholder="DC=CORP,DC=LOCAL"
                                     required
                                 />
-                            </div>
-                            <div className="space-y-1">
-                                <Label className="text-xs">{t('integrations.directory.tlsMode')}</Label>
+                            </SettingsField>
+                            <SettingsField id={`${id}-tlsMode`} label={t('integrations.directory.tlsMode')}>
                                 <Select value={tlsMode} onValueChange={setTlsMode}>
-                                    <SelectTrigger>
+                                    <SelectTrigger id={`${id}-tlsMode`}>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -981,28 +851,38 @@ export function DirectoryTab({
                                         </SelectItem>
                                     </SelectContent>
                                 </Select>
-                            </div>
-                            <div className="space-y-1">
-                                <Label className="text-xs">
-                                    {t('integrations.directory.bindDn')}{' '}
-                                    <span className="font-normal text-[var(--text-muted)]">
-                                        ({t('integrations.directory.optionalTag')})
-                                    </span>
-                                </Label>
+                            </SettingsField>
+                            <SettingsField
+                                id={`${id}-bindDn`}
+                                label={
+                                    <>
+                                        {t('integrations.directory.bindDn')}{' '}
+                                        <span className="font-normal text-[var(--text-muted)]">
+                                            ({t('integrations.directory.optionalTag')})
+                                        </span>
+                                    </>
+                                }
+                            >
                                 <Input
+                                    id={`${id}-bindDn`}
                                     value={bindDn}
                                     onChange={(e) => setBindDn(e.target.value)}
                                     placeholder="DOMAIN\username or cn=admin,dc=corp,dc=local"
                                 />
-                            </div>
-                            <div className="space-y-1">
-                                <Label className="text-xs">
-                                    {t('integrations.directory.bindPassword')}{' '}
-                                    <span className="font-normal text-[var(--text-muted)]">
-                                        ({t('integrations.directory.optionalTag')})
-                                    </span>
-                                </Label>
+                            </SettingsField>
+                            <SettingsField
+                                id={`${id}-bindPassword`}
+                                label={
+                                    <>
+                                        {t('integrations.directory.bindPassword')}{' '}
+                                        <span className="font-normal text-[var(--text-muted)]">
+                                            ({t('integrations.directory.optionalTag')})
+                                        </span>
+                                    </>
+                                }
+                            >
                                 <Input
+                                    id={`${id}-bindPassword`}
                                     type="password"
                                     autoComplete="new-password"
                                     value={bindPassword}
@@ -1016,31 +896,28 @@ export function DirectoryTab({
                                             : t('integrations.directory.bindPasswordPlaceholder')
                                     }
                                 />
-                            </div>
+                            </SettingsField>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] px-3 py-2.5">
-                            <div>
-                                <div className="text-xs font-medium text-[var(--text-primary)]">
-                                    {t('common.enabled')}
-                                </div>
-                                <div className="text-[11px] text-[var(--text-muted)]">
-                                    {t('integrations.directory.enabledHint')}
-                                </div>
-                            </div>
-                            <Switch checked={isActive} onCheckedChange={setIsActive} />
-                        </div>
+                        <FormSwitches className="border-b-0">
+                            <FormSwitch
+                                label={t('common.enabled')}
+                                hint={t('integrations.directory.enabledHint')}
+                                checked={isActive}
+                                onCheckedChange={setIsActive}
+                            />
+                        </FormSwitches>
 
                         {/* Collapsible Advanced Settings */}
-                        <div className="rounded-md border border-[var(--border-default)]">
+                        <div className="border-t border-[var(--border-subtle)]">
                             <button
                                 type="button"
                                 onClick={() => setShowAdvanced((v) => !v)}
-                                className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
+                                aria-expanded={showAdvanced}
+                                className="flex w-full items-center justify-between gap-2 py-3 text-left text-sm font-medium text-[var(--text-primary)] transition-colors hover:text-[var(--accent-fg)]"
                                 data-testid="toggle-ldap-advanced-btn"
                             >
                                 <span className="flex items-center gap-2">
-                                    <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                                     <span>{t('integrations.directory.advancedSettings')}</span>
                                     <span className="font-normal text-[var(--text-muted)]">
                                         ({t('integrations.directory.optionalTag')})
@@ -1054,133 +931,156 @@ export function DirectoryTab({
                             </button>
 
                             {showAdvanced && (
-                                <div className="space-y-4 border-t border-[var(--border-default)] p-3">
+                                <div className="space-y-6 pt-1 pb-2">
                                     {/* Sync & Provisioning */}
                                     <div className="space-y-2.5">
-                                        <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                        <h3 className="text-xs font-semibold text-[var(--text-secondary)]">
                                             {t('integrations.directory.sectionSync')}
-                                        </div>
-                                        <div className="space-y-2 rounded-md border border-[var(--border-subtle)] p-2.5">
-                                            <label className="flex items-center justify-between gap-2 text-xs">
-                                                <span>{t('integrations.directory.enableAutoSync')}</span>
-                                                <Switch
-                                                    checked={autoSyncEnabled}
-                                                    onCheckedChange={setAutoSyncEnabled}
-                                                />
-                                            </label>
+                                        </h3>
+                                        <FormSwitches>
+                                            <FormSwitch
+                                                label={t('integrations.directory.enableAutoSync')}
+                                                checked={autoSyncEnabled}
+                                                onCheckedChange={setAutoSyncEnabled}
+                                            />
                                             {autoSyncEnabled && (
-                                                <div className="grid gap-3 pt-1 sm:grid-cols-2">
-                                                    <div className="space-y-1">
-                                                        <Label className="text-xs">
-                                                            {t('integrations.directory.syncCron')}
-                                                        </Label>
+                                                <>
+                                                    <SettingsField
+                                                        id={`${id}-syncCron`}
+                                                        label={t('integrations.directory.syncCron')}
+                                                        className="py-3"
+                                                    >
                                                         <Input
+                                                            id={`${id}-syncCron`}
                                                             value={syncCron}
                                                             onChange={(e) => setSyncCron(e.target.value)}
                                                             placeholder="0 * * * *"
                                                             className="font-mono text-xs"
                                                         />
-                                                    </div>
-                                                    <label className="flex items-center justify-between gap-2 self-end rounded-md border border-[var(--border-subtle)] px-2.5 py-2 text-xs">
-                                                        <span>{t('integrations.directory.autoSuspend')}</span>
-                                                        <Switch
-                                                            checked={autoSuspend}
-                                                            onCheckedChange={setAutoSuspend}
-                                                        />
-                                                    </label>
-                                                </div>
+                                                    </SettingsField>
+                                                    <FormSwitch
+                                                        label={t('integrations.directory.autoSuspend')}
+                                                        checked={autoSuspend}
+                                                        onCheckedChange={setAutoSuspend}
+                                                    />
+                                                </>
                                             )}
-                                            <label className="flex items-center justify-between gap-2 pt-1 text-xs">
-                                                <span>{t('integrations.directory.autoProvision')}</span>
-                                                <Switch checked={autoProvision} onCheckedChange={setAutoProvision} />
-                                            </label>
-                                        </div>
+                                            <FormSwitch
+                                                label={t('integrations.directory.autoProvision')}
+                                                checked={autoProvision}
+                                                onCheckedChange={setAutoProvision}
+                                            />
+                                        </FormSwitches>
                                     </div>
 
                                     {/* Search & Filters */}
                                     <div className="space-y-2.5">
-                                        <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                        <h3 className="text-xs font-semibold text-[var(--text-secondary)]">
                                             {t('integrations.directory.sectionSearch')}
-                                        </div>
+                                        </h3>
                                         <div className="grid gap-3 sm:grid-cols-2">
-                                            <div className="space-y-1">
-                                                <Label className="text-xs">
-                                                    {t('integrations.directory.userSearchBase')}
-                                                </Label>
+                                            <SettingsField
+                                                id={`${id}-userSearchBase`}
+                                                label={t('integrations.directory.userSearchBase')}
+                                            >
                                                 <Input
+                                                    id={`${id}-userSearchBase`}
                                                     value={userSearchBase}
                                                     onChange={(e) => setUserSearchBase(e.target.value)}
                                                     placeholder="OU=Users,DC=CORP,DC=LOCAL"
                                                 />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <Label className="text-xs">
-                                                    {t('integrations.directory.groupSearchBase')}
-                                                </Label>
+                                            </SettingsField>
+                                            <SettingsField
+                                                id={`${id}-groupSearchBase`}
+                                                label={t('integrations.directory.groupSearchBase')}
+                                            >
                                                 <Input
+                                                    id={`${id}-groupSearchBase`}
                                                     value={groupSearchBase}
                                                     onChange={(e) => setGroupSearchBase(e.target.value)}
                                                     placeholder="OU=Groups,DC=CORP,DC=LOCAL"
                                                 />
-                                            </div>
-                                            <div className="space-y-1 sm:col-span-2">
-                                                <Label className="text-xs">
-                                                    {t('integrations.directory.userFilter')}{' '}
-                                                    <span className="font-normal text-[var(--text-muted)]">
-                                                        ({t('integrations.directory.optionalTag')})
-                                                    </span>
-                                                </Label>
+                                            </SettingsField>
+                                            <SettingsField
+                                                id={`${id}-userFilter`}
+                                                label={
+                                                    <>
+                                                        {t('integrations.directory.userFilter')}{' '}
+                                                        <span className="font-normal text-[var(--text-muted)]">
+                                                            ({t('integrations.directory.optionalTag')})
+                                                        </span>
+                                                    </>
+                                                }
+                                                className="sm:col-span-2"
+                                            >
                                                 <Input
+                                                    id={`${id}-userFilter`}
                                                     value={userFilter}
                                                     onChange={(e) => setUserFilter(e.target.value)}
                                                     className="font-mono text-xs"
                                                 />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <Label className="text-xs">
-                                                    {t('integrations.directory.groupFilter')}{' '}
-                                                    <span className="font-normal text-[var(--text-muted)]">
-                                                        ({t('integrations.directory.optionalTag')})
-                                                    </span>
-                                                </Label>
+                                            </SettingsField>
+                                            <SettingsField
+                                                id={`${id}-groupFilter`}
+                                                label={
+                                                    <>
+                                                        {t('integrations.directory.groupFilter')}{' '}
+                                                        <span className="font-normal text-[var(--text-muted)]">
+                                                            ({t('integrations.directory.optionalTag')})
+                                                        </span>
+                                                    </>
+                                                }
+                                            >
                                                 <Input
+                                                    id={`${id}-groupFilter`}
                                                     value={groupFilter}
                                                     onChange={(e) => setGroupFilter(e.target.value)}
                                                     className="font-mono text-xs"
                                                 />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <Label className="text-xs">
-                                                    {t('integrations.directory.pageSize')}{' '}
-                                                    <span className="font-normal text-[var(--text-muted)]">
-                                                        ({t('integrations.directory.optionalTag')})
-                                                    </span>
-                                                </Label>
+                                            </SettingsField>
+                                            <SettingsField
+                                                id={`${id}-pageSize`}
+                                                label={
+                                                    <>
+                                                        {t('integrations.directory.pageSize')}{' '}
+                                                        <span className="font-normal text-[var(--text-muted)]">
+                                                            ({t('integrations.directory.optionalTag')})
+                                                        </span>
+                                                    </>
+                                                }
+                                            >
                                                 <Input
+                                                    id={`${id}-pageSize`}
                                                     type="number"
                                                     min="50"
                                                     max="5000"
                                                     value={pageSize}
                                                     onChange={(e) => setPageSize(e.target.value)}
                                                 />
-                                            </div>
+                                            </SettingsField>
                                         </div>
                                     </div>
 
                                     {/* Attribute & Group Mapping */}
                                     <div className="space-y-2.5">
-                                        <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                        <h3 className="text-xs font-semibold text-[var(--text-secondary)]">
                                             {t('integrations.directory.sectionMapping')}
-                                        </div>
+                                        </h3>
                                         <div className="space-y-2.5">
-                                            <div className="space-y-1">
-                                                <Label className="text-xs">
-                                                    {t('integrations.directory.groupMapping')}{' '}
-                                                    <span className="font-normal text-[var(--text-muted)]">
-                                                        ({t('integrations.directory.optionalTag')})
-                                                    </span>
-                                                </Label>
+                                            <SettingsField
+                                                id={`${id}-groupMapping`}
+                                                label={
+                                                    <>
+                                                        {t('integrations.directory.groupMapping')}{' '}
+                                                        <span className="font-normal text-[var(--text-muted)]">
+                                                            ({t('integrations.directory.optionalTag')})
+                                                        </span>
+                                                    </>
+                                                }
+                                                hint={t('integrations.directory.groupMappingHint')}
+                                            >
                                                 <Textarea
+                                                    id={`${id}-groupMapping`}
                                                     rows={3}
                                                     value={groupMappingText}
                                                     onChange={(e) => setGroupMappingText(e.target.value)}
@@ -1189,83 +1089,99 @@ export function DirectoryTab({
                                                     }
                                                     className="font-mono text-xs"
                                                 />
-                                                <p className="text-[11px] text-[var(--text-muted)]">
-                                                    {t('integrations.directory.groupMappingHint')}
-                                                </p>
-                                            </div>
-                                            <div className="space-y-1">
-                                                <Label className="text-xs">
-                                                    {t('integrations.directory.attributeMap')}{' '}
-                                                    <span className="font-normal text-[var(--text-muted)]">
-                                                        ({t('integrations.directory.optionalTag')})
-                                                    </span>
-                                                </Label>
+                                            </SettingsField>
+                                            <SettingsField
+                                                id={`${id}-attributeMap`}
+                                                label={
+                                                    <>
+                                                        {t('integrations.directory.attributeMap')}{' '}
+                                                        <span className="font-normal text-[var(--text-muted)]">
+                                                            ({t('integrations.directory.optionalTag')})
+                                                        </span>
+                                                    </>
+                                                }
+                                            >
                                                 <Textarea
+                                                    id={`${id}-attributeMap`}
                                                     rows={3}
                                                     value={attrMapText}
                                                     onChange={(e) => setAttrMapText(e.target.value)}
                                                     className="font-mono text-xs"
                                                 />
-                                            </div>
+                                            </SettingsField>
                                         </div>
                                     </div>
 
                                     {/* Network & TLS */}
                                     <div className="space-y-2.5">
-                                        <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                        <h3 className="text-xs font-semibold text-[var(--text-secondary)]">
                                             {t('integrations.directory.sectionNetwork')}
-                                        </div>
+                                        </h3>
                                         <div className="grid gap-3 sm:grid-cols-2">
-                                            <div className="space-y-1">
-                                                <Label className="text-xs">
-                                                    {t('integrations.marketplace.ssrfAllowlist')}{' '}
-                                                    <span className="font-normal text-[var(--text-muted)]">
-                                                        ({t('integrations.directory.optionalTag')})
-                                                    </span>
-                                                </Label>
+                                            <SettingsField
+                                                id={`${id}-ssrfAllowlist`}
+                                                label={
+                                                    <>
+                                                        {t('integrations.marketplace.ssrfAllowlist')}{' '}
+                                                        <span className="font-normal text-[var(--text-muted)]">
+                                                            ({t('integrations.directory.optionalTag')})
+                                                        </span>
+                                                    </>
+                                                }
+                                            >
                                                 <Textarea
+                                                    id={`${id}-ssrfAllowlist`}
                                                     rows={2}
                                                     value={ssrfAllowlistText}
                                                     onChange={(e) => setSsrfAllowlistText(e.target.value)}
                                                     placeholder="192.168.1.20&#10;10.0.0.0/8"
                                                     className="font-mono text-xs"
                                                 />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <Label className="text-xs">
-                                                    {t('integrations.marketplace.customCaPem')}{' '}
-                                                    <span className="font-normal text-[var(--text-muted)]">
-                                                        ({t('integrations.directory.optionalTag')})
-                                                    </span>
-                                                </Label>
+                                            </SettingsField>
+                                            <SettingsField
+                                                id={`${id}-customCaPem`}
+                                                label={
+                                                    <>
+                                                        {t('integrations.marketplace.customCaPem')}{' '}
+                                                        <span className="font-normal text-[var(--text-muted)]">
+                                                            ({t('integrations.directory.optionalTag')})
+                                                        </span>
+                                                    </>
+                                                }
+                                            >
                                                 <Textarea
+                                                    id={`${id}-customCaPem`}
                                                     rows={2}
                                                     value={customCaPem}
                                                     onChange={(e) => setCustomCaPem(e.target.value)}
                                                     placeholder="-----BEGIN CERTIFICATE-----"
                                                     className="font-mono text-xs"
                                                 />
-                                            </div>
+                                            </SettingsField>
                                         </div>
-                                        <label className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] px-2.5 py-2 text-xs">
-                                            <span>{t('integrations.marketplace.allowInsecureTls')}</span>
-                                            <Switch checked={allowInsecureTls} onCheckedChange={setAllowInsecureTls} />
-                                        </label>
+                                        <FormSwitches>
+                                            <FormSwitch
+                                                label={t('integrations.marketplace.allowInsecureTls')}
+                                                checked={allowInsecureTls}
+                                                onCheckedChange={setAllowInsecureTls}
+                                            />
+                                        </FormSwitches>
                                     </div>
                                 </div>
                             )}
                         </div>
 
-                        {formError && <p className="text-xs text-[var(--danger-fg)]">{formError}</p>}
+                        {formError && (
+                            <SettingsNote role="alert" tone="danger">
+                                {formError}
+                            </SettingsNote>
+                        )}
 
-                        <div className="flex justify-end gap-2">
-                            <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
-                                {t('common.cancel')}
-                            </Button>
+                        <FormActions onCancel={() => setFormOpen(false)}>
                             <Button type="submit" disabled={saving} data-testid="save-directory-btn">
                                 {t('common.save')}
                             </Button>
-                        </div>
+                        </FormActions>
                     </form>
                 </DialogContent>
             </Dialog>
@@ -1277,33 +1193,33 @@ export function DirectoryTab({
                         <DialogTitle>{t('integrations.directory.testAuthTitle')}</DialogTitle>
                     </DialogHeader>
                     <form onSubmit={runTestAuth} className="space-y-3">
-                        <div className="space-y-1">
-                            <Label className="text-xs">{t('integrations.directory.testAuthUsername')}</Label>
+                        <SettingsField
+                            id={`${id}-testAuthUsername`}
+                            label={t('integrations.directory.testAuthUsername')}
+                        >
                             <Input
+                                id={`${id}-testAuthUsername`}
                                 value={authUsername}
                                 onChange={(e) => setAuthUsername(e.target.value)}
                                 placeholder="jdoe or jdoe@company.com"
                                 required
                             />
-                        </div>
-                        <div className="space-y-1">
-                            <Label className="text-xs">{t('integrations.directory.testAuthPassword')}</Label>
+                        </SettingsField>
+                        <SettingsField
+                            id={`${id}-testAuthPassword`}
+                            label={t('integrations.directory.testAuthPassword')}
+                        >
                             <Input
+                                id={`${id}-testAuthPassword`}
                                 type="password"
                                 value={authPassword}
                                 onChange={(e) => setAuthPassword(e.target.value)}
                                 required
                             />
-                        </div>
+                        </SettingsField>
 
                         {authResult && (
-                            <div
-                                className={`rounded-md border p-3 text-xs space-y-1.5 ${
-                                    authResult.authenticated
-                                        ? 'border-[var(--success-fg)]/30 bg-[var(--status-done-bg)] text-[var(--status-done-fg)]'
-                                        : 'border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] text-[var(--danger-fg)]'
-                                }`}
-                            >
+                            <SettingsNote role="status" tone={authResult.authenticated ? 'success' : 'danger'}>
                                 <p className="font-semibold">
                                     {authResult.authenticated
                                         ? t('integrations.directory.authSuccess')
@@ -1312,7 +1228,7 @@ export function DirectoryTab({
                                           t('integrations.directory.authFailed')}
                                 </p>
                                 {authResult.user && (
-                                    <div className="space-y-0.5 text-[11px] font-mono">
+                                    <div className="mt-1 space-y-0.5 font-mono text-[11px] wrap-anywhere">
                                         <p>DN: {authResult.user.external_subject}</p>
                                         <p>
                                             {authResult.user.display_name} ({authResult.user.email})
@@ -1325,17 +1241,14 @@ export function DirectoryTab({
                                         )}
                                     </div>
                                 )}
-                            </div>
+                            </SettingsNote>
                         )}
 
-                        <div className="flex justify-end gap-2">
-                            <Button type="button" variant="ghost" onClick={() => setAuthTarget(null)}>
-                                {t('common.close')}
-                            </Button>
+                        <FormActions onCancel={() => setAuthTarget(null)} cancelLabel={t('common.close')}>
                             <Button type="submit" disabled={authTesting}>
                                 {t('integrations.directory.testAuthRun')}
                             </Button>
-                        </div>
+                        </FormActions>
                     </form>
                 </DialogContent>
             </Dialog>
@@ -1373,4 +1286,113 @@ export function DirectoryTab({
             </AlertDialog>
         </div>
     );
+}
+
+const FACT_TONES = {
+    default: 'text-[var(--text-primary)]',
+    success: 'text-[var(--success-fg)]',
+    warning: 'text-[var(--warning-fg)]',
+    danger: 'text-[var(--danger-fg)]',
+} as const;
+
+function Fact({
+    label,
+    tone = 'default',
+    children,
+}: {
+    label: string;
+    tone?: keyof typeof FACT_TONES;
+    children: ReactNode;
+}) {
+    return (
+        <div className="flex items-baseline gap-1.5">
+            <dt>{label}</dt>
+            <dd className={cn('font-medium tabular-nums', FACT_TONES[tone])}>{children}</dd>
+        </div>
+    );
+}
+
+function SyncResult({ id, preview }: { id: number; preview: SyncSummary }) {
+    const { t } = useTranslation();
+    return (
+        <div className="space-y-2.5 pt-2" data-testid={`sync-preview-${id}`}>
+            <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-semibold text-[var(--text-primary)]">{t('integrations.directory.previewTitle')}</h3>
+                <Badge variant={preview.dry_run ? 'warning' : 'success'}>
+                    {preview.dry_run
+                        ? t('integrations.directory.dryRunBadge')
+                        : t('integrations.directory.liveSyncBadge')}
+                </Badge>
+            </div>
+
+            <dl className="flex flex-wrap gap-x-5 gap-y-1">
+                <Fact label={t('integrations.directory.scanned')}>{preview.users_scanned}</Fact>
+                <Fact label={t('integrations.directory.created')}>{preview.users_created}</Fact>
+                <Fact label={t('integrations.directory.updated')}>{preview.users_updated}</Fact>
+                <Fact
+                    label={t('integrations.directory.suspended')}
+                    tone={preview.users_suspended > 0 ? 'danger' : 'default'}
+                >
+                    {preview.users_suspended}
+                </Fact>
+                <Fact label={t('integrations.directory.reactivated')}>{preview.users_reactivated}</Fact>
+                <Fact label={t('integrations.directory.groupsSynced')}>{preview.groups_synced}</Fact>
+                <Fact label={t('integrations.directory.membershipsAdded')}>{preview.memberships_added}</Fact>
+                <Fact label={t('integrations.directory.membershipsRemoved')}>{preview.memberships_removed}</Fact>
+            </dl>
+
+            {preview.warnings.length > 0 && (
+                <SettingsNote icon={AlertTriangle} tone="warning">
+                    <p className="font-semibold">
+                        {t('integrations.directory.warnings')} ({preview.warnings.length})
+                    </p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 wrap-anywhere">
+                        {preview.warnings.map((w, i) => (
+                            <li key={i}>{w}</li>
+                        ))}
+                    </ul>
+                </SettingsNote>
+            )}
+
+            {preview.diff_preview.length === 0 ? (
+                <p>{t('integrations.directory.diffEmpty')}</p>
+            ) : (
+                <SettingsTable className="max-h-56 overflow-auto [&_table]:text-xs [&_td]:py-2">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>{t('integrations.directory.colKind')}</th>
+                                <th>{t('integrations.directory.colSubject')}</th>
+                                <th>{t('integrations.directory.colDetail')}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {preview.diff_preview.map((item, idx) => (
+                                <tr key={idx}>
+                                    <td className="whitespace-nowrap">{changeLabel(t, item.kind)}</td>
+                                    <td className="font-medium text-[var(--text-primary)]">{item.subject}</td>
+                                    <td>{item.detail}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </SettingsTable>
+            )}
+        </div>
+    );
+}
+
+const CHANGES = [
+    'create_user',
+    'update_user',
+    'suspend_user',
+    'reactivate_user',
+    'sync_group',
+    'add_group_member',
+    'remove_group_member',
+] as const;
+
+function changeLabel(t: ReturnType<typeof useTranslation>['t'], raw: string): string {
+    const known = CHANGES.find((change) => change === raw);
+    return known ? t(`integrations.connections.changes.${known}`) : raw;
 }

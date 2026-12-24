@@ -206,14 +206,11 @@ export function DocsTriggerFields({
     }
 
     return (
-        <div
-            className="grid gap-3 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 sm:grid-cols-3"
-            data-testid="docs-trigger-fields"
-        >
-            <div className="space-y-1">
-                <Label className="text-xs text-[var(--text-primary)]">{td('docsAutomation.spaceFilterLabel')}</Label>
+        <div className="grid gap-3 sm:grid-cols-3" data-testid="docs-trigger-fields">
+            <div className="space-y-1.5">
+                <Label>{td('docsAutomation.spaceFilterLabel')}</Label>
                 <Select value={spaceId || 'any'} onValueChange={onSpaceIdChange}>
-                    <SelectTrigger className="h-8 text-xs" data-testid="docs-trigger-space-select">
+                    <SelectTrigger data-testid="docs-trigger-space-select">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -229,31 +226,27 @@ export function DocsTriggerFields({
 
             {triggerType === 'page.stale' && (
                 <>
-                    <div className="space-y-1">
-                        <Label className="text-xs text-[var(--text-primary)]">
-                            {td('docsAutomation.staleDaysLabel')}
-                        </Label>
+                    <div className="space-y-1.5">
+                        <Label>{td('docsAutomation.staleDaysLabel')}</Label>
                         <Input
                             type="number"
                             min={1}
                             max={3650}
                             value={staleDays}
                             onChange={(e) => onStaleDaysChange(e.target.value)}
-                            className="h-8 text-xs"
+
                             data-testid="docs-trigger-stale-days"
                         />
                     </div>
-                    <div className="space-y-1">
-                        <Label className="text-xs text-[var(--text-primary)]">
-                            {td('docsAutomation.cooldownDaysLabel')}
-                        </Label>
+                    <div className="space-y-1.5">
+                        <Label>{td('docsAutomation.cooldownDaysLabel')}</Label>
                         <Input
                             type="number"
                             min={1}
                             max={365}
                             value={cooldownDays}
                             onChange={(e) => onCooldownDaysChange(e.target.value)}
-                            className="h-8 text-xs"
+
                             data-testid="docs-trigger-cooldown-days"
                         />
                     </div>
@@ -285,7 +278,7 @@ export function DocsConditionFields({
         return (
             <div className="grid gap-2 sm:grid-cols-2" data-testid="docs-cond-space">
                 <Select value={asStr(cond.operator, 'eq')} onValueChange={(v) => onChange({ ...cond, operator: v })}>
-                    <SelectTrigger className="h-8 text-xs">
+                    <SelectTrigger>
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -298,7 +291,7 @@ export function DocsConditionFields({
                         value={asStr(cond.space_id)}
                         onValueChange={(v) => onChange({ ...cond, space_id: Number(v) })}
                     >
-                        <SelectTrigger className="h-8 text-xs">
+                        <SelectTrigger>
                             <SelectValue placeholder={td('docsAutomation.selectSpacePlaceholder')} />
                         </SelectTrigger>
                         <SelectContent>
@@ -314,7 +307,6 @@ export function DocsConditionFields({
                         value={asStr(cond.space_key)}
                         onChange={(e) => onChange({ ...cond, space_key: e.target.value })}
                         placeholder={td('docsAutomation.spaceKeyPlaceholder')}
-                        className="h-8 text-xs"
                     />
                 )}
             </div>
@@ -326,7 +318,7 @@ export function DocsConditionFields({
         return (
             <div className="grid gap-2 sm:grid-cols-3" data-testid="docs-cond-label">
                 <Select value={asStr(cond.operator, 'has')} onValueChange={(v) => onChange({ ...cond, operator: v })}>
-                    <SelectTrigger className="h-8 text-xs">
+                    <SelectTrigger>
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -345,7 +337,7 @@ export function DocsConditionFields({
                             }
                         }}
                     >
-                        <SelectTrigger className="h-8 text-xs">
+                        <SelectTrigger>
                             <SelectValue placeholder={td('docsAutomation.selectLabelPlaceholder')} />
                         </SelectTrigger>
                         <SelectContent>
@@ -363,7 +355,6 @@ export function DocsConditionFields({
                         value={asStr(cond.label_name)}
                         onChange={(e) => onChange({ ...cond, label_id: '', label_name: e.target.value })}
                         placeholder={td('docsAutomation.labelNamePlaceholder')}
-                        className="h-8 text-xs"
                     />
                 )}
             </div>
@@ -386,7 +377,7 @@ export function DocsConditionFields({
         return (
             <div className="grid gap-2 sm:grid-cols-2" data-testid="docs-cond-actor-type">
                 <Select value={asStr(cond.operator, 'eq')} onValueChange={(v) => onChange({ ...cond, operator: v })}>
-                    <SelectTrigger className="h-8 text-xs">
+                    <SelectTrigger>
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -398,7 +389,7 @@ export function DocsConditionFields({
                     value={asStr(cond.actor_type, 'human')}
                     onValueChange={(v) => onChange({ ...cond, actor_type: v })}
                 >
-                    <SelectTrigger className="h-8 text-xs">
+                    <SelectTrigger>
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -416,7 +407,7 @@ export function DocsConditionFields({
         return (
             <div className="grid gap-2 sm:grid-cols-2" data-testid="docs-cond-days-stale">
                 <Select value={asStr(cond.operator, 'gte')} onValueChange={(v) => onChange({ ...cond, operator: v })}>
-                    <SelectTrigger className="h-8 text-xs">
+                    <SelectTrigger>
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -434,7 +425,6 @@ export function DocsConditionFields({
                     value={asStr(cond.days, '90')}
                     onChange={(e) => onChange({ ...cond, days: Number(e.target.value || 0) })}
                     placeholder="90"
-                    className="h-8 text-xs"
                 />
             </div>
         );
@@ -462,13 +452,13 @@ export function DocsActionFields({
         return (
             <div className="space-y-2" data-testid="docs-act-create-from-template">
                 <div className="grid gap-2 sm:grid-cols-2">
-                    <div className="space-y-1">
-                        <Label className="text-xs text-[var(--text-muted)]">{td('docsAutomation.templateLabel')}</Label>
+                    <div className="space-y-1.5">
+                        <Label>{td('docsAutomation.templateLabel')}</Label>
                         <Select
                             value={asStr(act.template_id)}
                             onValueChange={(v) => onChange({ ...act, template_id: Number(v) })}
                         >
-                            <SelectTrigger className="h-8 text-xs" data-testid="docs-act-template-select">
+                            <SelectTrigger data-testid="docs-act-template-select">
                                 <SelectValue placeholder={td('docsAutomation.selectTemplatePlaceholder')} />
                             </SelectTrigger>
                             <SelectContent>
@@ -480,15 +470,13 @@ export function DocsActionFields({
                             </SelectContent>
                         </Select>
                     </div>
-                    <div className="space-y-1">
-                        <Label className="text-xs text-[var(--text-muted)]">
-                            {td('docsAutomation.targetSpaceLabel')}
-                        </Label>
+                    <div className="space-y-1.5">
+                        <Label>{td('docsAutomation.targetSpaceLabel')}</Label>
                         <Select
                             value={asStr(act.space_id, '__default__')}
                             onValueChange={(v) => onChange({ ...act, space_id: v === '__default__' ? '' : Number(v) })}
                         >
-                            <SelectTrigger className="h-8 text-xs">
+                            <SelectTrigger>
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -506,7 +494,6 @@ export function DocsActionFields({
                     value={asStr(act.title_template)}
                     onChange={(e) => onChange({ ...act, title_template: e.target.value })}
                     placeholder={td('docsAutomation.titleTemplatePlaceholder')}
-                    className="h-8 text-xs"
                 />
             </div>
         );
@@ -527,7 +514,7 @@ export function DocsActionFields({
                             }
                         }}
                     >
-                        <SelectTrigger className="h-8 text-xs">
+                        <SelectTrigger>
                             <SelectValue placeholder={td('docsAutomation.selectLabelPlaceholder')} />
                         </SelectTrigger>
                         <SelectContent>
@@ -545,7 +532,6 @@ export function DocsActionFields({
                         value={asStr(act.label_name)}
                         onChange={(e) => onChange({ ...act, label_id: '', label_name: e.target.value })}
                         placeholder={td('docsAutomation.labelNamePlaceholder')}
-                        className="h-8 text-xs"
                     />
                 )}
             </div>
@@ -569,7 +555,7 @@ export function DocsActionFields({
         };
         return (
             <div className="space-y-2" data-testid="docs-act-request-approval">
-                <Label className="text-xs text-[var(--text-muted)]">{td('docsAutomation.reviewersLabel')}</Label>
+                <Label>{td('docsAutomation.reviewersLabel')}</Label>
                 <div className="flex flex-wrap gap-1.5">
                     {metadata.users.map((u) => {
                         const active = selectedIds.includes(u.id);
@@ -597,13 +583,11 @@ export function DocsActionFields({
                         value={asStr(act.due_days, '7')}
                         onChange={(e) => onChange({ ...act, due_days: Number(e.target.value || 7) })}
                         placeholder={td('docsAutomation.dueDaysPlaceholder')}
-                        className="h-8 text-xs"
                     />
                     <Input
                         value={asStr(act.note)}
                         onChange={(e) => onChange({ ...act, note: e.target.value })}
                         placeholder={td('docsAutomation.approvalNotePlaceholder')}
-                        className="h-8 text-xs"
                     />
                 </div>
             </div>
@@ -621,7 +605,7 @@ export function DocsActionFields({
         return (
             <div className="space-y-2" data-testid="docs-act-send-notification">
                 <Select value={recipientType} onValueChange={(v) => onChange({ ...act, recipient_type: v })}>
-                    <SelectTrigger className="h-8 text-xs">
+                    <SelectTrigger>
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -656,7 +640,6 @@ export function DocsActionFields({
                     value={asStr(act.title_template)}
                     onChange={(e) => onChange({ ...act, title_template: e.target.value })}
                     placeholder={td('docsAutomation.notifTitlePlaceholder')}
-                    className="h-8 text-xs"
                 />
                 <Textarea
                     rows={2}
@@ -678,7 +661,7 @@ export function DocsActionFields({
                         value={asStr(act.category, 'domain_facts')}
                         onValueChange={(v) => onChange({ ...act, category: v })}
                     >
-                        <SelectTrigger className="h-8 text-xs">
+                        <SelectTrigger>
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -696,10 +679,9 @@ export function DocsActionFields({
                         value={asStr(act.max_chars, '4000')}
                         onChange={(e) => onChange({ ...act, max_chars: Number(e.target.value || 4000) })}
                         placeholder={td('docsAutomation.maxCharsPlaceholder')}
-                        className="h-8 text-xs"
                     />
                 </div>
-                <div className="flex items-center justify-between rounded-md border border-[var(--border-default)] px-2.5 py-1.5">
+                <div className="flex items-center justify-between gap-4">
                     <span className="text-xs text-[var(--text-primary)]">{td('docsAutomation.verifiedOnlyLabel')}</span>
                     <div className="flex items-center gap-2">
                         <Badge variant="default" className="text-[10px]">

@@ -1,11 +1,16 @@
 import { router } from '@inertiajs/react';
-import { AlertTriangle, Info, Link2, Megaphone, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, Info, ShieldAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { SettingsGroup } from '@/components/admin/SettingsParts';
+import {
+    SettingsBody,
+    SettingsCard,
+    SettingsField,
+    SettingsSaveBar,
+    SettingsToggle,
+} from '@/components/settings/SettingsPrimitives';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -119,19 +124,19 @@ export function AnnouncementAndLinksSettings({ settings }: { settings: SystemAnn
             value: 'info',
             label: t('systemSettings.announcements.levelInfo'),
             icon: Info,
-            previewClass: 'border-[var(--info-fg)]/20 bg-[var(--info-bg)] text-[var(--info-fg)]',
+            previewClass: 'bg-[var(--info-bg)] text-[var(--info-fg)]',
         },
         {
             value: 'warning',
             label: t('systemSettings.announcements.levelWarning'),
             icon: AlertTriangle,
-            previewClass: 'border-[var(--warning-fg)]/25 bg-[var(--warning-bg)] text-[var(--warning-fg)]',
+            previewClass: 'bg-[var(--warning-bg)] text-[var(--warning-fg)]',
         },
         {
             value: 'danger',
             label: t('systemSettings.announcements.levelDanger'),
             icon: ShieldAlert,
-            previewClass: 'border-[var(--danger-fg)]/25 bg-[var(--danger-bg)] text-[var(--danger-fg)]',
+            previewClass: 'bg-[var(--danger-bg)] text-[var(--danger-fg)]',
         },
     ];
 
@@ -139,56 +144,22 @@ export function AnnouncementAndLinksSettings({ settings }: { settings: SystemAnn
     const PreviewIcon = currentLevel.icon;
 
     return (
-        <form onSubmit={handleSubmit} className="space-y-6">
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                        <Megaphone className="size-4 text-[var(--accent-fg)]" />
-                        <span>{t('systemSettings.announcements.bannerTitle')}</span>
-                    </CardTitle>
-                    <CardDescription>{t('systemSettings.announcements.bannerDesc')}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="flex items-start justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-                        <div className="space-y-1">
-                            <Label htmlFor="announcement-enabled" className="text-sm font-medium">
-                                {t('systemSettings.announcements.enableLabel')}
-                            </Label>
-                            <p className="text-xs text-[var(--text-muted)]">
-                                {t('systemSettings.announcements.enableHelp')}
-                            </p>
-                        </div>
-                        <Switch id="announcement-enabled" checked={enabled} onCheckedChange={setEnabled} />
-                    </div>
-
-                    <div className="space-y-2">
-                        <Label>{t('systemSettings.announcements.levelLabel')}</Label>
-                        <div className="grid gap-2 sm:grid-cols-3">
-                            {levels.map((item) => {
-                                const Icon = item.icon;
-                                const active = level === item.value;
-                                return (
-                                    <button
-                                        key={item.value}
-                                        type="button"
-                                        onClick={() => setLevel(item.value)}
-                                        className={cn(
-                                            'flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium transition-all cursor-pointer',
-                                            active
-                                                ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                                : 'border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]',
-                                        )}
-                                    >
-                                        <Icon className="size-3.5 shrink-0" />
-                                        <span>{item.label}</span>
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                        <Label htmlFor="announcement-message">{t('systemSettings.announcements.messageLabel')}</Label>
+        <form onSubmit={handleSubmit}>
+            <SettingsCard>
+                <SettingsToggle
+                    id="announcement-enabled"
+                    label={t('systemSettings.announcements.enableLabel')}
+                    description={t('systemSettings.announcements.enableHelp')}
+                    checked={enabled}
+                    onCheckedChange={setEnabled}
+                    className="border-t-0"
+                />
+                <SettingsBody>
+                    <SettingsField
+                        id="announcement-message"
+                        label={t('systemSettings.announcements.messageLabel')}
+                        error={errors.announcement_message}
+                    >
                         <Textarea
                             id="announcement-message"
                             rows={2}
@@ -197,16 +168,31 @@ export function AnnouncementAndLinksSettings({ settings }: { settings: SystemAnn
                             placeholder={t('systemSettings.announcements.messagePlaceholder')}
                             maxLength={1000}
                         />
-                        {errors.announcement_message && (
-                            <p className="text-xs text-[var(--danger-fg)]">{errors.announcement_message}</p>
-                        )}
-                    </div>
-
-                    <div className="grid gap-4 sm:grid-cols-2">
-                        <div className="space-y-1.5">
-                            <Label htmlFor="announcement-link-url">
-                                {t('systemSettings.announcements.linkUrlLabel')}
-                            </Label>
+                    </SettingsField>
+                    <div className="grid gap-4 sm:grid-cols-3">
+                        <SettingsField
+                            id="announcement-level"
+                            label={t('systemSettings.announcements.levelLabel')}
+                            error={errors.announcement_level}
+                        >
+                            <Select value={level} onValueChange={(value) => setLevel(value as typeof level)}>
+                                <SelectTrigger id="announcement-level">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {levels.map((item) => (
+                                        <SelectItem key={item.value} value={item.value}>
+                                            {item.label}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </SettingsField>
+                        <SettingsField
+                            id="announcement-link-url"
+                            label={t('systemSettings.announcements.linkUrlLabel')}
+                            error={errors.announcement_link_url}
+                        >
                             <Input
                                 id="announcement-link-url"
                                 value={linkUrl}
@@ -214,14 +200,12 @@ export function AnnouncementAndLinksSettings({ settings }: { settings: SystemAnn
                                 placeholder="https://status.example.com"
                                 maxLength={500}
                             />
-                            {errors.announcement_link_url && (
-                                <p className="text-xs text-[var(--danger-fg)]">{errors.announcement_link_url}</p>
-                            )}
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="announcement-link-label">
-                                {t('systemSettings.announcements.linkLabel')}
-                            </Label>
+                        </SettingsField>
+                        <SettingsField
+                            id="announcement-link-label"
+                            label={t('systemSettings.announcements.linkLabel')}
+                            error={errors.announcement_link_label}
+                        >
                             <Input
                                 id="announcement-link-label"
                                 value={linkLabel}
@@ -229,65 +213,55 @@ export function AnnouncementAndLinksSettings({ settings }: { settings: SystemAnn
                                 placeholder={t('systemBanner.learnMore')}
                                 maxLength={120}
                             />
-                        </div>
+                        </SettingsField>
                     </div>
-
-                    <div className="flex items-start justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-                        <div className="space-y-1">
-                            <Label htmlFor="announcement-dismissible" className="text-sm font-medium">
-                                {t('systemSettings.announcements.dismissibleLabel')}
-                            </Label>
-                            <p className="text-xs text-[var(--text-muted)]">
-                                {t('systemSettings.announcements.dismissibleHelp')}
-                            </p>
-                        </div>
-                        <Switch id="announcement-dismissible" checked={dismissible} onCheckedChange={setDismissible} />
-                    </div>
-
                     {message.trim() && (
                         <div
                             className={cn(
-                                'flex items-center justify-center gap-2 rounded-md border px-3.5 py-2 text-xs font-medium',
+                                'flex items-center justify-center gap-2 rounded-md px-3.5 py-2 text-xs font-medium',
                                 currentLevel.previewClass,
                             )}
                         >
                             <PreviewIcon className="size-3.5 shrink-0" />
-                            <span>{message.trim()}</span>
+                            <span className="min-w-0 wrap-anywhere">{message.trim()}</span>
                             {linkUrl.trim() && (
                                 <span className="underline">{linkLabel.trim() || t('systemBanner.learnMore')}</span>
                             )}
                         </div>
                     )}
-                </CardContent>
-            </Card>
+                </SettingsBody>
+                <SettingsToggle
+                    id="announcement-dismissible"
+                    label={t('systemSettings.announcements.dismissibleLabel')}
+                    description={t('systemSettings.announcements.dismissibleHelp')}
+                    checked={dismissible}
+                    onCheckedChange={setDismissible}
+                />
 
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                        <Link2 className="size-4 text-[var(--accent-fg)]" />
-                        <span>{t('systemSettings.announcements.linksTitle')}</span>
-                    </CardTitle>
-                    <CardDescription>{t('systemSettings.announcements.linksDesc')}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="space-y-1.5">
-                        <Label htmlFor="guides-url">{t('systemSettings.announcements.guidesUrlLabel')}</Label>
-                        <Input
-                            id="guides-url"
-                            value={guidesUrl}
-                            onChange={(e) => setGuidesUrl(e.target.value)}
-                            placeholder={settings.effective_guides_url}
-                            maxLength={500}
-                        />
-                        <p className="text-xs text-[var(--text-muted)]">
-                            {t('systemSettings.announcements.guidesUrlHelp', { url: settings.effective_guides_url })}
-                        </p>
-                        {errors.guides_url && <p className="text-xs text-[var(--danger-fg)]">{errors.guides_url}</p>}
-                    </div>
-
+                <SettingsGroup title={t('systemSettings.announcements.linksTitle')}>
                     <div className="grid gap-4 sm:grid-cols-2">
-                        <div className="space-y-1.5">
-                            <Label htmlFor="support-url">{t('systemSettings.announcements.supportUrlLabel')}</Label>
+                        <SettingsField
+                            id="guides-url"
+                            label={t('systemSettings.announcements.guidesUrlLabel')}
+                            hint={t('systemSettings.announcements.guidesUrlHelp', {
+                                url: settings.effective_guides_url,
+                            })}
+                            error={errors.guides_url}
+                            className="sm:col-span-2"
+                        >
+                            <Input
+                                id="guides-url"
+                                value={guidesUrl}
+                                onChange={(e) => setGuidesUrl(e.target.value)}
+                                placeholder={settings.effective_guides_url}
+                                maxLength={500}
+                            />
+                        </SettingsField>
+                        <SettingsField
+                            id="support-url"
+                            label={t('systemSettings.announcements.supportUrlLabel')}
+                            error={errors.support_url}
+                        >
                             <Input
                                 id="support-url"
                                 value={supportUrl}
@@ -295,13 +269,12 @@ export function AnnouncementAndLinksSettings({ settings }: { settings: SystemAnn
                                 placeholder="https://support.example.com"
                                 maxLength={500}
                             />
-                            {errors.support_url && (
-                                <p className="text-xs text-[var(--danger-fg)]">{errors.support_url}</p>
-                            )}
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <Label htmlFor="support-email">{t('systemSettings.announcements.supportEmailLabel')}</Label>
+                        </SettingsField>
+                        <SettingsField
+                            id="support-email"
+                            label={t('systemSettings.announcements.supportEmailLabel')}
+                            error={errors.support_email}
+                        >
                             <Input
                                 id="support-email"
                                 type="email"
@@ -310,15 +283,12 @@ export function AnnouncementAndLinksSettings({ settings }: { settings: SystemAnn
                                 placeholder="it-support@example.com"
                                 maxLength={255}
                             />
-                            {errors.support_email && (
-                                <p className="text-xs text-[var(--danger-fg)]">{errors.support_email}</p>
-                            )}
-                        </div>
-                    </div>
-
-                    <div className="grid gap-4 sm:grid-cols-2">
-                        <div className="space-y-1.5">
-                            <Label htmlFor="terms-url">{t('systemSettings.announcements.termsUrlLabel')}</Label>
+                        </SettingsField>
+                        <SettingsField
+                            id="terms-url"
+                            label={t('systemSettings.announcements.termsUrlLabel')}
+                            error={errors.terms_url}
+                        >
                             <Input
                                 id="terms-url"
                                 value={termsUrl}
@@ -326,11 +296,12 @@ export function AnnouncementAndLinksSettings({ settings }: { settings: SystemAnn
                                 placeholder="https://example.com/terms"
                                 maxLength={500}
                             />
-                            {errors.terms_url && <p className="text-xs text-[var(--danger-fg)]">{errors.terms_url}</p>}
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <Label htmlFor="privacy-url">{t('systemSettings.announcements.privacyUrlLabel')}</Label>
+                        </SettingsField>
+                        <SettingsField
+                            id="privacy-url"
+                            label={t('systemSettings.announcements.privacyUrlLabel')}
+                            error={errors.privacy_url}
+                        >
                             <Input
                                 id="privacy-url"
                                 value={privacyUrl}
@@ -338,34 +309,17 @@ export function AnnouncementAndLinksSettings({ settings }: { settings: SystemAnn
                                 placeholder="https://example.com/privacy"
                                 maxLength={500}
                             />
-                            {errors.privacy_url && (
-                                <p className="text-xs text-[var(--danger-fg)]">{errors.privacy_url}</p>
-                            )}
-                        </div>
+                        </SettingsField>
                     </div>
-                </CardContent>
+                </SettingsGroup>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 px-5 py-3">
-                    <span className="text-xs text-[var(--text-muted)]">
-                        {isDirty ? t('systemSettings.actions.unsavedHint') : '\u00A0'}
-                    </span>
-                    <div className="flex items-center gap-2">
-                        {isDirty && (
-                            <Button type="button" size="sm" variant="ghost" onClick={resetForm} disabled={saving}>
-                                {t('systemSettings.actions.discard')}
-                            </Button>
-                        )}
-                        <Button
-                            type="submit"
-                            size="sm"
-                            disabled={saving || !isDirty}
-                            data-testid="save-announcements-settings"
-                        >
-                            {saving ? t('common.saving') : t('common.save')}
-                        </Button>
-                    </div>
-                </div>
-            </Card>
+                <SettingsSaveBar
+                    dirty={isDirty}
+                    processing={saving}
+                    onDiscard={resetForm}
+                    data-testid="save-announcements-settings"
+                />
+            </SettingsCard>
         </form>
     );
 }

@@ -55,14 +55,14 @@ export function GitLabRepoPicker({
                 : null;
 
     return (
-        <Popover open={open} onOpenChange={setOpen}>
+        // Modal, because the surrounding dialog otherwise blocks scrolling the list with the wheel.
+        <Popover modal open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
                 <Button
                     type="button"
                     variant="outline"
-                    size="sm"
                     disabled={!instanceId}
-                    className="h-8 shrink-0 text-xs"
+                    className="shrink-0"
                     data-testid="gitlab-repo-picker"
                 >
                     {t('enterpriseIntegrations.gitlab.browseRepos')}

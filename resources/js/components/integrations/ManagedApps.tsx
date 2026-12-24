@@ -1,16 +1,16 @@
+import { AlertTriangle, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
+import { SettingsDisclosure, SettingsGroup } from '@/components/admin/SettingsParts';
 import {
-    Activity,
-    AlertTriangle,
-    ChevronDown,
-    Database,
-    Info,
-    Package,
-    RefreshCw,
-    Settings2,
-    ShieldAlert,
-    Trash2,
-} from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+    SettingsBody,
+    SettingsCard,
+    SettingsEmpty,
+    SettingsField,
+    SettingsNote,
+    SettingsRow,
+    SettingsRows,
+    SettingsTable,
+} from '@/components/settings/SettingsPrimitives';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -23,7 +23,6 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -114,7 +113,19 @@ function statusBadgeVariant(state: string): 'success' | 'primary' | 'warning' | 
     return 'default';
 }
 
-function BooleanFieldSelect({ fieldKey, initialValue, vi }: { fieldKey: string; initialValue: string; vi: boolean }) {
+const runtimeName = (runtime: string) => ({ wasm: 'Wasm', native: 'Native' })[runtime] ?? runtime;
+
+function BooleanFieldSelect({
+    id,
+    fieldKey,
+    initialValue,
+    vi,
+}: {
+    id: string;
+    fieldKey: string;
+    initialValue: string;
+    vi: boolean;
+}) {
     const t = local(vi);
     const [value, setValue] = useState(initialValue);
     return (
@@ -124,7 +135,7 @@ function BooleanFieldSelect({ fieldKey, initialValue, vi }: { fieldKey: string; 
                 value={value === '' ? '__unset__' : value}
                 onValueChange={(next) => setValue(next === '__unset__' ? '' : next)}
             >
-                <SelectTrigger className="h-9 w-full max-w-xs bg-[var(--bg-elevated)] text-xs">
+                <SelectTrigger id={id} className="max-w-xs">
                     <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -151,6 +162,7 @@ function Settings({
     vi: boolean;
 }) {
     const t = local(vi);
+    const id = useId();
     const [invalid, setInvalid] = useState('');
     const [pendingConfirm, setPendingConfirm] = useState<{
         payload: Record<string, unknown>;
@@ -208,20 +220,13 @@ function Settings({
         send(payload);
     }
     return (
-        <details className="group rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)]">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-medium text-[var(--text-primary)] select-none hover:bg-[var(--bg-hover)]/50">
-                <span className="flex items-center gap-2">
-                    <Settings2 className="size-3.5 text-[var(--accent-fg)]" />
-                    <span>{t('Configuration and consent', 'Cấu hình và chấp thuận quyền')}</span>
-                </span>
-                <ChevronDown className="size-4 text-[var(--text-muted)] transition-transform group-open:rotate-180" />
-            </summary>
+        <SettingsDisclosure title={t('Configuration and consent', 'Cấu hình và chấp thuận quyền')}>
             <form
                 ref={formRef}
                 method="post"
                 autoComplete="off"
                 onSubmit={submit}
-                className="space-y-3.5 border-t border-[var(--border-subtle)] p-3.5 text-xs"
+                className="space-y-4 border-t border-[var(--border-subtle)] px-5 py-4 text-xs"
             >
                 <p className="text-[var(--text-secondary)]">
                     {t(
@@ -230,26 +235,26 @@ function Settings({
                     )}
                 </p>
                 {http && (
-                    <p className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-[var(--text-muted)]">
+                    <SettingsNote>
                         {t(
                             'Enter an HTTPS origin without a path or trailing slash. Enter credentials after the destination. Leave blank to keep a saved credential at the same origin, or select Clear to remove it.',
                             'Nhập địa chỉ HTTPS không có đường dẫn hay dấu / cuối. Nhập thông tin xác thực sau khi chọn đích. Để trống để giữ giá trị đã lưu ở cùng địa chỉ, hoặc chọn Xóa giá trị để gỡ.',
                         )}
-                    </p>
+                    </SettingsNote>
                 )}
                 {v.grants.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap gap-x-5 gap-y-1">
                         {v.grants.map((g) => (
                             <label
                                 key={g}
-                                className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)]"
+                                className="inline-flex cursor-pointer items-center gap-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)]"
                             >
                                 <input
                                     type="checkbox"
                                     name="grant"
                                     value={g}
                                     defaultChecked={b.grants.includes(g)}
-                                    className="size-3.5 rounded border-[var(--border-default)] accent-[var(--accent-primary)]"
+                                    className="size-4 rounded border-[var(--border-default)] accent-[var(--accent-primary)]"
                                 />
                                 {g}
                             </label>
@@ -257,20 +262,26 @@ function Settings({
                     </div>
                 )}
                 {v.config.map((f) => (
-                    <div key={f.key} className="space-y-1.5">
-                        <div className="flex items-center gap-2">
-                            <Label className="text-xs font-medium text-[var(--text-secondary)]">
+                    <SettingsField
+                        key={f.key}
+                        id={id + f.key}
+                        label={
+                            <>
                                 {f.key}
                                 {f.required && <span className="ml-0.5 text-[var(--danger-fg)]">*</span>}
-                            </Label>
-                            <Badge variant="outline" className="px-1.5 py-0 font-mono text-[10px] font-normal">
-                                {f.kind}
-                            </Badge>
-                        </div>
+                            </>
+                        }
+                    >
                         {f.kind === 'boolean' ? (
-                            <BooleanFieldSelect fieldKey={f.key} initialValue={String(b.config[f.key] ?? '')} vi={vi} />
+                            <BooleanFieldSelect
+                                id={id + f.key}
+                                fieldKey={f.key}
+                                initialValue={String(b.config[f.key] ?? '')}
+                                vi={vi}
+                            />
                         ) : (
                             <Input
+                                id={id + f.key}
                                 name={'field:' + f.key}
                                 defaultValue={String(b.config[f.key] ?? '')}
                                 type={f.kind === 'https_origin' ? 'url' : 'text'}
@@ -279,29 +290,32 @@ function Settings({
                                         ? (event) => forgetInputs(event.currentTarget.form)
                                         : undefined
                                 }
-                                placeholder={f.kind === 'https_origin' ? 'https://api.example.com' : undefined}
+                                placeholder={
+                                    f.kind === 'https_origin'
+                                        ? 'https://api.example.com'
+                                        : f.kind === 'int64'
+                                          ? t('Whole number', 'Số nguyên')
+                                          : undefined
+                                }
                             />
                         )}
-                    </div>
+                    </SettingsField>
                 ))}
                 {v.secrets.map((f) => (
-                    <div
-                        key={f.key}
-                        className="space-y-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3"
-                    >
+                    <div key={f.key} className="space-y-1.5">
                         <label className="block space-y-1.5">
-                            <span className="font-medium text-[var(--text-secondary)]">
+                            <span className="font-semibold tracking-wide text-[var(--text-secondary)]">
                                 {f.key} {f.required ? '*' : ''} ·{' '}
                                 {b.secrets.includes(f.key) ? t('Set', 'Đã đặt') : t('Not set', 'Chưa đặt')}
                             </span>
                             <Input name={'secret:' + f.key} type="password" autoComplete="new-password" />
                         </label>
                         {b.secrets.includes(f.key) && (
-                            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[var(--text-muted)]">
+                            <label className="inline-flex cursor-pointer items-center gap-2 py-1 text-[var(--text-secondary)]">
                                 <input
                                     type="checkbox"
                                     name={'clear:' + f.key}
-                                    className="size-3.5 rounded border-[var(--border-default)] accent-[var(--accent-primary)]"
+                                    className="size-4 rounded border-[var(--border-default)] accent-[var(--accent-primary)]"
                                 />{' '}
                                 {t('Clear', 'Xóa giá trị')}
                             </label>
@@ -309,7 +323,7 @@ function Settings({
                     </div>
                 ))}
                 {b.required && !b.enabled && (
-                    <label className="flex cursor-pointer items-center gap-2 text-[var(--text-primary)]">
+                    <label className="flex cursor-pointer items-center gap-2 py-1 text-[var(--text-primary)]">
                         <input
                             name="activate"
                             type="checkbox"
@@ -319,29 +333,25 @@ function Settings({
                     </label>
                 )}
                 {invalid && (
-                    <p
-                        role="alert"
-                        className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
-                    >
-                        <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
-                        <span>
-                            {invalid === 'invalid-origin'
-                                ? t(
-                                      'Use an HTTPS domain without a path, query, credentials, trailing slash or default port :443.',
-                                      'Dùng tên miền HTTPS, không kèm đường dẫn, truy vấn, thông tin xác thực, dấu / cuối hoặc cổng mặc định :443.',
-                                  )
-                                : invalid === 'conflicting-secret'
-                                  ? t(
-                                        'Either enter a new credential or choose Clear, not both.',
-                                        'Chỉ nhập giá trị mới hoặc chọn xóa, không chọn cả hai.',
-                                    )
-                                  : t('Enter a safe integer.', 'Nhập số nguyên trong giới hạn an toàn.')}
-                        </span>
-                    </p>
+                    <SettingsNote icon={ShieldAlert} tone="danger" role="alert">
+                        {invalid === 'invalid-origin'
+                            ? t(
+                                  'Use an HTTPS domain without a path, query, credentials, trailing slash or default port :443.',
+                                  'Dùng tên miền HTTPS, không kèm đường dẫn, truy vấn, thông tin xác thực, dấu / cuối hoặc cổng mặc định :443.',
+                              )
+                            : invalid === 'conflicting-secret'
+                              ? t(
+                                    'Either enter a new credential or choose Clear, not both.',
+                                    'Chỉ nhập giá trị mới hoặc chọn xóa, không chọn cả hai.',
+                                )
+                              : t('Enter a safe integer.', 'Nhập số nguyên trong giới hạn an toàn.')}
+                    </SettingsNote>
                 )}
-                <Button type="submit" size="sm">
-                    {t('Save', 'Lưu')}
-                </Button>
+                <div className="flex justify-end">
+                    <Button type="submit" size="sm">
+                        {t('Save', 'Lưu')}
+                    </Button>
+                </div>
             </form>
             <AlertDialog open={pendingConfirm !== null} onOpenChange={(open) => !open && setPendingConfirm(null)}>
                 <AlertDialogContent>
@@ -373,7 +383,7 @@ function Settings({
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
-        </details>
+        </SettingsDisclosure>
     );
 }
 
@@ -445,66 +455,60 @@ export function RegistrationCard({
 
     return (
         <>
-            <article className="overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] text-sm shadow-2xs">
-                <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <Package className="size-4 shrink-0 text-[var(--accent-fg)]" />
-                        <h3 className="font-semibold text-[var(--text-primary)]">
-                            {a.name ?? `${a.app.startsWith('sync-') ? 'Sync / ' : ''}${a.app}`}
-                        </h3>
-                        {a.name && a.name !== a.app && (
-                            <Badge variant="default" className="font-mono text-[11px]">
-                                {a.app}
-                            </Badge>
-                        )}
-                        <Badge variant="outline">{a.publisher}</Badge>
-                        {b ? (
-                            <Badge variant={b.enabled ? 'success' : 'default'}>
-                                {b.enabled ? t('Enabled', 'Đang bật') : t('Installed, off', 'Đã cài, đang tắt')}
-                            </Badge>
+            <SettingsCard
+                title={a.name ?? `${a.app.startsWith('sync-') ? 'Sync / ' : ''}${a.app}`}
+                badges={
+                    <>
+                        {b?.enabled ? (
+                            <Badge variant="success">{t('Enabled', 'Đang bật')}</Badge>
                         ) : (
-                            <Badge variant="default">{t('Not installed', 'Chưa cài')}</Badge>
+                            <Badge>
+                                {b ? t('Installed, off', 'Đã cài, đang tắt') : t('Not installed', 'Chưa cài')}
+                            </Badge>
                         )}
-                    </div>
-                    <Badge variant={a.blocked ? 'danger' : a.inherited ? 'primary' : 'outline'}>
-                        {a.inherited
-                            ? t('Inherited from organization', 'Kế thừa từ tổ chức')
-                            : a.blocked
-                              ? t('Blocked', 'Đã chặn')
-                              : project
-                                ? t('Project', 'Dự án')
-                                : t('Organization', 'Tổ chức')}
-                    </Badge>
-                </header>
-
-                <div className="space-y-3.5 p-4 text-xs">
-                    <dl className="grid gap-x-4 gap-y-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:grid-cols-2">
+                        {a.inherited ? (
+                            <Badge variant="primary">{t('Inherited from organization', 'Kế thừa từ tổ chức')}</Badge>
+                        ) : (
+                            a.blocked && <Badge variant="danger">{t('Blocked', 'Đã chặn')}</Badge>
+                        )}
+                    </>
+                }
+                description={
+                    <>
+                        {a.name && a.name !== a.app && (
+                            <>
+                                <code className="font-mono text-[11px]">{a.app}</code> ·{' '}
+                            </>
+                        )}
+                        {a.publisher} · {project ? t('Project', 'Dự án') : t('Organization', 'Tổ chức')}
+                    </>
+                }
+            >
+                <SettingsBody className="text-xs wrap-anywhere">
+                    <dl className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
                         <div>
-                            <dt className="text-[11px] font-medium text-[var(--text-muted)]">
-                                {t('Distribution', 'Phân phối')}
-                            </dt>
+                            <dt className="text-[var(--text-muted)]">{t('Distribution', 'Phân phối')}</dt>
                             <dd className="mt-0.5 text-[var(--text-primary)]">
                                 {offered
-                                    ? [offered.version, offered.runtime, releaseState(offered.state, vi)].join(' · ')
+                                    ? [
+                                          offered.version,
+                                          runtimeName(offered.runtime),
+                                          releaseState(offered.state, vi),
+                                      ].join(' · ')
                                     : t('Closed', 'Đã đóng')}
                             </dd>
                         </div>
-                        <div>
-                            <dt className="text-[11px] font-medium text-[var(--text-muted)]">
-                                {t('Registration', 'Bản cài')}
-                            </dt>
-                            <dd className="mt-0.5 text-[var(--text-primary)]">
-                                {b
-                                    ? b.enabled
-                                        ? t('Enabled', 'Đang bật')
-                                        : t('Installed, off', 'Đã cài, đang tắt')
-                                    : t('Not installed', 'Chưa cài')}
-                                {v && ' · ' + v.version + ' · ' + v.runtime + ' · ' + releaseState(v.state, vi)}
-                            </dd>
-                        </div>
+                        {v && (
+                            <div>
+                                <dt className="text-[var(--text-muted)]">{t('Installed release', 'Bản đã cài')}</dt>
+                                <dd className="mt-0.5 text-[var(--text-primary)]">
+                                    {[v.version, runtimeName(v.runtime), releaseState(v.state, vi)].join(' · ')}
+                                </dd>
+                            </div>
+                        )}
                         {b && (
                             <div>
-                                <dt className="text-[11px] font-medium text-[var(--text-muted)]">
+                                <dt className="text-[var(--text-muted)]">
                                     {t('Health · last outcome', 'Sức khỏe · kết quả gần nhất')}
                                 </dt>
                                 <dd className="mt-0.5 text-[var(--text-primary)]">
@@ -514,20 +518,18 @@ export function RegistrationCard({
                         )}
                         {(v || offered) && (
                             <div>
-                                <dt className="text-[11px] font-medium text-[var(--text-muted)]">
-                                    {t('Requested rights', 'Quyền yêu cầu')}
-                                </dt>
-                                <dd className="mt-0.5 font-mono text-[11px] text-[var(--text-secondary)]">
-                                    {(v ?? offered)?.grants.join(', ') || '—'}
+                                <dt className="text-[var(--text-muted)]">{t('Requested rights', 'Quyền yêu cầu')}</dt>
+                                <dd className="mt-0.5 text-[var(--text-primary)]">
+                                    <span className="font-mono text-[11px]">
+                                        {(v ?? offered)?.grants.join(', ') || '—'}
+                                    </span>
                                 </dd>
                             </div>
                         )}
                         {b && (
                             <div className="sm:col-span-2">
-                                <dt className="text-[11px] font-medium text-[var(--text-muted)]">
-                                    {t('Approved', 'Đã cấp')}
-                                </dt>
-                                <dd className="mt-0.5 text-[var(--text-secondary)]">
+                                <dt className="text-[var(--text-muted)]">{t('Approved', 'Đã cấp')}</dt>
+                                <dd className="mt-0.5 text-[var(--text-primary)]">
                                     {b.grants.join(', ') || '—'} · {t('By', 'Người duyệt')}: {b.approved_by ?? '—'}
                                     {b.policy !== null && ' · ' + releaseState(b.required ? 'required' : 'default', vi)}
                                 </dd>
@@ -556,117 +558,108 @@ export function RegistrationCard({
                     )}
 
                     {b && !a.complete && (
-                        <p
-                            role="status"
-                            className="flex items-start gap-2 rounded-md border border-[var(--warning-fg)]/25 bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-fg)]"
+                        <SettingsNote icon={AlertTriangle} tone="warning" role="status">
+                            {t(
+                                'Review version, permissions and required settings.',
+                                'Kiểm tra phiên bản, quyền và cấu hình bắt buộc.',
+                            )}
+                        </SettingsNote>
+                    )}
+                </SettingsBody>
+
+                {editable && canConfigure && (
+                    <Settings key={b.installation + ':' + b.generation} v={v} b={b} send={send} vi={vi} scope={label} />
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] px-5 py-3 empty:hidden">
+                    {(!b || a.inherited) && !a.required && (
+                        <Button
+                            type="button"
+                            size="sm"
+                            disabled={!canInstall}
+                            onClick={() => send({ action: 'install', restore: null })}
                         >
-                            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                            <span>
-                                {t(
-                                    'Review version, permissions and required settings.',
-                                    'Kiểm tra phiên bản, quyền và cấu hình bắt buộc.',
-                                )}
-                            </span>
-                        </p>
+                            {install}
+                        </Button>
                     )}
-
-                    {editable && canConfigure && (
-                        <Settings
-                            key={b.installation + ':' + b.generation}
-                            v={v}
-                            b={b}
-                            send={send}
-                            vi={vi}
-                            scope={label}
-                        />
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-2">
-                        {(!b || a.inherited) && !a.required && (
+                    {editable && !a.required && (
+                        <>
                             <Button
                                 type="button"
                                 size="sm"
-                                disabled={!canInstall}
-                                onClick={() => send({ action: 'install', restore: null })}
+                                disabled={!b.enabled && (!a.complete || !v.ready || !canConfigure)}
+                                onClick={() => send({ action: b.enabled ? 'disable' : 'enable' })}
                             >
-                                {install}
+                                {b.enabled ? t('Disable', 'Tắt') : t('Enable', 'Bật')}
                             </Button>
-                        )}
-                        {editable && !a.required && (
-                            <>
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    disabled={!b.enabled && (!a.complete || !v.ready || !canConfigure)}
-                                    onClick={() => send({ action: b.enabled ? 'disable' : 'enable' })}
-                                >
-                                    {b.enabled ? t('Disable', 'Tắt') : t('Enable', 'Bật')}
-                                </Button>
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    className="text-[var(--danger-fg)] hover:border-[var(--danger-fg)]/40 hover:bg-[var(--danger-bg)]"
-                                    onClick={requestUninstall}
-                                >
-                                    {t('Uninstall', 'Gỡ')}
-                                </Button>
-                            </>
-                        )}
-                        {a.inherited && !a.required && (
-                            <Button type="button" variant="outline" size="sm" onClick={() => send({ action: 'block' })}>
-                                {t('Block in this project', 'Chặn trong dự án này')}
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="text-[var(--danger-fg)] hover:border-[var(--danger-fg)]/40 hover:bg-[var(--danger-bg)]"
+                                onClick={requestUninstall}
+                            >
+                                {t('Uninstall', 'Gỡ')}
                             </Button>
-                        )}
-                        {project && a.blocked && !a.required && (
-                            <Button type="button" size="sm" onClick={() => send({ action: 'inherit' })}>
-                                {t('Restore inheritance', 'Kế thừa lại')}
-                            </Button>
-                        )}
-                    </div>
+                        </>
+                    )}
+                    {a.inherited && !a.required && (
+                        <Button type="button" variant="outline" size="sm" onClick={() => send({ action: 'block' })}>
+                            {t('Block in this project', 'Chặn trong dự án này')}
+                        </Button>
+                    )}
+                    {project && a.blocked && !a.required && (
+                        <Button type="button" size="sm" onClick={() => send({ action: 'inherit' })}>
+                            {t('Restore inheritance', 'Kế thừa lại')}
+                        </Button>
+                    )}
+                </div>
 
-                    {!!a.regions.length && (
-                        <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-                            <p className="flex items-start gap-1.5 text-[11px] text-[var(--text-muted)]">
-                                <Database className="mt-0.5 size-3.5 shrink-0" />
-                                <span>
-                                    {supportsRetention
-                                        ? t(
-                                              'Data is kept until explicitly purged. Backup retention is separate. The host must verify export and purge requests.',
-                                              'Dữ liệu được giữ đến khi xác nhận xóa. Bản sao lưu có thời hạn riêng. Host phải kiểm tra yêu cầu xuất và xóa.',
-                                          )
-                                        : t('Data is retained after uninstall.', 'Dữ liệu được giữ lại sau khi gỡ.')}
-                                </span>
-                            </p>
-                            <div className="space-y-2">
-                                {a.regions.map((r) => {
-                                    const region = regionClaim(r);
-                                    // Mirrors the host’s additive Test Cases v1 ↔ v2 restore rule.
-                                    const additive =
-                                        a.app === 'test-cases' &&
-                                        (offered?.schema === 1 || offered?.schema === 2) &&
-                                        (r.schema_version === 1 || r.schema_version === 2);
-                                    return (
-                                        <div
-                                            key={r.id}
-                                            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2"
-                                        >
-                                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                                                <span className="font-mono font-medium text-[var(--text-primary)]">
-                                                    #{r.id}
-                                                </span>
-                                                <span className="text-[var(--text-secondary)]">
-                                                    · {r.records} {t('records', 'dòng')} · {t('Schema', 'Lược đồ')}{' '}
-                                                    {r.schema_version}
-                                                </span>
+                {!!a.regions.length && (
+                    <>
+                        <SettingsGroup
+                            title={t('Data regions', 'Vùng dữ liệu')}
+                            description={
+                                supportsRetention
+                                    ? t(
+                                          'Data is kept until explicitly purged. Backup retention is separate. The host must verify export and purge requests.',
+                                          'Dữ liệu được giữ đến khi xác nhận xóa. Bản sao lưu có thời hạn riêng. Host phải kiểm tra yêu cầu xuất và xóa.',
+                                      )
+                                    : t('Data is retained after uninstall.', 'Dữ liệu được giữ lại sau khi gỡ.')
+                            }
+                        >
+                            {null}
+                        </SettingsGroup>
+                        <SettingsRows>
+                            {a.regions.map((r) => {
+                                const region = regionClaim(r);
+                                // Mirrors the host’s additive Test Cases v1 ↔ v2 restore rule.
+                                const additive =
+                                    a.app === 'test-cases' &&
+                                    (offered?.schema === 1 || offered?.schema === 2) &&
+                                    (r.schema_version === 1 || r.schema_version === 2);
+                                return (
+                                    <SettingsRow
+                                        key={r.id}
+                                        title={`#${r.id}`}
+                                        meta={
+                                            <>
                                                 <Badge variant={statusBadgeVariant(r.state)}>
                                                     {releaseState(r.state, vi)}
                                                 </Badge>
                                                 {r.operation && (
                                                     <Badge variant="warning">{releaseState(r.operation, vi)}</Badge>
                                                 )}
-                                            </div>
-                                            <div className="flex flex-wrap items-center gap-2">
+                                            </>
+                                        }
+                                        description={
+                                            <>
+                                                {r.records} {t('records', 'dòng')} · {t('Schema', 'Lược đồ')}{' '}
+                                                {r.schema_version}
+                                            </>
+                                        }
+                                        actions={
+                                            <>
                                                 {r.operation ? (
                                                     <>
                                                         {a.app === 'test-cases' &&
@@ -772,15 +765,15 @@ export function RegistrationCard({
                                                         )}
                                                     </>
                                                 )}
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    )}
-                </div>
-            </article>
+                                            </>
+                                        }
+                                    />
+                                );
+                            })}
+                        </SettingsRows>
+                    </>
+                )}
+            </SettingsCard>
 
             <AlertDialog open={confirmDialog !== null} onOpenChange={(open) => !open && setConfirmDialog(null)}>
                 <AlertDialogContent>
@@ -808,9 +801,7 @@ export function RegistrationCard({
                             disabled={
                                 confirmDialog?.requireText !== undefined && confirmInput !== confirmDialog.requireText
                             }
-                            className={
-                                confirmDialog?.destructive ? 'bg-[#C9372C] text-white hover:bg-[#AE2E24]' : undefined
-                            }
+                            variant={confirmDialog?.destructive ? 'destructive' : 'default'}
                             onClick={() => {
                                 if (
                                     confirmDialog?.requireText !== undefined &&
@@ -876,39 +867,33 @@ export function ManagedApps({
         }
     }
     return (
-        <Card>
-            <CardHeader className="pb-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Package className="size-4 text-[var(--accent-fg)]" />
-                            <span>
-                                {resolvedMode === 'sync'
-                                    ? 'Sync'
-                                    : resolvedMode === 'apps'
-                                      ? t('Private apps', 'Ứng dụng riêng')
-                                      : t('Managed & Sync Apps', 'Ứng dụng quản lý & Đồng bộ')}
-                            </span>
-                        </CardTitle>
-                        <CardDescription>
-                            {resolvedMode === 'sync'
-                                ? t(
-                                      'Check the source and local destination. Install, approve sync:read, set source_verified to Yes, then enable. Reconnect and preview again after access changes.',
-                                      'Kiểm tra nguồn và đích nội bộ. Cài, cấp sync:read, chọn Có cho source_verified rồi bật. Khi đổi quyền hãy kết nối lại và xem trước lần nữa.',
-                                  )
-                                : resolvedMode === 'apps'
-                                  ? t(
-                                        'Install, configure, and manage system-approved private apps for your organization or specific projects.',
-                                        'Cài đặt, cấu hình và quản lý các ứng dụng riêng đã được hệ thống duyệt theo tổ chức hoặc từng dự án.',
-                                    )
-                                  : t(
-                                        'Install, configure, and manage system-approved apps and sync connectors (Redmine, Jira, etc.) for your organization or specific projects.',
-                                        'Cài đặt, cấu hình và quản lý các ứng dụng đã duyệt và trình kết nối đồng bộ (Redmine, Jira, …) theo tổ chức hoặc từng dự án.',
-                                    )}
-                        </CardDescription>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
+        <fieldset className="m-0 min-w-0 space-y-6 border-0 p-0" disabled={busy}>
+            <SettingsCard
+                title={
+                    resolvedMode === 'sync'
+                        ? 'Sync'
+                        : resolvedMode === 'apps'
+                          ? t('Private apps', 'Ứng dụng riêng')
+                          : t('Managed & Sync Apps', 'Ứng dụng quản lý & Đồng bộ')
+                }
+                description={
+                    resolvedMode === 'sync'
+                        ? t(
+                              'Check the source and local destination. Install, approve sync:read, set source_verified to Yes, then enable. Reconnect and preview again after access changes.',
+                              'Kiểm tra nguồn và đích nội bộ. Cài, cấp sync:read, chọn Có cho source_verified rồi bật. Khi đổi quyền hãy kết nối lại và xem trước lần nữa.',
+                          )
+                        : resolvedMode === 'apps'
+                          ? t(
+                                'Install, configure, and manage system-approved private apps for your organization or specific projects.',
+                                'Cài đặt, cấu hình và quản lý các ứng dụng riêng đã được hệ thống duyệt theo tổ chức hoặc từng dự án.',
+                            )
+                          : t(
+                                'Install, configure, and manage system-approved apps and sync connectors (Redmine, Jira, etc.) for your organization or specific projects.',
+                                'Cài đặt, cấu hình và quản lý các ứng dụng đã duyệt và trình kết nối đồng bộ (Redmine, Jira, …) theo tổ chức hoặc từng dự án.',
+                            )
+                }
+                action={
+                    <>
                         <div className="flex items-center gap-2">
                             <Label
                                 htmlFor={`managed-scope-${resolvedMode}`}
@@ -921,7 +906,10 @@ export function ManagedApps({
                                 onValueChange={(val) => setProject(val === '__org__' ? null : Number(val))}
                                 disabled={busy}
                             >
-                                <SelectTrigger id={`managed-scope-${resolvedMode}`} className="h-8 w-[200px] text-xs">
+                                <SelectTrigger
+                                    id={`managed-scope-${resolvedMode}`}
+                                    className="h-8 w-48 max-w-full text-xs"
+                                >
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -944,39 +932,37 @@ export function ManagedApps({
                             <RefreshCw className="size-3.5" />
                             {t('Reload', 'Tải lại')}
                         </Button>
-                    </div>
-                </div>
-            </CardHeader>
-
-            <CardContent>
-                <fieldset className="m-0 min-w-0 space-y-4 border-0 p-0" disabled={busy}>
+                    </>
+                }
+            >
+                <SettingsBody className="empty:hidden">
                     {resolvedMode === 'all' && allApps && allApps.length > 0 && syncCount > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5" data-testid="managed-apps-kind-filter">
                             <Button
+                                aria-pressed={kindFilter === 'all'}
                                 type="button"
                                 size="sm"
                                 variant={kindFilter === 'all' ? 'default' : 'outline'}
                                 onClick={() => setKindFilter('all')}
-                                className="h-7 text-xs"
                             >
                                 {t('All', 'Tất cả')} ({allApps.length})
                             </Button>
                             <Button
+                                aria-pressed={kindFilter === 'sync'}
                                 type="button"
                                 size="sm"
                                 variant={kindFilter === 'sync' ? 'default' : 'outline'}
                                 onClick={() => setKindFilter('sync')}
-                                className="h-7 text-xs"
                             >
                                 {t('Sync connectors', 'Đồng bộ (Sync)')} ({syncCount})
                             </Button>
                             {privateCount > 0 && (
                                 <Button
+                                    aria-pressed={kindFilter === 'apps'}
                                     type="button"
                                     size="sm"
                                     variant={kindFilter === 'apps' ? 'default' : 'outline'}
                                     onClick={() => setKindFilter('apps')}
-                                    className="h-7 text-xs"
                                 >
                                     {t('Private apps', 'Ứng dụng riêng')} ({privateCount})
                                 </Button>
@@ -985,36 +971,22 @@ export function ManagedApps({
                     )}
 
                     {showsSync && !!data?.unlinked_sync && (
-                        <p
-                            role="alert"
-                            className="flex items-start gap-2 rounded-md border border-[var(--warning-fg)]/25 bg-[var(--warning-bg)] px-3.5 py-2.5 text-xs text-[var(--warning-fg)]"
-                        >
-                            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                            <span>
-                                {t(
-                                    'Unlinked connections retained. Reconcile before use:',
-                                    'Kết nối cũ chưa liên kết, cần đối soát trước khi dùng:',
-                                )}{' '}
-                                {data.unlinked_sync}
-                            </span>
-                        </p>
+                        <SettingsNote icon={AlertTriangle} tone="warning" role="alert">
+                            {t(
+                                'Unlinked connections retained. Reconcile before use:',
+                                'Kết nối cũ chưa liên kết, cần đối soát trước khi dùng:',
+                            )}{' '}
+                            {data.unlinked_sync}
+                        </SettingsNote>
                     )}
-
                     {(failed || catalog.failed) && (
-                        <p
-                            role="alert"
-                            className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-xs text-[var(--danger-fg)]"
-                        >
-                            <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-                            <span>
-                                {t(
-                                    'Check permissions, required fields and current state. Reload before retrying.',
-                                    'Kiểm tra quyền, thông tin bắt buộc và trạng thái. Tải lại trước khi thử lại.',
-                                )}
-                            </span>
-                        </p>
+                        <SettingsNote icon={ShieldAlert} tone="danger" role="alert">
+                            {t(
+                                'Check permissions, required fields and current state. Reload before retrying.',
+                                'Kiểm tra quyền, thông tin bắt buộc và trạng thái. Tải lại trước khi thử lại.',
+                            )}
+                        </SettingsNote>
                     )}
-
                     {data && catalog.fresh && (
                         <DevelopmentApps
                             data={data}
@@ -1025,41 +997,33 @@ export function ManagedApps({
                             reload={() => setEpoch((n) => n + 1)}
                         />
                     )}
-
-                    {apps?.length === 0 && (
-                        <div className="rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-8 text-center">
-                            <Info className="mx-auto mb-2 size-5 text-[var(--text-muted)]" />
-                            <p className="text-sm text-[var(--text-muted)]">
-                                {t('No releases are available in this scope.', 'Chưa có phiên bản cho phạm vi này.')}
-                            </p>
-                        </div>
-                    )}
-
-                    {data && !!apps?.length && (
-                        <div className="space-y-3">
-                            {apps.map((a) => (
-                                <RegistrationCard
-                                    key={[
-                                        data.organization_id,
-                                        project,
-                                        a.app,
-                                        a.revision,
-                                        a.org_revision,
-                                        a.catalog_revision,
-                                    ].join(':')}
-                                    a={a}
-                                    send={(change) => void send(a, change)}
-                                    onDone={() => setEpoch((n) => n + 1)}
-                                    project={project}
-                                    org={data.organization_id}
-                                    vi={vi}
-                                />
-                            ))}
-                        </div>
-                    )}
-                </fieldset>
-            </CardContent>
-        </Card>
+                </SettingsBody>
+                {apps?.length === 0 && (
+                    <SettingsEmpty>
+                        {t('No releases are available in this scope.', 'Chưa có phiên bản cho phạm vi này.')}
+                    </SettingsEmpty>
+                )}
+            </SettingsCard>
+            {data &&
+                apps?.map((a) => (
+                    <RegistrationCard
+                        key={[
+                            data.organization_id,
+                            project,
+                            a.app,
+                            a.revision,
+                            a.org_revision,
+                            a.catalog_revision,
+                        ].join(':')}
+                        a={a}
+                        send={(change) => void send(a, change)}
+                        onDone={() => setEpoch((n) => n + 1)}
+                        project={project}
+                        org={data.organization_id}
+                        vi={vi}
+                    />
+                ))}
+        </fieldset>
     );
 }
 
@@ -1069,72 +1033,58 @@ export function AppRunLog({ org }: { org: number }) {
     const t = local(vi);
     const { data, failed } = useManagedAppCatalog(org, null, 0);
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                    <Activity className="size-4 text-[var(--accent-fg)]" />
-                    <span>{t('Private app activity', 'Lịch sử ứng dụng riêng')}</span>
-                </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-                {failed && (
-                    <p
-                        role="alert"
-                        className="flex items-center gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
-                    >
-                        <ShieldAlert className="size-3.5 shrink-0" />
-                        <span>{t('Unable to load activity.', 'Không tải được lịch sử.')}</span>
-                    </p>
-                )}
-                {data?.runs.length === 0 && (
-                    <p className="rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-6 text-center text-xs text-[var(--text-muted)]">
-                        {t('No runs yet.', 'Chưa có lượt chạy.')}
-                    </p>
-                )}
-                {data && data.runs.length > 0 && (
-                    <div className="overflow-x-auto rounded-md border border-[var(--border-subtle)]">
-                        <table className="w-full text-left text-xs">
-                            <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]">
-                                <tr>
-                                    <th className="px-3.5 py-2 font-medium">#</th>
-                                    <th className="px-3.5 py-2 font-medium">{t('App', 'Ứng dụng')}</th>
-                                    <th className="px-3.5 py-2 font-medium">{t('Scope', 'Phạm vi')}</th>
-                                    <th className="px-3.5 py-2 font-medium">{t('Status', 'Trạng thái')}</th>
-                                    <th className="px-3.5 py-2 font-medium text-right">{t('Duration', 'Thời gian')}</th>
-                                    <th className="px-3.5 py-2 font-medium text-right">{t('Bytes', 'Dung lượng')}</th>
+        <SettingsCard title={t('Private app activity', 'Lịch sử ứng dụng riêng')} count={data?.runs.length}>
+            {failed && (
+                <SettingsBody>
+                    <SettingsNote icon={ShieldAlert} tone="danger" role="alert">
+                        {t('Unable to load activity.', 'Không tải được lịch sử.')}
+                    </SettingsNote>
+                </SettingsBody>
+            )}
+            {data?.runs.length === 0 && <SettingsEmpty>{t('No runs yet.', 'Chưa có lượt chạy.')}</SettingsEmpty>}
+            {data && data.runs.length > 0 && (
+                <SettingsTable className="[&_table]:min-w-[36rem]">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>{t('App', 'Ứng dụng')}</th>
+                                <th>{t('Scope', 'Phạm vi')}</th>
+                                <th>{t('Status', 'Trạng thái')}</th>
+                                <th className="text-right">{t('Duration', 'Thời gian')}</th>
+                                <th className="text-right">{t('Bytes', 'Dung lượng')}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {data.runs.map((r) => (
+                                <tr key={r.id}>
+                                    <td className="font-mono text-xs text-[var(--text-muted)]">#{r.id}</td>
+                                    <td className="font-medium">
+                                        {r.app}{' '}
+                                        <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                                            {r.version}
+                                        </span>
+                                    </td>
+                                    <td className="text-[var(--text-secondary)]">
+                                        {r.scope || t('Organization', 'Tổ chức')}
+                                    </td>
+                                    <td>
+                                        <Badge variant={statusBadgeVariant(r.status)}>
+                                            {releaseState(r.status, vi)}
+                                        </Badge>
+                                    </td>
+                                    <td className="text-right font-mono text-xs text-[var(--text-secondary)]">
+                                        {r.elapsed_ms ?? '—'} ms
+                                    </td>
+                                    <td className="text-right font-mono text-xs text-[var(--text-secondary)]">
+                                        {r.consumed_bytes} B
+                                    </td>
                                 </tr>
-                            </thead>
-                            <tbody className="divide-y divide-[var(--border-subtle)]">
-                                {data.runs.map((r) => (
-                                    <tr key={r.id} className="hover:bg-[var(--bg-surface)]/50">
-                                        <td className="px-3.5 py-2 font-mono text-[var(--text-muted)]">#{r.id}</td>
-                                        <td className="px-3.5 py-2 font-medium text-[var(--text-primary)]">
-                                            {r.app}{' '}
-                                            <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                                                {r.version}
-                                            </span>
-                                        </td>
-                                        <td className="px-3.5 py-2 text-[var(--text-secondary)]">
-                                            {r.scope || t('Organization', 'Tổ chức')}
-                                        </td>
-                                        <td className="px-3.5 py-2">
-                                            <Badge variant={statusBadgeVariant(r.status)}>
-                                                {releaseState(r.status, vi)}
-                                            </Badge>
-                                        </td>
-                                        <td className="px-3.5 py-2 text-right font-mono text-[var(--text-secondary)]">
-                                            {r.elapsed_ms ?? '—'} ms
-                                        </td>
-                                        <td className="px-3.5 py-2 text-right font-mono text-[var(--text-secondary)]">
-                                            {r.consumed_bytes} B
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                )}
-            </CardContent>
-        </Card>
+                            ))}
+                        </tbody>
+                    </table>
+                </SettingsTable>
+            )}
+        </SettingsCard>
     );
 }

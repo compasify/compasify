@@ -1,9 +1,18 @@
 import { router } from '@inertiajs/react';
-import { FolderKanban, Globe, Layers, Lock, Plus, Shield, Trash2, UserCheck, UserPlus, Users } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { FolderKanban, Globe, Plus, Trash2, UserCheck, UserPlus, Users } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
 import { FlowPicker } from '@/components/approvals/FlowPicker';
 import { useApprovalFlow } from '@/components/approvals/useApprovalFlow';
+import {
+    SettingsField,
+    SettingsNote,
+    SettingsRow,
+    SettingsRows,
+    SettingsTable,
+    SettingsToggle,
+} from '@/components/settings/SettingsPrimitives';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -14,19 +23,16 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
-import { useTranslation } from '@/i18n';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import { docsRequest, docsSpaceUrl, normalizeSpaceKeyInput, isUntitled } from '@/lib/docsApi';
 import { GitSyncSettingsTab } from './GitSyncSettingsTab';
 import type {
@@ -83,6 +89,70 @@ function spaceIdentifier(space: DocsSpace | PageSpaceDto): string {
     if (space.key) return encodeURIComponent(space.key);
     if (space.id) return String(space.id);
     return 'WORKSPACE';
+}
+
+const SUBJECT_KEYS: Record<SpacePermissionSubjectType, TranslationKey> = {
+    user: 'docs.share.subjectUser',
+    group: 'docs.publicLink.subjectGroup',
+    project_role: 'projects.notifications.recipients.project_role',
+    org_members: 'docs.permissions.orgMembers',
+};
+
+const SUBJECT_ICONS = { user: UserCheck, group: Users, project_role: FolderKanban, org_members: Globe };
+
+/** Settings rows line up with the dialog body, which already has its own side padding. */
+const DIALOG_ROW = 'px-0 hover:bg-transparent';
+
+function DialogSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+    return (
+        <section className="space-y-4 border-t border-[var(--border-subtle)] pt-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-[var(--text-primary)]">{title}</h3>
+                {action}
+            </div>
+            {children}
+        </section>
+    );
+}
+
+function DialogActions({ children }: { children: ReactNode }) {
+    return (
+        <div className="flex flex-col-reverse gap-2 border-t border-[var(--border-subtle)] pt-4 sm:flex-row sm:items-center sm:justify-end">
+            {children}
+        </div>
+    );
+}
+
+function SpaceIconPicker({ value, onChange }: { value: string; onChange: (emoji: string) => void }) {
+    const { t } = useTranslation();
+    return (
+        <Popover>
+            <PopoverTrigger asChild>
+                <Button
+                    type="button"
+                    variant="outline"
+                    className="mt-5 size-10 shrink-0 p-0 text-xl"
+                    aria-label={t('docs.banner.changeIcon')}
+                >
+                    {value}
+                </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-64 p-2">
+                <div className="grid grid-cols-6 gap-1">
+                    {SPACE_EMOJI_CHOICES.map((em) => (
+                        <button
+                            key={em}
+                            type="button"
+                            onClick={() => onChange(em)}
+                            className="flex size-9 cursor-pointer items-center justify-center rounded text-lg hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:outline-none"
+                        >
+                            {em}
+                        </button>
+                    ))}
+                </div>
+            </PopoverContent>
+        </Popover>
+    );
 }
 
 export function SpaceSettingsModal({
@@ -149,6 +219,7 @@ export function SpaceSettingsModal({
     const [guestRole, setGuestRole] = useState<SpaceGuestRole>('viewer');
     const [guestExpiresAt, setGuestExpiresAt] = useState('');
     const [invitingGuest, setInvitingGuest] = useState(false);
+    const [guestToRevoke, setGuestToRevoke] = useState<SpaceGuestDto | null>(null);
 
     // Retention state
     const [retEnabled, setRetEnabled] = useState(false);
@@ -226,7 +297,7 @@ export function SpaceSettingsModal({
                         item.label ??
                         (item.subject_type === 'org_members'
                             ? t('docs.permissions.orgMembers')
-                            : `${item.subject_type} #${item.subject_id}`),
+                            : `${t(SUBJECT_KEYS[item.subject_type])} #${item.subject_id}`),
                     permissions: new Set<DocsPermissionKey>(),
                 });
             }
@@ -535,51 +606,30 @@ export function SpaceSettingsModal({
         <>
             <Dialog open={open} onOpenChange={onOpenChange}>
                 <DialogContent
-                    className={mode === 'create' ? 'max-w-lg' : 'max-h-[88dvh] max-w-4xl overflow-y-auto'}
+                    className={mode === 'create' ? undefined : 'max-w-4xl'}
                     data-testid="space-settings-modal"
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>
+                                {mode === 'create'
+                                    ? t('docs.spaces.createTitle')
+                                    : t('docs.spaces.settingsTitle', { name: space?.name ?? space?.key ?? '' })}
+                            </DialogTitle>
+                            <DialogDescription>
+                                {mode === 'create' ? t('docs.spaces.createDesc') : t('docs.spaces.settingsDesc')}
+                            </DialogDescription>
+                        </DialogHeader>
+                    }
                 >
-                    <DialogHeader>
-                        <DialogTitle>
-                            {mode === 'create'
-                                ? t('docs.spaces.createTitle')
-                                : t('docs.spaces.settingsTitle', { name: space?.name ?? space?.key ?? '' })}
-                        </DialogTitle>
-                        <DialogDescription>
-                            {mode === 'create' ? t('docs.spaces.createDesc') : t('docs.spaces.settingsDesc')}
-                        </DialogDescription>
-                    </DialogHeader>
-
                     {mode === 'create' ? (
                         <form onSubmit={(e) => void handleCreateOrSaveGeneral(e)} className="space-y-4">
                             <div className="flex items-start gap-3">
-                                <Popover>
-                                    <PopoverTrigger asChild>
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            className="h-11 w-11 shrink-0 text-xl"
-                                            aria-label={t('docs.banner.changeIcon')}
-                                        >
-                                            {iconEmoji}
-                                        </Button>
-                                    </PopoverTrigger>
-                                    <PopoverContent align="start" className="w-64 p-2">
-                                        <div className="grid grid-cols-6 gap-1">
-                                            {SPACE_EMOJI_CHOICES.map((em) => (
-                                                <button
-                                                    key={em}
-                                                    type="button"
-                                                    onClick={() => setIconEmoji(em)}
-                                                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded text-lg hover:bg-[var(--bg-hover)]"
-                                                >
-                                                    {em}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </PopoverContent>
-                                </Popover>
-                                <div className="flex-1 space-y-1">
-                                    <Label htmlFor="space-create-name">{t('docs.spaces.nameLabel')}</Label>
+                                <SpaceIconPicker value={iconEmoji} onChange={setIconEmoji} />
+                                <SettingsField
+                                    id="space-create-name"
+                                    label={t('docs.spaces.nameLabel')}
+                                    className="flex-1"
+                                >
                                     <Input
                                         id="space-create-name"
                                         value={name}
@@ -589,12 +639,15 @@ export function SpaceSettingsModal({
                                         onChange={(e) => handleNameChange(e.target.value)}
                                         data-testid="space-create-name"
                                     />
-                                </div>
+                                </SettingsField>
                             </div>
 
-                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                <div className="space-y-1">
-                                    <Label htmlFor="space-create-key">{t('docs.spaces.keyLabel')}</Label>
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                <SettingsField
+                                    id="space-create-key"
+                                    label={t('docs.spaces.keyLabel')}
+                                    hint={t('docs.spaces.keyHint')}
+                                >
                                     <Input
                                         id="space-create-key"
                                         value={key}
@@ -608,13 +661,10 @@ export function SpaceSettingsModal({
                                         }}
                                         data-testid="space-create-key"
                                     />
-                                    <p className="text-[11px] text-[var(--text-muted)]">{t('docs.spaces.keyHint')}</p>
-                                </div>
-
-                                <div className="space-y-1">
-                                    <Label>{t('docs.spaces.kindLabel')}</Label>
+                                </SettingsField>
+                                <SettingsField id="space-create-kind" label={t('docs.spaces.kindLabel')}>
                                     <Select value={kind} onValueChange={(v) => setKind(v as PageSpaceKind)}>
-                                        <SelectTrigger data-testid="space-create-kind">
+                                        <SelectTrigger id="space-create-kind" data-testid="space-create-kind">
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -623,11 +673,10 @@ export function SpaceSettingsModal({
                                             <SelectItem value="personal">{t('docs.spaces.kindPersonal')}</SelectItem>
                                         </SelectContent>
                                     </Select>
-                                </div>
+                                </SettingsField>
                             </div>
 
-                            <div className="space-y-1">
-                                <Label htmlFor="space-create-desc">{t('docs.spaces.descriptionLabel')}</Label>
+                            <SettingsField id="space-create-desc" label={t('docs.spaces.descriptionLabel')}>
                                 <Textarea
                                     id="space-create-desc"
                                     value={description}
@@ -636,17 +685,18 @@ export function SpaceSettingsModal({
                                     placeholder={t('docs.spaces.descriptionPlaceholder')}
                                     onChange={(e) => setDescription(e.target.value)}
                                 />
-                            </div>
+                            </SettingsField>
 
-                            <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2">
-                                <span className="text-xs font-medium text-[var(--text-primary)]">
-                                    {t('docs.spaces.createInitialHome')}
-                                </span>
-                                <Switch checked={createInitialHome} onCheckedChange={setCreateInitialHome} />
-                            </div>
+                            <SettingsToggle
+                                id="space-create-home"
+                                label={t('docs.spaces.createInitialHome')}
+                                checked={createInitialHome}
+                                onCheckedChange={setCreateInitialHome}
+                                className="px-0"
+                            />
 
-                            <div className="flex justify-end gap-2">
-                                <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+                            <DialogActions>
+                                <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                                     {t('common.cancel')}
                                 </Button>
                                 <Button
@@ -656,220 +706,238 @@ export function SpaceSettingsModal({
                                 >
                                     {t('docs.spaces.createSpace')}
                                 </Button>
-                            </div>
+                            </DialogActions>
                         </form>
                     ) : (
                         <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)} className="w-full">
                             <TabsList className="w-full justify-start overflow-x-auto">
-                                <TabsTrigger value="general" data-testid="space-tab-general">
+                                <TabsTrigger
+                                    value="general"
+                                    data-testid="space-tab-general"
+                                    className="whitespace-nowrap max-sm:min-h-10"
+                                >
                                     {t('docs.spaces.tabGeneral')}
                                 </TabsTrigger>
-                                <TabsTrigger value="permissions" data-testid="space-tab-permissions">
+                                <TabsTrigger
+                                    value="permissions"
+                                    data-testid="space-tab-permissions"
+                                    className="whitespace-nowrap max-sm:min-h-10"
+                                >
                                     {t('docs.spaces.tabPermissions')}
                                 </TabsTrigger>
-                                <TabsTrigger value="guests" data-testid="space-tab-guests">
+                                <TabsTrigger
+                                    value="guests"
+                                    data-testid="space-tab-guests"
+                                    className="whitespace-nowrap max-sm:min-h-10"
+                                >
                                     {t('docs.spaces.tabGuests')}
                                 </TabsTrigger>
-                                <TabsTrigger value="retention" data-testid="space-tab-retention">
+                                <TabsTrigger
+                                    value="retention"
+                                    data-testid="space-tab-retention"
+                                    className="whitespace-nowrap max-sm:min-h-10"
+                                >
                                     {t('docs.spaces.tabRetention')}
                                 </TabsTrigger>
-                                <TabsTrigger value="git-sync" data-testid="space-tab-git-sync">
+                                <TabsTrigger
+                                    value="git-sync"
+                                    data-testid="space-tab-git-sync"
+                                    className="whitespace-nowrap max-sm:min-h-10"
+                                >
                                     {t('docs.spaces.tabGitSync')}
                                 </TabsTrigger>
                             </TabsList>
 
                             <TabsContent value="general">
-                                <form onSubmit={(e) => void handleCreateOrSaveGeneral(e)} className="space-y-4">
-                                    <div className="flex items-start gap-3">
-                                        <Popover>
-                                            <PopoverTrigger asChild>
-                                                <Button type="button" variant="outline" className="h-10 w-10 text-lg">
-                                                    {iconEmoji}
-                                                </Button>
-                                            </PopoverTrigger>
-                                            <PopoverContent align="start" className="w-64 p-2">
-                                                <div className="grid grid-cols-6 gap-1">
-                                                    {SPACE_EMOJI_CHOICES.map((em) => (
-                                                        <button
-                                                            key={em}
-                                                            type="button"
-                                                            onClick={() => setIconEmoji(em)}
-                                                            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded text-lg hover:bg-[var(--bg-hover)]"
-                                                        >
-                                                            {em}
-                                                        </button>
-                                                    ))}
-                                                </div>
-                                            </PopoverContent>
-                                        </Popover>
-                                        <div className="flex-1 space-y-1">
-                                            <Label htmlFor="space-edit-name">{t('docs.spaces.nameLabel')}</Label>
-                                            <Input
-                                                id="space-edit-name"
-                                                value={name}
-                                                maxLength={160}
-                                                required
-                                                onChange={(e) => setName(e.target.value)}
+                                <form onSubmit={(e) => void handleCreateOrSaveGeneral(e)} className="space-y-5">
+                                    <div className="space-y-4">
+                                        <div className="flex items-start gap-3">
+                                            <SpaceIconPicker value={iconEmoji} onChange={setIconEmoji} />
+                                            <div className="grid min-w-0 flex-1 gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
+                                                <SettingsField id="space-edit-name" label={t('docs.spaces.nameLabel')}>
+                                                    <Input
+                                                        id="space-edit-name"
+                                                        value={name}
+                                                        maxLength={160}
+                                                        required
+                                                        onChange={(e) => setName(e.target.value)}
+                                                    />
+                                                </SettingsField>
+                                                <SettingsField id="space-edit-key" label={t('docs.spaces.keyLabel')}>
+                                                    <Input
+                                                        id="space-edit-key"
+                                                        value={key}
+                                                        disabled
+                                                        className="font-mono uppercase"
+                                                    />
+                                                </SettingsField>
+                                            </div>
+                                        </div>
+                                        <SettingsField id="space-edit-desc" label={t('docs.spaces.descriptionLabel')}>
+                                            <Textarea
+                                                id="space-edit-desc"
+                                                value={description}
+                                                maxLength={1000}
+                                                rows={2}
+                                                onChange={(e) => setDescription(e.target.value)}
                                             />
-                                        </div>
-                                        <div className="w-32 space-y-1">
-                                            <Label>{t('docs.spaces.keyLabel')}</Label>
-                                            <Input value={key} disabled className="font-mono uppercase" />
-                                        </div>
+                                        </SettingsField>
                                     </div>
 
-                                    <div className="space-y-1">
-                                        <Label htmlFor="space-edit-desc">{t('docs.spaces.descriptionLabel')}</Label>
-                                        <Textarea
-                                            id="space-edit-desc"
-                                            value={description}
-                                            maxLength={1000}
-                                            rows={2}
-                                            onChange={(e) => setDescription(e.target.value)}
-                                        />
-                                    </div>
-
-                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                        <div className="space-y-1">
-                                            <Label>{t('docs.spaces.homePageLabel')}</Label>
-                                            <Select value={homePageId} onValueChange={setHomePageId}>
-                                                <SelectTrigger data-testid="space-home-page-select">
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value={NO_HOME_PAGE}>
-                                                        {t('docs.spaces.noHomePage')}
-                                                    </SelectItem>
-                                                    {eligiblePages.map((p) => (
-                                                        <SelectItem key={p.id} value={String(p.id)}>
-                                                            {(p.icon_emoji ?? '📄') +
-                                                                ' ' +
-                                                                (isUntitled(p.title) ? t('docs.untitled') : p.title)}
+                                    <DialogSection title={t('docs.spaces.pageDefaultsHeading')}>
+                                        <div className="grid gap-4 sm:grid-cols-2">
+                                            <SettingsField id="space-home-page" label={t('docs.spaces.homePageLabel')}>
+                                                <Select value={homePageId} onValueChange={setHomePageId}>
+                                                    <SelectTrigger
+                                                        id="space-home-page"
+                                                        data-testid="space-home-page-select"
+                                                    >
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value={NO_HOME_PAGE}>
+                                                            {t('docs.spaces.noHomePage')}
                                                         </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
+                                                        {eligiblePages.map((p) => (
+                                                            <SelectItem key={p.id} value={String(p.id)}>
+                                                                {(p.icon_emoji ?? '📄') +
+                                                                    ' ' +
+                                                                    (isUntitled(p.title)
+                                                                        ? t('docs.untitled')
+                                                                        : p.title)}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                            </SettingsField>
+                                            <SettingsField
+                                                id="space-verify-days"
+                                                label={t('docs.spaces.defaultVerifyDays')}
+                                            >
+                                                <Select value={defaultVerifyDays} onValueChange={setDefaultVerifyDays}>
+                                                    <SelectTrigger id="space-verify-days">
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="30">
+                                                            {t('docs.verification.days30')}
+                                                        </SelectItem>
+                                                        <SelectItem value="90">
+                                                            {t('docs.verification.days90')}
+                                                        </SelectItem>
+                                                        <SelectItem value="180">
+                                                            {t('docs.verification.days180')}
+                                                        </SelectItem>
+                                                    </SelectContent>
+                                                </Select>
+                                            </SettingsField>
+                                            <SettingsField
+                                                id="space-open-mode"
+                                                label={t('docs.spaces.defaultOpenMode')}
+                                            >
+                                                <Select
+                                                    value={defaultOpenMode}
+                                                    onValueChange={(v) => setDefaultOpenMode(v as 'view' | 'edit')}
+                                                >
+                                                    <SelectTrigger
+                                                        id="space-open-mode"
+                                                        data-testid="space-default-open-mode"
+                                                    >
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="view">
+                                                            {t('docs.spaces.defaultOpenModeView')}
+                                                        </SelectItem>
+                                                        <SelectItem value="edit">
+                                                            {t('docs.spaces.defaultOpenModeEdit')}
+                                                        </SelectItem>
+                                                    </SelectContent>
+                                                </Select>
+                                            </SettingsField>
                                         </div>
+                                    </DialogSection>
 
-                                        <div className="space-y-1">
-                                            <Label>{t('docs.spaces.defaultVerifyDays')}</Label>
-                                            <Select value={defaultVerifyDays} onValueChange={setDefaultVerifyDays}>
-                                                <SelectTrigger>
+                                    <DialogSection title={t('projects.settingsHeaders.approvalsTitle')}>
+                                        <FlowPicker form={approvalFlow} subject="space" />
+                                        <SettingsField
+                                            id="space-approval-edit"
+                                            label={t('docs.spaces.approvalEditBehavior')}
+                                        >
+                                            <Select
+                                                value={approvalEditBehavior}
+                                                onValueChange={(v) =>
+                                                    setApprovalEditBehavior(v as 'mark_edited' | 'reset_status')
+                                                }
+                                            >
+                                                <SelectTrigger id="space-approval-edit">
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="30">{t('docs.verification.days30')}</SelectItem>
-                                                    <SelectItem value="90">{t('docs.verification.days90')}</SelectItem>
-                                                    <SelectItem value="180">
-                                                        {t('docs.verification.days180')}
+                                                    <SelectItem value="mark_edited">
+                                                        {t('docs.spaces.approvalEditMark')}
+                                                    </SelectItem>
+                                                    <SelectItem value="reset_status">
+                                                        {t('docs.spaces.approvalEditReset')}
                                                     </SelectItem>
                                                 </SelectContent>
                                             </Select>
-                                        </div>
-                                    </div>
+                                        </SettingsField>
+                                    </DialogSection>
 
-                                    <div className="space-y-1">
-                                        <Label>{t('docs.spaces.defaultOpenMode')}</Label>
-                                        <Select
-                                            value={defaultOpenMode}
-                                            onValueChange={(v) => setDefaultOpenMode(v as 'view' | 'edit')}
-                                        >
-                                            <SelectTrigger data-testid="space-default-open-mode">
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="view">
-                                                    {t('docs.spaces.defaultOpenModeView')}
-                                                </SelectItem>
-                                                <SelectItem value="edit">
-                                                    {t('docs.spaces.defaultOpenModeEdit')}
-                                                </SelectItem>
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-
-                                    <FlowPicker form={approvalFlow} subject="space" />
-
-                                    <div className="space-y-1">
-                                        <Label>{t('docs.spaces.approvalEditBehavior')}</Label>
-                                        <Select
-                                            value={approvalEditBehavior}
-                                            onValueChange={(v) =>
-                                                setApprovalEditBehavior(v as 'mark_edited' | 'reset_status')
-                                            }
-                                        >
-                                            <SelectTrigger>
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="mark_edited">
-                                                    {t('docs.spaces.approvalEditMark')}
-                                                </SelectItem>
-                                                <SelectItem value="reset_status">
-                                                    {t('docs.spaces.approvalEditReset')}
-                                                </SelectItem>
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-
-                                    <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className="text-xs font-medium text-[var(--text-primary)]">
-                                                {t('docs.spaces.allowPublicLinks')}
-                                            </span>
-                                            <Switch checked={allowPublicLinks} onCheckedChange={setAllowPublicLinks} />
-                                        </div>
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className="text-xs font-medium text-[var(--text-primary)]">
-                                                {t('docs.spaces.allowGuestAccess')}
-                                            </span>
-                                            <Switch checked={allowGuestAccess} onCheckedChange={setAllowGuestAccess} />
-                                        </div>
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className="text-xs font-medium text-[var(--text-primary)]">
-                                                {t('docs.spaces.requireChangeRequests')}
-                                            </span>
-                                            <Switch
+                                    <DialogSection title={t('docs.spaces.sharingHeading')}>
+                                        <div className="[&>div:first-child]:border-t-0 [&>div:first-child]:pt-0">
+                                            <SettingsToggle
+                                                id="space-allow-public-links"
+                                                label={t('docs.spaces.allowPublicLinks')}
+                                                checked={allowPublicLinks}
+                                                onCheckedChange={setAllowPublicLinks}
+                                                className="px-0"
+                                            />
+                                            <SettingsToggle
+                                                id="space-allow-guests"
+                                                label={t('docs.spaces.allowGuestAccess')}
+                                                checked={allowGuestAccess}
+                                                onCheckedChange={setAllowGuestAccess}
+                                                className="px-0"
+                                            />
+                                            <SettingsToggle
+                                                id="space-change-requests"
+                                                label={t('docs.spaces.requireChangeRequests')}
                                                 checked={requireChangeRequests}
                                                 onCheckedChange={setRequireChangeRequests}
                                                 data-testid="space-require-change-requests"
+                                                className="px-0"
                                             />
-                                        </div>
-                                        <div className="flex items-center justify-between gap-2">
-                                            <div className="min-w-0">
-                                                <span
-                                                    id="space-require-approval"
-                                                    className="text-xs font-medium text-[var(--text-primary)]"
-                                                >
-                                                    {t('docs.spaces.requireApprovalToPublish')}
-                                                </span>
-                                                <p className="text-xs text-[var(--text-muted)]">
-                                                    {t('docs.spaces.requireApprovalToPublishHint')}
-                                                </p>
-                                            </div>
-                                            <Switch
+                                            <SettingsToggle
+                                                id="space-require-approval"
+                                                label={t('docs.spaces.requireApprovalToPublish')}
+                                                description={t('docs.spaces.requireApprovalToPublishHint')}
                                                 checked={requireApproval}
                                                 onCheckedChange={(checked) => void changeRequireApproval(checked)}
-                                                aria-labelledby="space-require-approval"
                                                 data-testid="space-require-approval-to-publish"
-                                            />
-                                        </div>
-                                        {requireApproval && linkImpact && linkWarnings(linkImpact, t).length > 0 && (
-                                            <div
-                                                className="rounded-md bg-[var(--warning-bg)] px-2.5 py-1.5 text-xs text-[var(--warning-fg)]"
-                                                role="status"
-                                                data-testid="space-unapproved-public-links"
+                                                className="px-0"
                                             >
-                                                {linkWarnings(linkImpact, t).map((warning) => (
-                                                    <p key={warning}>{warning}</p>
-                                                ))}
-                                            </div>
-                                        )}
-                                    </div>
+                                                {requireApproval &&
+                                                    linkImpact &&
+                                                    linkWarnings(linkImpact, t).length > 0 && (
+                                                        <SettingsNote
+                                                            tone="warning"
+                                                            role="status"
+                                                            data-testid="space-unapproved-public-links"
+                                                        >
+                                                            {linkWarnings(linkImpact, t).map((warning) => (
+                                                                <p key={warning}>{warning}</p>
+                                                            ))}
+                                                        </SettingsNote>
+                                                    )}
+                                            </SettingsToggle>
+                                        </div>
+                                    </DialogSection>
 
-                                    <div className="space-y-2">
-                                        <div className="flex items-center justify-between">
-                                            <Label>{t('docs.spaces.sidebarLinksLabel')}</Label>
+                                    <DialogSection
+                                        title={t('docs.spaces.sidebarLinksLabel')}
+                                        action={
                                             <Button
                                                 type="button"
                                                 variant="outline"
@@ -881,106 +949,103 @@ export function SpaceSettingsModal({
                                                     ])
                                                 }
                                             >
-                                                <Plus className="h-3.5 w-3.5" />
+                                                <Plus className="size-3.5" />
                                                 {t('docs.spaces.addSidebarLink')}
                                             </Button>
-                                        </div>
-                                        {sidebarLinks.map((link) => (
-                                            <div key={link.id} className="flex items-center gap-2">
-                                                <Input
-                                                    value={link.label}
-                                                    placeholder={t('docs.spaces.linkLabelPlaceholder')}
-                                                    onChange={(e) =>
-                                                        setSidebarLinks((prev) =>
-                                                            prev.map((item) =>
-                                                                item.id === link.id
-                                                                    ? { ...item, label: e.target.value }
-                                                                    : item,
-                                                            ),
-                                                        )
-                                                    }
-                                                    className="w-44 text-xs"
-                                                />
-                                                <Input
-                                                    value={link.url}
-                                                    placeholder={t('docs.spaces.linkUrlPlaceholder')}
-                                                    onChange={(e) =>
-                                                        setSidebarLinks((prev) =>
-                                                            prev.map((item) =>
-                                                                item.id === link.id
-                                                                    ? { ...item, url: e.target.value }
-                                                                    : item,
-                                                            ),
-                                                        )
-                                                    }
-                                                    className="flex-1 text-xs"
-                                                />
-                                                <Button
-                                                    type="button"
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    className="h-8 w-8 text-[var(--danger-fg)]"
-                                                    onClick={() =>
-                                                        setSidebarLinks((prev) =>
-                                                            prev.filter((item) => item.id !== link.id),
-                                                        )
-                                                    }
-                                                    aria-label={t('common.remove')}
-                                                >
-                                                    <Trash2 className="h-3.5 w-3.5" />
-                                                </Button>
-                                            </div>
-                                        ))}
-                                    </div>
+                                        }
+                                    >
+                                        {sidebarLinks.length > 0 && (
+                                            <ul className="space-y-3">
+                                                {sidebarLinks.map((link) => (
+                                                    <li key={link.id} className="flex items-center gap-2">
+                                                        <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[12rem_minmax(0,1fr)]">
+                                                            <Input
+                                                                value={link.label}
+                                                                placeholder={t('docs.spaces.linkLabelPlaceholder')}
+                                                                aria-label={t('docs.spaces.linkLabelPlaceholder')}
+                                                                onChange={(e) =>
+                                                                    setSidebarLinks((prev) =>
+                                                                        prev.map((item) =>
+                                                                            item.id === link.id
+                                                                                ? { ...item, label: e.target.value }
+                                                                                : item,
+                                                                        ),
+                                                                    )
+                                                                }
+                                                            />
+                                                            <Input
+                                                                value={link.url}
+                                                                placeholder={t('docs.spaces.linkUrlPlaceholder')}
+                                                                aria-label={t('docs.spaces.linkUrlPlaceholder')}
+                                                                onChange={(e) =>
+                                                                    setSidebarLinks((prev) =>
+                                                                        prev.map((item) =>
+                                                                            item.id === link.id
+                                                                                ? { ...item, url: e.target.value }
+                                                                                : item,
+                                                                        ),
+                                                                    )
+                                                                }
+                                                            />
+                                                        </div>
+                                                        <Button
+                                                            type="button"
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            className="text-[var(--text-muted)] hover:text-[var(--danger-fg)] max-sm:size-10"
+                                                            onClick={() =>
+                                                                setSidebarLinks((prev) =>
+                                                                    prev.filter((item) => item.id !== link.id),
+                                                                )
+                                                            }
+                                                            aria-label={t('common.remove')}
+                                                        >
+                                                            <Trash2 className="size-4" />
+                                                        </Button>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        )}
+                                    </DialogSection>
 
-                                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                                        <div>
-                                            {canDeleteSpace && (
-                                                <Button
-                                                    type="button"
-                                                    variant="ghost"
-                                                    className="text-[var(--danger-fg)] hover:bg-[var(--danger-bg)]"
-                                                    onClick={() => setDeleteConfirmOpen(true)}
-                                                    data-testid="space-delete-trigger"
-                                                >
-                                                    <Trash2 className="h-4 w-4" />
-                                                    {t('docs.spaces.deleteSpace')}
-                                                </Button>
-                                            )}
-                                        </div>
-                                        <div className="flex gap-2">
-                                            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-                                                {t('common.cancel')}
-                                            </Button>
+                                    <DialogActions>
+                                        {canDeleteSpace && (
                                             <Button
-                                                type="submit"
-                                                disabled={savingGeneral || !name.trim()}
-                                                data-testid="space-save-settings"
+                                                type="button"
+                                                variant="ghost"
+                                                className="text-[var(--danger-fg)] hover:bg-[var(--danger-bg)] sm:mr-auto"
+                                                onClick={() => setDeleteConfirmOpen(true)}
+                                                data-testid="space-delete-trigger"
                                             >
-                                                {t('docs.spaces.saveSettings')}
+                                                <Trash2 className="size-4" />
+                                                {t('docs.spaces.deleteSpace')}
                                             </Button>
-                                        </div>
-                                    </div>
+                                        )}
+                                        <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+                                            {t('common.cancel')}
+                                        </Button>
+                                        <Button
+                                            type="submit"
+                                            disabled={savingGeneral || !name.trim()}
+                                            data-testid="space-save-settings"
+                                        >
+                                            {t('docs.spaces.saveSettings')}
+                                        </Button>
+                                    </DialogActions>
                                 </form>
                             </TabsContent>
 
                             <TabsContent value="permissions" className="space-y-4">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <div>
-                                        <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
-                                            <Shield className="h-4 w-4 text-[var(--accent-fg)]" />
-                                            {t('docs.permissions.matrixTitle')}
-                                        </h3>
-                                        <p className="text-xs text-[var(--text-secondary)]">
-                                            {t('docs.permissions.matrixDesc')}
-                                        </p>
-                                    </div>
-                                    <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <p className="min-w-0 flex-1 basis-60 text-xs text-[var(--text-muted)]">
+                                        {t('docs.permissions.matrixDesc')}
+                                    </p>
+                                    <div className="flex flex-wrap items-center gap-2">
                                         {groups.length > 0 && (
                                             <Popover open={groupPickerOpen} onOpenChange={setGroupPickerOpen}>
                                                 <PopoverTrigger asChild>
                                                     <Button type="button" variant="outline" size="sm">
-                                                        <Users className="h-3.5 w-3.5" />
+                                                        <Users className="size-3.5" />
                                                         {t('docs.permissions.addGroup')}
                                                     </Button>
                                                 </PopoverTrigger>
@@ -1011,7 +1076,7 @@ export function SpaceSettingsModal({
                                         <Popover open={userPickerOpen} onOpenChange={setUserPickerOpen}>
                                             <PopoverTrigger asChild>
                                                 <Button type="button" variant="outline" size="sm">
-                                                    <UserPlus className="h-3.5 w-3.5" />
+                                                    <UserPlus className="size-3.5" />
                                                     {t('docs.permissions.addUser')}
                                                 </Button>
                                             </PopoverTrigger>
@@ -1045,64 +1110,56 @@ export function SpaceSettingsModal({
                                     </div>
                                 </div>
 
-                                <div className="overflow-x-auto rounded-lg border border-[var(--border-default)]">
-                                    <table className="w-full text-left text-xs">
-                                        <thead className="border-b border-[var(--border-default)] bg-[var(--bg-surface)] text-[11px] font-semibold text-[var(--text-muted)]">
-                                            <tr>
-                                                <th className="px-3 py-2">{t('docs.permissions.subjectCol')}</th>
-                                                {ALL_PERMISSIONS.map((perm) => (
-                                                    <th key={perm} className="px-2 py-2 text-center">
-                                                        {permissionColumnLabels[perm]}
-                                                    </th>
-                                                ))}
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-[var(--border-subtle)]">
-                                            {permLoading ? (
+                                {permLoading ? (
+                                    <p className="border-t border-[var(--border-subtle)] py-8 text-center text-sm text-[var(--text-muted)]">
+                                        {t('common.loading')}
+                                    </p>
+                                ) : (
+                                    <SettingsTable className="[&_td:first-child]:pl-3 [&_td:last-child]:pr-3 [&_th:first-child]:pl-3 [&_th:last-child]:pr-3">
+                                        <table>
+                                            <thead>
                                                 <tr>
-                                                    <td
-                                                        colSpan={ALL_PERMISSIONS.length + 1}
-                                                        className="px-3 py-4 text-center text-[var(--text-muted)]"
-                                                    >
-                                                        {t('common.loading')}
-                                                    </td>
+                                                    <th>{t('docs.permissions.subjectCol')}</th>
+                                                    {ALL_PERMISSIONS.map((perm) => (
+                                                        <th key={perm} className="text-center">
+                                                            {permissionColumnLabels[perm]}
+                                                        </th>
+                                                    ))}
                                                 </tr>
-                                            ) : (
-                                                permRows.map((row) => (
-                                                    <tr key={row.rowKey} className="hover:bg-[var(--bg-hover)]/40">
-                                                        <td className="px-3 py-2 font-medium text-[var(--text-primary)]">
-                                                            <div className="flex items-center gap-1.5">
-                                                                {row.subject_type === 'group' ? (
-                                                                    <Users className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
-                                                                ) : row.subject_type === 'org_members' ? (
-                                                                    <Globe className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                                                                ) : row.subject_type === 'project_role' ? (
-                                                                    <FolderKanban className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                                                                ) : (
-                                                                    <UserCheck className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                                                                )}
-                                                                <span>{row.label}</span>
-                                                            </div>
-                                                        </td>
-                                                        {ALL_PERMISSIONS.map((perm) => (
-                                                            <td key={perm} className="px-2 py-2 text-center">
-                                                                <Checkbox
-                                                                    checked={row.permissions.has(perm)}
-                                                                    onCheckedChange={() =>
-                                                                        toggleMatrixPerm(row.rowKey, perm)
-                                                                    }
-                                                                    aria-label={`${row.label} — ${permissionColumnLabels[perm]}`}
-                                                                />
+                                            </thead>
+                                            <tbody>
+                                                {permRows.map((row) => {
+                                                    const SubjectIcon = SUBJECT_ICONS[row.subject_type] ?? UserCheck;
+                                                    return (
+                                                        <tr key={row.rowKey}>
+                                                            <td className="min-w-44 font-medium text-[var(--text-primary)]">
+                                                                <div className="flex items-center gap-2">
+                                                                    <SubjectIcon className="size-4 shrink-0 text-[var(--text-muted)]" />
+                                                                    {row.label}
+                                                                </div>
                                                             </td>
-                                                        ))}
-                                                    </tr>
-                                                ))
-                                            )}
-                                        </tbody>
-                                    </table>
-                                </div>
+                                                            {ALL_PERMISSIONS.map((perm) => (
+                                                                <td key={perm} className="text-center">
+                                                                    <label className="-m-2 inline-flex cursor-pointer p-3">
+                                                                        <Checkbox
+                                                                            checked={row.permissions.has(perm)}
+                                                                            onCheckedChange={() =>
+                                                                                toggleMatrixPerm(row.rowKey, perm)
+                                                                            }
+                                                                            aria-label={`${row.label} — ${permissionColumnLabels[perm]}`}
+                                                                        />
+                                                                    </label>
+                                                                </td>
+                                                            ))}
+                                                        </tr>
+                                                    );
+                                                })}
+                                            </tbody>
+                                        </table>
+                                    </SettingsTable>
+                                )}
 
-                                <div className="flex justify-end">
+                                <DialogActions>
                                     <Button
                                         type="button"
                                         disabled={permSaving || permLoading}
@@ -1111,73 +1168,80 @@ export function SpaceSettingsModal({
                                     >
                                         {t('common.save')}
                                     </Button>
-                                </div>
+                                </DialogActions>
                             </TabsContent>
 
-                            <TabsContent value="guests" className="space-y-4">
-                                <div>
-                                    <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
-                                        <Lock className="h-4 w-4 text-[var(--accent-fg)]" />
-                                        {t('docs.guests.title')}
-                                    </h3>
-                                    <p className="text-xs text-[var(--text-secondary)]">
-                                        {t('docs.guests.description')}
-                                    </p>
-                                </div>
-
-                                <form
-                                    onSubmit={(e) => void handleInviteGuest(e)}
-                                    className="grid grid-cols-1 gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:grid-cols-2"
-                                >
-                                    <div className="space-y-1">
-                                        <Label htmlFor="guest-email">{t('docs.guests.inviteEmail')}</Label>
-                                        <Input
+                            <TabsContent value="guests" className="space-y-5">
+                                <form onSubmit={(e) => void handleInviteGuest(e)} className="space-y-3">
+                                    <div>
+                                        <h3 className="text-xs font-semibold text-[var(--text-primary)]">
+                                            {t('docs.guests.inviteButton')}
+                                        </h3>
+                                        <p className="mt-1 text-xs text-[var(--text-muted)]">
+                                            {t('docs.guests.description')}
+                                        </p>
+                                    </div>
+                                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+                                        <SettingsField
                                             id="guest-email"
-                                            type="email"
-                                            required
-                                            value={guestEmail}
-                                            placeholder={t('docs.guests.inviteEmailPlaceholder')}
-                                            onChange={(e) => setGuestEmail(e.target.value)}
-                                            data-testid="guest-invite-email"
-                                        />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label htmlFor="guest-name">{t('docs.guests.inviteName')}</Label>
-                                        <Input
+                                            label={t('docs.guests.inviteEmail')}
+                                            className="lg:col-span-3"
+                                        >
+                                            <Input
+                                                id="guest-email"
+                                                type="email"
+                                                required
+                                                value={guestEmail}
+                                                placeholder={t('docs.guests.inviteEmailPlaceholder')}
+                                                onChange={(e) => setGuestEmail(e.target.value)}
+                                                data-testid="guest-invite-email"
+                                            />
+                                        </SettingsField>
+                                        <SettingsField
                                             id="guest-name"
-                                            value={guestName}
-                                            placeholder={t('docs.guests.inviteNamePlaceholder')}
-                                            onChange={(e) => setGuestName(e.target.value)}
-                                        />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label>{t('docs.guests.scopeLabel')}</Label>
-                                        <Select value={guestScope} onValueChange={setGuestScope}>
-                                            <SelectTrigger data-testid="guest-scope-select">
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value={WHOLE_SPACE_GUEST}>
-                                                    {t('docs.guests.scopeWholeSpace')}
-                                                </SelectItem>
-                                                {eligiblePages.map((p) => (
-                                                    <SelectItem key={p.id} value={String(p.id)}>
-                                                        {(p.icon_emoji ?? '📄') +
-                                                            ' ' +
-                                                            (isUntitled(p.title) ? t('docs.untitled') : p.title)}
+                                            label={t('docs.guests.inviteName')}
+                                            className="lg:col-span-3"
+                                        >
+                                            <Input
+                                                id="guest-name"
+                                                value={guestName}
+                                                placeholder={t('docs.guests.inviteNamePlaceholder')}
+                                                onChange={(e) => setGuestName(e.target.value)}
+                                            />
+                                        </SettingsField>
+                                        <SettingsField
+                                            id="guest-scope"
+                                            label={t('docs.guests.scopeLabel')}
+                                            className="sm:max-lg:col-span-2 lg:col-span-2"
+                                        >
+                                            <Select value={guestScope} onValueChange={setGuestScope}>
+                                                <SelectTrigger id="guest-scope" data-testid="guest-scope-select">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value={WHOLE_SPACE_GUEST}>
+                                                        {t('docs.guests.scopeWholeSpace')}
                                                     </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <div className="space-y-1">
-                                            <Label>{t('docs.guests.roleLabel')}</Label>
+                                                    {eligiblePages.map((p) => (
+                                                        <SelectItem key={p.id} value={String(p.id)}>
+                                                            {(p.icon_emoji ?? '📄') +
+                                                                ' ' +
+                                                                (isUntitled(p.title) ? t('docs.untitled') : p.title)}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </SettingsField>
+                                        <SettingsField
+                                            id="guest-role"
+                                            label={t('docs.guests.roleLabel')}
+                                            className="lg:col-span-2"
+                                        >
                                             <Select
                                                 value={guestRole}
                                                 onValueChange={(v) => setGuestRole(v as SpaceGuestRole)}
                                             >
-                                                <SelectTrigger data-testid="guest-role-select">
+                                                <SelectTrigger id="guest-role" data-testid="guest-role-select">
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
@@ -1192,114 +1256,108 @@ export function SpaceSettingsModal({
                                                     </SelectItem>
                                                 </SelectContent>
                                             </Select>
-                                        </div>
-                                        <div className="space-y-1">
-                                            <Label htmlFor="guest-expires">{t('docs.guests.expiresLabel')}</Label>
+                                        </SettingsField>
+                                        <SettingsField
+                                            id="guest-expires"
+                                            label={t('docs.guests.expiresLabel')}
+                                            className="lg:col-span-2"
+                                        >
                                             <Input
                                                 id="guest-expires"
                                                 type="date"
                                                 value={guestExpiresAt}
                                                 onChange={(e) => setGuestExpiresAt(e.target.value)}
                                             />
-                                        </div>
+                                        </SettingsField>
                                     </div>
-                                    <div className="flex justify-end sm:col-span-2">
+                                    <div className="flex justify-end">
                                         <Button
                                             type="submit"
                                             size="sm"
                                             disabled={invitingGuest || !guestEmail.trim()}
                                             data-testid="guest-invite-submit"
                                         >
-                                            <UserPlus className="h-3.5 w-3.5" />
+                                            <UserPlus className="size-3.5" />
                                             {t('docs.guests.inviteButton')}
                                         </Button>
                                     </div>
                                 </form>
 
-                                {guestsLoading ? (
-                                    <p className="text-xs text-[var(--text-muted)]">{t('common.loading')}</p>
-                                ) : guests.length === 0 ? (
-                                    <p className="text-xs text-[var(--text-muted)]">{t('docs.guests.empty')}</p>
-                                ) : (
-                                    <ul className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-default)]">
-                                        {guests.map((g) => (
-                                            <li
-                                                key={g.id}
-                                                className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs"
-                                            >
-                                                <div className="min-w-0 flex-1">
-                                                    <p className="truncate font-medium text-[var(--text-primary)]">
-                                                        {g.user.name}{' '}
-                                                        <span className="font-normal text-[var(--text-muted)]">
-                                                            ({g.user.email})
+                                <DialogSection title={t('docs.guests.title')}>
+                                    {guestsLoading ? (
+                                        <p className="text-sm text-[var(--text-muted)]">{t('common.loading')}</p>
+                                    ) : guests.length === 0 ? (
+                                        <p className="text-sm text-[var(--text-muted)]">{t('docs.guests.empty')}</p>
+                                    ) : (
+                                        <SettingsRows>
+                                            {guests.map((g) => (
+                                                <SettingsRow
+                                                    key={g.id}
+                                                    className={DIALOG_ROW}
+                                                    title={g.user.name}
+                                                    meta={
+                                                        <span className="text-xs font-normal text-[var(--text-muted)] wrap-anywhere">
+                                                            {g.user.email}
                                                         </span>
-                                                    </p>
-                                                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
-                                                        <Badge variant="outline" className="text-[10px]">
-                                                            {g.role === 'editor'
-                                                                ? t('docs.guests.roleEditor')
-                                                                : g.role === 'commenter'
-                                                                  ? t('docs.guests.roleCommenter')
-                                                                  : t('docs.guests.roleViewer')}
-                                                        </Badge>
-                                                        <span>
-                                                            {g.page_id
-                                                                ? (g.page_title ?? `#${g.page_id}`)
-                                                                : t('docs.guests.scopeWholeSpace')}
-                                                        </span>
-                                                        <span>·</span>
-                                                        <span>
-                                                            {g.expires_at
-                                                                ? t('docs.guests.expiresAt', {
-                                                                      date: new Date(g.expires_at).toLocaleDateString(
-                                                                          locale === 'vi' ? 'vi-VN' : 'en-US',
-                                                                      ),
-                                                                  })
-                                                                : t('docs.guests.noExpiry')}
-                                                        </span>
-                                                    </div>
-                                                </div>
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="ghost"
-                                                    className="h-7 text-xs text-[var(--danger-fg)]"
-                                                    onClick={() => void handleRevokeGuest(g.id)}
-                                                    data-testid={`guest-revoke-${g.id}`}
-                                                >
-                                                    {t('docs.guests.revoke')}
-                                                </Button>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                )}
+                                                    }
+                                                    description={[
+                                                        g.role === 'editor'
+                                                            ? t('docs.guests.roleEditor')
+                                                            : g.role === 'commenter'
+                                                              ? t('docs.guests.roleCommenter')
+                                                              : t('docs.guests.roleViewer'),
+                                                        g.page_id
+                                                            ? (g.page_title ?? `#${g.page_id}`)
+                                                            : t('docs.guests.scopeWholeSpace'),
+                                                        g.expires_at
+                                                            ? t('docs.guests.expiresAt', {
+                                                                  date: new Date(g.expires_at).toLocaleDateString(
+                                                                      locale === 'vi' ? 'vi-VN' : 'en-US',
+                                                                  ),
+                                                              })
+                                                            : t('docs.guests.noExpiry'),
+                                                    ].join(' · ')}
+                                                    actions={
+                                                        <Button
+                                                            type="button"
+                                                            size="sm"
+                                                            variant="ghost"
+                                                            className="hover:text-[var(--danger-fg)]"
+                                                            aria-label={`${t('docs.guests.revoke')}: ${g.user.name}`}
+                                                            onClick={() => setGuestToRevoke(g)}
+                                                            data-testid={`guest-revoke-${g.id}`}
+                                                        >
+                                                            {t('docs.guests.revoke')}
+                                                        </Button>
+                                                    }
+                                                />
+                                            ))}
+                                        </SettingsRows>
+                                    )}
+                                </DialogSection>
                             </TabsContent>
 
-                            <TabsContent value="retention" className="space-y-4">
-                                <div>
-                                    <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
-                                        <Layers className="h-4 w-4 text-[var(--accent-fg)]" />
-                                        {t('docs.retention.title')}
-                                    </h3>
-                                    <p className="text-xs text-[var(--text-secondary)]">
-                                        {t('docs.retention.description')}
-                                    </p>
-                                </div>
-
+                            <TabsContent value="retention">
                                 {retLoading ? (
-                                    <p className="text-xs text-[var(--text-muted)]">{t('common.loading')}</p>
+                                    <p className="py-8 text-center text-sm text-[var(--text-muted)]">
+                                        {t('common.loading')}
+                                    </p>
                                 ) : (
-                                    <form onSubmit={(e) => void handleSaveRetention(e)} className="space-y-3">
-                                        <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5">
-                                            <span className="text-xs font-medium text-[var(--text-primary)]">
-                                                {t('docs.retention.enableLabel')}
-                                            </span>
-                                            <Switch checked={retEnabled} onCheckedChange={setRetEnabled} />
-                                        </div>
-
-                                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                                            <div className="space-y-1">
-                                                <Label htmlFor="ret-trash">{t('docs.retention.trashDaysLabel')}</Label>
+                                    <form onSubmit={(e) => void handleSaveRetention(e)} className="space-y-4">
+                                        <SettingsToggle
+                                            id="ret-enabled"
+                                            label={t('docs.retention.enableLabel')}
+                                            description={t('docs.retention.description')}
+                                            checked={retEnabled}
+                                            onCheckedChange={setRetEnabled}
+                                            className="border-t-0 px-0 pt-0"
+                                        />
+                                        <div className="grid gap-4 border-t border-[var(--border-subtle)] pt-4 sm:grid-cols-3">
+                                            <SettingsField
+                                                id="ret-trash"
+                                                label={t('docs.retention.trashDaysLabel')}
+                                                className="flex flex-col justify-between"
+                                            >
                                                 <Input
                                                     id="ret-trash"
                                                     type="number"
@@ -1310,9 +1368,12 @@ export function SpaceSettingsModal({
                                                     placeholder={t('docs.retention.daysPlaceholder')}
                                                     onChange={(e) => setRetTrashDays(e.target.value)}
                                                 />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <Label htmlFor="ret-draft">{t('docs.retention.draftDaysLabel')}</Label>
+                                            </SettingsField>
+                                            <SettingsField
+                                                id="ret-draft"
+                                                label={t('docs.retention.draftDaysLabel')}
+                                                className="flex flex-col justify-between"
+                                            >
                                                 <Input
                                                     id="ret-draft"
                                                     type="number"
@@ -1323,11 +1384,12 @@ export function SpaceSettingsModal({
                                                     placeholder={t('docs.retention.daysPlaceholder')}
                                                     onChange={(e) => setRetDraftDays(e.target.value)}
                                                 />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <Label htmlFor="ret-archive">
-                                                    {t('docs.retention.archiveDaysLabel')}
-                                                </Label>
+                                            </SettingsField>
+                                            <SettingsField
+                                                id="ret-archive"
+                                                label={t('docs.retention.archiveDaysLabel')}
+                                                className="flex flex-col justify-between"
+                                            >
                                                 <Input
                                                     id="ret-archive"
                                                     type="number"
@@ -1338,19 +1400,18 @@ export function SpaceSettingsModal({
                                                     placeholder={t('docs.retention.daysPlaceholder')}
                                                     onChange={(e) => setRetArchiveDays(e.target.value)}
                                                 />
-                                            </div>
+                                            </SettingsField>
                                         </div>
-
-                                        <div className="flex justify-end">
+                                        <DialogActions>
                                             <Button type="submit" disabled={retSaving} data-testid="retention-save-btn">
                                                 {t('docs.retention.savePolicy')}
                                             </Button>
-                                        </div>
+                                        </DialogActions>
                                     </form>
                                 )}
                             </TabsContent>
 
-                            <TabsContent value="git-sync" className="space-y-4">
+                            <TabsContent value="git-sync">
                                 {space?.id && space?.key ? (
                                     <GitSyncSettingsTab
                                         space={{
@@ -1361,7 +1422,7 @@ export function SpaceSettingsModal({
                                         canManage={true}
                                     />
                                 ) : (
-                                    <p className="text-xs text-[var(--text-muted)]">
+                                    <p className="py-8 text-center text-sm text-[var(--text-muted)]">
                                         {t('docs.retention.selectSpaceHint')}
                                     </p>
                                 )}
@@ -1381,15 +1442,26 @@ export function SpaceSettingsModal({
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-                        <AlertDialogAction
-                            onClick={() => void handleDeleteSpace()}
-                            className="bg-[var(--danger-fg)] text-white hover:bg-[var(--danger-fg)]/90"
-                        >
+                        <AlertDialogAction onClick={() => void handleDeleteSpace()}>
                             {t('common.delete')}
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
+
+            <ConfirmDialog
+                open={guestToRevoke !== null}
+                onOpenChange={(next) => !next && setGuestToRevoke(null)}
+                title={`${t('docs.guests.revoke')}: ${guestToRevoke?.user.name ?? ''}`}
+                description={t('docs.guests.revokeConfirm')}
+                confirmLabel={t('docs.guests.revoke')}
+                cancelLabel={t('common.cancel')}
+                destructive
+                onConfirm={() => {
+                    if (guestToRevoke) void handleRevokeGuest(guestToRevoke.id);
+                    setGuestToRevoke(null);
+                }}
+            />
         </>
     );
 }

@@ -1,21 +1,18 @@
 import { Head, Link } from '@inertiajs/react';
+import { Building2, ExternalLink, FolderKanban, Layers, Search, Users } from 'lucide-react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { StatTile } from '@/components/admin/StatTile';
 import {
-    Building2,
-    CheckCircle2,
-    ExternalLink,
-    FolderKanban,
-    Layers,
-    Search,
-    ShieldCheck,
-    Users,
-    UsersRound,
-} from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+    SettingsCard,
+    SettingsEmpty,
+    SettingsRow,
+    SettingsRows,
+    SettingsTable,
+} from '@/components/settings/SettingsPrimitives';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { useTranslation } from '@/i18n';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import { type SystemOverviewTab, SystemSettingsLayout } from '@/layouts/SystemSettingsLayout';
 
 interface SystemOverviewSummary {
@@ -88,6 +85,36 @@ function formatDate(raw: string): string {
     const parsed = new Date(raw);
     if (Number.isNaN(parsed.getTime())) return raw.slice(0, 10);
     return parsed.toLocaleDateString();
+}
+
+const AUTH_SOURCES: Record<string, TranslationKey> = {
+    local: 'systemSettings.overview.authSources.local',
+    social: 'systemSettings.overview.authSources.social',
+    oidc: 'systemSettings.overview.authSources.oidc',
+    ldap: 'systemSettings.overview.authSources.ldap',
+    agent: 'systemSettings.overview.authSources.agent',
+    historical: 'systemSettings.overview.authSources.historical',
+};
+
+const TEMPLATES: Record<string, TranslationKey> = { scrum: 'projects.scrum', kanban: 'projects.kanban' };
+
+function RecordsTable({ headings, empty, children }: { headings: string[]; empty: boolean; children: ReactNode }) {
+    const { t } = useTranslation();
+    if (empty) return <SettingsEmpty>{t('orgAdmin.overview.emptyState')}</SettingsEmpty>;
+    return (
+        <SettingsTable className="[&_table]:min-w-[40rem]">
+            <table>
+                <thead>
+                    <tr>
+                        {headings.map((heading) => (
+                            <th key={heading}>{heading}</th>
+                        ))}
+                    </tr>
+                </thead>
+                <tbody>{children}</tbody>
+            </table>
+        </SettingsTable>
+    );
 }
 
 export default function SystemOverview({
@@ -198,92 +225,44 @@ export default function SystemOverview({
             onSelectOverviewTab={selectTab}
             title={currentHeader.title}
             subtitle={currentHeader.subtitle}
-            maxWidth="max-w-6xl"
         >
             <Head title={`${currentHeader.title} — ${t('nav.systemSettings')}`} />
 
             {activeTab === 'dashboard' && (
                 <div className="space-y-6" data-testid="system-overview-dashboard">
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                        <button
-                            type="button"
+                        <StatTile
+                            icon={Building2}
+                            label={t('orgAdmin.overview.totalOrganizations')}
+                            value={summary.organizations_count}
+                            hint={`${summary.groups_count} ${t('orgAdmin.overview.totalGroups').toLowerCase()}`}
                             onClick={() => selectTab('organizations')}
-                            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4 text-left transition-colors hover:border-[var(--accent-primary)]/50 cursor-pointer"
-                        >
-                            <div className="flex items-center justify-between text-xs font-medium text-[var(--text-muted)]">
-                                <span>{t('orgAdmin.overview.totalOrganizations')}</span>
-                                <Building2 className="size-4 text-[var(--accent-fg)]" />
-                            </div>
-                            <p className="mt-2 text-2xl font-bold text-[var(--text-primary)]">
-                                {summary.organizations_count}
-                            </p>
-                            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                                {summary.groups_count} {t('orgAdmin.overview.totalGroups').toLowerCase()}
-                            </p>
-                        </button>
-
-                        <button
-                            type="button"
+                        />
+                        <StatTile
+                            icon={FolderKanban}
+                            label={t('orgAdmin.overview.totalProjects')}
+                            value={summary.projects_count}
+                            hint={t('orgAdmin.overview.archivedCount', { count: summary.archived_projects_count })}
                             onClick={() => selectTab('projects')}
-                            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4 text-left transition-colors hover:border-[var(--accent-primary)]/50 cursor-pointer"
-                        >
-                            <div className="flex items-center justify-between text-xs font-medium text-[var(--text-muted)]">
-                                <span>{t('orgAdmin.overview.totalProjects')}</span>
-                                <FolderKanban className="size-4 text-[var(--accent-fg)]" />
-                            </div>
-                            <p className="mt-2 text-2xl font-bold text-[var(--text-primary)]">
-                                {summary.projects_count}
-                            </p>
-                            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                                {t('orgAdmin.overview.archivedCount').replace(
-                                    '{count}',
-                                    String(summary.archived_projects_count),
-                                )}
-                            </p>
-                        </button>
-
-                        <button
-                            type="button"
+                        />
+                        <StatTile
+                            icon={Users}
+                            label={t('orgAdmin.overview.totalUsers')}
+                            value={summary.users_count}
+                            hint={`${t('orgAdmin.overview.superAdminCount', { count: summary.super_admins_count })} · ${t('orgAdmin.overview.suspendedCount', { count: summary.suspended_users_count })}`}
                             onClick={() => selectTab('users')}
-                            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4 text-left transition-colors hover:border-[var(--accent-primary)]/50 cursor-pointer"
-                        >
-                            <div className="flex items-center justify-between text-xs font-medium text-[var(--text-muted)]">
-                                <span>{t('orgAdmin.overview.totalUsers')}</span>
-                                <Users className="size-4 text-[var(--accent-fg)]" />
-                            </div>
-                            <p className="mt-2 text-2xl font-bold text-[var(--text-primary)]">{summary.users_count}</p>
-                            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                                {t('orgAdmin.overview.superAdminCount').replace(
-                                    '{count}',
-                                    String(summary.super_admins_count),
-                                )}{' '}
-                                ·{' '}
-                                {t('orgAdmin.overview.suspendedCount').replace(
-                                    '{count}',
-                                    String(summary.suspended_users_count),
-                                )}
-                            </p>
-                        </button>
-
-                        <div className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4">
-                            <div className="flex items-center justify-between text-xs font-medium text-[var(--text-muted)]">
-                                <span>{t('orgAdmin.overview.totalIssues')}</span>
-                                <Layers className="size-4 text-[var(--accent-fg)]" />
-                            </div>
-                            <p className="mt-2 text-2xl font-bold text-[var(--text-primary)]">{summary.issues_count}</p>
-                            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                                {summary.groups_count} {t('orgAdmin.overview.totalGroups').toLowerCase()}
-                            </p>
-                        </div>
+                        />
+                        <StatTile
+                            icon={Layers}
+                            label={t('orgAdmin.overview.totalIssues')}
+                            value={summary.issues_count}
+                        />
                     </div>
 
-                    <div className="grid gap-6 lg:grid-cols-2">
-                        <Card>
-                            <CardHeader className="flex flex-row items-center justify-between">
-                                <CardTitle className="flex items-center gap-2 text-sm">
-                                    <Building2 className="size-4 text-[var(--accent-fg)]" />
-                                    <span>{t('orgAdmin.overview.recentOrganizations')}</span>
-                                </CardTitle>
+                    <div className="grid items-start gap-6 lg:grid-cols-2">
+                        <SettingsCard
+                            title={t('orgAdmin.overview.recentOrganizations')}
+                            action={
                                 <Button
                                     type="button"
                                     size="sm"
@@ -292,339 +271,247 @@ export default function SystemOverview({
                                 >
                                     {t('orgAdmin.overview.viewAll')}
                                 </Button>
-                            </CardHeader>
-                            <CardContent className="divide-y divide-[var(--border-subtle)]">
-                                {organizations.slice(0, 5).map((org) => (
-                                    <div key={org.id} className="flex items-center justify-between gap-3 py-2.5">
-                                        <div className="min-w-0">
-                                            <p className="truncate text-sm font-medium text-[var(--text-primary)]">
-                                                {org.name}
-                                            </p>
-                                            <p className="truncate font-mono text-xs text-[var(--text-muted)]">
-                                                /{org.slug}
-                                            </p>
-                                        </div>
-                                        <div className="flex shrink-0 items-center gap-2 text-xs text-[var(--text-muted)]">
-                                            <Badge variant="outline">{org.members_count} members</Badge>
-                                            <Badge variant="default">{org.projects_count} projects</Badge>
-                                        </div>
-                                    </div>
-                                ))}
-                                {organizations.length === 0 && (
-                                    <p className="py-4 text-center text-xs text-[var(--text-muted)]">
-                                        {t('orgAdmin.overview.emptyState')}
-                                    </p>
-                                )}
-                            </CardContent>
-                        </Card>
+                            }
+                        >
+                            {organizations.length === 0 ? (
+                                <SettingsEmpty>{t('orgAdmin.overview.emptyState')}</SettingsEmpty>
+                            ) : (
+                                <SettingsRows>
+                                    {organizations.slice(0, 5).map((org) => (
+                                        <SettingsRow
+                                            key={org.id}
+                                            title={org.name}
+                                            description={<span className="font-mono">/{org.slug}</span>}
+                                            actions={
+                                                <span className="text-xs text-[var(--text-muted)]">
+                                                    {t('systemSettings.overview.membersCount', {
+                                                        count: org.members_count,
+                                                    })}{' '}
+                                                    ·{' '}
+                                                    {t('systemSettings.overview.projectsCount', {
+                                                        count: org.projects_count,
+                                                    })}
+                                                </span>
+                                            }
+                                        />
+                                    ))}
+                                </SettingsRows>
+                            )}
+                        </SettingsCard>
 
-                        <Card>
-                            <CardHeader className="flex flex-row items-center justify-between">
-                                <CardTitle className="flex items-center gap-2 text-sm">
-                                    <Users className="size-4 text-[var(--accent-fg)]" />
-                                    <span>{t('orgAdmin.overview.recentUsers')}</span>
-                                </CardTitle>
+                        <SettingsCard
+                            title={t('orgAdmin.overview.recentUsers')}
+                            action={
                                 <Button type="button" size="sm" variant="ghost" onClick={() => selectTab('users')}>
                                     {t('orgAdmin.overview.viewAll')}
                                 </Button>
-                            </CardHeader>
-                            <CardContent className="divide-y divide-[var(--border-subtle)]">
-                                {users.slice(0, 5).map((u) => (
-                                    <div key={u.id} className="flex items-center justify-between gap-3 py-2.5">
-                                        <div className="min-w-0">
-                                            <p className="truncate text-sm font-medium text-[var(--text-primary)]">
-                                                {u.name}
-                                            </p>
-                                            <p className="truncate text-xs text-[var(--text-muted)]">{u.email}</p>
-                                        </div>
-                                        <div className="flex shrink-0 items-center gap-1.5">
-                                            {u.is_super_admin && (
-                                                <Badge variant="primary">{t('orgAdmin.overview.superAdmin')}</Badge>
-                                            )}
-                                            {u.suspended_at && (
-                                                <Badge variant="danger">{t('orgAdmin.overview.suspended')}</Badge>
-                                            )}
-                                        </div>
-                                    </div>
-                                ))}
-                                {users.length === 0 && (
-                                    <p className="py-4 text-center text-xs text-[var(--text-muted)]">
-                                        {t('orgAdmin.overview.emptyState')}
-                                    </p>
-                                )}
-                            </CardContent>
-                        </Card>
+                            }
+                        >
+                            {users.length === 0 ? (
+                                <SettingsEmpty>{t('orgAdmin.overview.emptyState')}</SettingsEmpty>
+                            ) : (
+                                <SettingsRows>
+                                    {users.slice(0, 5).map((u) => (
+                                        <SettingsRow
+                                            key={u.id}
+                                            title={u.name}
+                                            meta={
+                                                <>
+                                                    {u.is_super_admin && (
+                                                        <Badge variant="primary">
+                                                            {t('orgAdmin.overview.superAdmin')}
+                                                        </Badge>
+                                                    )}
+                                                    {u.suspended_at && (
+                                                        <Badge variant="danger">
+                                                            {t('orgAdmin.overview.suspended')}
+                                                        </Badge>
+                                                    )}
+                                                </>
+                                            }
+                                            description={u.email}
+                                        />
+                                    ))}
+                                </SettingsRows>
+                            )}
+                        </SettingsCard>
                     </div>
                 </div>
             )}
 
             {activeTab !== 'dashboard' && (
-                <div className="space-y-4">
-                    <div className="relative max-w-sm">
-                        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--text-muted)]" />
-                        <Input
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            placeholder={t('orgAdmin.overview.searchPlaceholder')}
-                            className="pl-9 text-sm"
-                        />
+                <SettingsCard>
+                    <div className="px-5 py-4">
+                        <div className="relative max-w-sm">
+                            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--text-muted)]" />
+                            <Input
+                                value={search}
+                                onChange={(e) => setSearch(e.target.value)}
+                                placeholder={t('orgAdmin.overview.searchPlaceholder')}
+                                aria-label={t('orgAdmin.overview.searchPlaceholder')}
+                                className="pl-9"
+                            />
+                        </div>
                     </div>
 
                     {activeTab === 'organizations' && (
-                        <Card>
-                            <div className="overflow-x-auto">
-                                <table className="w-full text-left text-sm">
-                                    <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-muted)]">
-                                        <tr>
-                                            <th className="px-4 py-3 font-medium">Organization</th>
-                                            <th className="px-4 py-3 font-medium">Slug</th>
-                                            <th className="px-4 py-3 font-medium">Members</th>
-                                            <th className="px-4 py-3 font-medium">Projects</th>
-                                            <th className="px-4 py-3 font-medium">Security</th>
-                                            <th className="px-4 py-3 font-medium">Created</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-[var(--border-subtle)]">
-                                        {filteredOrgs.map((org) => (
-                                            <tr key={org.id} className="hover:bg-[var(--bg-surface)]/50">
-                                                <td className="px-4 py-3 font-medium text-[var(--text-primary)]">
-                                                    {org.name}
-                                                </td>
-                                                <td className="px-4 py-3 font-mono text-xs text-[var(--text-muted)]">
-                                                    /{org.slug}
-                                                </td>
-                                                <td className="px-4 py-3">{org.members_count}</td>
-                                                <td className="px-4 py-3">{org.projects_count}</td>
-                                                <td className="px-4 py-3">
-                                                    {org.require_two_factor ? (
-                                                        <Badge variant="success">
-                                                            {t('orgAdmin.overview.twoFactorRequired')}
-                                                        </Badge>
-                                                    ) : (
-                                                        <span className="text-xs text-[var(--text-muted)]">—</span>
-                                                    )}
-                                                </td>
-                                                <td className="px-4 py-3 text-xs text-[var(--text-muted)]">
-                                                    {formatDate(org.created_at)}
-                                                </td>
-                                            </tr>
-                                        ))}
-                                        {filteredOrgs.length === 0 && (
-                                            <tr>
-                                                <td
-                                                    colSpan={6}
-                                                    className="px-4 py-8 text-center text-sm text-[var(--text-muted)]"
-                                                >
-                                                    {t('orgAdmin.overview.emptyState')}
-                                                </td>
-                                            </tr>
+                        <RecordsTable
+                            empty={filteredOrgs.length === 0}
+                            headings={[
+                                t('systemSettings.overview.organization'),
+                                t('systemSettings.overview.slug'),
+                                t('orgAdmin.overview.members'),
+                                t('orgAdmin.overview.projects'),
+                                t('systemSettings.overview.security'),
+                                t('systemSettings.overview.created'),
+                            ]}
+                        >
+                            {filteredOrgs.map((org) => (
+                                <tr key={org.id}>
+                                    <td className="font-medium">{org.name}</td>
+                                    <td className="font-mono text-xs text-[var(--text-muted)]">/{org.slug}</td>
+                                    <td>{org.members_count}</td>
+                                    <td>{org.projects_count}</td>
+                                    <td>
+                                        {org.require_two_factor ? (
+                                            <Badge variant="success">{t('orgAdmin.overview.twoFactorRequired')}</Badge>
+                                        ) : (
+                                            <span className="text-xs text-[var(--text-muted)]">—</span>
                                         )}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </Card>
+                                    </td>
+                                    <td className="text-xs whitespace-nowrap text-[var(--text-muted)]">
+                                        {formatDate(org.created_at)}
+                                    </td>
+                                </tr>
+                            ))}
+                        </RecordsTable>
                     )}
 
                     {activeTab === 'projects' && (
-                        <Card>
-                            <div className="overflow-x-auto">
-                                <table className="w-full text-left text-sm">
-                                    <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-muted)]">
-                                        <tr>
-                                            <th className="px-4 py-3 font-medium">Key</th>
-                                            <th className="px-4 py-3 font-medium">Project</th>
-                                            <th className="px-4 py-3 font-medium">Organization</th>
-                                            <th className="px-4 py-3 font-medium">Template</th>
-                                            <th className="px-4 py-3 font-medium">Issues</th>
-                                            <th className="px-4 py-3 font-medium">Status</th>
-                                            <th className="px-4 py-3 font-medium text-right">Actions</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-[var(--border-subtle)]">
-                                        {filteredProjects.map((p) => (
-                                            <tr key={p.id} className="hover:bg-[var(--bg-surface)]/50">
-                                                <td className="px-4 py-3 font-mono text-xs font-semibold text-[var(--accent-fg)]">
-                                                    {p.key}
-                                                </td>
-                                                <td className="px-4 py-3 font-medium text-[var(--text-primary)]">
-                                                    {p.name}
-                                                </td>
-                                                <td className="px-4 py-3 text-xs text-[var(--text-secondary)]">
-                                                    {p.organization_name}
-                                                </td>
-                                                <td className="px-4 py-3">
-                                                    <Badge variant="outline" className="capitalize">
-                                                        {p.template}
-                                                    </Badge>
-                                                </td>
-                                                <td className="px-4 py-3">{p.issue_counter}</td>
-                                                <td className="px-4 py-3">
-                                                    {p.archived_at ? (
-                                                        <Badge variant="warning">
-                                                            {t('orgAdmin.overview.archived')}
-                                                        </Badge>
-                                                    ) : (
-                                                        <Badge variant="success">{t('orgAdmin.overview.active')}</Badge>
-                                                    )}
-                                                </td>
-                                                <td className="px-4 py-3 text-right">
-                                                    <Link
-                                                        href={`/projects/${p.id}/issues`}
-                                                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-fg)] hover:underline"
-                                                    >
-                                                        <span>{t('orgAdmin.overview.openProject')}</span>
-                                                        <ExternalLink className="size-3" />
-                                                    </Link>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                        {filteredProjects.length === 0 && (
-                                            <tr>
-                                                <td
-                                                    colSpan={7}
-                                                    className="px-4 py-8 text-center text-sm text-[var(--text-muted)]"
-                                                >
-                                                    {t('orgAdmin.overview.emptyState')}
-                                                </td>
-                                            </tr>
+                        <RecordsTable
+                            empty={filteredProjects.length === 0}
+                            headings={[
+                                t('systemSettings.overview.key'),
+                                t('systemSettings.overview.project'),
+                                t('systemSettings.overview.organization'),
+                                t('projects.templateLabel'),
+                                t('orgAdmin.overview.totalIssues'),
+                                t('systemSettings.overview.status'),
+                                t('systemSettings.overview.actions'),
+                            ]}
+                        >
+                            {filteredProjects.map((p) => (
+                                <tr key={p.id}>
+                                    <td className="font-mono text-xs font-semibold text-[var(--accent-fg)]">{p.key}</td>
+                                    <td className="font-medium">{p.name}</td>
+                                    <td className="text-xs text-[var(--text-secondary)]">{p.organization_name}</td>
+                                    <td className="text-xs text-[var(--text-secondary)]">
+                                        {TEMPLATES[p.template] ? t(TEMPLATES[p.template]) : p.template}
+                                    </td>
+                                    <td>{p.issue_counter}</td>
+                                    <td>
+                                        {p.archived_at ? (
+                                            <Badge variant="warning">{t('orgAdmin.overview.archived')}</Badge>
+                                        ) : (
+                                            <span className="text-xs text-[var(--text-secondary)]">
+                                                {t('orgAdmin.overview.active')}
+                                            </span>
                                         )}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </Card>
+                                    </td>
+                                    <td>
+                                        <Link
+                                            href={`/projects/${p.id}/issues`}
+                                            className="inline-flex items-center gap-1 py-1.5 text-xs font-medium text-[var(--accent-fg)] hover:underline"
+                                        >
+                                            <span>{t('orgAdmin.overview.openProject')}</span>
+                                            <ExternalLink className="size-3" />
+                                        </Link>
+                                    </td>
+                                </tr>
+                            ))}
+                        </RecordsTable>
                     )}
 
                     {activeTab === 'users' && (
-                        <Card>
-                            <div className="overflow-x-auto">
-                                <table className="w-full text-left text-sm">
-                                    <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-muted)]">
-                                        <tr>
-                                            <th className="px-4 py-3 font-medium">User</th>
-                                            <th className="px-4 py-3 font-medium">Role & Status</th>
-                                            <th className="px-4 py-3 font-medium">Auth</th>
-                                            <th className="px-4 py-3 font-medium">Orgs</th>
-                                            <th className="px-4 py-3 font-medium">Created</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-[var(--border-subtle)]">
-                                        {filteredUsers.map((u) => (
-                                            <tr key={u.id} className="hover:bg-[var(--bg-surface)]/50">
-                                                <td className="px-4 py-3">
-                                                    <p className="font-medium text-[var(--text-primary)]">{u.name}</p>
-                                                    <p className="text-xs text-[var(--text-muted)]">{u.email}</p>
-                                                </td>
-                                                <td className="px-4 py-3">
-                                                    <div className="flex flex-wrap items-center gap-1.5">
-                                                        {u.is_super_admin && (
-                                                            <Badge variant="primary">
-                                                                <ShieldCheck className="size-3" />
-                                                                {t('orgAdmin.overview.superAdmin')}
-                                                            </Badge>
-                                                        )}
-                                                        {u.suspended_at ? (
-                                                            <Badge variant="danger">
-                                                                {t('orgAdmin.overview.suspended')}
-                                                            </Badge>
-                                                        ) : (
-                                                            <Badge variant="success">
-                                                                <CheckCircle2 className="size-3" />
-                                                                {t('orgAdmin.overview.active')}
-                                                            </Badge>
-                                                        )}
-                                                        {u.two_factor_enabled && (
-                                                            <Badge variant="outline">
-                                                                {t('orgAdmin.overview.twoFactorEnabled')}
-                                                            </Badge>
-                                                        )}
-                                                    </div>
-                                                </td>
-                                                <td className="px-4 py-3 font-mono text-xs text-[var(--text-muted)]">
-                                                    {u.auth_source}
-                                                </td>
-                                                <td className="px-4 py-3">{u.organizations_count}</td>
-                                                <td className="px-4 py-3 text-xs text-[var(--text-muted)]">
-                                                    {formatDate(u.created_at)}
-                                                </td>
-                                            </tr>
-                                        ))}
-                                        {filteredUsers.length === 0 && (
-                                            <tr>
-                                                <td
-                                                    colSpan={5}
-                                                    className="px-4 py-8 text-center text-sm text-[var(--text-muted)]"
-                                                >
-                                                    {t('orgAdmin.overview.emptyState')}
-                                                </td>
-                                            </tr>
-                                        )}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </Card>
+                        <RecordsTable
+                            empty={filteredUsers.length === 0}
+                            headings={[
+                                t('systemSettings.overview.user'),
+                                t('systemSettings.overview.status'),
+                                t('systemSettings.overview.signIn'),
+                                t('orgAdmin.overview.organizations'),
+                                t('systemSettings.overview.created'),
+                            ]}
+                        >
+                            {filteredUsers.map((u) => (
+                                <tr key={u.id}>
+                                    <td>
+                                        <p className="font-medium">{u.name}</p>
+                                        <p className="text-xs text-[var(--text-muted)]">{u.email}</p>
+                                    </td>
+                                    <td>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            {u.suspended_at ? (
+                                                <Badge variant="danger">{t('orgAdmin.overview.suspended')}</Badge>
+                                            ) : (
+                                                <span className="text-xs text-[var(--text-secondary)]">
+                                                    {t('orgAdmin.overview.active')}
+                                                </span>
+                                            )}
+                                            {u.is_super_admin && (
+                                                <Badge variant="primary">{t('orgAdmin.overview.superAdmin')}</Badge>
+                                            )}
+                                            {u.two_factor_enabled && (
+                                                <Badge variant="outline">
+                                                    {t('orgAdmin.overview.twoFactorEnabled')}
+                                                </Badge>
+                                            )}
+                                        </div>
+                                    </td>
+                                    <td className="text-xs text-[var(--text-secondary)]">
+                                        {AUTH_SOURCES[u.auth_source] ? t(AUTH_SOURCES[u.auth_source]) : u.auth_source}
+                                    </td>
+                                    <td>{u.organizations_count}</td>
+                                    <td className="text-xs whitespace-nowrap text-[var(--text-muted)]">
+                                        {formatDate(u.created_at)}
+                                    </td>
+                                </tr>
+                            ))}
+                        </RecordsTable>
                     )}
 
                     {activeTab === 'groups' && (
-                        <Card>
-                            <div className="overflow-x-auto">
-                                <table className="w-full text-left text-sm">
-                                    <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-muted)]">
-                                        <tr>
-                                            <th className="px-4 py-3 font-medium">Group</th>
-                                            <th className="px-4 py-3 font-medium">Organization</th>
-                                            <th className="px-4 py-3 font-medium">Members</th>
-                                            <th className="px-4 py-3 font-medium">Type</th>
-                                            <th className="px-4 py-3 font-medium">Created</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-[var(--border-subtle)]">
-                                        {filteredGroups.map((g) => (
-                                            <tr key={g.id} className="hover:bg-[var(--bg-surface)]/50">
-                                                <td className="px-4 py-3">
-                                                    <div className="flex items-center gap-2">
-                                                        <UsersRound className="size-3.5 text-[var(--text-muted)]" />
-                                                        <span className="font-medium text-[var(--text-primary)]">
-                                                            {g.name}
-                                                        </span>
-                                                    </div>
-                                                    <p className="font-mono text-xs text-[var(--text-muted)]">
-                                                        {g.slug}
-                                                    </p>
-                                                </td>
-                                                <td className="px-4 py-3 text-xs text-[var(--text-secondary)]">
-                                                    {g.organization_name}
-                                                </td>
-                                                <td className="px-4 py-3">{g.members_count}</td>
-                                                <td className="px-4 py-3">
-                                                    {g.is_system ? (
-                                                        <Badge variant="default">
-                                                            {t('orgAdmin.overview.systemGroup')}
-                                                        </Badge>
-                                                    ) : (
-                                                        <Badge variant="outline">Custom</Badge>
-                                                    )}
-                                                </td>
-                                                <td className="px-4 py-3 text-xs text-[var(--text-muted)]">
-                                                    {formatDate(g.created_at)}
-                                                </td>
-                                            </tr>
-                                        ))}
-                                        {filteredGroups.length === 0 && (
-                                            <tr>
-                                                <td
-                                                    colSpan={5}
-                                                    className="px-4 py-8 text-center text-sm text-[var(--text-muted)]"
-                                                >
-                                                    {t('orgAdmin.overview.emptyState')}
-                                                </td>
-                                            </tr>
-                                        )}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </Card>
+                        <RecordsTable
+                            empty={filteredGroups.length === 0}
+                            headings={[
+                                t('systemSettings.overview.group'),
+                                t('systemSettings.overview.organization'),
+                                t('orgAdmin.overview.members'),
+                                t('systemSettings.overview.type'),
+                                t('systemSettings.overview.created'),
+                            ]}
+                        >
+                            {filteredGroups.map((g) => (
+                                <tr key={g.id}>
+                                    <td>
+                                        <p className="font-medium">{g.name}</p>
+                                        <p className="font-mono text-xs text-[var(--text-muted)]">{g.slug}</p>
+                                    </td>
+                                    <td className="text-xs text-[var(--text-secondary)]">{g.organization_name}</td>
+                                    <td>{g.members_count}</td>
+                                    <td className="text-xs text-[var(--text-secondary)]">
+                                        {g.is_system
+                                            ? t('orgAdmin.overview.systemGroup')
+                                            : t('systemSettings.overview.customGroup')}
+                                    </td>
+                                    <td className="text-xs whitespace-nowrap text-[var(--text-muted)]">
+                                        {formatDate(g.created_at)}
+                                    </td>
+                                </tr>
+                            ))}
+                        </RecordsTable>
                     )}
-                </div>
+                </SettingsCard>
             )}
         </SystemSettingsLayout>
     );

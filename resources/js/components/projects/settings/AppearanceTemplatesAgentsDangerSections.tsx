@@ -1,15 +1,21 @@
 import { Link, router } from '@inertiajs/react';
-import { Archive, ArchiveRestore, BookmarkPlus, Bot, Check, ExternalLink, Palette, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, BookmarkPlus, Bot, Check, ExternalLink, SquareTerminal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { ProjectIssueTemplatesPanel } from '@/components/issues/IssueTemplateSelector';
 import { AgentRuntimePreference, type AgentRuntimeSetting } from '@/components/settings/AgentRuntimePreference';
+import {
+    SettingsBody,
+    SettingsCard,
+    SettingsField,
+    SettingsRow,
+    SettingsRows,
+} from '@/components/settings/SettingsPrimitives';
 import { isValidHexColor, PROJECT_BACKGROUND_PRESETS } from '@/components/shell/projectViews';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { useTranslation } from '@/i18n';
+import { cn } from '@/lib/utils';
 import type { IssueTemplateDto, IssueTypeDto, PriorityDto } from '@/types/issue';
 import type { Project } from '@/types/org';
 
@@ -47,30 +53,29 @@ export function AppearanceSettingsSection({ project, canAdminister }: { project:
         applyBackground(customBgHex.trim());
     };
 
+    const tileClass = (selected: boolean) =>
+        cn(
+            'flex flex-col items-center gap-1.5 rounded-lg border p-2 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:outline-none',
+            selected
+                ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/50'
+                : 'border-[var(--border-default)] hover:bg-[var(--bg-hover)]',
+            canAdminister ? 'cursor-pointer' : 'opacity-60',
+        );
+
     return (
-        <Card data-testid="project-settings-background-card">
-            <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                    <Palette className="size-4 text-[var(--accent-fg)]" />
-                    <span>{t('projects.background.title')}</span>
-                </CardTitle>
-                <CardDescription>{t('projects.background.desc')}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-5">
+        <SettingsCard title={t('projects.background.title')} data-testid="project-settings-background-card">
+            <SettingsBody>
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 md:grid-cols-6">
                     <button
                         type="button"
                         disabled={!canAdminister || savingBg}
+                        aria-pressed={!project.background}
                         onClick={() => applyBackground(null)}
                         data-testid="settings-bg-preset-none"
-                        className={`flex flex-col items-center gap-1.5 rounded-lg border p-2 text-xs transition-colors ${
-                            !project.background
-                                ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/50'
-                                : 'border-[var(--border-default)] hover:bg-[var(--bg-hover)]'
-                        } ${canAdminister ? 'cursor-pointer' : 'opacity-60'}`}
+                        className={tileClass(!project.background)}
                     >
                         <span className="h-8 w-full rounded border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)]" />
-                        <span className="w-full truncate text-center text-[11px]">{t('projects.background.none')}</span>
+                        <span className="w-full truncate text-center">{t('projects.background.none')}</span>
                     </button>
 
                     {PROJECT_BACKGROUND_PRESETS.map((preset) => {
@@ -80,65 +85,55 @@ export function AppearanceSettingsSection({ project, canAdminister }: { project:
                                 key={preset.key}
                                 type="button"
                                 disabled={!canAdminister || savingBg}
+                                aria-pressed={selected}
                                 onClick={() => applyBackground(preset.key)}
                                 data-testid={`settings-bg-preset-${preset.key}`}
-                                className={`flex flex-col items-center gap-1.5 rounded-lg border p-2 text-xs transition-colors ${
-                                    selected
-                                        ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/50'
-                                        : 'border-[var(--border-default)] hover:bg-[var(--bg-hover)]'
-                                } ${canAdminister ? 'cursor-pointer' : 'opacity-60'}`}
+                                className={tileClass(selected)}
                             >
                                 <span
-                                    className="relative flex h-8 w-full items-center justify-center rounded border border-black/10"
+                                    className="relative flex h-8 w-full items-center justify-center rounded border border-[var(--border-default)]"
                                     style={{ background: preset.swatch }}
                                 >
                                     {selected && <Check className="size-3.5 text-white drop-shadow" />}
                                 </span>
-                                <span className="w-full truncate text-center text-[11px]">{t(preset.labelKey)}</span>
+                                <span className="w-full truncate text-center">{t(preset.labelKey)}</span>
                             </button>
                         );
                     })}
                 </div>
+            </SettingsBody>
 
-                {canAdminister && (
-                    <form
-                        onSubmit={submitCustomBackground}
-                        className="flex max-w-sm items-end gap-2 border-t border-[var(--border-subtle)] pt-4"
-                    >
-                        <div className="flex-1 space-y-1.5">
-                            <Label htmlFor="settings-bg-hex" className="text-xs">
-                                {t('projects.background.customHex')}
-                            </Label>
-                            <div className="flex items-center gap-2">
-                                <span
-                                    className="size-8 shrink-0 rounded-md border border-[var(--border-default)]"
-                                    style={{
-                                        backgroundColor: isValidHexColor(customBgHex) ? customBgHex : 'transparent',
-                                    }}
-                                />
-                                <Input
-                                    id="settings-bg-hex"
-                                    value={customBgHex}
-                                    onChange={(e) => setCustomBgHex(e.target.value)}
-                                    placeholder={t('projects.background.customHexPlaceholder')}
-                                    className="h-8 font-mono text-xs"
-                                    data-testid="settings-bg-hex-input"
-                                />
-                            </div>
+            {canAdminister && (
+                <form onSubmit={submitCustomBackground} className="border-t border-[var(--border-subtle)] px-5 py-4">
+                    <SettingsField id="settings-bg-hex" label={t('projects.background.customHex')} className="max-w-sm">
+                        <div className="flex items-center gap-2">
+                            <span
+                                className="size-9 shrink-0 rounded-md border border-[var(--border-default)]"
+                                style={{
+                                    backgroundColor: isValidHexColor(customBgHex) ? customBgHex : 'transparent',
+                                }}
+                            />
+                            <Input
+                                id="settings-bg-hex"
+                                value={customBgHex}
+                                onChange={(e) => setCustomBgHex(e.target.value)}
+                                placeholder={t('projects.background.customHexPlaceholder')}
+                                className="font-mono"
+                                data-testid="settings-bg-hex-input"
+                            />
+                            <Button
+                                type="submit"
+                                variant="outline"
+                                disabled={savingBg}
+                                data-testid="settings-bg-hex-submit"
+                            >
+                                {t('projects.background.applyCustom')}
+                            </Button>
                         </div>
-                        <Button
-                            type="submit"
-                            size="sm"
-                            className="h-8"
-                            disabled={savingBg}
-                            data-testid="settings-bg-hex-submit"
-                        >
-                            {t('projects.background.applyCustom')}
-                        </Button>
-                    </form>
-                )}
-            </CardContent>
-        </Card>
+                    </SettingsField>
+                </form>
+            )}
+        </SettingsCard>
     );
 }
 
@@ -161,31 +156,6 @@ export function TemplatesSettingsSection({
 
     return (
         <div className="space-y-6">
-            {canAdminister && (
-                <Card>
-                    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4">
-                        <div className="space-y-1">
-                            <CardTitle className="flex items-center gap-2 text-base">
-                                <BookmarkPlus className="size-4 text-[var(--accent-fg)]" />
-                                <span>{t('projects.settingsHeaders.blueprintCardTitle')}</span>
-                            </CardTitle>
-                            <CardDescription>{t('projects.settingsHeaders.blueprintCardDesc')}</CardDescription>
-                        </div>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={onOpenSaveTemplate}
-                            data-testid="save-as-template-btn"
-                            className="gap-1.5"
-                        >
-                            <BookmarkPlus className="size-4" />
-                            <span>{t('templates.saveAsTemplate')}</span>
-                        </Button>
-                    </CardHeader>
-                </Card>
-            )}
-
             <ProjectIssueTemplatesPanel
                 project={project}
                 initialTemplates={issueTemplates}
@@ -193,6 +163,25 @@ export function TemplatesSettingsSection({
                 priorities={priorities}
                 canManage={canAdminister}
             />
+
+            {canAdminister && (
+                <SettingsCard
+                    title={t('projects.settingsHeaders.blueprintCardTitle')}
+                    description={t('projects.settingsHeaders.blueprintCardDesc')}
+                    action={
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={onOpenSaveTemplate}
+                            data-testid="save-as-template-btn"
+                        >
+                            <BookmarkPlus className="size-4" />
+                            {t('templates.saveAsTemplate')}
+                        </Button>
+                    }
+                />
+            )}
         </div>
     );
 }
@@ -223,35 +212,50 @@ export function AgentsSettingsSection({
             )}
 
             {canAdminister && (agentRuntime?.available || canManageAgents) && (
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Bot className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('projects.agents.title')}</span>
-                        </CardTitle>
-                        <CardDescription>{t('projects.agents.description')}</CardDescription>
-                    </CardHeader>
-                    <CardContent className="flex flex-wrap items-center gap-2.5">
+                <SettingsCard>
+                    <SettingsRows className="border-t-0">
                         {agentRuntime?.available && (
-                            <Button variant="outline" size="sm" asChild>
-                                <Link href={`/projects/${project.id}/agent-runs`} className="gap-1.5">
-                                    <span>{t('agentConsole.title')}</span>
-                                    <ExternalLink className="size-3.5" />
-                                </Link>
-                            </Button>
+                            <SettingsRow
+                                icon={SquareTerminal}
+                                title={t('agentConsole.title')}
+                                description={t('agentConsole.subtitle')}
+                                actions={
+                                    <OpenLink
+                                        href={`/projects/${project.id}/agent-runs`}
+                                        name={t('agentConsole.title')}
+                                    />
+                                }
+                            />
                         )}
                         {canManageAgents && (
-                            <Button variant="outline" size="sm" asChild>
-                                <Link href={`/projects/${project.id}/agents`} className="gap-1.5">
-                                    <span>{t('projects.agents.title')}</span>
-                                    <ExternalLink className="size-3.5" />
-                                </Link>
-                            </Button>
+                            <SettingsRow
+                                icon={Bot}
+                                title={t('projects.agents.title')}
+                                description={t('projects.agents.description')}
+                                actions={
+                                    <OpenLink
+                                        href={`/projects/${project.id}/agents`}
+                                        name={t('projects.agents.title')}
+                                    />
+                                }
+                            />
                         )}
-                    </CardContent>
-                </Card>
+                    </SettingsRows>
+                </SettingsCard>
             )}
         </div>
+    );
+}
+
+function OpenLink({ href, name }: { href: string; name: string }) {
+    const { t } = useTranslation();
+    return (
+        <Button variant="outline" size="sm" asChild>
+            <Link href={href} aria-label={`${t('projects.apps.openApp')}: ${name}`}>
+                {t('projects.apps.openApp')}
+                <ExternalLink className="size-3.5" />
+            </Link>
+        </Button>
     );
 }
 
@@ -270,54 +274,36 @@ export function DangerZoneSection({
 
     return (
         <div className="space-y-6">
-            <Card>
-                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4">
-                    <div className="space-y-1">
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            {project.archived_at ? (
-                                <ArchiveRestore className="size-4 text-[var(--accent-fg)]" />
-                            ) : (
-                                <Archive className="size-4 text-[var(--warning-fg)]" />
-                            )}
-                            <span>{t('projects.settingsHeaders.archiveCardTitle')}</span>
-                        </CardTitle>
-                        <CardDescription>{t('projects.settingsHeaders.archiveCardDesc')}</CardDescription>
-                    </div>
-                    {canAdminister && (
+            <SettingsCard
+                title={t('projects.settingsHeaders.archiveCardTitle')}
+                description={t('projects.settingsHeaders.archiveCardDesc')}
+                action={
+                    canAdminister && (
                         <Button
                             type="button"
-                            variant={project.archived_at ? 'outline' : 'secondary'}
+                            variant="outline"
                             size="sm"
                             onClick={onToggleArchive}
                             data-testid="archive-project-btn"
-                            className="gap-1.5"
                         >
                             {project.archived_at ? (
-                                <>
-                                    <ArchiveRestore className="size-4" />
-                                    <span>{t('projects.restoreProject')}</span>
-                                </>
+                                <ArchiveRestore className="size-4" />
                             ) : (
-                                <>
-                                    <Archive className="size-4" />
-                                    <span>{t('projects.archiveProject')}</span>
-                                </>
+                                <Archive className="size-4" />
                             )}
+                            {project.archived_at ? t('projects.restoreProject') : t('projects.archiveProject')}
                         </Button>
-                    )}
-                </CardHeader>
-            </Card>
+                    )
+                }
+            />
 
             {canAdminister && (
-                <Card className="border-[var(--danger-fg)]/40" data-testid="project-danger-zone">
-                    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4">
-                        <div className="space-y-1">
-                            <CardTitle className="flex items-center gap-2 text-base text-[var(--danger-fg)]">
-                                <Trash2 className="size-4" />
-                                <span>{t('projects.deleteDialog.cardTitle')}</span>
-                            </CardTitle>
-                            <CardDescription>{t('projects.deleteDialog.cardDesc')}</CardDescription>
-                        </div>
+                <SettingsCard
+                    danger
+                    data-testid="project-danger-zone"
+                    title={t('projects.deleteDialog.title')}
+                    description={t('projects.deleteDialog.cardDesc')}
+                    action={
                         <Button
                             type="button"
                             variant="destructive"
@@ -326,10 +312,10 @@ export function DangerZoneSection({
                             data-testid="settings-delete-project-btn"
                         >
                             <Trash2 className="size-4" />
-                            <span>{t('projects.deleteDialog.submit')}</span>
+                            {t('projects.menu.deleteProject')}
                         </Button>
-                    </CardHeader>
-                </Card>
+                    }
+                />
             )}
         </div>
     );

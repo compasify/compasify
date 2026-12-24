@@ -1,8 +1,6 @@
 import { router } from '@inertiajs/react';
-import { Check, CheckCircle2, Copy, Mail, Pencil, Play, Plus, RefreshCw, Trash2, XCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { toast } from 'sonner';
-import { EmptyState } from '@/components/empty/EmptyState';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -13,15 +11,8 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type {
@@ -31,9 +22,32 @@ import type {
     MailTlsMode,
 } from '@/types/enterprise-integrations';
 import type { Project } from '@/types/org';
+import { Mail, Play, Plus, RefreshCw } from 'lucide-react';
+import {
+    SettingsCard,
+    SettingsField,
+    SettingsNote,
+    SettingsRow,
+    SettingsRows,
+} from '@/components/settings/SettingsPrimitives';
+import {
+    AddressLine,
+    ConnectionControls,
+    ConnectionDetails,
+    ConnectionReport,
+    FormActions,
+    FormSwitch,
+    FormSwitches,
+    stateLabel,
+} from '@/components/integrations/ConnectionParts';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
+import { EmptyState } from '@/components/empty/EmptyState';
 
 export function MailIngestTab({ configs, projects }: { configs: MailIngestConfigDto[]; projects: Project[] }) {
     const { t } = useTranslation();
+    const id = useId();
 
     const [formOpen, setFormOpen] = useState(false);
     const [editing, setEditing] = useState<MailIngestConfigDto | null>(null);
@@ -58,7 +72,6 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
 
     const [busyId, setBusyId] = useState<number | null>(null);
     const [reports, setReports] = useState<Record<number, ImapConnectionReportDto>>({});
-    const [copiedId, setCopiedId] = useState<number | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<MailIngestConfigDto | null>(null);
     const [formError, setFormError] = useState<string | null>(null);
 
@@ -220,14 +233,10 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
         }
     };
 
-    const copyWebhookUrl = async (cfg: MailIngestConfigDto) => {
-        try {
-            await navigator.clipboard.writeText(cfg.webhook_url);
-            setCopiedId(cfg.id);
-            setTimeout(() => setCopiedId((p) => (p === cfg.id ? null : p)), 2000);
-        } catch {
-            // Clipboard unavailable
-        }
+    const tlsLabel = (raw: string) => {
+        if (raw === 'implicit_tls') return t('enterpriseIntegrations.mail.tlsImplicit');
+        if (raw === 'start_tls') return t('enterpriseIntegrations.mail.tlsStartTls');
+        return raw === 'plain' ? t('enterpriseIntegrations.mail.tlsPlain') : raw;
     };
 
     const confirmDelete = () => {
@@ -243,182 +252,138 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
     };
 
     return (
-        <div className="space-y-4" data-testid="hub-mail-panel">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                        {t('enterpriseIntegrations.mail.title')}
-                    </h2>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                        {t('enterpriseIntegrations.mail.subtitle')}
-                    </p>
-                </div>
-                <Button
-                    type="button"
-                    onClick={openCreate}
-                    disabled={projects.length === 0}
-                    data-testid="add-mail-ingest-btn"
-                >
-                    <Plus className="mr-1.5 h-4 w-4" />
-                    {t('enterpriseIntegrations.mail.addConfig')}
-                </Button>
-            </div>
-
+        <div className="space-y-6" data-testid="hub-mail-panel">
             {configs.length === 0 ? (
                 <EmptyState
                     variant="generic"
-                    title={t('enterpriseIntegrations.mail.title')}
-                    description={t('enterpriseIntegrations.mail.empty')}
+                    title={t('enterpriseIntegrations.mail.empty')}
+                    description={
+                        projects.length > 0
+                            ? t('integrations.connections.mailHint')
+                            : t('integrations.connections.projectRequired')
+                    }
                     actionLabel={projects.length > 0 ? t('enterpriseIntegrations.mail.addConfig') : undefined}
                     onAction={projects.length > 0 ? openCreate : undefined}
                 />
             ) : (
-                <div className="space-y-3">
-                    {configs.map((cfg) => {
-                        const report = reports[cfg.id];
-                        const busy = busyId === cfg.id;
-                        return (
-                            <Card key={cfg.id} data-testid={`mail-ingest-card-${cfg.id}`}>
-                                <CardHeader className="pb-2">
-                                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                        <div className="space-y-1">
-                                            <CardTitle className="flex flex-wrap items-center gap-2 text-base">
-                                                <Mail className="h-4 w-4 text-[var(--accent-fg)]" />
-                                                <span>{cfg.name}</span>
-                                                <Badge variant="outline" className="text-[10px] uppercase">
-                                                    {cfg.mode}
-                                                </Badge>
-                                                {cfg.project_key && (
-                                                    <Badge variant="primary" className="font-mono text-[10px]">
-                                                        {cfg.project_key}
-                                                    </Badge>
-                                                )}
-                                                <Badge
-                                                    variant={cfg.is_active ? 'success' : 'default'}
-                                                    className="text-[10px]"
-                                                >
-                                                    {cfg.is_active ? t('common.enabled') : t('common.disabled')}
-                                                </Badge>
-                                            </CardTitle>
-                                            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
-                                                <span className="font-mono">{cfg.ingest_address}</span>
-                                                {cfg.imap_host && (
-                                                    <>
-                                                        <span>·</span>
-                                                        <span className="font-mono">
-                                                            {cfg.imap_host}:{cfg.imap_port} ({cfg.imap_tls_mode})
-                                                        </span>
-                                                    </>
-                                                )}
-                                            </div>
-                                            <p className="text-[11px] text-[var(--text-muted)]">
-                                                {t('enterpriseIntegrations.mail.lastPolled')}:{' '}
-                                                {cfg.last_polled_at
-                                                    ? new Date(cfg.last_polled_at).toLocaleString()
-                                                    : t('enterpriseIntegrations.mail.neverPolled')}
-                                                {cfg.last_poll_status ? ` (${cfg.last_poll_status})` : ''}
-                                            </p>
-                                        </div>
-
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            {(cfg.mode === 'imap' || cfg.mode === 'both') && (
-                                                <>
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        variant="outline"
-                                                        disabled={busy}
-                                                        onClick={() => void testImap(cfg)}
-                                                        data-testid={`test-mail-btn-${cfg.id}`}
-                                                    >
-                                                        <Play className="mr-1 h-3.5 w-3.5" />
-                                                        {t('enterpriseIntegrations.mail.testConnection')}
-                                                    </Button>
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        disabled={busy}
-                                                        onClick={() => void pollNow(cfg)}
-                                                        data-testid={`poll-mail-btn-${cfg.id}`}
-                                                    >
-                                                        <RefreshCw className="mr-1 h-3.5 w-3.5" />
-                                                        {t('enterpriseIntegrations.mail.pollNow')}
-                                                    </Button>
-                                                </>
-                                            )}
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="ghost"
-                                                aria-label={t('common.edit')}
-                                                onClick={() => openEdit(cfg)}
-                                            >
-                                                <Pencil className="h-3.5 w-3.5" />
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="ghost"
-                                                className="text-[var(--danger-fg)]"
-                                                aria-label={t('common.delete')}
-                                                onClick={() => setDeleteTarget(cfg)}
-                                            >
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            </Button>
-                                        </div>
-                                    </div>
-                                </CardHeader>
-
-                                <CardContent className="space-y-2 border-t border-[var(--border-subtle)] pt-3 text-xs">
-                                    <div className="flex flex-wrap items-center gap-2 text-[var(--text-muted)]">
-                                        <span className="font-medium">
-                                            {t('enterpriseIntegrations.mail.webhookUrl')}:
+                <SettingsCard
+                    title={t('integrations.connections.mail')}
+                    count={configs.length}
+                    action={
+                        <Button
+                            className="max-sm:h-11"
+                            type="button"
+                            size="sm"
+                            onClick={openCreate}
+                            disabled={projects.length === 0}
+                            data-testid="add-mail-ingest-btn"
+                        >
+                            <Plus className="mr-1.5 h-4 w-4" />
+                            {t('enterpriseIntegrations.mail.addConfig')}
+                        </Button>
+                    }
+                >
+                    <SettingsRows>
+                        {configs.map((cfg) => {
+                            const report = reports[cfg.id];
+                            const busy = busyId === cfg.id;
+                            const polls = cfg.mode === 'imap' || cfg.mode === 'both';
+                            return (
+                                <SettingsRow
+                                    key={cfg.id}
+                                    data-testid={`mail-ingest-card-${cfg.id}`}
+                                    icon={Mail}
+                                    title={cfg.name}
+                                    meta={
+                                        <span className="flex flex-wrap gap-x-2 text-xs font-normal text-[var(--text-muted)]">
+                                            <span>
+                                                {cfg.mode === 'both'
+                                                    ? t('integrations.connections.mailBoth')
+                                                    : cfg.mode === 'imap'
+                                                      ? 'IMAP'
+                                                      : t('integrations.connections.mailWebhook')}
+                                            </span>
+                                            {cfg.project_key && <span className="font-mono">{cfg.project_key}</span>}
                                         </span>
-                                        <code className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
-                                            {cfg.webhook_url}
-                                        </code>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="ghost"
-                                            className="h-6 px-2"
-                                            onClick={() => void copyWebhookUrl(cfg)}
+                                    }
+                                    description={
+                                        <>
+                                            {cfg.ingest_address}
+                                            {cfg.imap_host &&
+                                                ` · ${cfg.imap_host}:${cfg.imap_port} · ${tlsLabel(cfg.imap_tls_mode)}`}
+                                        </>
+                                    }
+                                    inactive={!cfg.is_active}
+                                    actions={
+                                        <ConnectionControls
+                                            name={cfg.name}
+                                            active={Boolean(cfg.is_active)}
+                                            busy={busy}
+                                            menu={
+                                                polls
+                                                    ? [
+                                                          {
+                                                              key: 'test',
+                                                              label: t('enterpriseIntegrations.mail.testConnection'),
+                                                              icon: Play,
+                                                              testId: `test-mail-btn-${cfg.id}`,
+                                                              onSelect: () => void testImap(cfg),
+                                                          },
+                                                      ]
+                                                    : []
+                                            }
+                                            onEdit={() => openEdit(cfg)}
+                                            onDelete={() => setDeleteTarget(cfg)}
                                         >
-                                            {copiedId === cfg.id ? (
-                                                <Check className="h-3.5 w-3.5 text-[var(--success-fg)]" />
-                                            ) : (
-                                                <Copy className="h-3.5 w-3.5" />
+                                            {polls && (
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    className="max-sm:h-11"
+                                                    disabled={busy}
+                                                    onClick={() => void pollNow(cfg)}
+                                                    data-testid={`poll-mail-btn-${cfg.id}`}
+                                                >
+                                                    <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                                                    {t('enterpriseIntegrations.mail.pollNow')}
+                                                </Button>
                                             )}
-                                        </Button>
-                                    </div>
-
-                                    {cfg.last_poll_error && (
-                                        <p className="text-[11px] text-[var(--danger-fg)]">{cfg.last_poll_error}</p>
-                                    )}
-
-                                    {report && (
-                                        <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-2.5 flex items-center justify-between">
-                                            <span className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                                                {report.reachable && report.authenticated ? (
-                                                    <CheckCircle2 className="h-4 w-4 text-[var(--success-fg)]" />
-                                                ) : (
-                                                    <XCircle className="h-4 w-4 text-[var(--danger-fg)]" />
-                                                )}
-                                                <span>{report.message}</span>
-                                            </span>
-                                            <span className="font-mono text-[var(--text-muted)]">
-                                                {report.mailbox ? `${report.mailbox} · ` : ''}
-                                                {report.latency_ms}ms
-                                            </span>
-                                        </div>
-                                    )}
-                                </CardContent>
-                            </Card>
-                        );
-                    })}
-                </div>
+                                        </ConnectionControls>
+                                    }
+                                >
+                                    <ConnectionDetails>
+                                        <p>
+                                            {t('enterpriseIntegrations.mail.lastPolled')}:{' '}
+                                            {cfg.last_polled_at
+                                                ? new Date(cfg.last_polled_at).toLocaleString()
+                                                : t('enterpriseIntegrations.mail.neverPolled')}
+                                            {cfg.last_poll_status && ` · ${stateLabel(t, cfg.last_poll_status)}`}
+                                        </p>
+                                        {cfg.last_poll_error && (
+                                            <p className="text-[var(--danger-fg)] wrap-anywhere">
+                                                {cfg.last_poll_error}
+                                            </p>
+                                        )}
+                                        <AddressLine
+                                            label={t('enterpriseIntegrations.mail.webhookUrl')}
+                                            name={cfg.name}
+                                            value={cfg.webhook_url}
+                                        />
+                                        {report && (
+                                            <ConnectionReport
+                                                ok={report.reachable && report.authenticated}
+                                                message={report.message}
+                                                facts={`${report.mailbox ? `${report.mailbox} · ` : ''}${report.latency_ms} ms`}
+                                            />
+                                        )}
+                                    </ConnectionDetails>
+                                </SettingsRow>
+                            );
+                        })}
+                    </SettingsRows>
+                </SettingsCard>
             )}
-
             <Dialog open={formOpen} onOpenChange={setFormOpen}>
                 <DialogContent
                     className="max-w-xl"
@@ -434,15 +399,17 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                 >
                     <form onSubmit={submitForm} className="space-y-4">
                         {formError && (
-                            <div className="rounded-md bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]">
+                            <SettingsNote role="alert" tone="danger">
                                 {formError}
-                            </div>
+                            </SettingsNote>
                         )}
                         <div className="grid gap-3 sm:grid-cols-2">
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.mail.projectLabel')}</Label>
+                            <SettingsField
+                                id={`${id}-projectLabel`}
+                                label={t('enterpriseIntegrations.mail.projectLabel')}
+                            >
                                 <Select value={projectId} onValueChange={setProjectId}>
-                                    <SelectTrigger>
+                                    <SelectTrigger id={`${id}-projectLabel`}>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -453,11 +420,10 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                                         ))}
                                     </SelectContent>
                                 </Select>
-                            </div>
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.mail.mode')}</Label>
+                            </SettingsField>
+                            <SettingsField id={`${id}-mode`} label={t('enterpriseIntegrations.mail.mode')}>
                                 <Select value={mode} onValueChange={(v) => setMode(v as MailIngestMode)}>
-                                    <SelectTrigger>
+                                    <SelectTrigger id={`${id}-mode`}>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -472,48 +438,63 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                                         </SelectItem>
                                     </SelectContent>
                                 </Select>
-                            </div>
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.mail.name')}</Label>
-                                <Input value={name} onChange={(e) => setName(e.target.value)} required />
-                            </div>
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.mail.ingestAddress')}</Label>
+                            </SettingsField>
+                            <SettingsField id={`${id}-name`} label={t('enterpriseIntegrations.mail.name')}>
                                 <Input
+                                    id={`${id}-name`}
+                                    value={name}
+                                    onChange={(e) => setName(e.target.value)}
+                                    required
+                                />
+                            </SettingsField>
+                            <SettingsField
+                                id={`${id}-ingestAddress`}
+                                label={t('enterpriseIntegrations.mail.ingestAddress')}
+                            >
+                                <Input
+                                    id={`${id}-ingestAddress`}
                                     type="email"
                                     value={ingestAddress}
                                     onChange={(e) => setIngestAddress(e.target.value)}
                                     placeholder="support@company.com"
                                     required
                                 />
-                            </div>
+                            </SettingsField>
 
                             {(mode === 'imap' || mode === 'both') && (
                                 <>
-                                    <div className="space-y-1">
-                                        <Label>{t('enterpriseIntegrations.mail.imapHost')}</Label>
+                                    <SettingsField
+                                        id={`${id}-imapHost`}
+                                        label={t('enterpriseIntegrations.mail.imapHost')}
+                                    >
                                         <Input
+                                            id={`${id}-imapHost`}
                                             value={imapHost}
                                             onChange={(e) => setImapHost(e.target.value)}
                                             placeholder="imap.company.com"
                                         />
-                                    </div>
+                                    </SettingsField>
                                     <div className="grid grid-cols-2 gap-2">
-                                        <div className="space-y-1">
-                                            <Label>{t('enterpriseIntegrations.mail.imapPort')}</Label>
+                                        <SettingsField
+                                            id={`${id}-imapPort`}
+                                            label={t('enterpriseIntegrations.mail.imapPort')}
+                                        >
                                             <Input
+                                                id={`${id}-imapPort`}
                                                 type="number"
                                                 value={imapPort}
                                                 onChange={(e) => setImapPort(e.target.value)}
                                             />
-                                        </div>
-                                        <div className="space-y-1">
-                                            <Label>{t('enterpriseIntegrations.mail.imapTlsMode')}</Label>
+                                        </SettingsField>
+                                        <SettingsField
+                                            id={`${id}-imapTlsMode`}
+                                            label={t('enterpriseIntegrations.mail.imapTlsMode')}
+                                        >
                                             <Select
                                                 value={imapTlsMode}
                                                 onValueChange={(v) => setImapTlsMode(v as MailTlsMode)}
                                             >
-                                                <SelectTrigger>
+                                                <SelectTrigger id={`${id}-imapTlsMode`}>
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
@@ -528,15 +509,24 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                                                     </SelectItem>
                                                 </SelectContent>
                                             </Select>
-                                        </div>
+                                        </SettingsField>
                                     </div>
-                                    <div className="space-y-1">
-                                        <Label>{t('enterpriseIntegrations.mail.imapUsername')}</Label>
-                                        <Input value={imapUsername} onChange={(e) => setImapUsername(e.target.value)} />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label>{t('enterpriseIntegrations.mail.imapPassword')}</Label>
+                                    <SettingsField
+                                        id={`${id}-imapUsername`}
+                                        label={t('enterpriseIntegrations.mail.imapUsername')}
+                                    >
                                         <Input
+                                            id={`${id}-imapUsername`}
+                                            value={imapUsername}
+                                            onChange={(e) => setImapUsername(e.target.value)}
+                                        />
+                                    </SettingsField>
+                                    <SettingsField
+                                        id={`${id}-imapPassword`}
+                                        label={t('enterpriseIntegrations.mail.imapPassword')}
+                                    >
+                                        <Input
+                                            id={`${id}-imapPassword`}
                                             type="password"
                                             value={imapPassword}
                                             onChange={(e) => setImapPassword(e.target.value)}
@@ -546,25 +536,38 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                                                     : '••••••••'
                                             }
                                         />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label>{t('enterpriseIntegrations.mail.imapMailbox')}</Label>
-                                        <Input value={imapMailbox} onChange={(e) => setImapMailbox(e.target.value)} />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label>{t('enterpriseIntegrations.mail.pollCron')}</Label>
+                                    </SettingsField>
+                                    <SettingsField
+                                        id={`${id}-imapMailbox`}
+                                        label={t('enterpriseIntegrations.mail.imapMailbox')}
+                                    >
                                         <Input
+                                            id={`${id}-imapMailbox`}
+                                            value={imapMailbox}
+                                            onChange={(e) => setImapMailbox(e.target.value)}
+                                        />
+                                    </SettingsField>
+                                    <SettingsField
+                                        id={`${id}-pollCron`}
+                                        label={t('enterpriseIntegrations.mail.pollCron')}
+                                    >
+                                        <Input
+                                            id={`${id}-pollCron`}
                                             value={pollCron}
                                             onChange={(e) => setPollCron(e.target.value)}
                                             className="font-mono text-xs"
                                         />
-                                    </div>
+                                    </SettingsField>
                                 </>
                             )}
 
-                            <div className="space-y-1 sm:col-span-2">
-                                <Label>{t('enterpriseIntegrations.mail.webhookSecret')}</Label>
+                            <SettingsField
+                                id={`${id}-webhookSecret`}
+                                label={t('enterpriseIntegrations.mail.webhookSecret')}
+                                className="sm:col-span-2"
+                            >
                                 <Input
+                                    id={`${id}-webhookSecret`}
                                     type="password"
                                     value={webhookSecret}
                                     onChange={(e) => setWebhookSecret(e.target.value)}
@@ -574,48 +577,49 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                                             : 'whsec-...'
                                     }
                                 />
-                            </div>
+                            </SettingsField>
                         </div>
 
-                        <div className="space-y-1">
-                            <Label>{t('enterpriseIntegrations.confluence.ssrfAllowlist')}</Label>
+                        <SettingsField
+                            id={`${id}-ssrfAllowlist`}
+                            label={t('enterpriseIntegrations.confluence.ssrfAllowlist')}
+                        >
                             <Textarea
+                                id={`${id}-ssrfAllowlist`}
                                 rows={2}
                                 value={ssrfAllowlistText}
                                 onChange={(e) => setSsrfAllowlistText(e.target.value)}
                                 className="font-mono text-xs"
                             />
-                        </div>
+                        </SettingsField>
 
-                        <div className="space-y-1">
-                            <Label>{t('enterpriseIntegrations.confluence.customCaPem')}</Label>
+                        <SettingsField
+                            id={`${id}-customCaPem`}
+                            label={t('enterpriseIntegrations.confluence.customCaPem')}
+                        >
                             <Textarea
+                                id={`${id}-customCaPem`}
                                 rows={2}
                                 value={customCaPem}
                                 onChange={(e) => setCustomCaPem(e.target.value)}
                                 className="font-mono text-xs"
                             />
-                        </div>
+                        </SettingsField>
 
-                        <div className="flex flex-wrap items-center gap-6">
-                            <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
-                                <Switch checked={allowInsecureTls} onCheckedChange={setAllowInsecureTls} />
-                                <span>{t('enterpriseIntegrations.confluence.allowInsecureTls')}</span>
-                            </label>
-                            <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
-                                <Switch checked={isActive} onCheckedChange={setIsActive} />
-                                <span>{t('common.enabled')}</span>
-                            </label>
-                        </div>
+                        <FormSwitches>
+                            <FormSwitch
+                                label={t('enterpriseIntegrations.confluence.allowInsecureTls')}
+                                checked={allowInsecureTls}
+                                onCheckedChange={setAllowInsecureTls}
+                            />
+                            <FormSwitch label={t('common.enabled')} checked={isActive} onCheckedChange={setIsActive} />
+                        </FormSwitches>
 
-                        <div className="flex justify-end gap-2 pt-2">
-                            <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
-                                {t('common.cancel')}
-                            </Button>
+                        <FormActions onCancel={() => setFormOpen(false)}>
                             <Button type="submit" disabled={saving} data-testid="save-mail-ingest-btn">
                                 {saving ? t('common.saving') : t('common.save')}
                             </Button>
-                        </div>
+                        </FormActions>
                     </form>
                 </DialogContent>
             </Dialog>

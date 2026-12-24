@@ -1,9 +1,9 @@
+import { Lock } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { FlowPicker } from '@/components/approvals/FlowPicker';
 import { useApprovalFlow } from '@/components/approvals/useApprovalFlow';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { SettingsBody, SettingsCard, SettingsNote, SettingsSaveBar } from '@/components/settings/SettingsPrimitives';
 import { useTranslation } from '@/i18n';
 
 /** Who approves what is sent from this project. */
@@ -23,25 +23,16 @@ export function ApprovalFlowSection({ projectId, canAdminister }: { projectId: n
     };
 
     if (!canAdminister) {
-        return <p className="text-sm text-[var(--text-secondary)]">{t('approvalFlow.projectAdminsOnly')}</p>;
+        return <SettingsNote icon={Lock}>{t('approvalFlow.projectAdminsOnly')}</SettingsNote>;
     }
     return (
-        <Card>
-            <CardContent className="p-5">
-                <form onSubmit={(event) => void save(event)} className="space-y-4">
+        <form onSubmit={(event) => void save(event)}>
+            <SettingsCard>
+                <SettingsBody className="pt-5">
                     <FlowPicker form={form} subject="project" />
-                    <div className="flex justify-end">
-                        <Button
-                            type="submit"
-                            className="max-sm:h-11"
-                            disabled={saving || !form.dirty}
-                            data-testid="approval-flow-save"
-                        >
-                            {saving ? t('common.saving') : t('common.save')}
-                        </Button>
-                    </div>
-                </form>
-            </CardContent>
-        </Card>
+                </SettingsBody>
+                <SettingsSaveBar dirty={form.dirty} processing={saving} data-testid="approval-flow-save" />
+            </SettingsCard>
+        </form>
     );
 }

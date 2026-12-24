@@ -151,7 +151,27 @@ Always reuse primitives from `@/components/ui/*` (and `cn()` from `@/lib/utils`)
 
 ---
 
-## 7. UI Refinements & Micro-Patterns
+## 7. Settings Pages (`resources/js/components/settings/SettingsPrimitives.tsx`)
+
+Applies to system, organization, project and board settings, and to the Docs space settings dialog. Reference pages: Git & Webhooks (`GitConnectionsTab.tsx`) for lists, Organizations & access (`GeneralSystemSettings.tsx`) for switches.
+
+- **Shell**: The layout sets one content width (`max-w-5xl`); pages never set their own. Exactly one `h1`, drawn by `SettingsPageHeader` (icon matching the sidebar item, title, one-line subtitle, page-wide actions on the right). Pages in `SystemSettingsLayout` and `ProjectSettingsLayout` pass `title`/`subtitle` and get it for free. Space blocks with `space-y-6`.
+- **Say it once**: A card never repeats the page title or subtitle. When the page has a single card, give the card no title, or a title that names its content ("Connected repositories"), with the count beside it. Explain a repeated option once in the card description, not on every row.
+- **Card**: `SettingsCard` with a `text-sm` title, optional count and `text-xs` description, and one action at the top right. No icons in card titles; icons belong in row tiles. Group related settings in one card instead of one card each.
+- **No boxes inside cards**: Content sits edge to edge and is separated by hairline dividers. Do not wrap a row, a switch or a sub-group in its own bordered or tinted panel. Sub-groups get a `text-xs font-semibold` caption, never uppercase.
+- **Headline numbers**: Overview pages use `StatTile` (`components/admin/StatTile.tsx`); pass `href` or `onClick` when the number leads to its list.
+- **Lists**: `SettingsRows` + `SettingsRow` (icon tile, name, short facts, details below, controls on the right). When rows share several controls, align them with `SettingsColumns` and one shared `lg:grid` template. Use `SettingsTable` for real tabular data (matrices, logs, many comparable columns). Switched-off rows fade with `inactive`.
+- **Switches**: `SettingsToggle`, stacked directly in the card. Do not add a coloured note that only restates whether the switch is on.
+- **Creating and editing**: Lists come first. "Add" is a button in the card header that opens a `Dialog`; creation forms are never permanently open above or beside the list. Exceptions: adding one value to a list being edited, and full-page builders. Row delete is a ghost trash icon that turns danger on hover, confirmed in an `AlertDialog` that names the item.
+- **Forms**: `SettingsField` in `SettingsBody`, two columns from `sm` for short fields. Save lives in `SettingsSaveBar` at the bottom right of the card it saves, disabled until something changed. A setting that applies immediately has no Save button.
+- **Notes**: `SettingsNote`, only for what the reader must know before acting. Tones are `neutral`, `success`, `warning`, `danger`.
+- **Badges**: Only for states worth scanning (default, error, disabled, count). Never print raw enum values such as `short_text` or `owner`; translate them.
+- **Empty**: `EmptyState` when the page has nothing yet, `SettingsEmpty` inside a card that stays useful.
+- **Dangerous actions** go last, in a `SettingsCard danger`.
+
+---
+
+## 8. UI Refinements & Micro-Patterns
 
 Add generalized refinements here whenever UI edits solve recurring layout, overflow, visual, or interaction issues:
 

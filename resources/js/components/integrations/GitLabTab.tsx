@@ -1,21 +1,6 @@
 import { router } from '@inertiajs/react';
-import {
-    CheckCircle2,
-    Download,
-    ExternalLink,
-    FolderGit2,
-    GitBranch,
-    KeyRound,
-    Pencil,
-    Play,
-    Plus,
-    Trash2,
-    Users,
-    XCircle,
-} from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { toast } from 'sonner';
-import { EmptyState } from '@/components/empty/EmptyState';
 import { GitLabUserLinksDialog } from '@/components/integrations/GitLabUserLinksDialog';
 import {
     AlertDialog,
@@ -27,15 +12,8 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type {
@@ -46,6 +24,29 @@ import type {
     GitLabInstanceDto,
     GitLabProjectDto,
 } from '@/types/enterprise-integrations';
+import { Download, ExternalLink, FolderGit2, GitBranch, KeyRound, Play, Plus, Users } from 'lucide-react';
+import {
+    SettingsCard,
+    SettingsField,
+    SettingsNote,
+    SettingsRow,
+    SettingsRows,
+} from '@/components/settings/SettingsPrimitives';
+import {
+    AddressLine,
+    ConnectionControls,
+    ConnectionDetails,
+    ConnectionReport,
+    FormActions,
+    FormSwitch,
+    FormSwitches,
+    type ConnectionMenuItem,
+} from '@/components/integrations/ConnectionParts';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
+import { EmptyState } from '@/components/empty/EmptyState';
 
 export function GitLabTab({
     instances,
@@ -55,6 +56,7 @@ export function GitLabTab({
     envDefaults: GitLabEnvDefaultsDto | null;
 }) {
     const { t } = useTranslation();
+    const id = useId();
 
     const [formOpen, setFormOpen] = useState(false);
     const [editing, setEditing] = useState<GitLabInstanceDto | null>(null);
@@ -259,228 +261,168 @@ export function GitLabTab({
     };
 
     return (
-        <div className="space-y-4" data-testid="hub-gitlab-panel">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                        {t('enterpriseIntegrations.gitlab.title')}
-                    </h2>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                        {t('enterpriseIntegrations.gitlab.subtitle')}
-                    </p>
-                </div>
-                <Button type="button" onClick={openCreate} data-testid="add-gitlab-instance-btn">
-                    <Plus className="mr-1.5 h-4 w-4" />
-                    {t('enterpriseIntegrations.gitlab.addInstance')}
-                </Button>
-            </div>
-
+        <div className="space-y-6" data-testid="hub-gitlab-panel">
             {instances.length === 0 ? (
                 <EmptyState
                     variant="generic"
-                    title={t('enterpriseIntegrations.gitlab.title')}
-                    description={t('enterpriseIntegrations.gitlab.empty')}
+                    title={t('enterpriseIntegrations.gitlab.empty')}
+                    description={t('integrations.connections.gitlabHint')}
                     actionLabel={t('enterpriseIntegrations.gitlab.addInstance')}
                     onAction={openCreate}
                 />
             ) : (
-                <div className="space-y-3">
-                    {instances.map((inst) => {
-                        const report = reports[inst.id];
-                        const repos = browseData[inst.id];
-                        const busy = busyId === inst.id;
-                        return (
-                            <Card key={inst.id} data-testid={`gitlab-instance-card-${inst.id}`}>
-                                <CardHeader className="pb-2">
-                                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                        <div className="space-y-1">
-                                            <CardTitle className="flex flex-wrap items-center gap-2 text-base">
-                                                <GitBranch className="h-4 w-4 text-[var(--accent-fg)]" />
-                                                <span>{inst.name}</span>
-                                                <Badge variant="outline" className="text-[10px] uppercase">
-                                                    {inst.auth_mode}
+                <SettingsCard
+                    title={t('integrations.connections.gitlab')}
+                    count={instances.length}
+                    action={
+                        <Button
+                            type="button"
+                            size="sm"
+                            className="max-sm:h-11"
+                            onClick={openCreate}
+                            data-testid="add-gitlab-instance-btn"
+                        >
+                            <Plus className="mr-1.5 h-4 w-4" />
+                            {t('enterpriseIntegrations.gitlab.addInstance')}
+                        </Button>
+                    }
+                >
+                    <SettingsRows>
+                        {instances.map((inst) => {
+                            const report = reports[inst.id];
+                            const repos = browseData[inst.id];
+                            const busy = busyId === inst.id;
+                            const oauth = inst.auth_mode === 'oauth';
+                            const menu: ConnectionMenuItem[] = [
+                                {
+                                    key: 'repositories',
+                                    label: t('enterpriseIntegrations.gitlab.browseProjects'),
+                                    icon: FolderGit2,
+                                    testId: `browse-gitlab-repos-btn-${inst.id}`,
+                                    onSelect: () => void browseRepos(inst),
+                                },
+                                {
+                                    key: 'people',
+                                    label: t('enterpriseIntegrations.gitlab.userLinks'),
+                                    icon: Users,
+                                    disabled: false,
+                                    testId: `gitlab-user-links-btn-${inst.id}`,
+                                    onSelect: () => setLinkTarget(inst),
+                                },
+                            ];
+                            if (oauth) {
+                                menu.unshift({
+                                    key: 'authorize',
+                                    label: t('enterpriseIntegrations.gitlab.oauthAuthorize'),
+                                    icon: KeyRound,
+                                    testId: `gitlab-oauth-authorize-${inst.id}`,
+                                    href: `/admin/gitlab-instances/${inst.id}/oauth/authorize`,
+                                });
+                            }
+                            return (
+                                <SettingsRow
+                                    key={inst.id}
+                                    data-testid={`gitlab-instance-card-${inst.id}`}
+                                    icon={GitBranch}
+                                    title={inst.name}
+                                    meta={
+                                        <>
+                                            <span className="text-xs font-normal text-[var(--text-muted)]">
+                                                {oauth
+                                                    ? inst.oauth_connected
+                                                        ? t('enterpriseIntegrations.gitlab.oauthConnected')
+                                                        : t('enterpriseIntegrations.gitlab.authOauth')
+                                                    : t('integrations.connections.authPat')}
+                                            </span>
+                                            {oauth && !inst.oauth_connected && (
+                                                <Badge variant="warning">
+                                                    {t('enterpriseIntegrations.gitlab.oauthPending')}
                                                 </Badge>
-                                                {inst.auth_mode === 'oauth' && (
-                                                    <Badge
-                                                        variant={inst.oauth_connected ? 'success' : 'warning'}
-                                                        className="text-[10px]"
-                                                    >
-                                                        {inst.oauth_connected
-                                                            ? t('enterpriseIntegrations.gitlab.oauthConnected')
-                                                            : t('enterpriseIntegrations.gitlab.oauthPending')}
-                                                    </Badge>
-                                                )}
-                                                <Badge
-                                                    variant={inst.is_active ? 'success' : 'default'}
-                                                    className="text-[10px]"
-                                                >
-                                                    {inst.is_active ? t('common.enabled') : t('common.disabled')}
-                                                </Badge>
-                                            </CardTitle>
-                                            <div className="text-xs font-mono text-[var(--text-muted)]">
-                                                {inst.base_url}
-                                            </div>
-                                            {inst.webhook_url && (
-                                                <div className="text-[11px] font-mono text-[var(--text-muted)]">
-                                                    {t('enterpriseIntegrations.gitlab.webhookLabel')}:{' '}
-                                                    {inst.webhook_url}
-                                                </div>
                                             )}
-                                        </div>
-
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            {inst.auth_mode === 'oauth' && (
-                                                <Button type="button" size="sm" variant="outline" asChild>
-                                                    <a
-                                                        href={`/admin/gitlab-instances/${inst.id}/oauth/authorize`}
-                                                        data-testid={`gitlab-oauth-authorize-${inst.id}`}
-                                                    >
-                                                        <KeyRound className="mr-1 h-3.5 w-3.5" />
-                                                        {t('enterpriseIntegrations.gitlab.oauthAuthorize')}
-                                                    </a>
-                                                </Button>
-                                            )}
+                                        </>
+                                    }
+                                    description={<span className="font-mono">{inst.base_url}</span>}
+                                    inactive={!inst.is_active}
+                                    actions={
+                                        <ConnectionControls
+                                            name={inst.name}
+                                            active={Boolean(inst.is_active)}
+                                            busy={busy}
+                                            menu={menu}
+                                            onEdit={() => openEdit(inst)}
+                                            onDelete={() => setDeleteTarget(inst)}
+                                        >
                                             <Button
                                                 type="button"
                                                 size="sm"
                                                 variant="outline"
+                                                className="max-sm:h-11"
                                                 disabled={busy}
                                                 onClick={() => void testConnection(inst)}
                                                 data-testid={`test-gitlab-btn-${inst.id}`}
                                             >
-                                                <Play className="mr-1 h-3.5 w-3.5" />
+                                                <Play className="mr-1.5 h-3.5 w-3.5" />
                                                 {t('enterpriseIntegrations.gitlab.testConnection')}
                                             </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="outline"
-                                                disabled={busy}
-                                                onClick={() => void browseRepos(inst)}
-                                                data-testid={`browse-gitlab-repos-btn-${inst.id}`}
-                                            >
-                                                <FolderGit2 className="mr-1 h-3.5 w-3.5" />
-                                                {t('enterpriseIntegrations.gitlab.browseProjects')}
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="outline"
-                                                onClick={() => setLinkTarget(inst)}
-                                                data-testid={`gitlab-user-links-btn-${inst.id}`}
-                                            >
-                                                <Users className="mr-1 h-3.5 w-3.5" />
-                                                {t('enterpriseIntegrations.gitlab.userLinks')}
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="ghost"
-                                                aria-label={t('common.edit')}
-                                                onClick={() => openEdit(inst)}
-                                            >
-                                                <Pencil className="h-3.5 w-3.5" />
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="ghost"
-                                                className="text-[var(--danger-fg)]"
-                                                aria-label={t('common.delete')}
-                                                onClick={() => setDeleteTarget(inst)}
-                                            >
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            </Button>
-                                        </div>
-                                    </div>
-                                </CardHeader>
-
-                                {(report || repos) && (
-                                    <CardContent className="space-y-3 border-t border-[var(--border-subtle)] pt-3 text-xs">
-                                        {report && (
-                                            <div
-                                                className="rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3"
-                                                data-testid={`gitlab-report-${inst.id}`}
-                                            >
-                                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                                    <span className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                                                        {report.reachable && report.authenticated ? (
-                                                            <CheckCircle2 className="h-4 w-4 text-[var(--success-fg)]" />
-                                                        ) : (
-                                                            <XCircle className="h-4 w-4 text-[var(--danger-fg)]" />
-                                                        )}
-                                                        <span>{report.message}</span>
-                                                    </span>
-                                                    <span className="font-mono text-[var(--text-muted)]">
-                                                        {report.username ? `@${report.username} · ` : ''}
-                                                        {report.version ? `v${report.version} · ` : ''}
-                                                        {report.latency_ms}ms
-                                                    </span>
+                                        </ConnectionControls>
+                                    }
+                                >
+                                    {(inst.webhook_url || report || repos) && (
+                                        <ConnectionDetails>
+                                            {inst.webhook_url && (
+                                                <AddressLine
+                                                    label={t('enterpriseIntegrations.gitlab.webhookLabel')}
+                                                    name={inst.name}
+                                                    value={inst.webhook_url}
+                                                />
+                                            )}
+                                            {report && (
+                                                <ConnectionReport
+                                                    data-testid={`gitlab-report-${inst.id}`}
+                                                    ok={report.reachable && report.authenticated}
+                                                    message={report.message}
+                                                    facts={[
+                                                        report.username && `@${report.username}`,
+                                                        report.version && `v${report.version}`,
+                                                        `${report.latency_ms} ms`,
+                                                    ]
+                                                        .filter(Boolean)
+                                                        .join(' · ')}
+                                                />
+                                            )}
+                                            {repos && (
+                                                <div className="grid gap-x-6 gap-y-4 pt-2 md:grid-cols-2">
+                                                    <RemoteList
+                                                        title={t('enterpriseIntegrations.gitlab.groupsTitle')}
+                                                        items={repos.groups.map((g) => ({
+                                                            id: g.id,
+                                                            url: g.web_url,
+                                                            path: g.full_path,
+                                                        }))}
+                                                    />
+                                                    <RemoteList
+                                                        title={t('enterpriseIntegrations.gitlab.projectsTitle')}
+                                                        items={repos.projects.map((p) => ({
+                                                            id: p.id,
+                                                            url: p.web_url,
+                                                            path: p.path_with_namespace,
+                                                            note: p.default_branch,
+                                                        }))}
+                                                    />
                                                 </div>
-                                            </div>
-                                        )}
-
-                                        {repos && (
-                                            <div className="grid gap-3 md:grid-cols-2">
-                                                <div className="space-y-1.5">
-                                                    <span className="font-semibold text-[var(--text-secondary)]">
-                                                        {t('enterpriseIntegrations.gitlab.groupsTitle')} (
-                                                        {repos.groups.length})
-                                                    </span>
-                                                    <div className="flex flex-wrap gap-1.5">
-                                                        {repos.groups.map((g) => (
-                                                            <a
-                                                                key={g.id}
-                                                                href={g.web_url}
-                                                                target="_blank"
-                                                                rel="noreferrer"
-                                                                className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-0.5 hover:bg-[var(--bg-hover)]"
-                                                            >
-                                                                <span className="font-mono">{g.full_path}</span>
-                                                                <ExternalLink className="h-3 w-3 text-[var(--text-muted)]" />
-                                                            </a>
-                                                        ))}
-                                                    </div>
-                                                </div>
-                                                <div className="space-y-1.5">
-                                                    <span className="font-semibold text-[var(--text-secondary)]">
-                                                        {t('enterpriseIntegrations.gitlab.projectsTitle')} (
-                                                        {repos.projects.length})
-                                                    </span>
-                                                    <div className="flex flex-wrap gap-1.5">
-                                                        {repos.projects.map((p) => (
-                                                            <a
-                                                                key={p.id}
-                                                                href={p.web_url}
-                                                                target="_blank"
-                                                                rel="noreferrer"
-                                                                className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-0.5 hover:bg-[var(--bg-hover)]"
-                                                            >
-                                                                <span className="font-mono">
-                                                                    {p.path_with_namespace}
-                                                                </span>
-                                                                <Badge variant="outline" className="text-[9px]">
-                                                                    {p.default_branch}
-                                                                </Badge>
-                                                                <ExternalLink className="h-3 w-3 text-[var(--text-muted)]" />
-                                                            </a>
-                                                        ))}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        )}
-                                    </CardContent>
-                                )}
-                            </Card>
-                        );
-                    })}
-                </div>
+                                            )}
+                                        </ConnectionDetails>
+                                    )}
+                                </SettingsRow>
+                            );
+                        })}
+                    </SettingsRows>
+                </SettingsCard>
             )}
 
             {linkTarget && (
                 <GitLabUserLinksDialog key={linkTarget.id} instance={linkTarget} onClose={() => setLinkTarget(null)} />
             )}
-
             <Dialog open={formOpen} onOpenChange={setFormOpen}>
                 <DialogContent
                     className="max-w-xl"
@@ -497,6 +439,7 @@ export function GitLabTab({
                     {Boolean(envDefaults?.configured && envDefaults.base_url) && (
                         <div className="pb-4">
                             <Button
+                                className="max-sm:h-11"
                                 type="button"
                                 size="sm"
                                 variant="outline"
@@ -511,28 +454,31 @@ export function GitLabTab({
 
                     <form onSubmit={submitForm} className="space-y-4">
                         {formError && (
-                            <div className="rounded-md bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]">
+                            <SettingsNote role="alert" tone="danger">
                                 {formError}
-                            </div>
+                            </SettingsNote>
                         )}
                         <div className="grid gap-3 sm:grid-cols-2">
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.gitlab.name')}</Label>
-                                <Input value={name} onChange={(e) => setName(e.target.value)} required />
-                            </div>
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.gitlab.baseUrl')}</Label>
+                            <SettingsField id={`${id}-name`} label={t('enterpriseIntegrations.gitlab.name')}>
                                 <Input
+                                    id={`${id}-name`}
+                                    value={name}
+                                    onChange={(e) => setName(e.target.value)}
+                                    required
+                                />
+                            </SettingsField>
+                            <SettingsField id={`${id}-baseUrl`} label={t('enterpriseIntegrations.gitlab.baseUrl')}>
+                                <Input
+                                    id={`${id}-baseUrl`}
                                     value={baseUrl}
                                     onChange={(e) => setBaseUrl(e.target.value)}
                                     placeholder="https://gitlab.example.com/"
                                     required
                                 />
-                            </div>
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.gitlab.authMode')}</Label>
+                            </SettingsField>
+                            <SettingsField id={`${id}-authMode`} label={t('enterpriseIntegrations.gitlab.authMode')}>
                                 <Select value={authMode} onValueChange={(v) => setAuthMode(v as GitLabAuthMode)}>
-                                    <SelectTrigger>
+                                    <SelectTrigger id={`${id}-authMode`}>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -544,10 +490,13 @@ export function GitLabTab({
                                         </SelectItem>
                                     </SelectContent>
                                 </Select>
-                            </div>
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.gitlab.webhookSecret')}</Label>
+                            </SettingsField>
+                            <SettingsField
+                                id={`${id}-webhookSecret`}
+                                label={t('enterpriseIntegrations.gitlab.webhookSecret')}
+                            >
                                 <Input
+                                    id={`${id}-webhookSecret`}
                                     type="password"
                                     value={webhookSecret}
                                     onChange={(e) => setWebhookSecret(e.target.value)}
@@ -558,11 +507,15 @@ export function GitLabTab({
                                             : 'glwh-...'
                                     }
                                 />
-                            </div>
+                            </SettingsField>
                             {authMode === 'pat' ? (
-                                <div className="space-y-1 sm:col-span-2">
-                                    <Label>{t('enterpriseIntegrations.gitlab.token')}</Label>
+                                <SettingsField
+                                    id={`${id}-token`}
+                                    label={t('enterpriseIntegrations.gitlab.token')}
+                                    className="sm:col-span-2"
+                                >
                                     <Input
+                                        id={`${id}-token`}
                                         type="password"
                                         value={token}
                                         onChange={(e) => setToken(e.target.value)}
@@ -572,19 +525,25 @@ export function GitLabTab({
                                                 : 'glpat-...'
                                         }
                                     />
-                                </div>
+                                </SettingsField>
                             ) : (
                                 <>
-                                    <div className="space-y-1">
-                                        <Label>{t('enterpriseIntegrations.gitlab.oauthClientId')}</Label>
+                                    <SettingsField
+                                        id={`${id}-oauthClientId`}
+                                        label={t('enterpriseIntegrations.gitlab.oauthClientId')}
+                                    >
                                         <Input
+                                            id={`${id}-oauthClientId`}
                                             value={oauthClientId}
                                             onChange={(e) => setOauthClientId(e.target.value)}
                                         />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label>{t('enterpriseIntegrations.gitlab.oauthClientSecret')}</Label>
+                                    </SettingsField>
+                                    <SettingsField
+                                        id={`${id}-oauthClientSecret`}
+                                        label={t('enterpriseIntegrations.gitlab.oauthClientSecret')}
+                                    >
                                         <Input
+                                            id={`${id}-oauthClientSecret`}
                                             type="password"
                                             value={oauthClientSecret}
                                             onChange={(e) => setOauthClientSecret(e.target.value)}
@@ -594,52 +553,50 @@ export function GitLabTab({
                                                     : 'gloas-...'
                                             }
                                         />
-                                    </div>
+                                    </SettingsField>
                                 </>
                             )}
                         </div>
 
-                        <div className="space-y-1">
-                            <Label>{t('enterpriseIntegrations.gitlab.ssrfAllowlist')}</Label>
+                        <SettingsField
+                            id={`${id}-ssrfAllowlist`}
+                            label={t('enterpriseIntegrations.gitlab.ssrfAllowlist')}
+                        >
                             <Textarea
+                                id={`${id}-ssrfAllowlist`}
                                 rows={2}
                                 value={ssrfAllowlistText}
                                 onChange={(e) => setSsrfAllowlistText(e.target.value)}
                                 placeholder="gitlab.example.com&#10;10.0.0.0/8"
                                 className="font-mono text-xs"
                             />
-                        </div>
+                        </SettingsField>
 
-                        <div className="space-y-1">
-                            <Label>{t('enterpriseIntegrations.gitlab.customCaPem')}</Label>
+                        <SettingsField id={`${id}-customCaPem`} label={t('enterpriseIntegrations.gitlab.customCaPem')}>
                             <Textarea
+                                id={`${id}-customCaPem`}
                                 rows={3}
                                 value={customCaPem}
                                 onChange={(e) => setCustomCaPem(e.target.value)}
                                 placeholder="-----BEGIN CERTIFICATE-----"
                                 className="font-mono text-xs"
                             />
-                        </div>
+                        </SettingsField>
 
-                        <div className="flex flex-wrap items-center gap-6">
-                            <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
-                                <Switch checked={allowInsecureTls} onCheckedChange={setAllowInsecureTls} />
-                                <span>{t('enterpriseIntegrations.gitlab.allowInsecureTls')}</span>
-                            </label>
-                            <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
-                                <Switch checked={isActive} onCheckedChange={setIsActive} />
-                                <span>{t('common.enabled')}</span>
-                            </label>
-                        </div>
+                        <FormSwitches>
+                            <FormSwitch
+                                label={t('enterpriseIntegrations.gitlab.allowInsecureTls')}
+                                checked={allowInsecureTls}
+                                onCheckedChange={setAllowInsecureTls}
+                            />
+                            <FormSwitch label={t('common.enabled')} checked={isActive} onCheckedChange={setIsActive} />
+                        </FormSwitches>
 
-                        <div className="flex justify-end gap-2 pt-2">
-                            <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
-                                {t('common.cancel')}
-                            </Button>
+                        <FormActions onCancel={() => setFormOpen(false)}>
                             <Button type="submit" disabled={saving} data-testid="save-gitlab-instance-btn">
                                 {saving ? t('common.saving') : t('common.save')}
                             </Button>
-                        </div>
+                        </FormActions>
                     </form>
                 </DialogContent>
             </Dialog>
@@ -658,6 +615,38 @@ export function GitLabTab({
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
+        </div>
+    );
+}
+
+function RemoteList({
+    title,
+    items,
+}: {
+    title: string;
+    items: { id: number; url: string; path: string; note?: string | null }[];
+}) {
+    return (
+        <div className="min-w-0 space-y-1">
+            <h3 className="text-xs font-semibold text-[var(--text-secondary)]">
+                {title} ({items.length})
+            </h3>
+            <ul className="max-h-56 space-y-0.5 overflow-y-auto scrollbar-thin">
+                {items.map((item) => (
+                    <li key={item.id} className="flex min-w-0 items-center gap-2">
+                        <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex min-w-0 items-center gap-1.5 font-mono text-[var(--text-secondary)] hover:text-[var(--accent-fg)] hover:underline max-sm:min-h-11"
+                        >
+                            <span className="min-w-0 break-all">{item.path}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0" />
+                        </a>
+                        {item.note && <span className="shrink-0">{item.note}</span>}
+                    </li>
+                ))}
+            </ul>
         </div>
     );
 }

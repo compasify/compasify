@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { Button } from '@/components/ui/button';
+import { useId, useEffect, useState } from 'react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import {
@@ -16,8 +15,10 @@ import {
     variants,
 } from '@/lib/catalogSync';
 import { afterPreview } from '@/lib/syncApps';
+import { SettingsField, SettingsNote } from '@/components/settings/SettingsPrimitives';
+import { Button } from '@/components/ui/button';
 
-const panel = 'space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4';
+const panel = 'space-y-3 border-t border-[var(--border-subtle)] pt-4 text-sm';
 const muted = 'text-sm text-[var(--text-muted)]';
 
 function problem(status: unknown) {
@@ -43,7 +44,9 @@ export function ReviewPanel({ review, apply }: { review: Review; apply: (confirm
     const confirmed = approval === review;
     return (
         <div className={panel} data-testid="jira-review">
-            <h3 className="font-medium">{t('jiraLive.visible', { count: review.total })}</h3>
+            <h3 className="font-semibold text-[var(--text-primary)]">
+                {t('jiraLive.visible', { count: review.total })}
+            </h3>
             <dl className="flex flex-wrap gap-3 text-sm">
                 {decisions.map((key) => (
                     <div key={key} className="flex gap-1">
@@ -53,7 +56,7 @@ export function ReviewPanel({ review, apply }: { review: Review; apply: (confirm
                 ))}
             </dl>
             {review.relinks.length > 0 && (
-                <div className="space-y-2 rounded-md bg-amber-500/10 p-3 text-sm">
+                <SettingsNote tone="warning" className="[&>div]:space-y-2">
                     <p>{t('jiraLive.relinks')}</p>
                     <ul className="max-h-48 overflow-y-auto">
                         {review.relinks.map(({ job_id, source_id, issue_id }) => (
@@ -73,12 +76,12 @@ export function ReviewPanel({ review, apply }: { review: Review; apply: (confirm
                         />
                         {t('jiraLive.confirmRelinks', { count: review.relinks.length })}
                     </label>
-                </div>
+                </SettingsNote>
             )}
             {review.conflict > 0 || review.error > 0 ? (
-                <p role="alert" className="text-sm text-red-600">
+                <SettingsNote role="alert" tone="danger">
                     {t('jiraLive.blocked')}
-                </p>
+                </SettingsNote>
             ) : (
                 <p className={muted}>{t('jiraLive.warning', { id: review.profile.target_project_id })}</p>
             )}
@@ -105,7 +108,7 @@ export function ReportPanel({ report }: { report: Report }) {
         kinds.some((kind) => report.by_kind[kind].duplicate_expected > 0);
     return (
         <div className={panel} data-testid="jira-report" aria-live="polite">
-            <h3 className="font-medium">
+            <h3 className="font-semibold text-[var(--text-primary)]">
                 {t('jiraLive.run', { id: report.run_id })} ·{' '}
                 {t(report.incremental ? 'jiraLive.incremental' : 'jiraLive.full')}
             </h3>
@@ -138,7 +141,7 @@ export function ReportPanel({ report }: { report: Report }) {
                 </dl>
             </details>
             <a
-                className="text-sm underline"
+                className="inline-block font-medium text-[var(--accent-fg)] hover:underline"
                 href={'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(report, null, 2))}
                 download={`jira-${report.run_id}.json`}
             >
@@ -150,6 +153,7 @@ export function ReportPanel({ report }: { report: Report }) {
 
 export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (busy: boolean) => void }) {
     const { t } = useTranslation();
+    const fieldId = useId();
     const [version, setVersion] = useState(0);
     const [profiles, setProfiles] = useState<Profile[]>();
     const [variant, setVariant] = useState<Variant>('cloud');
@@ -219,9 +223,9 @@ export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (
                 </p>
             )}
             {error && (
-                <p role="alert" className="text-sm text-red-600">
+                <SettingsNote role="alert" tone="danger">
                     {t(error)}
-                </p>
+                </SettingsNote>
             )}
             {report ? (
                 <ReportPanel report={report} />
@@ -230,10 +234,7 @@ export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (
                 options && (
                     <>
                         <div className="grid gap-3 text-sm sm:grid-cols-2">
-                            <div className="space-y-1.5">
-                                <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                    {t('jiraLive.variant')}
-                                </span>
+                            <SettingsField id={`${fieldId}-variant`} label={t('jiraLive.variant')}>
                                 <Select
                                     value={variant}
                                     onValueChange={(val) => {
@@ -241,7 +242,11 @@ export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (
                                         select('');
                                     }}
                                 >
-                                    <SelectTrigger className="w-full" data-testid="jira-variant">
+                                    <SelectTrigger
+                                        id={`${fieldId}-variant`}
+                                        className="w-full"
+                                        data-testid="jira-variant"
+                                    >
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -253,13 +258,14 @@ export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (
                                         ))}
                                     </SelectContent>
                                 </Select>
-                            </div>
-                            <div className="space-y-1.5">
-                                <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                    {t('jiraLive.profile')}
-                                </span>
+                            </SettingsField>
+                            <SettingsField id={`${fieldId}-profile`} label={t('jiraLive.profile')}>
                                 <Select disabled={!options.length} value={alias} onValueChange={(val) => select(val)}>
-                                    <SelectTrigger className="w-full" data-testid="jira-profile">
+                                    <SelectTrigger
+                                        id={`${fieldId}-profile`}
+                                        className="w-full"
+                                        data-testid="jira-profile"
+                                    >
                                         <SelectValue
                                             placeholder={t(
                                                 options.length ? 'jiraLive.choose' : 'syncWizard.unavailable',
@@ -278,7 +284,7 @@ export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (
                                         ))}
                                     </SelectContent>
                                 </Select>
-                            </div>
+                            </SettingsField>
                         </div>
                         {!options.length && <p className={muted}>{t('jiraLive.none')}</p>}
                         {profile && (
@@ -290,10 +296,11 @@ export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (
                                     })}
                                 </strong>
                                 <div className="flex flex-wrap items-end gap-3 text-sm">
-                                    <div className="min-w-[200px] space-y-1.5">
-                                        <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                            {t('syncWizard.mode')}
-                                        </span>
+                                    <SettingsField
+                                        id={`${fieldId}-mode`}
+                                        label={t('syncWizard.mode')}
+                                        className="w-full sm:w-64"
+                                    >
                                         <Select
                                             value={incremental ? 'incremental' : 'full'}
                                             onValueChange={(val) => {
@@ -301,7 +308,11 @@ export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (
                                                 setReview(undefined);
                                             }}
                                         >
-                                            <SelectTrigger className="w-full" data-testid="jira-mode">
+                                            <SelectTrigger
+                                                id={`${fieldId}-mode`}
+                                                className="w-full"
+                                                data-testid="jira-mode"
+                                            >
                                                 <SelectValue />
                                             </SelectTrigger>
                                             <SelectContent>
@@ -311,7 +322,7 @@ export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (
                                                 </SelectItem>
                                             </SelectContent>
                                         </Select>
-                                    </div>
+                                    </SettingsField>
                                     <Button
                                         type="button"
                                         data-testid="jira-preview"

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vite-plus/test';
+import { PublisherKeyForm } from '@/components/integrations/SystemPackages';
 import SystemApps from '@/pages/Admin/SystemApps';
 import {
     canTrust,
@@ -74,6 +75,8 @@ it('renders package controls only for the system administrator, never ordinary o
     expect(html).not.toContain(key.public_key);
     expect(html).not.toContain(entry.digest);
     expect(html).not.toContain('type="file"');
+    expect(html).not.toContain('Upload for review');
+    expect(html).not.toContain('Add key');
 });
 
 it('requires canonical publisher identity, exact public key and independent verification', () => {
@@ -83,7 +86,11 @@ it('requires canonical publisher identity, exact public key and independent veri
     }
     expect(canTrust('acme', 'A'.repeat(64), true)).toBe(false);
     expect(canTrust('acme', key.public_key, false)).toBe(false);
-    expect(page()).toMatch(/<button[^>]*\sdisabled=""[^>]*>Trust key/);
+    expect(page()).toContain('Add key');
+    const form = renderToStaticMarkup(
+        <PublisherKeyForm vi={false} send={() => {}} askConfirm={() => {}} onDone={() => {}} />,
+    );
+    expect(form).toMatch(/<button[^>]*\sdisabled=""[^>]*>Trust key/);
 });
 
 it('bounds the selected file before reading it and encodes only package bytes', async () => {

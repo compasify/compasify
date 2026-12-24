@@ -1,8 +1,6 @@
 import { router } from '@inertiajs/react';
-import { BookOpen, CheckCircle2, Download, FolderGit2, Pencil, Play, Plus, Trash2, XCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { toast } from 'sonner';
-import { EmptyState } from '@/components/empty/EmptyState';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -13,15 +11,8 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type {
@@ -31,6 +22,27 @@ import type {
     ConfluenceInstanceDto,
     ConfluenceSpaceDto,
 } from '@/types/enterprise-integrations';
+import { BookOpen, Download, FolderGit2, Play, Plus } from 'lucide-react';
+import {
+    SettingsCard,
+    SettingsField,
+    SettingsNote,
+    SettingsRow,
+    SettingsRows,
+} from '@/components/settings/SettingsPrimitives';
+import {
+    ConnectionControls,
+    ConnectionDetails,
+    ConnectionReport,
+    FormActions,
+    FormSwitch,
+    FormSwitches,
+    stateLabel,
+} from '@/components/integrations/ConnectionParts';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
+import { EmptyState } from '@/components/empty/EmptyState';
 
 export function ConfluenceTab({
     instances,
@@ -40,6 +52,7 @@ export function ConfluenceTab({
     envDefaults: ConfluenceEnvDefaultsDto | null;
 }) {
     const { t } = useTranslation();
+    const id = useId();
 
     const [formOpen, setFormOpen] = useState(false);
     const [editing, setEditing] = useState<ConfluenceInstanceDto | null>(null);
@@ -244,161 +257,124 @@ export function ConfluenceTab({
     };
 
     return (
-        <div className="space-y-4" data-testid="hub-confluence-panel">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                        {t('enterpriseIntegrations.confluence.title')}
-                    </h2>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                        {t('enterpriseIntegrations.confluence.subtitle')}
-                    </p>
-                </div>
-                <Button type="button" onClick={openCreate} data-testid="add-confluence-instance-btn">
-                    <Plus className="mr-1.5 h-4 w-4" />
-                    {t('enterpriseIntegrations.confluence.addInstance')}
-                </Button>
-            </div>
-
+        <div className="space-y-6" data-testid="hub-confluence-panel">
             {instances.length === 0 ? (
                 <EmptyState
                     variant="generic"
-                    title={t('enterpriseIntegrations.confluence.title')}
-                    description={t('enterpriseIntegrations.confluence.empty')}
+                    title={t('enterpriseIntegrations.confluence.empty')}
+                    description={t('integrations.connections.confluenceHint')}
                     actionLabel={t('enterpriseIntegrations.confluence.addInstance')}
                     onAction={openCreate}
                 />
             ) : (
-                <div className="space-y-3">
-                    {instances.map((inst) => {
-                        const report = reports[inst.id];
-                        const spaces = spacesByInstance[inst.id];
-                        const busy = busyId === inst.id;
-                        return (
-                            <Card key={inst.id} data-testid={`confluence-instance-card-${inst.id}`}>
-                                <CardHeader className="pb-2">
-                                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                        <div className="space-y-1">
-                                            <CardTitle className="flex flex-wrap items-center gap-2 text-base">
-                                                <BookOpen className="h-4 w-4 text-[var(--accent-fg)]" />
-                                                <span>{inst.name}</span>
-                                                <Badge variant="outline" className="text-[10px] uppercase">
-                                                    {inst.auth_mode}
-                                                </Badge>
-                                                <Badge
-                                                    variant={inst.is_active ? 'success' : 'default'}
-                                                    className="text-[10px]"
-                                                >
-                                                    {inst.is_active ? t('common.enabled') : t('common.disabled')}
-                                                </Badge>
-                                            </CardTitle>
-                                            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)] font-mono">
-                                                <span>{inst.base_url}</span>
-                                                {inst.username && (
-                                                    <>
-                                                        <span>·</span>
-                                                        <span>{inst.username}</span>
-                                                    </>
-                                                )}
-                                            </div>
-                                            <p className="text-[11px] text-[var(--text-muted)]">
-                                                {t('enterpriseIntegrations.confluence.lastTested')}:{' '}
-                                                {inst.last_tested_at
-                                                    ? new Date(inst.last_tested_at).toLocaleString()
-                                                    : t('enterpriseIntegrations.confluence.neverTested')}
-                                                {inst.last_status ? ` (${inst.last_status})` : ''}
-                                            </p>
-                                        </div>
-                                        <div className="flex flex-wrap items-center gap-2">
+                <SettingsCard
+                    title={t('integrations.connections.confluence')}
+                    count={instances.length}
+                    action={
+                        <Button
+                            type="button"
+                            size="sm"
+                            className="max-sm:h-11"
+                            onClick={openCreate}
+                            data-testid="add-confluence-instance-btn"
+                        >
+                            <Plus className="mr-1.5 h-4 w-4" />
+                            {t('enterpriseIntegrations.confluence.addInstance')}
+                        </Button>
+                    }
+                >
+                    <SettingsRows>
+                        {instances.map((inst) => {
+                            const report = reports[inst.id];
+                            const spaces = spacesByInstance[inst.id];
+                            const busy = busyId === inst.id;
+                            return (
+                                <SettingsRow
+                                    key={inst.id}
+                                    data-testid={`confluence-instance-card-${inst.id}`}
+                                    icon={BookOpen}
+                                    title={inst.name}
+                                    meta={
+                                        <span className="text-xs font-normal text-[var(--text-muted)]">
+                                            {inst.auth_mode === 'basic'
+                                                ? t('integrations.connections.authBasic')
+                                                : t('integrations.connections.authPat')}
+                                        </span>
+                                    }
+                                    description={
+                                        <>
+                                            <span className="font-mono">{inst.base_url}</span>
+                                            {inst.username && ` · ${inst.username}`}
+                                        </>
+                                    }
+                                    inactive={!inst.is_active}
+                                    actions={
+                                        <ConnectionControls
+                                            name={inst.name}
+                                            active={Boolean(inst.is_active)}
+                                            busy={busy}
+                                            menu={[
+                                                {
+                                                    key: 'spaces',
+                                                    label: t('enterpriseIntegrations.confluence.browseSpaces'),
+                                                    icon: FolderGit2,
+                                                    testId: `browse-confluence-spaces-btn-${inst.id}`,
+                                                    onSelect: () => void loadSpaces(inst),
+                                                },
+                                            ]}
+                                            onEdit={() => openEdit(inst)}
+                                            onDelete={() => setDeleteTarget(inst)}
+                                        >
                                             <Button
                                                 type="button"
                                                 size="sm"
                                                 variant="outline"
+                                                className="max-sm:h-11"
                                                 disabled={busy}
                                                 onClick={() => void testConnection(inst)}
                                                 data-testid={`test-confluence-btn-${inst.id}`}
                                             >
-                                                <Play className="mr-1 h-3.5 w-3.5" />
+                                                <Play className="mr-1.5 h-3.5 w-3.5" />
                                                 {t('enterpriseIntegrations.confluence.testConnection')}
                                             </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="outline"
-                                                disabled={busy}
-                                                onClick={() => void loadSpaces(inst)}
-                                                data-testid={`browse-confluence-spaces-btn-${inst.id}`}
-                                            >
-                                                <FolderGit2 className="mr-1 h-3.5 w-3.5" />
-                                                {t('enterpriseIntegrations.confluence.browseSpaces')}
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="ghost"
-                                                aria-label={t('common.edit')}
-                                                onClick={() => openEdit(inst)}
-                                            >
-                                                <Pencil className="h-3.5 w-3.5" />
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="ghost"
-                                                className="text-[var(--danger-fg)]"
-                                                aria-label={t('common.delete')}
-                                                onClick={() => setDeleteTarget(inst)}
-                                            >
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            </Button>
-                                        </div>
-                                    </div>
-                                </CardHeader>
-
-                                {(report || spaces) && (
-                                    <CardContent className="space-y-3 border-t border-[var(--border-subtle)] pt-3 text-xs">
+                                        </ConnectionControls>
+                                    }
+                                >
+                                    <ConnectionDetails>
+                                        <p>
+                                            {t('enterpriseIntegrations.confluence.lastTested')}:{' '}
+                                            {inst.last_tested_at
+                                                ? new Date(inst.last_tested_at).toLocaleString()
+                                                : t('enterpriseIntegrations.confluence.neverTested')}
+                                            {inst.last_status && ` · ${stateLabel(t, inst.last_status)}`}
+                                        </p>
                                         {report && (
-                                            <div
-                                                className="rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3 space-y-1.5"
+                                            <ConnectionReport
                                                 data-testid={`confluence-report-${inst.id}`}
-                                            >
-                                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                                    <span className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                                                        {report.reachable && report.authenticated ? (
-                                                            <CheckCircle2 className="h-4 w-4 text-[var(--success-fg)]" />
-                                                        ) : (
-                                                            <XCircle className="h-4 w-4 text-[var(--danger-fg)]" />
-                                                        )}
-                                                        <span>{report.message}</span>
-                                                    </span>
-                                                    <span className="font-mono text-[var(--text-muted)]">
-                                                        {report.latency_ms}ms ·{' '}
-                                                        {t('enterpriseIntegrations.confluence.spaceCount', {
-                                                            count: report.space_count,
-                                                        })}
-                                                    </span>
-                                                </div>
-                                            </div>
+                                                ok={report.reachable && report.authenticated}
+                                                message={report.message}
+                                                facts={`${report.latency_ms} ms · ${t('enterpriseIntegrations.confluence.spaceCount', { count: report.space_count })}`}
+                                            />
                                         )}
-
                                         {spaces && (
-                                            <div className="flex flex-wrap gap-1.5">
+                                            <ul className="flex flex-wrap gap-x-4 gap-y-1 pt-1">
                                                 {spaces.map((sp) => (
-                                                    <Badge key={sp.key} variant="outline" className="text-[11px]">
-                                                        <span className="font-mono font-semibold mr-1">{sp.key}</span>
-                                                        <span>{sp.name}</span>
-                                                    </Badge>
+                                                    <li key={sp.key} className="wrap-anywhere">
+                                                        <span className="mr-1.5 font-mono text-[var(--text-secondary)]">
+                                                            {sp.key}
+                                                        </span>
+                                                        {sp.name}
+                                                    </li>
                                                 ))}
-                                            </div>
+                                            </ul>
                                         )}
-                                    </CardContent>
-                                )}
-                            </Card>
-                        );
-                    })}
-                </div>
+                                    </ConnectionDetails>
+                                </SettingsRow>
+                            );
+                        })}
+                    </SettingsRows>
+                </SettingsCard>
             )}
-
             <Dialog open={formOpen} onOpenChange={setFormOpen}>
                 <DialogContent
                     className="max-w-xl"
@@ -415,6 +391,7 @@ export function ConfluenceTab({
                     {Boolean(envDefaults?.configured && envDefaults.url) && (
                         <div className="pb-4">
                             <Button
+                                className="max-sm:h-11"
                                 type="button"
                                 size="sm"
                                 variant="outline"
@@ -429,31 +406,37 @@ export function ConfluenceTab({
 
                     <form onSubmit={submitForm} className="space-y-4">
                         {formError && (
-                            <div className="rounded-md bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]">
+                            <SettingsNote role="alert" tone="danger">
                                 {formError}
-                            </div>
+                            </SettingsNote>
                         )}
                         <div className="grid gap-3 sm:grid-cols-2">
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.confluence.name')}</Label>
-                                <Input value={name} onChange={(e) => setName(e.target.value)} required />
-                            </div>
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.confluence.baseUrl')}</Label>
+                            <SettingsField id={`${id}-name`} label={t('enterpriseIntegrations.confluence.name')}>
                                 <Input
+                                    id={`${id}-name`}
+                                    value={name}
+                                    onChange={(e) => setName(e.target.value)}
+                                    required
+                                />
+                            </SettingsField>
+                            <SettingsField id={`${id}-baseUrl`} label={t('enterpriseIntegrations.confluence.baseUrl')}>
+                                <Input
+                                    id={`${id}-baseUrl`}
                                     value={baseUrl}
                                     onChange={(e) => setBaseUrl(e.target.value)}
                                     placeholder="https://confluence.example.com/"
                                     required
                                 />
-                            </div>
-                            <div className="space-y-1">
-                                <Label>{t('enterpriseIntegrations.confluence.authMode')}</Label>
+                            </SettingsField>
+                            <SettingsField
+                                id={`${id}-authMode`}
+                                label={t('enterpriseIntegrations.confluence.authMode')}
+                            >
                                 <Select
                                     value={authMode}
                                     onValueChange={(val) => setAuthMode(val as ConfluenceAuthMode)}
                                 >
-                                    <SelectTrigger>
+                                    <SelectTrigger id={`${id}-authMode`}>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -465,20 +448,27 @@ export function ConfluenceTab({
                                         </SelectItem>
                                     </SelectContent>
                                 </Select>
-                            </div>
+                            </SettingsField>
                             {authMode === 'basic' && (
-                                <div className="space-y-1">
-                                    <Label>{t('enterpriseIntegrations.confluence.username')}</Label>
+                                <SettingsField
+                                    id={`${id}-username`}
+                                    label={t('enterpriseIntegrations.confluence.username')}
+                                >
                                     <Input
+                                        id={`${id}-username`}
                                         value={username}
                                         onChange={(e) => setUsername(e.target.value)}
                                         placeholder="service-user"
                                     />
-                                </div>
+                                </SettingsField>
                             )}
-                            <div className="space-y-1 sm:col-span-2">
-                                <Label>{t('enterpriseIntegrations.confluence.token')}</Label>
+                            <SettingsField
+                                id={`${id}-token`}
+                                label={t('enterpriseIntegrations.confluence.token')}
+                                className="sm:col-span-2"
+                            >
                                 <Input
+                                    id={`${id}-token`}
                                     type="password"
                                     value={token}
                                     onChange={(e) => setToken(e.target.value)}
@@ -488,50 +478,51 @@ export function ConfluenceTab({
                                             : t('enterpriseIntegrations.confluence.tokenPlaceholder')
                                     }
                                 />
-                            </div>
+                            </SettingsField>
                         </div>
 
-                        <div className="space-y-1">
-                            <Label>{t('enterpriseIntegrations.confluence.ssrfAllowlist')}</Label>
+                        <SettingsField
+                            id={`${id}-ssrfAllowlist`}
+                            label={t('enterpriseIntegrations.confluence.ssrfAllowlist')}
+                        >
                             <Textarea
+                                id={`${id}-ssrfAllowlist`}
                                 rows={2}
                                 value={ssrfAllowlistText}
                                 onChange={(e) => setSsrfAllowlistText(e.target.value)}
                                 placeholder="confluence.example.com&#10;10.0.0.0/8"
                                 className="font-mono text-xs"
                             />
-                        </div>
+                        </SettingsField>
 
-                        <div className="space-y-1">
-                            <Label>{t('enterpriseIntegrations.confluence.customCaPem')}</Label>
+                        <SettingsField
+                            id={`${id}-customCaPem`}
+                            label={t('enterpriseIntegrations.confluence.customCaPem')}
+                        >
                             <Textarea
+                                id={`${id}-customCaPem`}
                                 rows={3}
                                 value={customCaPem}
                                 onChange={(e) => setCustomCaPem(e.target.value)}
                                 placeholder="-----BEGIN CERTIFICATE-----"
                                 className="font-mono text-xs"
                             />
-                        </div>
+                        </SettingsField>
 
-                        <div className="flex flex-wrap items-center gap-6">
-                            <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
-                                <Switch checked={allowInsecureTls} onCheckedChange={setAllowInsecureTls} />
-                                <span>{t('enterpriseIntegrations.confluence.allowInsecureTls')}</span>
-                            </label>
-                            <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
-                                <Switch checked={isActive} onCheckedChange={setIsActive} />
-                                <span>{t('common.enabled')}</span>
-                            </label>
-                        </div>
+                        <FormSwitches>
+                            <FormSwitch
+                                label={t('enterpriseIntegrations.confluence.allowInsecureTls')}
+                                checked={allowInsecureTls}
+                                onCheckedChange={setAllowInsecureTls}
+                            />
+                            <FormSwitch label={t('common.enabled')} checked={isActive} onCheckedChange={setIsActive} />
+                        </FormSwitches>
 
-                        <div className="flex justify-end gap-2 pt-2">
-                            <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
-                                {t('common.cancel')}
-                            </Button>
+                        <FormActions onCancel={() => setFormOpen(false)}>
                             <Button type="submit" disabled={saving} data-testid="save-confluence-instance-btn">
                                 {saving ? t('common.saving') : t('common.save')}
                             </Button>
-                        </div>
+                        </FormActions>
                     </form>
                 </DialogContent>
             </Dialog>

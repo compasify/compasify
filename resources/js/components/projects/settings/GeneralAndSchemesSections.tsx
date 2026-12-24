@@ -1,19 +1,26 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { Check, Copy, ExternalLink, FileCheck2, Lock, Settings, Shield, Upload } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { Check, Copy, ExternalLink, FileCheck2, Lock, Upload } from 'lucide-react';
+import { type ReactNode, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ProjectAvatar } from '@/components/icons/JiraIcons';
+import {
+    SettingsBody,
+    SettingsCard,
+    SettingsEmpty,
+    SettingsField,
+    SettingsNote,
+    SettingsRow,
+    SettingsRows,
+    SettingsSaveBar,
+} from '@/components/settings/SettingsPrimitives';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { useTranslation } from '@/i18n';
-import type { SharedPageProps } from '@/types/auth';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import { isModuleEnabled } from '@/lib/modules';
-import type { UserSummary } from '@/types/auth';
+import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { WorkflowSchemeDto } from '@/types/board';
 import type {
     NotificationSchemeDto,
@@ -115,14 +122,9 @@ export function GeneralSettingsSection({
     }
 
     return (
-        <form onSubmit={submit} className="space-y-6">
-            {/* Avatar & Icon Card (Jira Details top section) */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-base">{t('projects.details.iconTitle')}</CardTitle>
-                    <CardDescription>{t('projects.details.iconDesc')}</CardDescription>
-                </CardHeader>
-                <CardContent className="flex flex-wrap items-center gap-5">
+        <div className="space-y-6">
+            <SettingsCard title={t('projects.details.iconTitle')} description={t('projects.details.iconDesc')}>
+                <SettingsBody className="flex flex-wrap items-center gap-x-5 gap-y-4 space-y-0">
                     <ProjectAvatar
                         projectId={project.id}
                         projectKey={project.key}
@@ -132,38 +134,32 @@ export function GeneralSettingsSection({
                         avatarPath={project.avatar_path}
                         size="lg"
                     />
-                    <div className="min-w-0 flex-1 space-y-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                            {canAdminister && (
-                                <>
-                                    <input
-                                        ref={avatarInputRef}
-                                        type="file"
-                                        accept="image/*"
-                                        className="hidden"
-                                        onChange={handleAvatarUpload}
-                                        data-testid="project-avatar-file-input"
-                                    />
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        disabled={uploadingAvatar}
-                                        onClick={() => avatarInputRef.current?.click()}
-                                        className="gap-1.5"
-                                    >
-                                        <Upload className="size-3.5" />
-                                        <span>
-                                            {uploadingAvatar ? t('common.saving') : t('projects.details.changeIcon')}
-                                        </span>
-                                    </Button>
-                                </>
-                            )}
-                            <span className="text-xs text-[var(--text-muted)]">{t('projects.details.iconHint')}</span>
-                        </div>
-
-                        {canAdminister && (
-                            <div className="flex flex-wrap items-center gap-1.5">
+                    {canAdminister && (
+                        <div className="min-w-0 flex-1 basis-60 space-y-3">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                    ref={avatarInputRef}
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={handleAvatarUpload}
+                                    data-testid="project-avatar-file-input"
+                                />
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={uploadingAvatar}
+                                    onClick={() => avatarInputRef.current?.click()}
+                                >
+                                    <Upload className="size-3.5" />
+                                    {uploadingAvatar ? t('common.saving') : t('projects.details.changeIcon')}
+                                </Button>
+                                <span className="text-xs text-[var(--text-muted)]">
+                                    {t('projects.details.iconHint')}
+                                </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 max-sm:gap-2.5">
                                 {AVATAR_COLOR_SWATCHES.map((hex) => {
                                     const selected =
                                         !project.avatar_path &&
@@ -174,11 +170,12 @@ export function GeneralSettingsSection({
                                             type="button"
                                             title={hex}
                                             aria-label={`Color ${hex}`}
+                                            aria-pressed={selected}
                                             onClick={() => selectAvatarColor(hex)}
-                                            className={`flex size-6 cursor-pointer items-center justify-center rounded-md border transition-transform hover:scale-105 ${
+                                            className={`flex size-6 cursor-pointer items-center justify-center rounded-md border transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:outline-none max-sm:size-10 ${
                                                 selected
                                                     ? 'border-[var(--text-primary)] ring-2 ring-[var(--accent-primary)]/40'
-                                                    : 'border-black/15'
+                                                    : 'border-[var(--border-default)]'
                                             }`}
                                             style={{ backgroundColor: hex }}
                                         >
@@ -187,183 +184,203 @@ export function GeneralSettingsSection({
                                     );
                                 })}
                             </div>
-                        )}
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Core Identity Card */}
-            <Card>
-                <CardHeader>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Settings className="size-4 text-[var(--accent-fg)]" />
-                            <span>{project.name}</span>
-                        </CardTitle>
-                        <div className="flex items-center gap-1.5">
-                            <Badge variant="outline" className="font-mono text-[11px]">
-                                {project.key}
-                            </Badge>
-                            <Badge variant="primary" className="capitalize">
-                                {project.template}
-                            </Badge>
                         </div>
-                    </div>
-                    <CardDescription>{t('projects.settingsHeaders.generalSubtitle')}</CardDescription>
-                </CardHeader>
+                    )}
+                </SettingsBody>
+            </SettingsCard>
 
-                <CardContent className="space-y-4">
-                    <div className="grid gap-4 sm:grid-cols-2">
-                        <div className="space-y-1.5">
-                            <Label htmlFor="ps-name" className="text-xs">
-                                {t('projects.nameLabel')} *
-                            </Label>
-                            <Input
-                                id="ps-name"
-                                disabled={!canAdminister}
-                                value={form.data.name}
-                                onChange={(e) => form.setData('name', e.target.value)}
-                                required
-                            />
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <Label htmlFor="ps-key" className="text-xs">
-                                {t('projects.details.keyLabel')}
-                            </Label>
-                            <div className="flex items-center gap-2">
+            <form onSubmit={submit}>
+                <SettingsCard>
+                    <SettingsBody className="pt-5">
+                        <div className="grid gap-4 sm:grid-cols-2">
+                            <SettingsField id="ps-name" label={`${t('projects.nameLabel')} *`} error={form.errors.name}>
                                 <Input
-                                    id="ps-key"
-                                    value={project.key}
+                                    id="ps-name"
+                                    disabled={!canAdminister}
+                                    value={form.data.name}
+                                    onChange={(e) => form.setData('name', e.target.value)}
+                                    required
+                                />
+                            </SettingsField>
+
+                            <SettingsField id="ps-key" label={t('projects.details.keyLabel')}>
+                                <div className="relative">
+                                    <Input
+                                        id="ps-key"
+                                        value={project.key}
+                                        readOnly
+                                        disabled
+                                        className="pr-10 font-mono uppercase"
+                                    />
+                                    <Button
+                                        type="button"
+                                        size="icon"
+                                        variant="ghost"
+                                        className="absolute top-0.5 right-0.5"
+                                        onClick={copyKey}
+                                        aria-label={t('common.copy')}
+                                        title={t('common.copy')}
+                                    >
+                                        {copiedKey ? (
+                                            <Check className="size-3.5 text-[var(--success-fg)]" />
+                                        ) : (
+                                            <Copy className="size-3.5" />
+                                        )}
+                                    </Button>
+                                </div>
+                            </SettingsField>
+
+                            <SettingsField
+                                id="ps-lead"
+                                label={t('projects.leadLabel')}
+                                hint={t('projects.details.leadHelper')}
+                                error={form.errors.lead_id}
+                            >
+                                <Select
+                                    disabled={!canAdminister}
+                                    value={form.data.lead_id || '__none__'}
+                                    onValueChange={(val) => form.setData('lead_id', val)}
+                                >
+                                    <SelectTrigger id="ps-lead">
+                                        <SelectValue placeholder={t('projects.unassigned')} />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="__none__">{t('projects.unassigned')}</SelectItem>
+                                        {users.map((u) => (
+                                            <SelectItem key={u.id} value={String(u.id)}>
+                                                {u.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </SettingsField>
+
+                            <SettingsField
+                                id="ps-default-assignee"
+                                label={t('projects.defaultAssigneeLabel')}
+                                error={form.errors.default_assignee}
+                            >
+                                <Select
+                                    disabled={!canAdminister}
+                                    value={form.data.default_assignee}
+                                    onValueChange={(val: 'unassigned' | 'project_lead') =>
+                                        form.setData('default_assignee', val)
+                                    }
+                                >
+                                    <SelectTrigger id="ps-default-assignee">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="unassigned">{t('projects.unassigned')}</SelectItem>
+                                        <SelectItem value="project_lead">{t('projects.projectLead')}</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </SettingsField>
+
+                            <SettingsField
+                                id="ps-category"
+                                label={t('projects.categoryLabel')}
+                                error={form.errors.category_id}
+                            >
+                                <Select
+                                    disabled={!canAdminister}
+                                    value={form.data.category_id}
+                                    onValueChange={(val) => form.setData('category_id', val)}
+                                >
+                                    <SelectTrigger id="ps-category">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="none">{t('projects.noCategory')}</SelectItem>
+                                        {categories.map((c) => (
+                                            <SelectItem key={c.id} value={String(c.id)}>
+                                                {c.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </SettingsField>
+
+                            <SettingsField id="ps-template" label={t('projects.templateLabel')}>
+                                <Input
+                                    id="ps-template"
+                                    value={project.template === 'scrum' ? t('projects.scrum') : t('projects.kanban')}
                                     readOnly
                                     disabled
-                                    className="font-mono uppercase"
                                 />
-                                <Button
-                                    type="button"
-                                    size="icon"
-                                    variant="outline"
-                                    onClick={copyKey}
-                                    aria-label={t('common.copy')}
-                                    title={t('common.copy')}
-                                >
-                                    {copiedKey ? (
-                                        <Check className="size-3.5 text-[var(--success-fg)]" />
-                                    ) : (
-                                        <Copy className="size-3.5" />
-                                    )}
-                                </Button>
-                            </div>
+                            </SettingsField>
                         </div>
 
-                        <div className="space-y-1.5">
-                            <Label className="text-xs">{t('projects.leadLabel')}</Label>
-                            <Select
-                                disabled={!canAdminister}
-                                value={form.data.lead_id || '__none__'}
-                                onValueChange={(val) => form.setData('lead_id', val)}
-                            >
-                                <SelectTrigger>
-                                    <SelectValue placeholder={t('projects.unassigned')} />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="__none__">{t('projects.unassigned')}</SelectItem>
-                                    {users.map((u) => (
-                                        <SelectItem key={u.id} value={String(u.id)}>
-                                            {u.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                            <p className="text-[11px] text-[var(--text-muted)]">{t('projects.details.leadHelper')}</p>
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <Label className="text-xs">{t('projects.defaultAssigneeLabel')}</Label>
-                            <Select
-                                disabled={!canAdminister}
-                                value={form.data.default_assignee}
-                                onValueChange={(val: 'unassigned' | 'project_lead') =>
-                                    form.setData('default_assignee', val)
-                                }
-                            >
-                                <SelectTrigger>
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="unassigned">{t('projects.unassigned')}</SelectItem>
-                                    <SelectItem value="project_lead">{t('projects.projectLead')}</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
-
-                        <div className="space-y-1.5 sm:col-span-2">
-                            <Label className="text-xs">{t('projects.categoryLabel')}</Label>
-                            <Select
-                                disabled={!canAdminister}
-                                value={form.data.category_id}
-                                onValueChange={(val) => form.setData('category_id', val)}
-                            >
-                                <SelectTrigger>
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="none">{t('projects.noCategory')}</SelectItem>
-                                    {categories.map((c) => (
-                                        <SelectItem key={c.id} value={String(c.id)}>
-                                            {c.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                        <Label htmlFor="ps-desc" className="text-xs">
-                            {t('projects.descriptionLabel')}
-                        </Label>
-                        <Textarea
+                        <SettingsField
                             id="ps-desc"
-                            disabled={!canAdminister}
-                            value={form.data.description}
-                            onChange={(e) => form.setData('description', e.target.value)}
-                            rows={3}
+                            label={t('projects.descriptionLabel')}
+                            error={form.errors.description}
+                        >
+                            <Textarea
+                                id="ps-desc"
+                                disabled={!canAdminister}
+                                value={form.data.description}
+                                onChange={(e) => form.setData('description', e.target.value)}
+                                rows={3}
+                            />
+                        </SettingsField>
+                    </SettingsBody>
+
+                    {canAdminister && (
+                        <SettingsSaveBar
+                            dirty={isDirty}
+                            processing={form.processing}
+                            onDiscard={() => form.setData(initial)}
                         />
-                    </div>
+                    )}
+                </SettingsCard>
+            </form>
+        </div>
+    );
+}
 
-                    {Object.values(form.errors).map((error, index) => (
-                        <p key={index} role="alert" className="text-xs text-[var(--danger-fg)]">
-                            {error}
-                        </p>
+const SYNC_STATUS_KEYS: Record<string, TranslationKey> = {
+    previewed: 'projects.policies.syncStatus.previewed',
+    applied: 'projects.policies.syncStatus.applied',
+    rolled_back: 'projects.policies.syncStatus.rolled_back',
+};
+
+function SchemeField({
+    id,
+    label,
+    value,
+    error,
+    disabled,
+    options,
+    allowNone = true,
+    onChange,
+}: {
+    id: string;
+    label: ReactNode;
+    value: string;
+    error?: string;
+    disabled: boolean;
+    options: { id: number; name: string }[];
+    allowNone?: boolean;
+    onChange: (value: string) => void;
+}) {
+    const { t } = useTranslation();
+    return (
+        <SettingsField id={id} label={label} error={error}>
+            <Select disabled={disabled} value={value} onValueChange={onChange}>
+                <SelectTrigger id={id}>
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                    {allowNone && <SelectItem value="none">{t('common.none')}</SelectItem>}
+                    {options.map((option) => (
+                        <SelectItem key={option.id} value={String(option.id)}>
+                            {option.name}
+                        </SelectItem>
                     ))}
-                </CardContent>
-
-                {canAdminister && (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 px-5 py-3">
-                        <span className="text-xs text-[var(--text-muted)]">
-                            {isDirty ? t('systemSettings.actions.unsavedHint') : '\u00A0'}
-                        </span>
-                        <div className="flex items-center gap-2">
-                            {isDirty && (
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => form.setData(initial)}
-                                    disabled={form.processing}
-                                >
-                                    {t('systemSettings.actions.discard')}
-                                </Button>
-                            )}
-                            <Button type="submit" size="sm" disabled={form.processing || !isDirty}>
-                                {form.processing ? t('common.saving') : t('common.save')}
-                            </Button>
-                        </div>
-                    </div>
-                )}
-            </Card>
-        </form>
+                </SelectContent>
+            </Select>
+        </SettingsField>
     );
 }
 
@@ -421,235 +438,138 @@ export function SchemesSettingsSection({
 
     return (
         <div className="space-y-6">
-            {/* Applied Space Policies / Governance Bundles (Jira Policies section) */}
             {isModuleEnabled(enabledModules, '/admin/governance-bundles') && (
-                <Card data-testid="project-policies-card">
-                    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4">
-                        <div className="space-y-1">
-                            <CardTitle className="flex items-center gap-2 text-base">
-                                <FileCheck2 className="size-4 text-[var(--accent-fg)]" />
-                                <span>{t('projects.policies.title')}</span>
-                            </CardTitle>
-                            <CardDescription>{t('projects.policies.subtitle')}</CardDescription>
-                        </div>
-                        {canManageSchemes && (
+                <SettingsCard
+                    data-testid="project-policies-card"
+                    title={t('projects.policies.title')}
+                    count={governanceBundles.length || undefined}
+                    description={t('projects.policies.subtitle')}
+                    action={
+                        canManageSchemes && (
                             <Button variant="outline" size="sm" asChild>
-                                <Link href="/admin/governance-bundles" className="gap-1.5">
-                                    <span>{t('projects.policies.manageLink')}</span>
+                                <Link href="/admin/governance-bundles">
+                                    {t('projects.policies.manageLink')}
                                     <ExternalLink className="size-3.5" />
                                 </Link>
                             </Button>
-                        )}
-                    </CardHeader>
-                    <CardContent>
-                        {governanceBundles.length === 0 ? (
-                            <div className="rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-6 text-center">
-                                <p className="text-sm font-medium text-[var(--text-primary)]">
-                                    {t('projects.policies.emptyTitle')}
-                                </p>
-                                <p className="mt-1 text-xs text-[var(--text-muted)]">
-                                    {t('projects.policies.emptyDesc')}
-                                </p>
-                            </div>
-                        ) : (
-                            <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)]">
-                                {governanceBundles.map((bundle) => (
-                                    <div
-                                        key={bundle.id}
-                                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                                    >
-                                        <div className="min-w-0 space-y-0.5">
-                                            <div className="flex items-center gap-2">
-                                                <span className="text-sm font-medium text-[var(--text-primary)]">
-                                                    {bundle.name}
-                                                </span>
-                                                <Badge variant="outline" className="font-mono text-[10px]">
-                                                    v{bundle.version}
-                                                </Badge>
+                        )
+                    }
+                >
+                    {governanceBundles.length === 0 ? (
+                        <SettingsEmpty>
+                            <span className="block font-medium text-[var(--text-primary)]">
+                                {t('projects.policies.emptyTitle')}
+                            </span>
+                            <span className="mt-1 block text-xs">{t('projects.policies.emptyDesc')}</span>
+                        </SettingsEmpty>
+                    ) : (
+                        <SettingsRows>
+                            {governanceBundles.map((bundle) => (
+                                <SettingsRow
+                                    key={bundle.id}
+                                    icon={FileCheck2}
+                                    title={bundle.name}
+                                    meta={
+                                        <span className="text-xs font-normal text-[var(--text-muted)]">
+                                            v{bundle.version}
+                                        </span>
+                                    }
+                                    description={bundle.description}
+                                    actions={
+                                        (bundle.last_sync_status || bundle.last_synced_at) && (
+                                            <>
+                                                {bundle.last_synced_at && (
+                                                    <span className="text-xs text-[var(--text-muted)]">
+                                                        {new Date(bundle.last_synced_at).toLocaleDateString()}
+                                                    </span>
+                                                )}
                                                 {bundle.last_sync_status && (
                                                     <Badge
                                                         variant={
-                                                            bundle.last_sync_status === 'synced' ? 'success' : 'outline'
+                                                            bundle.last_sync_status === 'applied'
+                                                                ? 'success'
+                                                                : 'default'
                                                         }
-                                                        className="capitalize text-[10px]"
                                                     >
-                                                        {bundle.last_sync_status}
+                                                        {SYNC_STATUS_KEYS[bundle.last_sync_status]
+                                                            ? t(SYNC_STATUS_KEYS[bundle.last_sync_status])
+                                                            : bundle.last_sync_status}
                                                     </Badge>
                                                 )}
-                                            </div>
-                                            {bundle.description && (
-                                                <p className="text-xs text-[var(--text-muted)]">{bundle.description}</p>
-                                            )}
-                                        </div>
-                                        {bundle.last_synced_at && (
-                                            <span className="text-[11px] text-[var(--text-muted)]">
-                                                {new Date(bundle.last_synced_at).toLocaleDateString()}
-                                            </span>
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
+                                            </>
+                                        )
+                                    }
+                                />
+                            ))}
+                        </SettingsRows>
+                    )}
+                </SettingsCard>
             )}
 
-            {/* Organization Schemes Bindings */}
-            <form onSubmit={submit} className="space-y-6">
-                {!canManageSchemes && (
-                    <div className="flex items-start gap-2.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-3 text-xs text-[var(--text-secondary)]">
-                        <Lock className="mt-0.5 size-4 shrink-0 text-[var(--text-muted)]" />
-                        <span>{t('projects.settingsHeaders.schemesReadonlyNote')}</span>
-                    </div>
-                )}
-
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Shield className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('projects.settingsHeaders.schemesTitle')}</span>
-                        </CardTitle>
-                        <CardDescription>{t('projects.settingsHeaders.schemesSubtitle')}</CardDescription>
-                    </CardHeader>
-
-                    <CardContent className="space-y-4">
+            <form onSubmit={submit}>
+                <SettingsCard title={t('projects.settingsHeaders.schemeBindingsTitle')}>
+                    <SettingsBody>
+                        {!canManageSchemes && (
+                            <SettingsNote icon={Lock}>{t('projects.settingsHeaders.schemesReadonlyNote')}</SettingsNote>
+                        )}
                         <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="space-y-1.5">
-                                <Label className="text-xs">{t('projects.permissionSchemeLabel')}</Label>
-                                <Select
-                                    disabled={!canManageSchemes}
-                                    value={form.data.permission_scheme_id}
-                                    onValueChange={(val) => form.setData('permission_scheme_id', val)}
-                                >
-                                    <SelectTrigger>
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {schemes.map((s) => (
-                                            <SelectItem key={s.id} value={String(s.id)}>
-                                                {s.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-
-                            <div className="space-y-1.5">
-                                <Label className="text-xs">{t('projects.notificationSchemeLabel')}</Label>
-                                <Select
-                                    disabled={!canManageSchemes}
-                                    value={form.data.notification_scheme_id}
-                                    onValueChange={(val) => form.setData('notification_scheme_id', val)}
-                                >
-                                    <SelectTrigger>
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="none">{t('common.none')}</SelectItem>
-                                        {notificationSchemes.map((ns) => (
-                                            <SelectItem key={ns.id} value={String(ns.id)}>
-                                                {ns.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-
-                            <div className="space-y-1.5">
-                                <Label className="text-xs">{t('agile.workflows.schemeLabel')}</Label>
-                                <Select
-                                    disabled={!canManageSchemes}
-                                    value={form.data.workflow_scheme_id}
-                                    onValueChange={(val) => form.setData('workflow_scheme_id', val)}
-                                >
-                                    <SelectTrigger>
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="none">{t('common.none')}</SelectItem>
-                                        {workflowSchemes.map((ws) => (
-                                            <SelectItem key={ws.id} value={String(ws.id)}>
-                                                {ws.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-
-                            <div className="space-y-1.5">
-                                <Label className="text-xs">{t('nav.fieldScreens')}</Label>
-                                <Select
-                                    disabled={!canManageSchemes}
-                                    value={form.data.field_screen_scheme_id}
-                                    onValueChange={(val) => form.setData('field_screen_scheme_id', val)}
-                                >
-                                    <SelectTrigger>
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="none">{t('common.none')}</SelectItem>
-                                        {fieldScreenSchemes.map((fs) => (
-                                            <SelectItem key={fs.id} value={String(fs.id)}>
-                                                {fs.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-
-                            <div className="space-y-1.5">
-                                <Label className="text-xs">{t('nav.securitySchemes')}</Label>
-                                <Select
-                                    disabled={!canManageSchemes}
-                                    value={form.data.issue_security_scheme_id}
-                                    onValueChange={(val) => form.setData('issue_security_scheme_id', val)}
-                                >
-                                    <SelectTrigger>
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="none">{t('common.none')}</SelectItem>
-                                        {issueSecuritySchemes.map((ss) => (
-                                            <SelectItem key={ss.id} value={String(ss.id)}>
-                                                {ss.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
+                            <SchemeField
+                                id="ps-permission-scheme"
+                                label={t('projects.permissionSchemeLabel')}
+                                value={form.data.permission_scheme_id}
+                                error={form.errors.permission_scheme_id}
+                                disabled={!canManageSchemes}
+                                options={schemes}
+                                allowNone={false}
+                                onChange={(value) => form.setData('permission_scheme_id', value)}
+                            />
+                            <SchemeField
+                                id="ps-notification-scheme"
+                                label={t('projects.notificationSchemeLabel')}
+                                value={form.data.notification_scheme_id}
+                                error={form.errors.notification_scheme_id}
+                                disabled={!canManageSchemes}
+                                options={notificationSchemes}
+                                onChange={(value) => form.setData('notification_scheme_id', value)}
+                            />
+                            <SchemeField
+                                id="ps-workflow-scheme"
+                                label={t('agile.workflows.schemeLabel')}
+                                value={form.data.workflow_scheme_id}
+                                error={form.errors.workflow_scheme_id}
+                                disabled={!canManageSchemes}
+                                options={workflowSchemes}
+                                onChange={(value) => form.setData('workflow_scheme_id', value)}
+                            />
+                            <SchemeField
+                                id="ps-field-screen-scheme"
+                                label={t('nav.fieldScreens')}
+                                value={form.data.field_screen_scheme_id}
+                                error={form.errors.field_screen_scheme_id}
+                                disabled={!canManageSchemes}
+                                options={fieldScreenSchemes}
+                                onChange={(value) => form.setData('field_screen_scheme_id', value)}
+                            />
+                            <SchemeField
+                                id="ps-security-scheme"
+                                label={t('nav.securitySchemes')}
+                                value={form.data.issue_security_scheme_id}
+                                error={form.errors.issue_security_scheme_id}
+                                disabled={!canManageSchemes}
+                                options={issueSecuritySchemes}
+                                onChange={(value) => form.setData('issue_security_scheme_id', value)}
+                            />
                         </div>
-
-                        {Object.values(form.errors).map((error, index) => (
-                            <p key={index} role="alert" className="text-xs text-[var(--danger-fg)]">
-                                {error}
-                            </p>
-                        ))}
-                    </CardContent>
+                    </SettingsBody>
 
                     {canManageSchemes && (
-                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 px-5 py-3">
-                            <span className="text-xs text-[var(--text-muted)]">
-                                {isDirty ? t('systemSettings.actions.unsavedHint') : '\u00A0'}
-                            </span>
-                            <div className="flex items-center gap-2">
-                                {isDirty && (
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="ghost"
-                                        onClick={() => form.setData(initial)}
-                                        disabled={form.processing}
-                                    >
-                                        {t('systemSettings.actions.discard')}
-                                    </Button>
-                                )}
-                                <Button type="submit" size="sm" disabled={form.processing || !isDirty}>
-                                    {form.processing ? t('common.saving') : t('common.save')}
-                                </Button>
-                            </div>
-                        </div>
+                        <SettingsSaveBar
+                            dirty={isDirty}
+                            processing={form.processing}
+                            onDiscard={() => form.setData(initial)}
+                        />
                     )}
-                </Card>
+                </SettingsCard>
             </form>
         </div>
     );

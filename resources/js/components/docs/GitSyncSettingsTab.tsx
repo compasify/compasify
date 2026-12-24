@@ -1,14 +1,4 @@
-import {
-    AlertTriangle,
-    ArrowDownToLine,
-    ArrowUpFromLine,
-    Check,
-    Copy,
-    GitBranch,
-    History,
-    RefreshCw,
-    Trash2,
-} from 'lucide-react';
+import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, Check, Copy, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -22,13 +12,18 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import {
+    SettingsField,
+    SettingsNote,
+    SettingsRow,
+    SettingsRows,
+    SettingsToggle,
+} from '@/components/settings/SettingsPrimitives';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { docsRequest } from '@/lib/docsApi';
@@ -311,42 +306,66 @@ export function GitSyncSettingsTab({ space, canManage = true }: GitSyncSettingsT
 
     return (
         <>
-            <div className="space-y-6 py-2">
+            <div className="space-y-6">
                 <form onSubmit={handleSave} className="space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)]/40 p-3.5">
-                        <div className="flex items-center gap-2.5">
-                            <GitBranch className="h-4 w-4 text-[var(--accent-fg)]" />
-                            <div>
-                                <div className="text-sm font-semibold text-[var(--text-primary)]">
-                                    {t('docs.gitSync.heading')}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1 basis-60 space-y-1.5">
+                            <p className="text-xs text-[var(--text-muted)]">{t('docs.gitSync.subheading')}</p>
+                            {config?.last_sync_status && (
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <Badge variant={runStatusBadgeVariant(config.last_sync_status)}>
+                                        {t(`docs.gitSync.status.${config.last_sync_status}`)}
+                                    </Badge>
+                                    {config.last_synced_commit_sha && (
+                                        <span className="font-mono text-xs text-[var(--text-secondary)]">
+                                            {config.last_synced_commit_sha.slice(0, 7)}
+                                        </span>
+                                    )}
                                 </div>
-                                <div className="text-xs text-[var(--text-muted)]">{t('docs.gitSync.subheading')}</div>
-                            </div>
+                            )}
                         </div>
-                        {config?.last_sync_status && (
-                            <div className="flex items-center gap-2">
-                                <Badge variant={runStatusBadgeVariant(config.last_sync_status)}>
-                                    {t(`docs.gitSync.status.${config.last_sync_status}`)}
-                                </Badge>
-                                {config.last_synced_commit_sha && (
-                                    <span className="rounded bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-xs text-[var(--text-secondary)]">
-                                        {config.last_synced_commit_sha.slice(0, 7)}
-                                    </span>
-                                )}
+                        {config && !readOnly && (
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => void handleSync('pull')}
+                                    disabled={syncing !== null || saving}
+                                >
+                                    {syncing === 'pull' ? (
+                                        <RefreshCw className="size-3.5 animate-spin" />
+                                    ) : (
+                                        <ArrowDownToLine className="size-3.5" />
+                                    )}
+                                    {t('docs.gitSync.pullNow')}
+                                </Button>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => void handleSync('push')}
+                                    disabled={syncing !== null || saving}
+                                >
+                                    {syncing === 'push' ? (
+                                        <RefreshCw className="size-3.5 animate-spin" />
+                                    ) : (
+                                        <ArrowUpFromLine className="size-3.5" />
+                                    )}
+                                    {t('docs.gitSync.pushNow')}
+                                </Button>
                             </div>
                         )}
                     </div>
 
                     {config?.last_sync_error && (
-                        <div className="flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-800 dark:text-rose-200">
-                            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                            <span>{config.last_sync_error}</span>
-                        </div>
+                        <SettingsNote icon={AlertTriangle} tone="danger" className="wrap-anywhere">
+                            {config.last_sync_error}
+                        </SettingsNote>
                     )}
 
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                        <div className="space-y-1.5">
-                            <Label htmlFor="git-sync-provider">{t('docs.gitSync.providerLabel')}</Label>
+                    <div className="grid gap-4 border-t border-[var(--border-subtle)] pt-4 sm:grid-cols-2">
+                        <SettingsField id="git-sync-provider" label={t('docs.gitSync.providerLabel')}>
                             <Select
                                 value={provider}
                                 onValueChange={(v) => setProvider(v as GitSyncProviderType)}
@@ -360,10 +379,8 @@ export function GitSyncSettingsTab({ space, canManage = true }: GitSyncSettingsT
                                     <SelectItem value="gitlab">GitLab</SelectItem>
                                 </SelectContent>
                             </Select>
-                        </div>
-
-                        <div className="space-y-1.5 sm:col-span-2">
-                            <Label htmlFor="git-sync-repo">{t('docs.gitSync.repoUrlLabel')}</Label>
+                        </SettingsField>
+                        <SettingsField id="git-sync-repo" label={t('docs.gitSync.repoUrlLabel')}>
                             <Input
                                 id="git-sync-repo"
                                 value={repoUrl}
@@ -376,12 +393,8 @@ export function GitSyncSettingsTab({ space, canManage = true }: GitSyncSettingsT
                                 disabled={readOnly}
                                 required
                             />
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <div className="space-y-1.5">
-                            <Label htmlFor="git-sync-branch">{t('docs.gitSync.branchLabel')}</Label>
+                        </SettingsField>
+                        <SettingsField id="git-sync-branch" label={t('docs.gitSync.branchLabel')}>
                             <Input
                                 id="git-sync-branch"
                                 value={branch}
@@ -389,10 +402,8 @@ export function GitSyncSettingsTab({ space, canManage = true }: GitSyncSettingsT
                                 placeholder="main"
                                 disabled={readOnly}
                             />
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <Label htmlFor="git-sync-root">{t('docs.gitSync.docsRootLabel')}</Label>
+                        </SettingsField>
+                        <SettingsField id="git-sync-root" label={t('docs.gitSync.docsRootLabel')}>
                             <Input
                                 id="git-sync-root"
                                 value={docsRoot}
@@ -400,19 +411,32 @@ export function GitSyncSettingsTab({ space, canManage = true }: GitSyncSettingsT
                                 placeholder="docs"
                                 disabled={readOnly}
                             />
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <div className="space-y-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                                <Label htmlFor="git-sync-token">{t('docs.gitSync.accessTokenLabel')}</Label>
-                                <Badge variant={config?.has_access_token && !clearAccessToken ? 'success' : 'outline'}>
+                        </SettingsField>
+                        <SettingsField
+                            id="git-sync-token"
+                            label={t('docs.gitSync.accessTokenLabel')}
+                            hint={
+                                <>
                                     {config?.has_access_token && !clearAccessToken
                                         ? t('docs.gitSync.secretConfigured')
                                         : t('docs.gitSync.secretUnset')}
-                                </Badge>
-                            </div>
+                                    {config?.has_access_token && !readOnly && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setClearAccessToken((prev) => !prev);
+                                                setAccessToken('');
+                                            }}
+                                            className="ml-2 cursor-pointer underline hover:text-[var(--text-primary)] max-sm:py-2"
+                                        >
+                                            {clearAccessToken
+                                                ? t('docs.gitSync.undoClearSecret')
+                                                : t('docs.gitSync.clearAccessToken')}
+                                        </button>
+                                    )}
+                                </>
+                            }
+                        >
                             <Input
                                 id="git-sync-token"
                                 type="password"
@@ -429,33 +453,32 @@ export function GitSyncSettingsTab({ space, canManage = true }: GitSyncSettingsT
                                 }
                                 disabled={readOnly}
                             />
-                            {config?.has_access_token && !readOnly && (
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setClearAccessToken((prev) => !prev);
-                                        setAccessToken('');
-                                    }}
-                                    className="cursor-pointer text-xs text-[var(--text-muted)] underline hover:text-[var(--text-primary)]"
-                                >
-                                    {clearAccessToken
-                                        ? t('docs.gitSync.undoClearSecret')
-                                        : t('docs.gitSync.clearAccessToken')}
-                                </button>
-                            )}
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                                <Label htmlFor="git-sync-webhook-secret">{t('docs.gitSync.webhookSecretLabel')}</Label>
-                                <Badge
-                                    variant={config?.has_webhook_secret && !clearWebhookSecret ? 'success' : 'outline'}
-                                >
+                        </SettingsField>
+                        <SettingsField
+                            id="git-sync-webhook-secret"
+                            label={t('docs.gitSync.webhookSecretLabel')}
+                            hint={
+                                <>
                                     {config?.has_webhook_secret && !clearWebhookSecret
                                         ? t('docs.gitSync.secretConfigured')
                                         : t('docs.gitSync.secretUnset')}
-                                </Badge>
-                            </div>
+                                    {config?.has_webhook_secret && !readOnly && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setClearWebhookSecret((prev) => !prev);
+                                                setWebhookSecret('');
+                                            }}
+                                            className="ml-2 cursor-pointer underline hover:text-[var(--text-primary)] max-sm:py-2"
+                                        >
+                                            {clearWebhookSecret
+                                                ? t('docs.gitSync.undoClearSecret')
+                                                : t('docs.gitSync.clearWebhookSecret')}
+                                        </button>
+                                    )}
+                                </>
+                            }
+                        >
                             <Input
                                 id="git-sync-webhook-secret"
                                 type="password"
@@ -472,57 +495,35 @@ export function GitSyncSettingsTab({ space, canManage = true }: GitSyncSettingsT
                                 }
                                 disabled={readOnly}
                             />
-                            {config?.has_webhook_secret && !readOnly && (
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setClearWebhookSecret((prev) => !prev);
-                                        setWebhookSecret('');
-                                    }}
-                                    className="cursor-pointer text-xs text-[var(--text-muted)] underline hover:text-[var(--text-primary)]"
-                                >
-                                    {clearWebhookSecret
-                                        ? t('docs.gitSync.undoClearSecret')
-                                        : t('docs.gitSync.clearWebhookSecret')}
-                                </button>
-                            )}
-                        </div>
+                        </SettingsField>
                     </div>
 
                     {config?.id && (
-                        <div className="space-y-1.5">
-                            <Label htmlFor="git-sync-webhook-url">{t('docs.gitSync.webhookUrlLabel')}</Label>
-                            <div className="flex gap-2">
+                        <SettingsField
+                            id="git-sync-webhook-url"
+                            label={t('docs.gitSync.webhookUrlLabel')}
+                            hint={
+                                provider === 'github'
+                                    ? t('docs.gitSync.githubWebhookHint')
+                                    : t('docs.gitSync.gitlabWebhookHint')
+                            }
+                        >
+                            <div className="flex items-center gap-2">
                                 <Input
                                     id="git-sync-webhook-url"
                                     value={webhookUrl}
                                     readOnly
                                     className="font-mono text-xs"
                                 />
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => void handleCopyWebhookUrl()}
-                                >
-                                    {copiedWebhook ? (
-                                        <Check className="h-3.5 w-3.5" />
-                                    ) : (
-                                        <Copy className="h-3.5 w-3.5" />
-                                    )}
+                                <Button type="button" variant="outline" onClick={() => void handleCopyWebhookUrl()}>
+                                    {copiedWebhook ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
                                     {t('common.copy')}
                                 </Button>
                             </div>
-                            <p className="text-xs text-[var(--text-muted)]">
-                                {provider === 'github'
-                                    ? t('docs.gitSync.githubWebhookHint')
-                                    : t('docs.gitSync.gitlabWebhookHint')}
-                            </p>
-                        </div>
+                        </SettingsField>
                     )}
 
-                    <div className="space-y-1.5">
-                        <Label htmlFor="git-sync-allowlist">{t('docs.gitSync.ssrfAllowlistLabel')}</Label>
+                    <SettingsField id="git-sync-allowlist" label={t('docs.gitSync.ssrfAllowlistLabel')}>
                         <Textarea
                             id="git-sync-allowlist"
                             value={allowlistText}
@@ -532,87 +533,52 @@ export function GitSyncSettingsTab({ space, canManage = true }: GitSyncSettingsT
                             disabled={readOnly}
                             className="font-mono text-xs"
                         />
-                    </div>
+                    </SettingsField>
 
-                    <div className="space-y-2.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3.5">
-                        <div className="flex items-center justify-between gap-4">
-                            <div>
-                                <div className="text-sm font-medium text-[var(--text-primary)]">
-                                    {t('docs.gitSync.enableLabel')}
-                                </div>
-                                <div className="text-xs text-[var(--text-muted)]">{t('docs.gitSync.enableHint')}</div>
-                            </div>
-                            <Switch checked={isEnabled} onCheckedChange={setIsEnabled} disabled={readOnly} />
-                        </div>
-
-                        <div className="flex items-center justify-between gap-4 border-t border-[var(--border-subtle)] pt-2.5">
-                            <div>
-                                <div className="text-sm font-medium text-[var(--text-primary)]">
-                                    {t('docs.gitSync.autoPushLabel')}
-                                </div>
-                                <div className="text-xs text-[var(--text-muted)]">{t('docs.gitSync.autoPushHint')}</div>
-                            </div>
-                            <Switch checked={autoPush} onCheckedChange={setAutoPush} disabled={readOnly} />
-                        </div>
-
-                        <div className="flex items-center justify-between gap-4 border-t border-[var(--border-subtle)] pt-2.5">
-                            <div>
-                                <div className="text-sm font-medium text-[var(--text-primary)]">
-                                    {t('docs.gitSync.autoPullLabel')}
-                                </div>
-                                <div className="text-xs text-[var(--text-muted)]">{t('docs.gitSync.autoPullHint')}</div>
-                            </div>
-                            <Switch checked={autoPull} onCheckedChange={setAutoPull} disabled={readOnly} />
-                        </div>
+                    <div>
+                        <SettingsToggle
+                            id="git-sync-enabled"
+                            label={t('docs.gitSync.enableLabel')}
+                            description={t('docs.gitSync.enableHint')}
+                            checked={isEnabled}
+                            onCheckedChange={setIsEnabled}
+                            disabled={readOnly}
+                            className="px-0"
+                        />
+                        <SettingsToggle
+                            id="git-sync-auto-push"
+                            label={t('docs.gitSync.autoPushLabel')}
+                            description={t('docs.gitSync.autoPushHint')}
+                            checked={autoPush}
+                            onCheckedChange={setAutoPush}
+                            disabled={readOnly}
+                            className="px-0"
+                        />
+                        <SettingsToggle
+                            id="git-sync-auto-pull"
+                            label={t('docs.gitSync.autoPullLabel')}
+                            description={t('docs.gitSync.autoPullHint')}
+                            checked={autoPull}
+                            onCheckedChange={setAutoPull}
+                            disabled={readOnly}
+                            className="px-0"
+                        />
                     </div>
 
                     {!readOnly && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                                {config && (
-                                    <>
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            size="sm"
-                                            onClick={() => void handleSync('pull')}
-                                            disabled={syncing !== null || saving}
-                                        >
-                                            {syncing === 'pull' ? (
-                                                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                                            ) : (
-                                                <ArrowDownToLine className="h-3.5 w-3.5" />
-                                            )}
-                                            {t('docs.gitSync.pullNow')}
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            size="sm"
-                                            onClick={() => void handleSync('push')}
-                                            disabled={syncing !== null || saving}
-                                        >
-                                            {syncing === 'push' ? (
-                                                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                                            ) : (
-                                                <ArrowUpFromLine className="h-3.5 w-3.5" />
-                                            )}
-                                            {t('docs.gitSync.pushNow')}
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="sm"
-                                            onClick={() => setConfirmDeleteOpen(true)}
-                                            disabled={syncing !== null || saving || deleting}
-                                            className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
-                                        >
-                                            <Trash2 className="h-3.5 w-3.5" />
-                                            {t('docs.gitSync.removeConfig')}
-                                        </Button>
-                                    </>
-                                )}
-                            </div>
+                        <div className="flex flex-col-reverse gap-2 border-t border-[var(--border-subtle)] pt-4 sm:flex-row sm:items-center sm:justify-end">
+                            {config && (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    onClick={() => setConfirmDeleteOpen(true)}
+                                    disabled={syncing !== null || saving || deleting}
+                                    className="text-[var(--danger-fg)] hover:bg-[var(--danger-bg)] sm:mr-auto"
+                                >
+                                    <Trash2 className="size-4" />
+                                    {t('docs.gitSync.removeConfig')}
+                                </Button>
+                            )}
                             <Button type="submit" disabled={saving || syncing !== null}>
                                 {saving ? t('common.saving') : t('docs.gitSync.saveConfig')}
                             </Button>
@@ -620,86 +586,70 @@ export function GitSyncSettingsTab({ space, canManage = true }: GitSyncSettingsT
                     )}
                 </form>
 
-                <div className="space-y-3 border-t border-[var(--border-default)] pt-4">
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-                            <History className="h-4 w-4 text-[var(--text-muted)]" />
+                <section className="border-t border-[var(--border-subtle)] pt-4">
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                        <h3 className="text-xs font-semibold text-[var(--text-primary)]">
                             {t('docs.gitSync.runsHeading')}
-                        </div>
+                        </h3>
                         <Button type="button" variant="ghost" size="sm" onClick={() => void loadSettings()}>
-                            <RefreshCw className="h-3.5 w-3.5" />
+                            <RefreshCw className="size-3.5" />
                             {t('docs.gitSync.refreshRuns')}
                         </Button>
                     </div>
-
                     {runs.length === 0 ? (
-                        <div className="rounded-lg border border-dashed border-[var(--border-default)] p-5 text-center text-xs text-[var(--text-muted)]">
-                            {t('docs.gitSync.noRuns')}
-                        </div>
+                        <p className="text-sm text-[var(--text-muted)]">{t('docs.gitSync.noRuns')}</p>
                     ) : (
-                        <div className="space-y-2">
+                        <SettingsRows>
                             {runs.map((run) => (
-                                <div
+                                <SettingsRow
                                     key={run.id}
-                                    className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3 text-xs"
-                                >
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <div className="flex flex-wrap items-center gap-2">
+                                    className="px-0 hover:bg-transparent"
+                                    title={
+                                        run.direction === 'inbound'
+                                            ? t('docs.gitSync.directionInbound')
+                                            : t('docs.gitSync.directionOutbound')
+                                    }
+                                    meta={
+                                        <>
                                             <Badge variant={runStatusBadgeVariant(run.status)}>
                                                 {t(`docs.gitSync.status.${run.status}`)}
                                             </Badge>
-                                            <span className="font-medium text-[var(--text-primary)]">
-                                                {run.direction === 'inbound'
-                                                    ? t('docs.gitSync.directionInbound')
-                                                    : t('docs.gitSync.directionOutbound')}
-                                            </span>
                                             {run.commit_sha && (
-                                                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-secondary)]">
+                                                <span className="font-mono text-xs font-normal text-[var(--text-secondary)]">
                                                     {run.commit_sha.slice(0, 7)}
                                                 </span>
                                             )}
-                                        </div>
-                                        <span className="text-[var(--text-muted)]">
+                                        </>
+                                    }
+                                    description={`+${run.pages_created} ${t('docs.gitSync.pagesCreated')} · ~${run.pages_updated} ${t('docs.gitSync.pagesUpdated')} · ${run.assets_imported} ${t('docs.gitSync.assetsImported')}`}
+                                    actions={
+                                        <span className="text-xs text-[var(--text-muted)]">
                                             {formatRunTimestamp(run.created_at, locale)}
                                         </span>
-                                    </div>
-
-                                    <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[var(--text-secondary)]">
-                                        <span>
-                                            +{run.pages_created} {t('docs.gitSync.pagesCreated')}
-                                        </span>
-                                        <span>
-                                            ~{run.pages_updated} {t('docs.gitSync.pagesUpdated')}
-                                        </span>
-                                        <span>
-                                            {run.assets_imported} {t('docs.gitSync.assetsImported')}
-                                        </span>
-                                    </div>
-
+                                    }
+                                >
                                     {run.error_message && (
-                                        <div className="mt-2 rounded bg-rose-500/10 px-2.5 py-1.5 text-rose-800 dark:text-rose-200">
+                                        <SettingsNote tone="danger" className="mt-2 wrap-anywhere">
                                             {run.error_message}
-                                        </div>
+                                        </SettingsNote>
                                     )}
-
                                     {Array.isArray(run.warnings) && run.warnings.length > 0 && (
-                                        <div className="mt-2 space-y-1 rounded border border-amber-500/30 bg-amber-500/10 p-2 text-amber-800 dark:text-amber-200">
-                                            {run.warnings.map((w, idx) => (
-                                                <div key={idx} className="flex items-start gap-1.5">
-                                                    <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                                                    <span>
+                                        <SettingsNote icon={AlertTriangle} tone="warning" className="mt-2">
+                                            <ul className="space-y-1 wrap-anywhere">
+                                                {run.warnings.map((w, idx) => (
+                                                    <li key={idx}>
                                                         {w.path ? `[${w.path}] ` : ''}
                                                         {w.message}
-                                                    </span>
-                                                </div>
-                                            ))}
-                                        </div>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        </SettingsNote>
                                     )}
-                                </div>
+                                </SettingsRow>
                             ))}
-                        </div>
+                        </SettingsRows>
                     )}
-                </div>
+                </section>
             </div>
 
             <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>

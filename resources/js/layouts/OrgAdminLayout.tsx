@@ -57,14 +57,12 @@ export type OrgOverviewTab = 'dashboard' | 'projects';
 
 export function OrgAdminLayout({
     children,
-    maxWidth = 'max-w-6xl',
     activeIntegrationTab,
     onSelectIntegrationTab,
     activeOverviewTab,
     onSelectOverviewTab,
 }: {
     children: ReactNode;
-    maxWidth?: string;
     activeIntegrationTab?: string;
     onSelectIntegrationTab?: (tab: string) => void;
     activeOverviewTab?: OrgOverviewTab;
@@ -477,7 +475,7 @@ export function OrgAdminLayout({
 
                 {/* Main content */}
                 <main className="min-w-0 flex-1 bg-[var(--bg-canvas)]">
-                    <div className={cn('mx-auto w-full px-5 py-6 sm:px-8 sm:py-8', maxWidth)}>{children}</div>
+                    <div className="mx-auto w-full max-w-5xl px-5 py-6 sm:px-8 sm:py-8">{children}</div>
                 </main>
             </div>
         </AppShell>

@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { Button } from '@/components/ui/button';
+import { useId, useEffect, useState } from 'react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
@@ -15,8 +14,10 @@ import {
     type Review,
 } from '@/lib/collaborationSync';
 import { afterPreview } from '@/lib/syncApps';
+import { SettingsField, SettingsNote } from '@/components/settings/SettingsPrimitives';
+import { Button } from '@/components/ui/button';
 
-const panel = 'space-y-3 rounded-md border border-[var(--border-default)] p-4 text-sm';
+const panel = 'space-y-3 border-t border-[var(--border-subtle)] pt-4 text-sm';
 const muted = 'text-sm text-[var(--text-muted)]';
 
 function problem(status: unknown): TranslationKey {
@@ -57,7 +58,9 @@ export function ReviewPanel({ review, apply }: { review: Review; apply: () => vo
     const { t } = useTranslation();
     return (
         <div className={panel} data-testid="catalog-review">
-            <h3 className="font-medium">{t('jiraLive.visible', { count: review.total })}</h3>
+            <h3 className="font-semibold text-[var(--text-primary)]">
+                {t('jiraLive.visible', { count: review.total })}
+            </h3>
             <dl className="flex flex-wrap gap-3">
                 {decisions.map((k) => (
                     <div className="flex gap-1" key={k}>
@@ -68,9 +71,9 @@ export function ReviewPanel({ review, apply }: { review: Review; apply: () => vo
             </dl>
             <Breakdown provider={review.profile.provider} counts={(kind) => String(review.kinds[kind])} />
             {!canApply(review) ? (
-                <p role="alert" className="text-red-600">
+                <SettingsNote role="alert" tone="danger">
                     {t('jiraLive.blocked')}
-                </p>
+                </SettingsNote>
             ) : (
                 <p>{t('collaboration.warning', { id: review.profile.target_project_id })}</p>
             )}
@@ -85,20 +88,20 @@ export function ReportPanel({ report }: { report: Report }) {
     const { t } = useTranslation();
     return (
         <div className={panel} aria-live="polite" data-testid="catalog-report">
-            <h3 className="font-medium">
+            <h3 className="font-semibold text-[var(--text-primary)]">
                 {t('jiraLive.run', { id: report.run_id })} ·{' '}
                 {t('collaboration.target', { id: report.target_project_id })}
             </h3>
             <p>
                 {t('syncWizard.matched')}: {report.matched}/{report.expected}. {t('jiraLive.match')}
             </p>
-            <h4>{t('jiraLive.breakdown')}</h4>
+            <h4 className="text-xs font-semibold text-[var(--text-secondary)]">{t('jiraLive.breakdown')}</h4>
             <Breakdown
                 provider={report.provider}
                 counts={(kind) => report.by_kind[kind].matched + '/' + report.by_kind[kind].expected}
             />
             <a
-                className="inline-block underline"
+                className="inline-block font-medium text-[var(--accent-fg)] hover:underline"
                 href={'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(report, null, 2))}
                 download={report.provider + '-' + report.run_id + '.json'}
             >
@@ -111,6 +114,7 @@ export function ReportPanel({ report }: { report: Report }) {
 type Props = { provider: Provider; busy: boolean; setBusy: (busy: boolean) => void };
 export default function CollaborationSetup({ provider, busy, setBusy }: Props) {
     const { t } = useTranslation();
+    const fieldId = useId();
     const [refresh, setRefresh] = useState(0);
     const [profiles, setProfiles] = useState<Profile[]>();
     const [alias, setAlias] = useState('');
@@ -164,9 +168,9 @@ export default function CollaborationSetup({ provider, busy, setBusy }: Props) {
             <p className={muted}>{t('collaboration.rescan')}</p>
             {(busy || loading) && <p role="status">{t(loading ? 'jiraLive.loading' : 'syncWizard.running')}</p>}
             {error && (
-                <p role="alert" className="text-red-600">
+                <SettingsNote role="alert" tone="danger">
                     {t(error)}
-                </p>
+                </SettingsNote>
             )}
             {report ? (
                 <ReportPanel report={report} />
@@ -176,10 +180,7 @@ export default function CollaborationSetup({ provider, busy, setBusy }: Props) {
                     <p>{t('collaboration.none')}</p>
                 ) : (
                     <>
-                        <div className="space-y-1.5">
-                            <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                {t('jiraLive.profile')}
-                            </span>
+                        <SettingsField id={`${fieldId}-profile`} label={t('jiraLive.profile')}>
                             <Select
                                 value={alias}
                                 onValueChange={(val) => {
@@ -187,7 +188,11 @@ export default function CollaborationSetup({ provider, busy, setBusy }: Props) {
                                     setAlias(val);
                                 }}
                             >
-                                <SelectTrigger className="w-full" data-testid="catalog-profile">
+                                <SelectTrigger
+                                    id={`${fieldId}-profile`}
+                                    className="w-full"
+                                    data-testid="catalog-profile"
+                                >
                                     <SelectValue placeholder={t('jiraLive.choose')} />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -198,7 +203,7 @@ export default function CollaborationSetup({ provider, busy, setBusy }: Props) {
                                     ))}
                                 </SelectContent>
                             </Select>
-                        </div>
+                        </SettingsField>
                         {profile && (
                             <Button
                                 type="button"

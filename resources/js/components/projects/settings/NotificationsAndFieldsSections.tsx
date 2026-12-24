@@ -1,27 +1,26 @@
 import { Link, router } from '@inertiajs/react';
-import {
-    Bell,
-    ExternalLink,
-    ListChecks,
-    Lock,
-    Mail,
-    MailWarning,
-    MessageSquare,
-    Plus,
-    Search,
-    Trash2,
-} from 'lucide-react';
+import { ExternalLink, ListChecks, Lock, Mail, MessageSquare, Plus, Search, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
+import {
+    SettingsBody,
+    SettingsCard,
+    SettingsColumns,
+    SettingsEmpty,
+    SettingsField,
+    SettingsNote,
+    SettingsRow,
+    SettingsRows,
+    SettingsTable,
+} from '@/components/settings/SettingsPrimitives';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { useTranslation } from '@/i18n';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import type {
     GroupDto,
     NotificationSchemeDto,
@@ -31,7 +30,7 @@ import type {
     ProjectRole,
 } from '@/types/org';
 
-const NOTIFICATION_EVENTS = [
+const NOTIFICATION_EVENTS: { value: string; labelKey: TranslationKey }[] = [
     { value: 'issue_created', labelKey: 'projects.notifications.events.issue_created' },
     { value: 'issue_updated', labelKey: 'projects.notifications.events.issue_updated' },
     { value: 'issue_assigned', labelKey: 'projects.notifications.events.issue_assigned' },
@@ -42,7 +41,7 @@ const NOTIFICATION_EVENTS = [
     { value: 'issue_mentioned', labelKey: 'projects.notifications.events.issue_mentioned' },
 ];
 
-const RECIPIENT_TYPES = [
+const RECIPIENT_TYPES: { value: string; labelKey: TranslationKey }[] = [
     { value: 'watchers', labelKey: 'projects.notifications.recipients.watchers' },
     { value: 'assignee', labelKey: 'projects.notifications.recipients.assignee' },
     { value: 'reporter', labelKey: 'projects.notifications.recipients.reporter' },
@@ -51,6 +50,14 @@ const RECIPIENT_TYPES = [
     { value: 'group', labelKey: 'projects.notifications.recipients.group' },
     { value: 'mentioned', labelKey: 'projects.notifications.recipients.mentioned' },
 ];
+
+const CHANNEL_KEYS: Record<string, TranslationKey> = {
+    both: 'projects.notifications.channelBoth',
+    email: 'projects.notifications.channelEmail',
+    in_app: 'projects.notifications.channelInApp',
+};
+
+const EVENT_COLUMNS = 'lg:grid lg:grid-cols-[minmax(14rem,1fr)_minmax(0,2fr)] lg:gap-4';
 
 export function NotificationsSettingsSection({
     project,
@@ -75,6 +82,7 @@ export function NotificationsSettingsSection({
     const [recipientType, setRecipientType] = useState('watchers');
     const [recipientId, setRecipientId] = useState('');
     const [channel, setChannel] = useState<'both' | 'email' | 'in_app'>('both');
+    const [ruleToRemove, setRuleToRemove] = useState<{ id: number; name: string } | null>(null);
 
     const activeScheme = useMemo(
         () =>
@@ -132,58 +140,34 @@ export function NotificationsSettingsSection({
     const formatRecipient = (type: string, id: number | null) => {
         if (type === 'project_role' && id) {
             const role = roles.find((r) => r.id === id);
-            return role ? `${t('projects.notifications.recipients.project_role')}: ${role.name}` : `Role #${id}`;
+            return role
+                ? `${t('projects.notifications.recipients.project_role')}: ${role.name}`
+                : `${t('projects.notifications.recipients.project_role')} #${id}`;
         }
         if (type === 'group' && id) {
             const grp = groups.find((g) => g.id === id);
-            return grp ? `${t('projects.notifications.recipients.group')}: ${grp.name}` : `Group #${id}`;
+            return grp
+                ? `${t('projects.notifications.recipients.group')}: ${grp.name}`
+                : `${t('projects.notifications.recipients.group')} #${id}`;
         }
+        if (type === 'current_assignee') return t('notificationSchemes.recipients.current_assignee');
         const known = RECIPIENT_TYPES.find((r) => r.value === type);
-        return known ? t(known.labelKey as never) : type;
+        return known ? t(known.labelKey) : type;
     };
 
     return (
         <div className="space-y-6" data-testid="project-notifications-section">
-            {/* Email & Personal Preferences Banner */}
-            <Card>
-                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4">
-                    <div className="space-y-1">
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Mail className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('projects.notifications.emailCardTitle')}</span>
-                        </CardTitle>
-                        <CardDescription>
-                            {projectInboundEmail
-                                ? t('projects.notifications.emailAddressActive', { email: projectInboundEmail })
-                                : t('projects.notifications.emailAddressDefault')}
-                        </CardDescription>
-                    </div>
-                    <Button variant="outline" size="sm" asChild>
-                        <Link href="/notifications/preferences" className="gap-1.5">
-                            <span>{t('projects.notifications.personalPrefsLink')}</span>
-                            <ExternalLink className="size-3.5" />
-                        </Link>
-                    </Button>
-                </CardHeader>
-            </Card>
-
-            {/* Active Notification Scheme & Rules Table */}
-            <Card>
-                <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
-                    <div className="space-y-1">
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Bell className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('projects.notifications.eventsTitle')}</span>
-                        </CardTitle>
-                        <CardDescription>{t('projects.notifications.eventsSubtitle')}</CardDescription>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
+            <SettingsCard
+                title={t('projects.notifications.eventsTitle')}
+                description={t('projects.notifications.eventsSubtitle')}
+                action={
+                    <>
                         <Select
                             disabled={!canManageSchemes}
                             value={project.notification_scheme_id ? String(project.notification_scheme_id) : 'none'}
                             onValueChange={changeScheme}
                         >
-                            <SelectTrigger className="h-8 w-52 text-xs">
+                            <SelectTrigger className="w-52" aria-label={t('projects.notificationSchemeLabel')}>
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -199,135 +183,147 @@ export function NotificationsSettingsSection({
                             <Button
                                 type="button"
                                 size="sm"
-                                className="h-8 gap-1.5 text-xs"
                                 onClick={() => setAddOpen(true)}
                                 data-testid="add-notification-rule-btn"
                             >
                                 <Plus className="size-3.5" />
-                                <span>{t('projects.notifications.addNotification')}</span>
+                                {t('projects.notifications.addNotification')}
                             </Button>
                         )}
-                    </div>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    {!canManageSchemes && (
-                        <div className="flex items-start gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
-                            <Lock className="mt-0.5 size-3.5 shrink-0 text-[var(--text-muted)]" />
-                            <span>{t('projects.notifications.orgSchemeReadonlyHint')}</span>
-                        </div>
-                    )}
-
-                    {!activeScheme ? (
-                        <p className="rounded-lg border border-dashed border-[var(--border-default)] py-8 text-center text-sm text-[var(--text-muted)]">
-                            {t('projects.notifications.noSchemeAssigned')}
-                        </p>
-                    ) : (
-                        <div className="overflow-x-auto rounded-lg border border-[var(--border-subtle)]">
-                            <table className="w-full text-left text-xs">
-                                <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                    <tr>
-                                        <th className="px-4 py-2.5">{t('projects.notifications.eventCol')}</th>
-                                        <th className="px-4 py-2.5">{t('projects.notifications.recipientsCol')}</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-[var(--border-subtle)]">
-                                    {NOTIFICATION_EVENTS.map((ev) => {
-                                        const rules = (activeScheme.rules ?? []).filter(
-                                            (r) => r.event_type === ev.value,
-                                        );
-                                        return (
-                                            <tr key={ev.value} className="hover:bg-[var(--bg-hover)]/40">
-                                                <td className="w-1/3 px-4 py-3 font-medium text-[var(--text-primary)]">
-                                                    {t(ev.labelKey as never)}
-                                                </td>
-                                                <td className="px-4 py-3">
-                                                    {rules.length === 0 ? (
-                                                        <span className="text-[var(--text-muted)]">
-                                                            {t('projects.notifications.noRecipients')}
-                                                        </span>
-                                                    ) : (
-                                                        <div className="flex flex-wrap gap-1.5">
-                                                            {rules.map((rule) => (
-                                                                <Badge
-                                                                    key={rule.id}
-                                                                    variant="outline"
-                                                                    className="gap-1.5 py-1 text-[11px]"
+                    </>
+                }
+            >
+                {!canManageSchemes && (
+                    <SettingsBody>
+                        <SettingsNote icon={Lock}>{t('projects.notifications.orgSchemeReadonlyHint')}</SettingsNote>
+                    </SettingsBody>
+                )}
+                {!activeScheme ? (
+                    <SettingsEmpty>{t('projects.notifications.noSchemeAssigned')}</SettingsEmpty>
+                ) : (
+                    <>
+                        <SettingsColumns className={EVENT_COLUMNS}>
+                            <span>{t('projects.notifications.eventCol')}</span>
+                            <span>{t('projects.notifications.recipientsCol')}</span>
+                        </SettingsColumns>
+                        <SettingsRows>
+                            {NOTIFICATION_EVENTS.map((ev) => {
+                                const rules = (activeScheme.rules ?? []).filter((r) => r.event_type === ev.value);
+                                return (
+                                    <li key={ev.value} className={`space-y-2 px-5 py-3 lg:space-y-0 ${EVENT_COLUMNS}`}>
+                                        <span className="block text-sm font-medium text-[var(--text-primary)]">
+                                            {t(ev.labelKey)}
+                                        </span>
+                                        {rules.length === 0 ? (
+                                            <span className="block text-xs text-[var(--text-muted)]">
+                                                {t('projects.notifications.noRecipients')}
+                                            </span>
+                                        ) : (
+                                            <ul className="flex min-w-0 flex-wrap gap-1.5">
+                                                {rules.map((rule) => {
+                                                    const name = formatRecipient(
+                                                        rule.recipient_type,
+                                                        rule.recipient_id,
+                                                    );
+                                                    return (
+                                                        <li
+                                                            key={rule.id}
+                                                            className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-[var(--bg-subtle)] px-2 py-1 text-xs"
+                                                        >
+                                                            <span className="min-w-0 font-medium text-[var(--text-primary)] wrap-anywhere">
+                                                                {name}
+                                                            </span>
+                                                            <span className="text-[var(--text-muted)]">
+                                                                {CHANNEL_KEYS[rule.channel]
+                                                                    ? t(CHANNEL_KEYS[rule.channel])
+                                                                    : rule.channel}
+                                                            </span>
+                                                            {canManageSchemes && (
+                                                                <button
+                                                                    type="button"
+                                                                    aria-label={`${t('common.delete')}: ${name}`}
+                                                                    onClick={() =>
+                                                                        setRuleToRemove({
+                                                                            id: rule.id,
+                                                                            name: `${t(ev.labelKey)} — ${name}`,
+                                                                        })
+                                                                    }
+                                                                    className="-my-1 -mr-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--danger-fg)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:outline-none max-sm:size-9"
                                                                 >
-                                                                    <span>
-                                                                        {formatRecipient(
-                                                                            rule.recipient_type,
-                                                                            rule.recipient_id,
-                                                                        )}
-                                                                    </span>
-                                                                    <span className="rounded bg-[var(--bg-subtle)] px-1 text-[10px] text-[var(--text-muted)]">
-                                                                        {rule.channel}
-                                                                    </span>
-                                                                    {canManageSchemes && (
-                                                                        <button
-                                                                            type="button"
-                                                                            aria-label={t('common.delete')}
-                                                                            onClick={() => removeRule(rule.id)}
-                                                                            className="cursor-pointer text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
-                                                                        >
-                                                                            <Trash2 className="size-3" />
-                                                                        </button>
-                                                                    )}
-                                                                </Badge>
-                                                            ))}
-                                                        </div>
-                                                    )}
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                        </div>
-                    )}
-                </CardContent>
-            </Card>
+                                                                    <X className="size-3.5" />
+                                                                </button>
+                                                            )}
+                                                        </li>
+                                                    );
+                                                })}
+                                            </ul>
+                                        )}
+                                    </li>
+                                );
+                            })}
+                        </SettingsRows>
+                    </>
+                )}
+            </SettingsCard>
 
-            {/* Connect to ChatOps / Slack Card */}
-            <Card>
-                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4">
-                    <div className="space-y-1">
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <MessageSquare className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('projects.notifications.chatCardTitle')}</span>
-                        </CardTitle>
-                        <CardDescription>{t('projects.notifications.chatCardDesc')}</CardDescription>
-                    </div>
-                    <Button type="button" variant="outline" size="sm" onClick={onGoToApps}>
-                        {t('projects.notifications.chatCardAction')}
-                    </Button>
-                </CardHeader>
-            </Card>
+            <SettingsCard>
+                <SettingsRows className="border-t-0">
+                    <SettingsRow
+                        icon={Mail}
+                        title={t('projects.notifications.emailCardTitle')}
+                        description={
+                            projectInboundEmail
+                                ? t('projects.notifications.emailAddressActive', { email: projectInboundEmail })
+                                : t('projects.notifications.emailAddressDefault')
+                        }
+                        actions={
+                            <Button variant="outline" size="sm" asChild>
+                                <Link href="/notifications/preferences">
+                                    {t('projects.notifications.personalPrefsLink')}
+                                    <ExternalLink className="size-3.5" />
+                                </Link>
+                            </Button>
+                        }
+                    />
+                    <SettingsRow
+                        icon={MessageSquare}
+                        title={t('projects.notifications.chatCardTitle')}
+                        description={t('projects.notifications.chatCardDesc')}
+                        actions={
+                            <Button type="button" variant="outline" size="sm" onClick={onGoToApps}>
+                                {t('projects.notifications.chatCardAction')}
+                            </Button>
+                        }
+                    />
+                </SettingsRows>
+            </SettingsCard>
 
             <Dialog open={addOpen} onOpenChange={setAddOpen}>
-                <DialogContent>
-                    <DialogHeader>
-                        <DialogTitle>{t('projects.notifications.addNotification')}</DialogTitle>
-                        <DialogDescription>{t('projects.notifications.addModalDesc')}</DialogDescription>
-                    </DialogHeader>
+                <DialogContent
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>{t('projects.notifications.addNotification')}</DialogTitle>
+                            <DialogDescription>{t('projects.notifications.addModalDesc')}</DialogDescription>
+                        </DialogHeader>
+                    }
+                >
                     <form onSubmit={submitAddRule} className="space-y-4">
-                        <div className="space-y-1.5">
-                            <Label className="text-xs">{t('projects.notifications.eventCol')}</Label>
+                        <SettingsField id="nr-event" label={t('projects.notifications.eventCol')}>
                             <Select value={eventType} onValueChange={setEventType}>
-                                <SelectTrigger>
+                                <SelectTrigger id="nr-event">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
                                     {NOTIFICATION_EVENTS.map((ev) => (
                                         <SelectItem key={ev.value} value={ev.value}>
-                                            {t(ev.labelKey as never)}
+                                            {t(ev.labelKey)}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
                             </Select>
-                        </div>
+                        </SettingsField>
 
-                        <div className="space-y-1.5">
-                            <Label className="text-xs">{t('projects.notifications.recipientsCol')}</Label>
+                        <SettingsField id="nr-recipient" label={t('projects.notifications.recipientsCol')}>
                             <Select
                                 value={recipientType}
                                 onValueChange={(val) => {
@@ -337,24 +333,23 @@ export function NotificationsSettingsSection({
                                     else setRecipientId('');
                                 }}
                             >
-                                <SelectTrigger>
+                                <SelectTrigger id="nr-recipient">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
                                     {RECIPIENT_TYPES.map((rt) => (
                                         <SelectItem key={rt.value} value={rt.value}>
-                                            {t(rt.labelKey as never)}
+                                            {t(rt.labelKey)}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
                             </Select>
-                        </div>
+                        </SettingsField>
 
                         {recipientType === 'project_role' && (
-                            <div className="space-y-1.5">
-                                <Label className="text-xs">{t('projects.notifications.recipients.project_role')}</Label>
+                            <SettingsField id="nr-role" label={t('projects.notifications.recipients.project_role')}>
                                 <Select value={recipientId} onValueChange={setRecipientId}>
-                                    <SelectTrigger>
+                                    <SelectTrigger id="nr-role">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -365,14 +360,13 @@ export function NotificationsSettingsSection({
                                         ))}
                                     </SelectContent>
                                 </Select>
-                            </div>
+                            </SettingsField>
                         )}
 
                         {recipientType === 'group' && (
-                            <div className="space-y-1.5">
-                                <Label className="text-xs">{t('projects.notifications.recipients.group')}</Label>
+                            <SettingsField id="nr-group" label={t('projects.notifications.recipients.group')}>
                                 <Select value={recipientId} onValueChange={setRecipientId}>
-                                    <SelectTrigger>
+                                    <SelectTrigger id="nr-group">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -383,13 +377,12 @@ export function NotificationsSettingsSection({
                                         ))}
                                     </SelectContent>
                                 </Select>
-                            </div>
+                            </SettingsField>
                         )}
 
-                        <div className="space-y-1.5">
-                            <Label className="text-xs">{t('projects.notifications.channelLabel')}</Label>
+                        <SettingsField id="nr-channel" label={t('projects.notifications.channelLabel')}>
                             <Select value={channel} onValueChange={(v: 'both' | 'email' | 'in_app') => setChannel(v)}>
-                                <SelectTrigger>
+                                <SelectTrigger id="nr-channel">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -398,10 +391,10 @@ export function NotificationsSettingsSection({
                                     <SelectItem value="in_app">{t('projects.notifications.channelInApp')}</SelectItem>
                                 </SelectContent>
                             </Select>
-                        </div>
+                        </SettingsField>
 
-                        <div className="flex justify-end gap-2 pt-2">
-                            <Button type="button" variant="ghost" onClick={() => setAddOpen(false)}>
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit">{t('common.add')}</Button>
@@ -409,9 +402,32 @@ export function NotificationsSettingsSection({
                     </form>
                 </DialogContent>
             </Dialog>
+
+            <ConfirmDialog
+                open={ruleToRemove !== null}
+                onOpenChange={(open) => !open && setRuleToRemove(null)}
+                title={`${t('common.delete')}: ${ruleToRemove?.name ?? ''}`}
+                description={t('common.confirmDeleteDesc')}
+                confirmLabel={t('common.delete')}
+                cancelLabel={t('common.cancel')}
+                destructive
+                onConfirm={() => {
+                    if (ruleToRemove) removeRule(ruleToRemove.id);
+                    setRuleToRemove(null);
+                }}
+            />
         </div>
     );
 }
+
+const EMAIL_STATUS_KEYS: Record<ProjectEmailAuditLogDto['status'], TranslationKey> = {
+    sent: 'projects.emailAudit.statusSent',
+    actionable: 'projects.emailAudit.statusActionable',
+    blocked: 'projects.emailAudit.statusBlocked',
+    bounced: 'projects.emailAudit.statusBounced',
+    deferred: 'projects.emailAudit.statusDeferred',
+    non_actionable: 'projects.emailAudit.statusNonActionable',
+};
 
 export function EmailAuditSection({ logs }: { logs: ProjectEmailAuditLogDto[] }) {
     const { t } = useTranslation();
@@ -448,216 +464,167 @@ export function EmailAuditSection({ logs }: { logs: ProjectEmailAuditLogDto[] })
     };
 
     return (
-        <div className="space-y-5" data-testid="project-email-audit-section">
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                        <MailWarning className="size-4 text-[var(--accent-fg)]" />
-                        <span>{t('projects.emailAudit.title')}</span>
-                    </CardTitle>
-                    <CardDescription>{t('projects.emailAudit.subtitle')}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                        <div className="relative min-w-[220px] flex-1">
-                            <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-[var(--text-muted)]" />
-                            <Input
-                                value={search}
-                                onChange={(e) => setSearch(e.target.value)}
-                                placeholder={t('projects.emailAudit.searchPlaceholder')}
-                                className="h-8 pl-8 text-xs"
-                            />
-                        </div>
-                        <Select value={statusFilter} onValueChange={setStatusFilter}>
-                            <SelectTrigger className="h-8 w-44 text-xs">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="all">{t('projects.emailAudit.allStatuses')}</SelectItem>
-                                <SelectItem value="sent">{t('projects.emailAudit.statusSent')}</SelectItem>
-                                <SelectItem value="actionable">{t('projects.emailAudit.statusActionable')}</SelectItem>
-                                <SelectItem value="blocked">{t('projects.emailAudit.statusBlocked')}</SelectItem>
-                                <SelectItem value="bounced">{t('projects.emailAudit.statusBounced')}</SelectItem>
-                                <SelectItem value="deferred">{t('projects.emailAudit.statusDeferred')}</SelectItem>
-                                <SelectItem value="non_actionable">
-                                    {t('projects.emailAudit.statusNonActionable')}
-                                </SelectItem>
-                            </SelectContent>
-                        </Select>
-                    </div>
+        <SettingsCard
+            data-testid="project-email-audit-section"
+            title={t('projects.emailAudit.listTitle')}
+            count={filtered.length || undefined}
+        >
+            <SettingsBody className="flex flex-wrap items-center gap-2.5 space-y-0">
+                <div className="relative min-w-0 flex-1 basis-56">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--text-muted)]" />
+                    <Input
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder={t('projects.emailAudit.searchPlaceholder')}
+                        aria-label={t('projects.emailAudit.searchPlaceholder')}
+                        className="pl-9"
+                    />
+                </div>
+                <Select value={statusFilter} onValueChange={setStatusFilter}>
+                    <SelectTrigger className="w-full sm:w-52" aria-label={t('projects.emailAudit.statusCol')}>
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="all">{t('projects.emailAudit.allStatuses')}</SelectItem>
+                        {Object.entries(EMAIL_STATUS_KEYS).map(([status, key]) => (
+                            <SelectItem key={status} value={status}>
+                                {t(key)}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+            </SettingsBody>
 
-                    {filtered.length === 0 ? (
-                        <p className="rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] py-10 text-center text-sm text-[var(--text-muted)]">
-                            {t('projects.emailAudit.empty')}
-                        </p>
-                    ) : (
-                        <div className="overflow-x-auto rounded-lg border border-[var(--border-subtle)]">
-                            <table className="w-full text-left text-xs">
-                                <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                    <tr>
-                                        <th className="px-3.5 py-2.5">{t('projects.emailAudit.recipientCol')}</th>
-                                        <th className="px-3.5 py-2.5">{t('projects.emailAudit.statusCol')}</th>
-                                        <th className="px-3.5 py-2.5">{t('projects.emailAudit.detailsCol')}</th>
-                                        <th className="px-3.5 py-2.5">{t('projects.emailAudit.issueCol')}</th>
-                                        <th className="px-3.5 py-2.5">{t('projects.emailAudit.dateCol')}</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-[var(--border-subtle)]">
-                                    {filtered.map((log) => (
-                                        <tr key={log.id} className="hover:bg-[var(--bg-hover)]/40">
-                                            <td className="px-3.5 py-2.5">
-                                                <div className="font-medium text-[var(--text-primary)]">
-                                                    {log.recipient_name}
-                                                </div>
-                                                <div className="text-[11px] text-[var(--text-muted)]">
-                                                    {log.recipient_email}
-                                                </div>
-                                            </td>
-                                            <td className="px-3.5 py-2.5">
-                                                <Badge variant={statusBadgeVariant(log.status)} className="capitalize">
-                                                    {log.status.replace('_', ' ')}
-                                                </Badge>
-                                            </td>
-                                            <td className="max-w-xs truncate px-3.5 py-2.5 text-[var(--text-secondary)]">
-                                                {log.details}
-                                            </td>
-                                            <td className="px-3.5 py-2.5 font-mono">
-                                                {log.issue_key ? (
-                                                    <Link
-                                                        href={`/browse/${log.issue_key}`}
-                                                        className="text-[var(--accent-fg)] hover:underline"
-                                                    >
-                                                        {log.issue_key}
-                                                    </Link>
-                                                ) : (
-                                                    '—'
-                                                )}
-                                            </td>
-                                            <td className="whitespace-nowrap px-3.5 py-2.5 text-[var(--text-muted)]">
-                                                {new Date(log.created_at).toLocaleString()}
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    )}
-                </CardContent>
-            </Card>
-        </div>
+            {filtered.length === 0 ? (
+                <SettingsEmpty>{t('projects.emailAudit.empty')}</SettingsEmpty>
+            ) : (
+                <SettingsTable>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>{t('projects.emailAudit.recipientCol')}</th>
+                                <th>{t('projects.emailAudit.statusCol')}</th>
+                                <th>{t('projects.emailAudit.detailsCol')}</th>
+                                <th>{t('projects.emailAudit.issueCol')}</th>
+                                <th>{t('projects.emailAudit.dateCol')}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {filtered.map((log) => (
+                                <tr key={log.id}>
+                                    <td className="whitespace-nowrap">
+                                        <div className="font-medium text-[var(--text-primary)]">
+                                            {log.recipient_name}
+                                        </div>
+                                        <div className="text-xs text-[var(--text-muted)]">{log.recipient_email}</div>
+                                    </td>
+                                    <td className="whitespace-nowrap">
+                                        <Badge variant={statusBadgeVariant(log.status)}>
+                                            {EMAIL_STATUS_KEYS[log.status]
+                                                ? t(EMAIL_STATUS_KEYS[log.status])
+                                                : log.status}
+                                        </Badge>
+                                    </td>
+                                    <td className="max-w-xs truncate text-[var(--text-secondary)]" title={log.details}>
+                                        {log.details}
+                                    </td>
+                                    <td className="whitespace-nowrap">
+                                        {log.issue_key ? (
+                                            <Link
+                                                href={`/browse/${log.issue_key}`}
+                                                className="font-mono text-[var(--accent-fg)] hover:underline"
+                                            >
+                                                {log.issue_key}
+                                            </Link>
+                                        ) : (
+                                            '—'
+                                        )}
+                                    </td>
+                                    <td className="whitespace-nowrap text-[var(--text-muted)]">
+                                        {new Date(log.created_at).toLocaleString()}
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </SettingsTable>
+            )}
+        </SettingsCard>
     );
 }
 
+type FieldCategory = 'text' | 'lists' | 'number' | 'date' | 'people' | 'sorting' | 'other';
+
 interface SystemFieldDef {
     key: string;
-    name: string;
-    type: string;
-    category: 'text' | 'lists' | 'number' | 'date' | 'people' | 'sorting' | 'other';
-    description: string;
+    nameKey: TranslationKey;
+    typeKey: TranslationKey;
+    category: FieldCategory;
 }
 
 const SYSTEM_FIELDS: SystemFieldDef[] = [
     {
         key: 'summary',
-        name: 'Summary',
-        type: 'Text',
+        nameKey: 'search.admin.fieldSummary',
+        typeKey: 'search.admin.fieldTypes.short_text',
         category: 'text',
-        description: 'Brief one-line summary of the work item.',
     },
     {
         key: 'description',
-        name: 'Description',
-        type: 'Rich text',
+        nameKey: 'issues.description',
+        typeKey: 'projects.fields.systemTypes.rich_text',
         category: 'text',
-        description: 'Detailed context, acceptance criteria, and specs.',
     },
-    {
-        key: 'assignee',
-        name: 'Assignee',
-        type: 'People',
-        category: 'people',
-        description: 'Person currently responsible for this work item.',
-    },
-    {
-        key: 'reporter',
-        name: 'Reporter',
-        type: 'People',
-        category: 'people',
-        description: 'Person who created or raised the work item.',
-    },
+    { key: 'assignee', nameKey: 'issues.assignee', typeKey: 'search.admin.fieldTypes.user_picker', category: 'people' },
+    { key: 'reporter', nameKey: 'issues.reporter', typeKey: 'search.admin.fieldTypes.user_picker', category: 'people' },
     {
         key: 'priority',
-        name: 'Priority',
-        type: 'Priority',
+        nameKey: 'issues.priority',
+        typeKey: 'projects.fields.systemTypes.priority',
         category: 'sorting',
-        description: 'Relative urgency and importance of the work item.',
     },
-    {
-        key: 'labels',
-        name: 'Labels',
-        type: 'Labels',
-        category: 'lists',
-        description: 'Tags to categorize and filter work across views.',
-    },
+    { key: 'labels', nameKey: 'issues.labels', typeKey: 'search.admin.fieldTypes.labels', category: 'lists' },
     {
         key: 'parent',
-        name: 'Parent',
-        type: 'Hierarchy',
+        nameKey: 'projectUi.parent',
+        typeKey: 'projects.fields.systemTypes.hierarchy',
         category: 'sorting',
-        description: 'Parent Epic or Story linking work hierarchy.',
     },
-    {
-        key: 'due_date',
-        name: 'Due date',
-        type: 'Date',
-        category: 'date',
-        description: 'Target date when work should be completed.',
-    },
-    {
-        key: 'start_date',
-        name: 'Start date',
-        type: 'Date',
-        category: 'date',
-        description: 'Planned start date on Timeline and Calendar.',
-    },
+    { key: 'due_date', nameKey: 'issues.dueDate', typeKey: 'search.admin.fieldTypes.date', category: 'date' },
+    { key: 'start_date', nameKey: 'issues.startDate', typeKey: 'search.admin.fieldTypes.date', category: 'date' },
     {
         key: 'story_points',
-        name: 'Story points',
-        type: 'Number',
+        nameKey: 'issues.storyPoints',
+        typeKey: 'search.admin.fieldTypes.number',
         category: 'number',
-        description: 'Relative effort estimate for planning and velocity.',
     },
     {
         key: 'original_estimate',
-        name: 'Original estimate',
-        type: 'Duration',
+        nameKey: 'issues.originalEstimate',
+        typeKey: 'projects.fields.systemTypes.duration',
         category: 'number',
-        description: 'Initial time estimate for work tracking.',
     },
     {
         key: 'time_tracking',
-        name: 'Time tracking',
-        type: 'Time tracking',
+        nameKey: 'issues.timeTracking',
+        typeKey: 'projects.fields.systemTypes.time_tracking',
         category: 'other',
-        description: 'Logged work time vs remaining estimate.',
     },
     {
         key: 'components',
-        name: 'Components',
-        type: 'Components',
+        nameKey: 'issues.components',
+        typeKey: 'projects.fields.systemTypes.components',
         category: 'lists',
-        description: 'Sub-areas or modules owned by sub-teams.',
     },
     {
         key: 'fix_versions',
-        name: 'Fix versions',
-        type: 'Versions',
+        nameKey: 'issues.fixVersions',
+        typeKey: 'projects.fields.systemTypes.versions',
         category: 'lists',
-        description: 'Target release versions for delivery tracking.',
     },
 ];
 
-function mapCustomFieldCategory(fieldType: string): SystemFieldDef['category'] {
+function mapCustomFieldCategory(fieldType: string): FieldCategory {
     const t = fieldType.toLowerCase();
     if (t.includes('date')) return 'date';
     if (t.includes('user') || t.includes('people')) return 'people';
@@ -682,7 +649,7 @@ export function FieldsSettingsSection({
 }) {
     const { t } = useTranslation();
     const [search, setSearch] = useState('');
-    const [category, setCategory] = useState<'all' | SystemFieldDef['category']>('all');
+    const [category, setCategory] = useState<'all' | FieldCategory>('all');
     const [togglingId, setTogglingId] = useState<number | null>(null);
 
     const toggleCustomField = (cf: ProjectCustomFieldDto, enabled: boolean) => {
@@ -704,10 +671,18 @@ export function FieldsSettingsSection({
 
     const q = search.trim().toLowerCase();
 
+    const systemDescription = (key: string) => t(`projects.fields.systemDescriptions.${key}` as TranslationKey);
+
+    const customTypeLabel = (type: string) => {
+        const key = `search.admin.fieldTypes.${type}`;
+        const label = t(key as TranslationKey);
+        return label === key ? type.replace(/_/g, ' ') : label;
+    };
+
     const visibleSystemFields = SYSTEM_FIELDS.filter((f) => {
         if (category !== 'all' && f.category !== category) return false;
         if (!q) return true;
-        return f.name.toLowerCase().includes(q) || f.description.toLowerCase().includes(q);
+        return t(f.nameKey).toLowerCase().includes(q) || systemDescription(f.key).toLowerCase().includes(q);
     });
 
     const visibleCustomFields = customFields.filter((cf) => {
@@ -720,154 +695,141 @@ export function FieldsSettingsSection({
         );
     });
 
+    const visibleCount = visibleCustomFields.length + visibleSystemFields.length;
+
     return (
-        <div className="space-y-6" data-testid="project-fields-section">
-            <Card>
-                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4">
-                    <div className="space-y-1">
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <ListChecks className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('projects.fields.title')}</span>
-                        </CardTitle>
-                        <CardDescription>{t('projects.fields.subtitle')}</CardDescription>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        {canAdminister && onConfigureLayouts && (
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={onConfigureLayouts}
-                                data-testid="fields-configure-layouts-btn"
-                                className="gap-1.5"
-                            >
-                                <ListChecks className="size-3.5" />
-                                <span>{t('projects.fields.configureWorkTypeLayouts')}</span>
-                            </Button>
-                        )}
-                        {canManageSchemes && (
-                            <Button variant="outline" size="sm" asChild>
-                                <Link href="/admin/custom-fields" className="gap-1.5">
-                                    <Plus className="size-3.5" />
-                                    <span>{t('projects.fields.manageGlobalLink')}</span>
-                                    <ExternalLink className="size-3.5" />
-                                </Link>
-                            </Button>
-                        )}
-                    </div>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                        <div className="relative min-w-[220px] flex-1">
-                            <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-[var(--text-muted)]" />
-                            <Input
-                                value={search}
-                                onChange={(e) => setSearch(e.target.value)}
-                                placeholder={t('projects.fields.searchPlaceholder')}
-                                className="h-8 pl-8 text-xs"
-                            />
-                        </div>
-                        <Select
-                            value={category}
-                            onValueChange={(v) => setCategory(v as 'all' | SystemFieldDef['category'])}
+        <SettingsCard
+            data-testid="project-fields-section"
+            title={t('search.admin.allCustomFields')}
+            count={visibleCount}
+            action={
+                <>
+                    {canAdminister && onConfigureLayouts && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={onConfigureLayouts}
+                            data-testid="fields-configure-layouts-btn"
                         >
-                            <SelectTrigger className="h-8 w-44 text-xs">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="all">{t('projects.fields.catAll')}</SelectItem>
-                                <SelectItem value="text">{t('projects.fields.catText')}</SelectItem>
-                                <SelectItem value="lists">{t('projects.fields.catLists')}</SelectItem>
-                                <SelectItem value="number">{t('projects.fields.catNumber')}</SelectItem>
-                                <SelectItem value="date">{t('projects.fields.catDate')}</SelectItem>
-                                <SelectItem value="people">{t('projects.fields.catPeople')}</SelectItem>
-                                <SelectItem value="sorting">{t('projects.fields.catSorting')}</SelectItem>
-                                <SelectItem value="other">{t('projects.fields.catOther')}</SelectItem>
-                            </SelectContent>
-                        </Select>
-                    </div>
+                            <ListChecks className="size-3.5" />
+                            {t('projects.fields.configureWorkTypeLayouts')}
+                        </Button>
+                    )}
+                    {canManageSchemes && (
+                        <Button variant="outline" size="sm" asChild>
+                            <Link href="/admin/custom-fields">
+                                {t('projects.fields.manageGlobalLink')}
+                                <ExternalLink className="size-3.5" />
+                            </Link>
+                        </Button>
+                    )}
+                </>
+            }
+        >
+            <SettingsBody className="flex flex-wrap items-center gap-2.5 space-y-0">
+                <div className="relative min-w-0 flex-1 basis-56">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--text-muted)]" />
+                    <Input
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder={t('projects.fields.searchPlaceholder')}
+                        aria-label={t('projects.fields.searchPlaceholder')}
+                        className="pl-9"
+                    />
+                </div>
+                <Select value={category} onValueChange={(v) => setCategory(v as 'all' | FieldCategory)}>
+                    <SelectTrigger className="w-full sm:w-44" aria-label={t('projects.fields.typeCol')}>
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="all">{t('projects.fields.catAll')}</SelectItem>
+                        <SelectItem value="text">{t('projects.fields.catText')}</SelectItem>
+                        <SelectItem value="lists">{t('projects.fields.catLists')}</SelectItem>
+                        <SelectItem value="number">{t('projects.fields.catNumber')}</SelectItem>
+                        <SelectItem value="date">{t('projects.fields.catDate')}</SelectItem>
+                        <SelectItem value="people">{t('projects.fields.catPeople')}</SelectItem>
+                        <SelectItem value="sorting">{t('projects.fields.catSorting')}</SelectItem>
+                        <SelectItem value="other">{t('projects.fields.catOther')}</SelectItem>
+                    </SelectContent>
+                </Select>
+            </SettingsBody>
 
-                    <div className="overflow-x-auto rounded-lg border border-[var(--border-subtle)]">
-                        <table className="w-full text-left text-xs">
-                            <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                <tr>
-                                    <th className="px-4 py-2.5">{t('projects.fields.nameCol')}</th>
-                                    <th className="px-4 py-2.5">{t('projects.fields.typeCol')}</th>
-                                    <th className="px-4 py-2.5">{t('projects.fields.scopeCol')}</th>
-                                    <th className="px-4 py-2.5">{t('projects.fields.descCol')}</th>
-                                    <th className="px-4 py-2.5 text-right">{t('projects.fields.activeCol')}</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-[var(--border-subtle)]">
-                                {visibleCustomFields.map((cf) => (
-                                    <tr
-                                        key={`cf-${cf.id}`}
-                                        data-testid={`project-custom-field-row-${cf.id}`}
-                                        className="hover:bg-[var(--bg-hover)]/40"
-                                    >
-                                        <td className="px-4 py-3">
-                                            <div className="font-medium text-[var(--text-primary)]">{cf.name}</div>
-                                            <div className="font-mono text-[10px] text-[var(--text-muted)]">
+            {visibleCount === 0 ? (
+                <SettingsEmpty>{t('common.noResults')}</SettingsEmpty>
+            ) : (
+                <SettingsTable>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>{t('projects.fields.nameCol')}</th>
+                                <th>{t('projects.fields.typeCol')}</th>
+                                <th>{t('projects.fields.scopeCol')}</th>
+                                <th className="text-right">{t('projects.fields.activeCol')}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {visibleCustomFields.map((cf) => (
+                                <tr key={`cf-${cf.id}`} data-testid={`project-custom-field-row-${cf.id}`}>
+                                    <td className="w-full min-w-56">
+                                        <div className="flex flex-wrap items-baseline gap-x-2">
+                                            <span className="font-medium text-[var(--text-primary)]">{cf.name}</span>
+                                            <span className="font-mono text-xs text-[var(--text-muted)]">
                                                 {cf.field_key}
-                                            </div>
-                                        </td>
-                                        <td className="px-4 py-3 capitalize text-[var(--text-secondary)]">
-                                            {cf.field_type.replace(/_/g, ' ')}
-                                        </td>
-                                        <td className="px-4 py-3">
-                                            <Badge
-                                                variant={cf.is_global ? 'outline' : 'primary'}
-                                                className="text-[10px]"
-                                            >
-                                                {cf.is_global
-                                                    ? t('projects.fields.scopeAllSpaces')
-                                                    : t('projects.fields.scopeProject')}
-                                            </Badge>
-                                        </td>
-                                        <td className="max-w-xs truncate px-4 py-3 text-[var(--text-muted)]">
-                                            {cf.description || '—'}
-                                        </td>
-                                        <td className="px-4 py-3 text-right">
-                                            <Switch
-                                                checked={cf.enabled_in_project}
-                                                disabled={!canAdminister || togglingId === cf.id}
-                                                onCheckedChange={(val) => toggleCustomField(cf, val)}
-                                                data-testid={`project-field-toggle-${cf.id}`}
-                                                aria-label={cf.name}
-                                            />
-                                        </td>
-                                    </tr>
-                                ))}
+                                            </span>
+                                        </div>
+                                        {cf.description && (
+                                            <p className="mt-0.5 text-xs text-[var(--text-muted)]">{cf.description}</p>
+                                        )}
+                                    </td>
+                                    <td className="whitespace-nowrap text-[var(--text-secondary)]">
+                                        {customTypeLabel(cf.field_type)}
+                                    </td>
+                                    <td className="whitespace-nowrap text-[var(--text-secondary)]">
+                                        {cf.is_global
+                                            ? t('projects.fields.scopeAllSpaces')
+                                            : t('projects.fields.scopeProject')}
+                                    </td>
+                                    <td className="text-right">
+                                        <Switch
+                                            checked={cf.enabled_in_project}
+                                            disabled={!canAdminister || togglingId === cf.id}
+                                            onCheckedChange={(val) => toggleCustomField(cf, val)}
+                                            data-testid={`project-field-toggle-${cf.id}`}
+                                            aria-label={cf.name}
+                                            className="align-middle disabled:pointer-events-none disabled:opacity-50"
+                                        />
+                                    </td>
+                                </tr>
+                            ))}
 
-                                {visibleSystemFields.map((sf) => (
-                                    <tr key={`sys-${sf.key}`} className="hover:bg-[var(--bg-hover)]/40">
-                                        <td className="px-4 py-3">
-                                            <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                                                <span>{sf.name}</span>
-                                                <Badge variant="outline" className="text-[10px]">
-                                                    {t('projects.fields.systemBadge')}
-                                                </Badge>
-                                            </div>
-                                        </td>
-                                        <td className="px-4 py-3 text-[var(--text-secondary)]">{sf.type}</td>
-                                        <td className="px-4 py-3">
-                                            <Badge variant="outline" className="text-[10px]">
-                                                {t('projects.fields.scopeAllSpaces')}
-                                            </Badge>
-                                        </td>
-                                        <td className="max-w-xs truncate px-4 py-3 text-[var(--text-muted)]">
-                                            {sf.description}
-                                        </td>
-                                        <td className="px-4 py-3 text-right">
-                                            <Lock className="ml-auto size-3.5 text-[var(--text-muted)]" />
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                </CardContent>
-            </Card>
-        </div>
+                            {visibleSystemFields.map((sf) => (
+                                <tr key={`sys-${sf.key}`}>
+                                    <td className="w-full min-w-56">
+                                        <div className="flex flex-wrap items-center gap-2 font-medium text-[var(--text-primary)]">
+                                            {t(sf.nameKey)}
+                                            <Badge>{t('projects.fields.systemBadge')}</Badge>
+                                        </div>
+                                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                                            {systemDescription(sf.key)}
+                                        </p>
+                                    </td>
+                                    <td className="whitespace-nowrap text-[var(--text-secondary)]">{t(sf.typeKey)}</td>
+                                    <td className="whitespace-nowrap text-[var(--text-secondary)]">
+                                        {t('projects.fields.scopeAllSpaces')}
+                                    </td>
+                                    <td title={t('projects.fields.alwaysOn')}>
+                                        <Lock
+                                            aria-label={t('projects.fields.alwaysOn')}
+                                            className="mr-2.5 ml-auto size-3.5 text-[var(--text-muted)]"
+                                        />
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </SettingsTable>
+            )}
+        </SettingsCard>
     );
 }

@@ -1,5 +1,4 @@
 import { useId, useState } from 'react';
-import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import {
@@ -11,6 +10,8 @@ import {
     strategies,
     type SyncStatus,
 } from '@/lib/redmineSync';
+import { SettingsField, SettingsNote } from '@/components/settings/SettingsPrimitives';
+import { Button } from '@/components/ui/button';
 
 type Submit = (command: Command) => void;
 
@@ -46,6 +47,7 @@ function Review({ conflict, submit }: { conflict: Conflict; submit: Submit }) {
                 ))}
             </div>
             <Button
+                className="max-sm:h-11"
                 type="button"
                 size="sm"
                 disabled={!choice}
@@ -60,6 +62,7 @@ function Review({ conflict, submit }: { conflict: Conflict; submit: Submit }) {
 
 function Settings({ status, submit }: { status: SyncStatus; submit: Submit }) {
     const { t } = useTranslation();
+    const fieldId = useId();
     const [mode, setMode] = useState(status.mode);
     const [strategy, setStrategy] = useState(status.strategy);
     const changed = mode !== status.mode || strategy !== status.strategy;
@@ -69,9 +72,9 @@ function Settings({ status, submit }: { status: SyncStatus; submit: Submit }) {
         if (status.mode === 'mirror') return <p>{t('redmine.sync.readOnly')}</p>;
         return (
             <>
-                <p role="alert">
+                <SettingsNote role="alert" tone="warning">
                     {t('redmine.sync.unavailable')} {t(`redmine.sync.${status.mode}`)}
-                </p>
+                </SettingsNote>
                 {status.uncertain ? (
                     <p>
                         {t('redmine.sync.uncertain')}: {status.uncertain}
@@ -90,11 +93,9 @@ function Settings({ status, submit }: { status: SyncStatus; submit: Submit }) {
     return (
         <>
             {status.transport === 'live' ? (
-                <p className="rounded-md bg-emerald-500/10 p-3 text-emerald-700 dark:text-emerald-300">
-                    {t('redmine.sync.liveReady')}
-                </p>
+                <SettingsNote tone="success">{t('redmine.sync.liveReady')}</SettingsNote>
             ) : (
-                <p className="rounded-md bg-amber-500/10 p-3">{t('redmine.sync.testOnly')}</p>
+                <SettingsNote tone="warning">{t('redmine.sync.testOnly')}</SettingsNote>
             )}
             <dl className="flex flex-wrap gap-x-5 gap-y-1" role="status">
                 {(['pending', 'uncertain', 'blocked'] as const).map((count) => (
@@ -105,10 +106,7 @@ function Settings({ status, submit }: { status: SyncStatus; submit: Submit }) {
                 ))}
             </dl>
             <fieldset className="m-0 grid gap-3 border-0 p-0 sm:grid-cols-2" disabled={status.uncertain > 0}>
-                <div className="space-y-1.5">
-                    <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                        {t('syncWizard.mode')}
-                    </span>
+                <SettingsField id={`${fieldId}-mode`} label={t('syncWizard.mode')}>
                     <Select
                         value={mode}
                         disabled={status.uncertain > 0}
@@ -120,7 +118,7 @@ function Settings({ status, submit }: { status: SyncStatus; submit: Submit }) {
                             }
                         }}
                     >
-                        <SelectTrigger className="w-full" data-testid="redmine-sync-mode">
+                        <SelectTrigger id={`${fieldId}-mode`} className="w-full" data-testid="redmine-sync-mode">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -131,11 +129,8 @@ function Settings({ status, submit }: { status: SyncStatus; submit: Submit }) {
                             ))}
                         </SelectContent>
                     </Select>
-                </div>
-                <div className="space-y-1.5">
-                    <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                        {t('redmine.sync.strategy')}
-                    </span>
+                </SettingsField>
+                <SettingsField id={`${fieldId}-strategy`} label={t('redmine.sync.strategy')}>
                     <Select
                         disabled={status.uncertain > 0 || mode !== 'bidirectional'}
                         value={strategy}
@@ -144,7 +139,11 @@ function Settings({ status, submit }: { status: SyncStatus; submit: Submit }) {
                             if (next) setStrategy(next);
                         }}
                     >
-                        <SelectTrigger className="w-full" data-testid="redmine-sync-strategy">
+                        <SelectTrigger
+                            id={`${fieldId}-strategy`}
+                            className="w-full"
+                            data-testid="redmine-sync-strategy"
+                        >
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -155,11 +154,13 @@ function Settings({ status, submit }: { status: SyncStatus; submit: Submit }) {
                             ))}
                         </SelectContent>
                     </Select>
-                </div>
+                </SettingsField>
             </fieldset>
             {changed && (
                 <>
-                    <p role="alert">{t('redmine.sync.invalidate')}</p>
+                    <SettingsNote role="alert" tone="warning">
+                        {t('redmine.sync.invalidate')}
+                    </SettingsNote>
                     <Button
                         type="button"
                         data-testid="redmine-sync-apply"
@@ -169,7 +170,11 @@ function Settings({ status, submit }: { status: SyncStatus; submit: Submit }) {
                     </Button>
                 </>
             )}
-            {status.uncertain > 0 && <p role="alert">{t('redmine.sync.verify')}</p>}
+            {status.uncertain > 0 && (
+                <SettingsNote role="alert" tone="warning">
+                    {t('redmine.sync.verify')}
+                </SettingsNote>
+            )}
             {active && (
                 <Button
                     type="button"
@@ -225,15 +230,30 @@ export default function RedmineConflicts({ connectionId, perform }: Props) {
     }
 
     return (
-        <section className="space-y-3 rounded-md border border-[var(--border-default)] p-4 text-sm">
+        <section className="space-y-3 border-t border-[var(--border-subtle)] pt-4 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-medium">{t('redmine.sync.title')}</h3>
-                <Button type="button" variant="outline" data-testid="redmine-sync-open" onClick={() => load()}>
+                <h3 className="font-semibold text-[var(--text-primary)]">{t('redmine.sync.title')}</h3>
+                <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="max-sm:h-11"
+                    data-testid="redmine-sync-open"
+                    onClick={() => load()}
+                >
                     {view ? t('syncWizard.refresh') : t('redmine.sync.open')}
                 </Button>
             </div>
-            {invalid && <p role="alert">{t('redmine.sync.invalid')}</p>}
-            {view?.stale && <p role="alert">{t('redmine.sync.stale')}</p>}
+            {invalid && (
+                <SettingsNote role="alert" tone="warning">
+                    {t('redmine.sync.invalid')}
+                </SettingsNote>
+            )}
+            {view?.stale && (
+                <SettingsNote role="alert" tone="warning">
+                    {t('redmine.sync.stale')}
+                </SettingsNote>
+            )}
             {view && <Settings key={revision} status={view.status} submit={load} />}
         </section>
     );

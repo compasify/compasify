@@ -3,7 +3,6 @@ import {
     Activity,
     BarChart3,
     CalendarDays,
-    Check,
     ClipboardList,
     Clock,
     DollarSign,
@@ -28,27 +27,33 @@ import {
     Trash2,
     Users,
     UsersRound,
-    X,
 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
+import { EmptyState } from '@/components/empty/EmptyState';
+import {
+    SettingsCard,
+    SettingsField,
+    SettingsRow,
+    SettingsRows,
+    SettingsToggle,
+} from '@/components/settings/SettingsPrimitives';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { useTranslation } from '@/i18n';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import { isModuleEnabled } from '@/lib/modules';
 import type { SharedPageProps } from '@/types/auth';
 import type { Project, ProjectCustomFilterDto, ProjectFeatureFlags } from '@/types/org';
 
 interface FeatureViewOption {
     key: string;
-    titleKey: string;
-    descKey: string;
+    titleKey: TranslationKey;
+    descKey: TranslationKey;
     icon: typeof ListTodo;
     group: 'planning' | 'delivery' | 'more';
 }
@@ -261,180 +266,104 @@ export function FeaturesSettingsSection({ project, canAdminister }: { project: P
         );
     };
 
-    const renderViewRow = (opt: FeatureViewOption) => {
-        const Icon = opt.icon;
-        const checked = enabledViews.includes(opt.key);
-        return (
-            <div
-                key={opt.key}
-                className="flex items-center justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
-                data-testid={`feature-toggle-${opt.key}`}
-            >
-                <div className="flex min-w-0 items-start gap-3">
-                    <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md bg-[var(--bg-subtle)] text-[var(--accent-fg)]">
-                        <Icon className="size-4" />
-                    </div>
-                    <div className="min-w-0">
-                        <p className="text-sm font-medium text-[var(--text-primary)]">{t(opt.titleKey as never)}</p>
-                        <p className="text-xs text-[var(--text-muted)]">{t(opt.descKey as never)}</p>
-                    </div>
-                </div>
-                <Switch
-                    checked={checked}
-                    disabled={!canAdminister || busyKey === opt.key}
-                    onCheckedChange={(val) => toggleView(opt.key, val)}
-                    aria-label={t(opt.titleKey as never)}
-                />
-            </div>
-        );
-    };
+    const renderViewRow = (opt: FeatureViewOption) => (
+        <div key={opt.key} data-testid={`feature-toggle-${opt.key}`}>
+            <SettingsToggle
+                id={`feature-${opt.key}`}
+                icon={opt.icon}
+                label={t(opt.titleKey)}
+                description={t(opt.descKey)}
+                checked={enabledViews.includes(opt.key)}
+                disabled={!canAdminister || busyKey === opt.key}
+                onCheckedChange={(val) => toggleView(opt.key, val)}
+            />
+        </div>
+    );
 
     return (
         <div className="space-y-6" data-testid="project-features-section">
-            {/* Planning (Jira: Sprints, Estimation, Backlog, Timeline, Calendar, Capacity) */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-base">{t('projects.features.planningTitle')}</CardTitle>
-                    <CardDescription>{t('projects.features.planningSubtitle')}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                    {/* Sprints */}
-                    <div
-                        className="flex items-center justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
-                        data-testid="feature-toggle-sprints"
-                    >
-                        <div className="flex min-w-0 items-start gap-3">
-                            <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md bg-[var(--bg-subtle)] text-[var(--accent-fg)]">
-                                <Timer className="size-4" />
-                            </div>
-                            <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                    <p className="text-sm font-medium text-[var(--text-primary)]">
-                                        {t('projects.features.sprintsTitle')}
-                                    </p>
-                                    {!backlogEnabled && (
-                                        <Badge variant="outline" className="text-[10px]">
-                                            {t('projects.features.requiresBacklog')}
-                                        </Badge>
-                                    )}
-                                </div>
-                                <p className="text-xs text-[var(--text-muted)]">{t('projects.features.sprintsDesc')}</p>
-                            </div>
-                        </div>
-                        <Switch
-                            checked={sprintsEnabled}
-                            disabled={!canAdminister || busyKey === 'sprints'}
-                            onCheckedChange={(val) => updateFeatureFlags({ sprints: val }, 'sprints')}
-                            aria-label={t('projects.features.sprintsTitle')}
-                        />
-                    </div>
+            <SettingsCard title={t('projects.features.planningTitle')}>
+                <div data-testid="feature-toggle-sprints">
+                    <SettingsToggle
+                        id="feature-sprints"
+                        icon={Timer}
+                        label={t('projects.features.sprintsTitle')}
+                        badges={
+                            !backlogEnabled && <Badge variant="warning">{t('projects.features.requiresBacklog')}</Badge>
+                        }
+                        description={t('projects.features.sprintsDesc')}
+                        checked={sprintsEnabled}
+                        disabled={!canAdminister || busyKey === 'sprints'}
+                        onCheckedChange={(val) => updateFeatureFlags({ sprints: val }, 'sprints')}
+                    />
+                </div>
 
-                    {/* Estimation + unit */}
-                    <div
-                        className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
-                        data-testid="feature-toggle-estimation"
+                <div data-testid="feature-toggle-estimation">
+                    <SettingsToggle
+                        id="feature-estimation"
+                        icon={Clock}
+                        label={t('projects.features.estimationTitle')}
+                        description={t('projects.features.estimationDesc')}
+                        checked={estimationEnabled}
+                        disabled={!canAdminister || busyKey === 'estimation'}
+                        onCheckedChange={(val) => updateFeatureFlags({ estimation: val }, 'estimation')}
                     >
-                        <div className="flex min-w-0 flex-1 items-start gap-3">
-                            <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md bg-[var(--bg-subtle)] text-[var(--accent-fg)]">
-                                <Clock className="size-4" />
-                            </div>
-                            <div className="min-w-0">
-                                <p className="text-sm font-medium text-[var(--text-primary)]">
-                                    {t('projects.features.estimationTitle')}
-                                </p>
-                                <p className="text-xs text-[var(--text-muted)]">
-                                    {t('projects.features.estimationDesc')}
-                                </p>
-                            </div>
-                        </div>
-                        <div className="flex items-center gap-3">
-                            {estimationEnabled && (
-                                <Select
-                                    disabled={!canAdminister || busyKey === 'estimation_unit'}
-                                    value={estimationUnit}
-                                    onValueChange={(val: 'story_points' | 'time' | 'tshirt') =>
-                                        updateFeatureFlags({ estimation_unit: val }, 'estimation_unit')
-                                    }
+                        {estimationEnabled && (
+                            <Select
+                                disabled={!canAdminister || busyKey === 'estimation_unit'}
+                                value={estimationUnit}
+                                onValueChange={(val: 'story_points' | 'time' | 'tshirt') =>
+                                    updateFeatureFlags({ estimation_unit: val }, 'estimation_unit')
+                                }
+                            >
+                                <SelectTrigger
+                                    className="ml-12 w-44"
+                                    aria-label={t('projects.features.estimationTitle')}
                                 >
-                                    <SelectTrigger className="h-8 w-36 text-xs">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="story_points">
-                                            {t('projects.features.unitStoryPoints')}
-                                        </SelectItem>
-                                        <SelectItem value="time">{t('projects.features.unitTime')}</SelectItem>
-                                        <SelectItem value="tshirt">{t('projects.features.unitTshirt')}</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            )}
-                            <Switch
-                                checked={estimationEnabled}
-                                disabled={!canAdminister || busyKey === 'estimation'}
-                                onCheckedChange={(val) => updateFeatureFlags({ estimation: val }, 'estimation')}
-                                aria-label={t('projects.features.estimationTitle')}
-                            />
-                        </div>
-                    </div>
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="story_points">
+                                        {t('projects.features.unitStoryPoints')}
+                                    </SelectItem>
+                                    <SelectItem value="time">{t('projects.features.unitTime')}</SelectItem>
+                                    <SelectItem value="tshirt">{t('projects.features.unitTshirt')}</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        )}
+                    </SettingsToggle>
+                </div>
 
-                    {viewOptions.filter((o) => o.group === 'planning').map(renderViewRow)}
-                </CardContent>
-            </Card>
+                {viewOptions.filter((o) => o.group === 'planning').map(renderViewRow)}
+            </SettingsCard>
 
-            {/* Delivery & Knowledge */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-base">{t('projects.features.deliveryTitle')}</CardTitle>
-                    <CardDescription>{t('projects.features.deliverySubtitle')}</CardDescription>
-                </CardHeader>
-                <CardContent className="grid gap-3 md:grid-cols-2">
-                    {viewOptions.filter((o) => o.group === 'delivery').map(renderViewRow)}
-                </CardContent>
-            </Card>
+            <SettingsCard title={t('projects.features.deliveryTitle')}>
+                {viewOptions.filter((o) => o.group === 'delivery').map(renderViewRow)}
+            </SettingsCard>
 
-            {/* More items (Jira: Standups + additional modules) */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-base">{t('projects.features.moreTitle')}</CardTitle>
-                    <CardDescription>{t('projects.features.moreSubtitle')}</CardDescription>
-                </CardHeader>
-                <CardContent className="grid gap-3 md:grid-cols-2">
-                    <div
-                        className="flex items-center justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
-                        data-testid="feature-toggle-standups"
-                    >
-                        <div className="flex min-w-0 items-start gap-3">
-                            <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md bg-[var(--bg-subtle)] text-[var(--accent-fg)]">
-                                <Users className="size-4" />
-                            </div>
-                            <div className="min-w-0">
-                                <p className="text-sm font-medium text-[var(--text-primary)]">
-                                    {t('projects.features.standupsTitle')}
-                                </p>
-                                <p className="text-xs text-[var(--text-muted)]">
-                                    {t('projects.features.standupsDesc')}
-                                </p>
-                            </div>
-                        </div>
-                        <Switch
-                            checked={standupsEnabled}
-                            disabled={!canAdminister || busyKey === 'standups'}
-                            onCheckedChange={(val) => updateFeatureFlags({ standups: val }, 'standups')}
-                            aria-label={t('projects.features.standupsTitle')}
-                        />
-                    </div>
-                    {viewOptions.filter((o) => o.group === 'more').map(renderViewRow)}
-                </CardContent>
-            </Card>
+            <SettingsCard title={t('projects.features.moreTitle')}>
+                <div data-testid="feature-toggle-standups">
+                    <SettingsToggle
+                        id="feature-standups"
+                        icon={Users}
+                        label={t('projects.features.standupsTitle')}
+                        description={t('projects.features.standupsDesc')}
+                        checked={standupsEnabled}
+                        disabled={!canAdminister || busyKey === 'standups'}
+                        onCheckedChange={(val) => updateFeatureFlags({ standups: val }, 'standups')}
+                    />
+                </div>
+                {viewOptions.filter((o) => o.group === 'more').map(renderViewRow)}
+            </SettingsCard>
         </div>
     );
 }
 
-const JQL_SNIPPETS = [
-    { label: 'My issues', jql: 'assignee = currentUser()' },
-    { label: 'High priority', jql: 'priority in (High, Highest)' },
-    { label: 'Recently updated', jql: 'updated >= -7d' },
-    { label: 'Unassigned', jql: 'assignee is EMPTY' },
+const JQL_SNIPPETS: { labelKey: TranslationKey; jql: string }[] = [
+    { labelKey: 'projects.customFilters.snippets.mine', jql: 'assignee = currentUser()' },
+    { labelKey: 'projects.customFilters.snippets.highPriority', jql: 'priority in (High, Highest)' },
+    { labelKey: 'projects.customFilters.snippets.recent', jql: 'updated >= -7d' },
+    { labelKey: 'projects.customFilters.snippets.unassigned', jql: 'assignee is EMPTY' },
 ];
 
 export function CustomFiltersSection({
@@ -451,6 +380,8 @@ export function CustomFiltersSection({
     const [description, setDescription] = useState('');
     const [jql, setJql] = useState('');
     const [editingId, setEditingId] = useState<number | null>(null);
+    const [formOpen, setFormOpen] = useState(false);
+    const [deleteTarget, setDeleteTarget] = useState<ProjectCustomFilterDto | null>(null);
     const [submitting, setSubmitting] = useState(false);
 
     const resetForm = () => {
@@ -460,11 +391,17 @@ export function CustomFiltersSection({
         setEditingId(null);
     };
 
+    const openCreate = () => {
+        resetForm();
+        setFormOpen(true);
+    };
+
     const startEdit = (filter: ProjectCustomFilterDto) => {
         setEditingId(filter.id);
         setName(filter.name);
         setDescription(filter.description ?? '');
         setJql(filter.jql ?? '');
+        setFormOpen(true);
     };
 
     const handleSubmit = (e: React.FormEvent) => {
@@ -478,7 +415,10 @@ export function CustomFiltersSection({
         };
         const options = {
             preserveScroll: true,
-            onSuccess: () => resetForm(),
+            onSuccess: () => {
+                setFormOpen(false);
+                resetForm();
+            },
             onError: (errors: Record<string, string>) => {
                 const first = Object.values(errors)[0];
                 toast.error(typeof first === 'string' ? first : t('errors.serverErrorTitle'));
@@ -495,9 +435,6 @@ export function CustomFiltersSection({
     const removeFilter = (id: number) => {
         router.delete(`/projects/${project.id}/custom-filters/${id}`, {
             preserveScroll: true,
-            onSuccess: () => {
-                if (editingId === id) resetForm();
-            },
             onError: (errors) => {
                 const first = Object.values(errors)[0];
                 toast.error(typeof first === 'string' ? first : t('errors.serverErrorTitle'));
@@ -506,179 +443,173 @@ export function CustomFiltersSection({
     };
 
     return (
-        <div className="space-y-6" data-testid="project-custom-filters-section">
-            {canAdminister && (
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Filter className="size-4 text-[var(--accent-fg)]" />
-                            <span>
+        <div data-testid="project-custom-filters-section">
+            {customFilters.length === 0 ? (
+                <EmptyState
+                    variant="filters"
+                    title={t('projects.customFilters.noneYet')}
+                    description={t('projects.customFilters.listSubtitle')}
+                    actionLabel={canAdminister ? t('projects.customFilters.createTitle') : undefined}
+                    onAction={openCreate}
+                />
+            ) : (
+                <SettingsCard
+                    title={t('projects.customFilters.listTitle')}
+                    count={customFilters.length}
+                    action={
+                        canAdminister && (
+                            <Button type="button" size="sm" onClick={openCreate}>
+                                <Plus className="size-3.5" />
+                                {t('projects.customFilters.createTitle')}
+                            </Button>
+                        )
+                    }
+                >
+                    <SettingsRows>
+                        {customFilters.map((filter) => (
+                            <SettingsRow
+                                key={filter.id}
+                                data-testid={`custom-filter-row-${filter.id}`}
+                                icon={Filter}
+                                title={filter.name}
+                                meta={!filter.jql && <Badge>{t('projects.customFilters.presetBadge')}</Badge>}
+                                description={
+                                    (filter.description || filter.jql) && (
+                                        <>
+                                            {filter.description && <p>{filter.description}</p>}
+                                            {filter.jql && (
+                                                <code className="mt-0.5 block font-mono text-[var(--text-secondary)]">
+                                                    {filter.jql}
+                                                </code>
+                                            )}
+                                        </>
+                                    )
+                                }
+                                actions={
+                                    canAdminister && (
+                                        <>
+                                            <Button
+                                                type="button"
+                                                size="icon"
+                                                variant="ghost"
+                                                className="max-sm:size-10"
+                                                title={t('common.edit')}
+                                                aria-label={`${t('common.edit')}: ${filter.name}`}
+                                                onClick={() => startEdit(filter)}
+                                            >
+                                                <Pencil className="size-4" />
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                size="icon"
+                                                variant="ghost"
+                                                title={t('common.delete')}
+                                                aria-label={`${t('common.delete')}: ${filter.name}`}
+                                                onClick={() => setDeleteTarget(filter)}
+                                                className="text-[var(--text-muted)] hover:text-[var(--danger-fg)] max-sm:size-10"
+                                            >
+                                                <Trash2 className="size-4" />
+                                            </Button>
+                                        </>
+                                    )
+                                }
+                            />
+                        ))}
+                    </SettingsRows>
+                </SettingsCard>
+            )}
+
+            <Dialog open={formOpen} onOpenChange={setFormOpen}>
+                <DialogContent
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>
                                 {editingId
                                     ? t('projects.customFilters.editTitle')
                                     : t('projects.customFilters.createTitle')}
-                            </span>
-                        </CardTitle>
-                        <CardDescription>{t('projects.customFilters.formSubtitle')}</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <form onSubmit={handleSubmit} className="space-y-4">
-                            <div className="grid gap-4 sm:grid-cols-2">
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="cf-name" className="text-xs">
-                                        {t('projects.customFilters.nameLabel')} *
-                                    </Label>
-                                    <Input
-                                        id="cf-name"
-                                        data-testid="custom-filter-name-input"
-                                        value={name}
-                                        onChange={(e) => setName(e.target.value)}
-                                        placeholder={t('projects.customFilters.namePlaceholder')}
-                                        required
-                                    />
-                                </div>
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="cf-desc" className="text-xs">
-                                        {t('projects.customFilters.descriptionLabel')}
-                                    </Label>
-                                    <Input
-                                        id="cf-desc"
-                                        data-testid="custom-filter-desc-input"
-                                        value={description}
-                                        onChange={(e) => setDescription(e.target.value)}
-                                        placeholder={t('projects.customFilters.descriptionPlaceholder')}
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="space-y-1.5">
-                                <Label htmlFor="cf-jql" className="text-xs">
-                                    {t('projects.customFilters.queryLabel')} *
-                                </Label>
-                                <Textarea
-                                    id="cf-jql"
-                                    data-testid="custom-filter-jql-input"
-                                    value={jql}
-                                    onChange={(e) => setJql(e.target.value)}
-                                    placeholder={t('projects.customFilters.queryPlaceholder')}
-                                    rows={2}
-                                    className="font-mono text-xs"
-                                    required
-                                />
-                                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                                    <span className="text-[11px] text-[var(--text-muted)]">
-                                        {t('projects.customFilters.examples')}:
-                                    </span>
-                                    {JQL_SNIPPETS.map((snippet) => (
-                                        <button
-                                            key={snippet.jql}
-                                            type="button"
-                                            onClick={() => setJql(snippet.jql)}
-                                            className="cursor-pointer rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                                        >
-                                            {snippet.label}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            <div className="flex items-center justify-end gap-2">
-                                {(editingId || name || description || jql) && (
-                                    <Button type="button" variant="ghost" size="sm" onClick={resetForm}>
-                                        <X className="mr-1 size-3.5" />
-                                        {t('common.cancel')}
+                            </DialogTitle>
+                            <DialogDescription>{t('projects.customFilters.formSubtitle')}</DialogDescription>
+                        </DialogHeader>
+                    }
+                >
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                        <SettingsField id="cf-name" label={`${t('projects.customFilters.nameLabel')} *`}>
+                            <Input
+                                id="cf-name"
+                                data-testid="custom-filter-name-input"
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
+                                placeholder={t('projects.customFilters.namePlaceholder')}
+                                required
+                            />
+                        </SettingsField>
+                        <SettingsField id="cf-desc" label={t('projects.customFilters.descriptionLabel')}>
+                            <Input
+                                id="cf-desc"
+                                data-testid="custom-filter-desc-input"
+                                value={description}
+                                onChange={(e) => setDescription(e.target.value)}
+                                placeholder={t('projects.customFilters.descriptionPlaceholder')}
+                            />
+                        </SettingsField>
+                        <SettingsField id="cf-jql" label={`${t('projects.customFilters.queryLabel')} *`}>
+                            <Textarea
+                                id="cf-jql"
+                                data-testid="custom-filter-jql-input"
+                                value={jql}
+                                onChange={(e) => setJql(e.target.value)}
+                                placeholder={t('projects.customFilters.queryPlaceholder')}
+                                rows={3}
+                                className="font-mono text-xs"
+                                required
+                            />
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs text-[var(--text-muted)]">
+                                    {t('projects.customFilters.examples')}:
+                                </span>
+                                {JQL_SNIPPETS.map((snippet) => (
+                                    <Button
+                                        key={snippet.jql}
+                                        type="button"
+                                        size="sm"
+                                        variant="secondary"
+                                        className="h-7 px-2 max-sm:h-10"
+                                        onClick={() => setJql(snippet.jql)}
+                                    >
+                                        {t(snippet.labelKey)}
                                     </Button>
-                                )}
-                                <Button
-                                    type="submit"
-                                    size="sm"
-                                    disabled={submitting || !name.trim() || !jql.trim()}
-                                    data-testid="custom-filter-submit-btn"
-                                >
-                                    {editingId ? (
-                                        <>
-                                            <Check className="mr-1 size-3.5" />
-                                            {t('common.save')}
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Plus className="mr-1 size-3.5" />
-                                            {t('common.create')}
-                                        </>
-                                    )}
-                                </Button>
+                                ))}
                             </div>
-                        </form>
-                    </CardContent>
-                </Card>
-            )}
-
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-base">{t('projects.customFilters.listTitle')}</CardTitle>
-                    <CardDescription>{t('projects.customFilters.listSubtitle')}</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    {customFilters.length === 0 ? (
-                        <p className="rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] py-8 text-center text-sm text-[var(--text-muted)]">
-                            {t('projects.customFilters.empty')}
-                        </p>
-                    ) : (
-                        <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)]">
-                            {customFilters.map((filter) => (
-                                <div
-                                    key={filter.id}
-                                    data-testid={`custom-filter-row-${filter.id}`}
-                                    className="flex flex-wrap items-start justify-between gap-3 px-4 py-3"
-                                >
-                                    <div className="min-w-0 flex-1 space-y-1">
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <span className="text-sm font-medium text-[var(--text-primary)]">
-                                                {filter.name}
-                                            </span>
-                                            {!filter.jql && (
-                                                <Badge variant="outline" className="text-[10px]">
-                                                    {t('projects.customFilters.presetBadge')}
-                                                </Badge>
-                                            )}
-                                        </div>
-                                        {filter.description && (
-                                            <p className="text-xs text-[var(--text-muted)]">{filter.description}</p>
-                                        )}
-                                        {filter.jql && (
-                                            <code className="block truncate rounded bg-[var(--bg-subtle)] px-2 py-1 font-mono text-[11px] text-[var(--text-secondary)]">
-                                                {filter.jql}
-                                            </code>
-                                        )}
-                                    </div>
-                                    {canAdminister && (
-                                        <div className="flex shrink-0 items-center gap-1">
-                                            <Button
-                                                type="button"
-                                                size="icon"
-                                                variant="ghost"
-                                                aria-label={t('common.edit')}
-                                                onClick={() => startEdit(filter)}
-                                            >
-                                                <Pencil className="size-3.5" />
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="icon"
-                                                variant="ghost"
-                                                aria-label={t('common.delete')}
-                                                onClick={() => removeFilter(filter.id)}
-                                                className="text-[var(--danger-fg)]"
-                                            >
-                                                <Trash2 className="size-3.5" />
-                                            </Button>
-                                        </div>
-                                    )}
-                                </div>
-                            ))}
+                        </SettingsField>
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button type="button" variant="outline" onClick={() => setFormOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={submitting || !name.trim() || !jql.trim()}
+                                data-testid="custom-filter-submit-btn"
+                            >
+                                {editingId ? t('common.save') : t('common.create')}
+                            </Button>
                         </div>
-                    )}
-                </CardContent>
-            </Card>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            <ConfirmDialog
+                open={deleteTarget !== null}
+                onOpenChange={(open) => !open && setDeleteTarget(null)}
+                title={`${t('common.delete')}: ${deleteTarget?.name ?? ''}`}
+                description={t('common.confirmDeleteDesc')}
+                confirmLabel={t('common.delete')}
+                cancelLabel={t('common.cancel')}
+                destructive
+                onConfirm={() => {
+                    if (deleteTarget) removeFilter(deleteTarget.id);
+                    setDeleteTarget(null);
+                }}
+            />
         </div>
     );
 }

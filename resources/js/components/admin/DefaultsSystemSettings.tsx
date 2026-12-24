@@ -1,9 +1,7 @@
 import { useForm } from '@inertiajs/react';
-import { Calendar, Globe2, SlidersHorizontal } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { SettingsBody, SettingsCard, SettingsField, SettingsSaveBar } from '@/components/settings/SettingsPrimitives';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import type { DensityMode, Locale, ThemeMode } from '@/types/auth';
 
@@ -55,82 +53,92 @@ export function DefaultsSystemSettings({ defaults }: { defaults: SystemDefaultsS
         });
     }
 
-    const selectClass =
-        'flex h-9 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-1 text-sm text-[var(--text-primary)] shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]';
-
     return (
-        <form onSubmit={handleSubmit} className="space-y-6">
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                        <SlidersHorizontal className="size-4 text-[var(--accent-fg)]" />
-                        <span>{t('systemSettings.defaults.uiTitle')}</span>
-                    </CardTitle>
-                    <CardDescription>{t('systemSettings.defaults.uiDesc')}</CardDescription>
-                </CardHeader>
-                <CardContent className="grid gap-4 sm:grid-cols-3">
-                    <div className="space-y-1.5">
-                        <Label htmlFor="default-locale">{t('systemSettings.defaults.localeLabel')}</Label>
-                        <select
-                            id="default-locale"
+        <form onSubmit={handleSubmit}>
+            <SettingsCard>
+                <SettingsBody className="grid gap-4 space-y-0 pt-5 sm:grid-cols-2">
+                    <SettingsField
+                        id="default-locale"
+                        label={t('systemSettings.defaults.localeLabel')}
+                        error={form.errors.default_locale}
+                    >
+                        <Select
                             value={form.data.default_locale}
-                            onChange={(e) => form.setData('default_locale', e.target.value as Locale)}
-                            className={selectClass}
+                            onValueChange={(value) => form.setData('default_locale', value as Locale)}
                         >
-                            <option value="en">English (en)</option>
-                            <option value="vi">Tiếng Việt (vi)</option>
-                        </select>
-                        {form.errors.default_locale && (
-                            <p className="text-xs text-[var(--danger-fg)]">{form.errors.default_locale}</p>
-                        )}
-                    </div>
-
-                    <div className="space-y-1.5">
-                        <Label htmlFor="default-theme">{t('systemSettings.defaults.themeLabel')}</Label>
-                        <select
-                            id="default-theme"
+                            <SelectTrigger id="default-locale">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="en">English</SelectItem>
+                                <SelectItem value="vi">Tiếng Việt</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </SettingsField>
+                    <SettingsField
+                        id="default-theme"
+                        label={t('systemSettings.defaults.themeLabel')}
+                        error={form.errors.default_theme}
+                    >
+                        <Select
                             value={form.data.default_theme}
-                            onChange={(e) => form.setData('default_theme', e.target.value as ThemeMode)}
-                            className={selectClass}
+                            onValueChange={(value) => form.setData('default_theme', value as ThemeMode)}
                         >
-                            <option value="system">{t('systemSettings.defaults.themeSystem')}</option>
-                            <option value="light">{t('systemSettings.defaults.themeLight')}</option>
-                            <option value="dark">{t('systemSettings.defaults.themeDark')}</option>
-                        </select>
-                        {form.errors.default_theme && (
-                            <p className="text-xs text-[var(--danger-fg)]">{form.errors.default_theme}</p>
-                        )}
-                    </div>
-
-                    <div className="space-y-1.5">
-                        <Label htmlFor="default-ui-density">{t('systemSettings.defaults.densityLabel')}</Label>
-                        <select
-                            id="default-ui-density"
+                            <SelectTrigger id="default-theme">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="system">{t('systemSettings.defaults.themeSystem')}</SelectItem>
+                                <SelectItem value="light">{t('systemSettings.defaults.themeLight')}</SelectItem>
+                                <SelectItem value="dark">{t('systemSettings.defaults.themeDark')}</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </SettingsField>
+                    <SettingsField
+                        id="default-ui-density"
+                        label={t('systemSettings.defaults.densityLabel')}
+                        error={form.errors.default_ui_density}
+                    >
+                        <Select
                             value={form.data.default_ui_density}
-                            onChange={(e) => form.setData('default_ui_density', e.target.value as DensityMode)}
-                            className={selectClass}
+                            onValueChange={(value) => form.setData('default_ui_density', value as DensityMode)}
                         >
-                            <option value="comfortable">{t('systemSettings.defaults.densityComfortable')}</option>
-                            <option value="compact">{t('systemSettings.defaults.densityCompact')}</option>
-                        </select>
-                        {form.errors.default_ui_density && (
-                            <p className="text-xs text-[var(--danger-fg)]">{form.errors.default_ui_density}</p>
-                        )}
-                    </div>
-                </CardContent>
-            </Card>
+                            <SelectTrigger id="default-ui-density">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="comfortable">
+                                    {t('systemSettings.defaults.densityComfortable')}
+                                </SelectItem>
+                                <SelectItem value="compact">{t('systemSettings.defaults.densityCompact')}</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </SettingsField>
+                    <SettingsField
+                        id="default-week-start"
+                        label={t('systemSettings.defaults.weekStartLabel')}
+                        error={form.errors.default_week_start}
+                    >
+                        <Select
+                            value={form.data.default_week_start}
+                            onValueChange={(value) => form.setData('default_week_start', value as 'monday' | 'sunday')}
+                        >
+                            <SelectTrigger id="default-week-start">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="monday">{t('systemSettings.defaults.weekMonday')}</SelectItem>
+                                <SelectItem value="sunday">{t('systemSettings.defaults.weekSunday')}</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </SettingsField>
 
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                        <Globe2 className="size-4 text-[var(--accent-fg)]" />
-                        <span>{t('systemSettings.defaults.regionalTitle')}</span>
-                    </CardTitle>
-                    <CardDescription>{t('systemSettings.defaults.regionalDesc')}</CardDescription>
-                </CardHeader>
-                <CardContent className="grid gap-4 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                        <Label htmlFor="default-timezone">{t('systemSettings.defaults.timezoneLabel')}</Label>
+                    <SettingsField
+                        id="default-timezone"
+                        label={t('systemSettings.defaults.timezoneLabel')}
+                        hint={t('systemSettings.defaults.timezoneHelp')}
+                        error={form.errors.default_timezone}
+                    >
                         <Input
                             id="default-timezone"
                             list="common-timezones"
@@ -144,59 +152,15 @@ export function DefaultsSystemSettings({ defaults }: { defaults: SystemDefaultsS
                                 <option key={tz} value={tz} />
                             ))}
                         </datalist>
-                        <p className="text-xs text-[var(--text-muted)]">{t('systemSettings.defaults.timezoneHelp')}</p>
-                        {form.errors.default_timezone && (
-                            <p className="text-xs text-[var(--danger-fg)]">{form.errors.default_timezone}</p>
-                        )}
-                    </div>
-
-                    <div className="space-y-1.5">
-                        <Label htmlFor="default-week-start" className="flex items-center gap-1.5">
-                            <Calendar className="size-3.5 text-[var(--text-muted)]" />
-                            <span>{t('systemSettings.defaults.weekStartLabel')}</span>
-                        </Label>
-                        <select
-                            id="default-week-start"
-                            value={form.data.default_week_start}
-                            onChange={(e) => form.setData('default_week_start', e.target.value as 'monday' | 'sunday')}
-                            className={selectClass}
-                        >
-                            <option value="monday">{t('systemSettings.defaults.weekMonday')}</option>
-                            <option value="sunday">{t('systemSettings.defaults.weekSunday')}</option>
-                        </select>
-                        {form.errors.default_week_start && (
-                            <p className="text-xs text-[var(--danger-fg)]">{form.errors.default_week_start}</p>
-                        )}
-                    </div>
-                </CardContent>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 px-5 py-3">
-                    <span className="text-xs text-[var(--text-muted)]">
-                        {isDirty ? t('systemSettings.actions.unsavedHint') : '\u00A0'}
-                    </span>
-                    <div className="flex items-center gap-2">
-                        {isDirty && (
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => form.reset()}
-                                disabled={form.processing}
-                            >
-                                {t('systemSettings.actions.discard')}
-                            </Button>
-                        )}
-                        <Button
-                            type="submit"
-                            size="sm"
-                            disabled={form.processing || !isDirty}
-                            data-testid="save-defaults-settings"
-                        >
-                            {form.processing ? t('common.saving') : t('common.save')}
-                        </Button>
-                    </div>
-                </div>
-            </Card>
+                    </SettingsField>
+                </SettingsBody>
+                <SettingsSaveBar
+                    dirty={isDirty}
+                    processing={form.processing}
+                    onDiscard={() => form.reset()}
+                    data-testid="save-defaults-settings"
+                />
+            </SettingsCard>
         </form>
     );
 }

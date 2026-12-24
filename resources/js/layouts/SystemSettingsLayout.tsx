@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { ComponentType, MouseEvent, ReactNode } from 'react';
 import { AdminSidebarMenu, type AdminSubMenuItem } from '@/components/shell/AdminSidebarMenu';
+import { SettingsPageHeader } from '@/components/settings/SettingsPrimitives';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { cn } from '@/lib/utils';
@@ -83,7 +84,6 @@ export function SystemSettingsLayout({
     title,
     subtitle,
     headerActions,
-    maxWidth = 'max-w-4xl',
     children,
 }: {
     activeSection: SystemSettingsSection;
@@ -97,7 +97,6 @@ export function SystemSettingsLayout({
     title: string;
     subtitle?: string;
     headerActions?: ReactNode;
-    maxWidth?: string;
     children: ReactNode;
 }) {
     const translation = useTranslation();
@@ -249,6 +248,8 @@ export function SystemSettingsLayout({
     ];
 
     const allItems = groups.flatMap((group) => group.items);
+    const activeIcon =
+        overviewItems.find((item) => item.active)?.icon ?? allItems.find((item) => item.id === activeSection)?.icon;
 
     function handleNavigate(event: MouseEvent<HTMLAnchorElement>, item: NavItem) {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
@@ -448,16 +449,13 @@ export function SystemSettingsLayout({
 
                 {/* Main content pane */}
                 <main className="min-w-0 flex-1 bg-[var(--bg-canvas)]">
-                    <div className={cn('mx-auto w-full px-5 py-6 sm:px-8 sm:py-8', maxWidth)}>
-                        <header className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
-                            <div className="min-w-0 space-y-1">
-                                <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-                                    {title}
-                                </h1>
-                                {subtitle && <p className="text-sm text-[var(--text-muted)]">{subtitle}</p>}
-                            </div>
-                            {headerActions && <div className="flex shrink-0 items-center gap-2">{headerActions}</div>}
-                        </header>
+                    <div className="mx-auto w-full max-w-5xl px-5 py-6 sm:px-8 sm:py-8">
+                        <SettingsPageHeader
+                            icon={activeIcon}
+                            title={title}
+                            subtitle={subtitle}
+                            actions={headerActions}
+                        />
                         {children}
                     </div>
                 </main>

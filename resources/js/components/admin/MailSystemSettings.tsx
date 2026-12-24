@@ -1,15 +1,14 @@
 import { router, usePage } from '@inertiajs/react';
-import { Check, Cloud, FileText, Mail, Send, Server, Settings2 } from 'lucide-react';
+import { Cloud, FileText, Send, Server, Settings2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Badge } from '@/components/ui/badge';
+import { SettingsGroup, type SettingsOption, SettingsOptions } from '@/components/admin/SettingsParts';
+import { SettingsBody, SettingsCard, SettingsField, SettingsSaveBar } from '@/components/settings/SettingsPrimitives';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
-import { cn } from '@/lib/utils';
 import type { SharedPageProps } from '@/types/auth';
 
 export interface SystemMailSettingsDto {
@@ -150,147 +149,56 @@ export function MailSystemSettings({ mail }: { mail: SystemMailSettingsDto }) {
         });
     }
 
-    const drivers: {
-        value: 'env' | 'log' | 'resend' | 'smtp';
-        title: string;
-        description: string;
-        icon: typeof Mail;
-    }[] = [
+    const drivers: SettingsOption<SystemMailSettingsDto['mail_driver']>[] = [
         {
             value: 'env',
             title: t('systemSettings.mail.driverEnv'),
             description: t('systemSettings.mail.driverEnvDesc', { driver: mail.env_mail_driver }),
             icon: Settings2,
+            testId: 'mail-driver-env',
         },
         {
             value: 'smtp',
             title: t('systemSettings.mail.driverSmtp'),
             description: t('systemSettings.mail.driverSmtpDesc'),
             icon: Server,
+            testId: 'mail-driver-smtp',
         },
         {
             value: 'resend',
             title: t('systemSettings.mail.driverResend'),
             description: t('systemSettings.mail.driverResendDesc'),
             icon: Cloud,
+            testId: 'mail-driver-resend',
         },
         {
             value: 'log',
             title: t('systemSettings.mail.driverLog'),
             description: t('systemSettings.mail.driverLogDesc'),
             icon: FileText,
+            testId: 'mail-driver-log',
         },
     ];
 
-    const selectClass =
-        'flex h-9 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-1 text-sm text-[var(--text-primary)] shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]';
-
     return (
         <div className="space-y-6">
-            <form onSubmit={handleSubmit} className="space-y-6">
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Mail className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('systemSettings.mail.driverTitle')}</span>
-                        </CardTitle>
-                        <CardDescription>{t('systemSettings.mail.driverDesc')}</CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                        <div className="grid gap-3 sm:grid-cols-2">
-                            {drivers.map((item) => {
-                                const Icon = item.icon;
-                                const selected = driver === item.value;
-                                return (
-                                    <button
-                                        key={item.value}
-                                        type="button"
-                                        role="radio"
-                                        aria-checked={selected}
-                                        data-testid={`mail-driver-${item.value}`}
-                                        onClick={() => setDriver(item.value)}
-                                        className={cn(
-                                            'flex flex-col items-start gap-2 rounded-lg border p-3.5 text-left transition-all cursor-pointer',
-                                            selected
-                                                ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/60 ring-1 ring-[var(--accent-primary)]/30'
-                                                : 'border-[var(--border-default)] bg-[var(--bg-surface)]/50 hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/40',
-                                        )}
-                                    >
-                                        <div className="flex w-full items-center justify-between gap-2">
-                                            <div className="flex items-center gap-2">
-                                                <div
-                                                    className={cn(
-                                                        'flex size-7 items-center justify-center rounded-md',
-                                                        selected
-                                                            ? 'bg-[var(--accent-primary)] text-white'
-                                                            : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]',
-                                                    )}
-                                                >
-                                                    <Icon className="size-4" />
-                                                </div>
-                                                <span className="text-sm font-semibold text-[var(--text-primary)]">
-                                                    {item.title}
-                                                </span>
-                                            </div>
-                                            <span
-                                                className={cn(
-                                                    'flex size-4 items-center justify-center rounded-full border',
-                                                    selected
-                                                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
-                                                        : 'border-[var(--border-strong)] bg-[var(--bg-canvas)]',
-                                                )}
-                                            >
-                                                {selected && <Check className="size-2.5 stroke-[3]" />}
-                                            </span>
-                                        </div>
-                                        <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-                                            {item.description}
-                                        </p>
-                                    </button>
-                                );
-                            })}
-                        </div>
+            <form onSubmit={handleSubmit}>
+                <SettingsCard>
+                    <SettingsOptions
+                        label={t('systemSettings.mail.driverTitle')}
+                        options={drivers}
+                        value={driver}
+                        onChange={setDriver}
+                        className="border-t-0"
+                    />
 
-                        <div className="grid gap-4 pt-2 sm:grid-cols-2">
-                            <div className="space-y-1.5">
-                                <Label htmlFor="mail-from-address">{t('systemSettings.mail.fromAddressLabel')}</Label>
-                                <Input
-                                    id="mail-from-address"
-                                    type="email"
-                                    value={fromAddress}
-                                    onChange={(e) => setFromAddress(e.target.value)}
-                                    placeholder={mail.env_from_address}
-                                    maxLength={255}
-                                />
-                                {errors.mail_from_address && (
-                                    <p className="text-xs text-[var(--danger-fg)]">{errors.mail_from_address}</p>
-                                )}
-                            </div>
-                            <div className="space-y-1.5">
-                                <Label htmlFor="mail-from-name">{t('systemSettings.mail.fromNameLabel')}</Label>
-                                <Input
-                                    id="mail-from-name"
-                                    value={fromName}
-                                    onChange={(e) => setFromName(e.target.value)}
-                                    placeholder={page.props?.appName || 'Compasify'}
-                                    maxLength={120}
-                                />
-                                {errors.mail_from_name && (
-                                    <p className="text-xs text-[var(--danger-fg)]">{errors.mail_from_name}</p>
-                                )}
-                            </div>
-                        </div>
-
-                        {driver === 'resend' && (
-                            <div className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-                                <div className="flex items-center justify-between gap-2">
-                                    <Label htmlFor="mail-resend-key" className="text-sm font-medium">
-                                        {t('systemSettings.mail.resendKeyLabel')}
-                                    </Label>
-                                    {mail.has_resend_api_key && (
-                                        <Badge variant="outline">{t('systemSettings.mail.secretSavedBadge')}</Badge>
-                                    )}
-                                </div>
+                    {driver === 'resend' && (
+                        <SettingsGroup title={t('systemSettings.mail.driverResend')}>
+                            <SettingsField
+                                id="mail-resend-key"
+                                label={t('systemSettings.mail.resendKeyLabel')}
+                                error={errors.mail_resend_api_key}
+                            >
                                 <Input
                                     id="mail-resend-key"
                                     type="password"
@@ -307,226 +215,216 @@ export function MailSystemSettings({ mail }: { mail: SystemMailSettingsDto }) {
                                     }
                                 />
                                 {mail.has_resend_api_key && (
-                                    <div className="flex items-center gap-2">
+                                    <label
+                                        htmlFor="clear-resend-key"
+                                        className="flex cursor-pointer items-center gap-2 py-1 text-xs text-[var(--text-secondary)]"
+                                    >
                                         <Checkbox
                                             id="clear-resend-key"
                                             checked={clearResendKey}
                                             onCheckedChange={(checked) => setClearResendKey(Boolean(checked))}
                                         />
-                                        <Label
-                                            htmlFor="clear-resend-key"
-                                            className="text-xs font-normal cursor-pointer"
-                                        >
-                                            {t('systemSettings.mail.clearSavedSecret')}
-                                        </Label>
-                                    </div>
+                                        {t('systemSettings.mail.clearSavedSecret')}
+                                    </label>
                                 )}
+                            </SettingsField>
+                        </SettingsGroup>
+                    )}
+
+                    {driver === 'smtp' && (
+                        <SettingsGroup title={t('systemSettings.mail.driverSmtp')}>
+                            <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_7rem_13rem]">
+                                <SettingsField
+                                    id="smtp-host"
+                                    label={t('systemSettings.mail.smtpHostLabel')}
+                                    error={errors.mail_smtp_host}
+                                >
+                                    <Input
+                                        id="smtp-host"
+                                        value={smtpHost}
+                                        onChange={(e) => setSmtpHost(e.target.value)}
+                                        placeholder="smtp.example.com"
+                                        maxLength={255}
+                                    />
+                                </SettingsField>
+                                <SettingsField
+                                    id="smtp-port"
+                                    label={t('systemSettings.mail.smtpPortLabel')}
+                                    error={errors.mail_smtp_port}
+                                >
+                                    <Input
+                                        id="smtp-port"
+                                        type="number"
+                                        min={1}
+                                        max={65535}
+                                        value={smtpPort}
+                                        onChange={(e) => setSmtpPort(e.target.value)}
+                                    />
+                                </SettingsField>
+                                <SettingsField
+                                    id="smtp-encryption"
+                                    label={t('systemSettings.mail.smtpEncryptionLabel')}
+                                    hint={smtpEncryption === 'none' && t('systemSettings.mail.smtpNoneHint')}
+                                    error={errors.mail_smtp_encryption}
+                                >
+                                    <Select
+                                        value={smtpEncryption}
+                                        onValueChange={(value) => setSmtpEncryption(value as typeof smtpEncryption)}
+                                    >
+                                        <SelectTrigger id="smtp-encryption">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="starttls">STARTTLS (587)</SelectItem>
+                                            <SelectItem value="tls">TLS / SMTPS (465)</SelectItem>
+                                            <SelectItem value="none">
+                                                {t('systemSettings.mail.smtpEncryptionNone')}
+                                            </SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </SettingsField>
                             </div>
-                        )}
 
-                        {driver === 'smtp' && (
-                            <div className="space-y-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-                                <div className="grid gap-4 sm:grid-cols-3">
-                                    <div className="space-y-1.5 sm:col-span-2">
-                                        <Label htmlFor="smtp-host">{t('systemSettings.mail.smtpHostLabel')}</Label>
-                                        <Input
-                                            id="smtp-host"
-                                            value={smtpHost}
-                                            onChange={(e) => setSmtpHost(e.target.value)}
-                                            placeholder="smtp.example.com"
-                                            maxLength={255}
-                                        />
-                                    </div>
-                                    <div className="space-y-1.5">
-                                        <Label htmlFor="smtp-port">{t('systemSettings.mail.smtpPortLabel')}</Label>
-                                        <Input
-                                            id="smtp-port"
-                                            type="number"
-                                            min={1}
-                                            max={65535}
-                                            value={smtpPort}
-                                            onChange={(e) => setSmtpPort(e.target.value)}
-                                        />
-                                        {errors.mail_smtp_port && (
-                                            <p className="text-xs text-[var(--danger-fg)]">{errors.mail_smtp_port}</p>
-                                        )}
-                                    </div>
-                                </div>
-
-                                <div className="grid gap-4 sm:grid-cols-3">
-                                    <div className="space-y-1.5">
-                                        <Label htmlFor="smtp-encryption">
-                                            {t('systemSettings.mail.smtpEncryptionLabel')}
-                                        </Label>
-                                        <select
-                                            id="smtp-encryption"
-                                            value={smtpEncryption}
-                                            onChange={(e) =>
-                                                setSmtpEncryption(e.target.value as 'starttls' | 'tls' | 'none')
-                                            }
-                                            className={selectClass}
-                                        >
-                                            <option value="starttls">STARTTLS (587)</option>
-                                            <option value="tls">TLS / SMTPS (465)</option>
-                                            <option value="none">None (25 / local)</option>
-                                        </select>
-                                        {smtpEncryption === 'none' && (
-                                            <p className="text-xs text-[var(--text-muted)]">
-                                                {t('systemSettings.mail.smtpNoneHint')}
-                                            </p>
-                                        )}
-                                        {errors.mail_smtp_encryption && (
-                                            <p className="text-xs text-[var(--danger-fg)]">
-                                                {errors.mail_smtp_encryption}
-                                            </p>
-                                        )}
-                                    </div>
-                                    <div className="space-y-1.5">
-                                        <Label htmlFor="smtp-username">
-                                            {t('systemSettings.mail.smtpUsernameLabel')}
-                                        </Label>
-                                        <Input
-                                            id="smtp-username"
-                                            value={smtpUsername}
-                                            onChange={(e) => setSmtpUsername(e.target.value)}
-                                            placeholder="user@example.com"
-                                            maxLength={255}
-                                        />
-                                    </div>
-                                    <div className="space-y-1.5">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <Label htmlFor="smtp-password">
-                                                {t('systemSettings.mail.smtpPasswordLabel')}
-                                            </Label>
-                                            {mail.has_smtp_password && (
-                                                <Badge variant="outline" className="text-[10px]">
-                                                    {t('systemSettings.mail.secretSavedBadge')}
-                                                </Badge>
-                                            )}
-                                        </div>
-                                        <Input
-                                            id="smtp-password"
-                                            type="password"
-                                            autoComplete="new-password"
-                                            value={smtpPassword}
-                                            onChange={(e) => {
-                                                setSmtpPassword(e.target.value);
-                                                if (e.target.value) setClearSmtpPassword(false);
-                                            }}
-                                            placeholder={
-                                                mail.has_smtp_password
-                                                    ? t('systemSettings.storage.s3SecretSavedPlaceholder')
-                                                    : '••••••••'
-                                            }
-                                        />
-                                    </div>
-                                </div>
-
-                                {smtpEncryption !== 'none' && (
-                                    <div className="space-y-1.5">
-                                        <Label htmlFor="smtp-custom-ca">
-                                            {t('systemSettings.mail.smtpCustomCaLabel')}
-                                        </Label>
-                                        <Textarea
-                                            id="smtp-custom-ca"
-                                            rows={4}
-                                            value={smtpCustomCa}
-                                            onChange={(e) => setSmtpCustomCa(e.target.value)}
-                                            placeholder="-----BEGIN CERTIFICATE-----"
-                                            className="font-mono text-xs"
-                                            spellCheck={false}
-                                        />
-                                        <p className="text-xs text-[var(--text-muted)]">
-                                            {t('systemSettings.mail.smtpCustomCaHint')}
-                                        </p>
-                                        {errors.mail_smtp_custom_ca_pem && (
-                                            <p className="text-xs text-[var(--danger-fg)]">
-                                                {errors.mail_smtp_custom_ca_pem}
-                                            </p>
-                                        )}
-                                    </div>
-                                )}
-
-                                {mail.has_smtp_password && (
-                                    <div className="flex items-center gap-2">
-                                        <Checkbox
-                                            id="clear-smtp-password"
-                                            checked={clearSmtpPassword}
-                                            onCheckedChange={(checked) => setClearSmtpPassword(Boolean(checked))}
-                                        />
-                                        <Label
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                <SettingsField
+                                    id="smtp-username"
+                                    label={t('systemSettings.mail.smtpUsernameLabel')}
+                                    error={errors.mail_smtp_username}
+                                >
+                                    <Input
+                                        id="smtp-username"
+                                        value={smtpUsername}
+                                        onChange={(e) => setSmtpUsername(e.target.value)}
+                                        placeholder="user@example.com"
+                                        maxLength={255}
+                                    />
+                                </SettingsField>
+                                <SettingsField
+                                    id="smtp-password"
+                                    label={t('systemSettings.mail.smtpPasswordLabel')}
+                                    error={errors.mail_smtp_password}
+                                >
+                                    <Input
+                                        id="smtp-password"
+                                        type="password"
+                                        autoComplete="new-password"
+                                        value={smtpPassword}
+                                        onChange={(e) => {
+                                            setSmtpPassword(e.target.value);
+                                            if (e.target.value) setClearSmtpPassword(false);
+                                        }}
+                                        placeholder={
+                                            mail.has_smtp_password
+                                                ? t('systemSettings.storage.s3SecretSavedPlaceholder')
+                                                : '••••••••'
+                                        }
+                                    />
+                                    {mail.has_smtp_password && (
+                                        <label
                                             htmlFor="clear-smtp-password"
-                                            className="text-xs font-normal cursor-pointer"
+                                            className="flex cursor-pointer items-center gap-2 py-1 text-xs text-[var(--text-secondary)]"
                                         >
+                                            <Checkbox
+                                                id="clear-smtp-password"
+                                                checked={clearSmtpPassword}
+                                                onCheckedChange={(checked) => setClearSmtpPassword(Boolean(checked))}
+                                            />
                                             {t('systemSettings.mail.clearSavedSecret')}
-                                        </Label>
-                                    </div>
-                                )}
+                                        </label>
+                                    )}
+                                </SettingsField>
                             </div>
-                        )}
-                    </CardContent>
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 px-5 py-3">
-                        <span className="text-xs text-[var(--text-muted)]">
-                            {isDirty ? t('systemSettings.actions.unsavedHint') : '\u00A0'}
-                        </span>
-                        <div className="flex items-center gap-2">
-                            {isDirty && (
-                                <Button type="button" size="sm" variant="ghost" onClick={resetForm} disabled={saving}>
-                                    {t('systemSettings.actions.discard')}
-                                </Button>
+                            {smtpEncryption !== 'none' && (
+                                <SettingsField
+                                    id="smtp-custom-ca"
+                                    label={t('systemSettings.mail.smtpCustomCaLabel')}
+                                    hint={t('systemSettings.mail.smtpCustomCaHint')}
+                                    error={errors.mail_smtp_custom_ca_pem}
+                                >
+                                    <Textarea
+                                        id="smtp-custom-ca"
+                                        rows={4}
+                                        value={smtpCustomCa}
+                                        onChange={(e) => setSmtpCustomCa(e.target.value)}
+                                        placeholder="-----BEGIN CERTIFICATE-----"
+                                        className="font-mono text-xs"
+                                        spellCheck={false}
+                                    />
+                                </SettingsField>
                             )}
-                            <Button
-                                type="submit"
-                                size="sm"
-                                disabled={saving || !isDirty}
-                                data-testid="save-mail-settings"
-                            >
-                                {saving ? t('common.saving') : t('common.save')}
-                            </Button>
-                        </div>
-                    </div>
-                </Card>
+                        </SettingsGroup>
+                    )}
+
+                    <SettingsBody className="grid gap-4 space-y-0 border-t border-[var(--border-subtle)] pt-4 sm:grid-cols-2">
+                        <SettingsField
+                            id="mail-from-address"
+                            label={t('systemSettings.mail.fromAddressLabel')}
+                            error={errors.mail_from_address}
+                        >
+                            <Input
+                                id="mail-from-address"
+                                type="email"
+                                value={fromAddress}
+                                onChange={(e) => setFromAddress(e.target.value)}
+                                placeholder={mail.env_from_address}
+                                maxLength={255}
+                            />
+                        </SettingsField>
+                        <SettingsField
+                            id="mail-from-name"
+                            label={t('systemSettings.mail.fromNameLabel')}
+                            error={errors.mail_from_name}
+                        >
+                            <Input
+                                id="mail-from-name"
+                                value={fromName}
+                                onChange={(e) => setFromName(e.target.value)}
+                                placeholder={page.props?.appName || 'Compasify'}
+                                maxLength={120}
+                            />
+                        </SettingsField>
+                    </SettingsBody>
+
+                    <SettingsSaveBar
+                        dirty={isDirty}
+                        processing={saving}
+                        onDiscard={resetForm}
+                        data-testid="save-mail-settings"
+                    />
+                </SettingsCard>
             </form>
 
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                        <Send className="size-4 text-[var(--accent-fg)]" />
-                        <span>{t('systemSettings.mail.testMailTitle')}</span>
-                    </CardTitle>
-                    <CardDescription>{t('systemSettings.mail.testMailDesc')}</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                        <div className="flex-1 space-y-1.5">
-                            <Label htmlFor="test-mail-to">{t('systemSettings.mail.testMailRecipientLabel')}</Label>
+            <SettingsCard title={t('systemSettings.mail.testMailTitle')}>
+                <SettingsBody>
+                    <SettingsField
+                        id="test-mail-to"
+                        label={t('systemSettings.mail.testMailRecipientLabel')}
+                        hint={isDirty && t('systemSettings.mail.saveBeforeTestHint')}
+                    >
+                        <div className="flex flex-col gap-3 sm:flex-row">
                             <Input
                                 id="test-mail-to"
                                 type="email"
                                 value={testRecipient}
                                 onChange={(e) => setTestRecipient(e.target.value)}
                                 placeholder={adminEmail || 'admin@example.com'}
+                                className="sm:flex-1"
                             />
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={handleSendTest}
+                                disabled={sendingTest || isDirty}
+                                data-testid="send-test-mail"
+                            >
+                                <Send className="size-3.5" />
+                                {sendingTest ? t('common.saving') : t('systemSettings.mail.sendTestButton')}
+                            </Button>
                         </div>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            onClick={handleSendTest}
-                            disabled={sendingTest || isDirty}
-                            data-testid="send-test-mail"
-                        >
-                            <Send className="size-3.5" />
-                            <span>{sendingTest ? t('common.saving') : t('systemSettings.mail.sendTestButton')}</span>
-                        </Button>
-                    </div>
-                    {isDirty && (
-                        <p className="mt-2 text-xs text-[var(--text-muted)]">
-                            {t('systemSettings.mail.saveBeforeTestHint')}
-                        </p>
-                    )}
-                </CardContent>
-            </Card>
+                    </SettingsField>
+                </SettingsBody>
+            </SettingsCard>
         </div>
     );
 }

@@ -6,33 +6,38 @@ import {
     ChevronDown,
     ChevronUp,
     ExternalLink,
-    GitFork,
     Globe,
-    Info,
     Lock,
-    Pin,
     Plus,
     Search,
-    Shield,
     ShieldAlert,
     Tag,
     Trash2,
-    UserCheck,
     UserPlus,
-    Users,
     X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
 import { IssueTypeIcon } from '@/components/icons/JiraIcons';
+import {
+    SettingsBody,
+    SettingsCard,
+    SettingsEmpty,
+    SettingsField,
+    SettingsRow,
+    SettingsRows,
+    SettingsSaveBar,
+    SettingsTable,
+} from '@/components/settings/SettingsPrimitives';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { useTranslation } from '@/i18n';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import {
     DEFAULT_CONTEXT_FIELDS,
     DEFAULT_HIDDEN_FIELDS,
@@ -76,6 +81,84 @@ function reorderList(list: readonly string[], index: number, delta: -1 | 1): str
     return copy;
 }
 
+const LEVEL_KEYS: Record<number, TranslationKey> = {
+    5: 'projects.workTypes.initiativeLevel',
+    4: 'projects.workTypes.themeLevel',
+    3: 'projects.workTypes.featureLevel',
+    2: 'projects.epicLevel',
+    1: 'projects.standardLevel',
+    0: 'projects.subtaskLevel',
+};
+
+function LayoutGroup({
+    title,
+    badges,
+    hint,
+    children,
+    ...props
+}: {
+    title: string;
+    badges?: ReactNode;
+    hint?: string;
+    children: ReactNode;
+    'data-testid'?: string;
+}) {
+    return (
+        <div className="px-5 py-4" {...props}>
+            <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-xs font-semibold text-[var(--text-primary)]">{title}</h3>
+                {badges}
+            </div>
+            {hint && <p className="mt-1 text-xs text-[var(--text-muted)]">{hint}</p>}
+            <div className="mt-2">{children}</div>
+        </div>
+    );
+}
+
+function LayoutFields({ children }: { children: ReactNode }) {
+    return <ul className="divide-y divide-[var(--border-subtle)]">{children}</ul>;
+}
+
+function LayoutField({ label, children }: { label: string; children?: ReactNode }) {
+    return (
+        <li className="flex min-h-10 items-center justify-between gap-2 py-1">
+            <span className="min-w-0 text-sm text-[var(--text-primary)] wrap-anywhere">{label}</span>
+            {children && <span className="flex shrink-0 items-center gap-0.5">{children}</span>}
+        </li>
+    );
+}
+
+function FieldAction({
+    label,
+    field,
+    disabled,
+    danger,
+    onClick,
+    children,
+}: {
+    label: string;
+    field: string;
+    disabled?: boolean;
+    danger?: boolean;
+    onClick: () => void;
+    children: ReactNode;
+}) {
+    return (
+        <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className={`size-8 text-[var(--text-muted)] max-sm:size-10 ${danger ? 'hover:text-[var(--danger-fg)]' : ''}`}
+            disabled={disabled}
+            title={label}
+            aria-label={`${label}: ${field}`}
+            onClick={onClick}
+        >
+            {children}
+        </Button>
+    );
+}
+
 export function IssueTypesAndCategoriesSection({
     project,
     categories,
@@ -106,6 +189,7 @@ export function IssueTypesAndCategoriesSection({
     const [typeName, setTypeName] = useState('');
     const [typeLevel, setTypeLevel] = useState('1');
     const [restrictModalOpen, setRestrictModalOpen] = useState(false);
+    const [deleteTarget, setDeleteTarget] = useState<{ url: string; name: string } | null>(null);
 
     const scopedIssueTypeIds = project.issue_type_ids?.length ? project.issue_type_ids : null;
     const projectUsesType = (id: number) => !scopedIssueTypeIds || scopedIssueTypeIds.includes(id);
@@ -237,521 +321,463 @@ export function IssueTypesAndCategoriesSection({
         );
     };
 
+    const discardLayout = () => {
+        setDraftContext(null);
+        setDraftHidden(null);
+        setDraftRoles(null);
+    };
+
+    const levelLabel = (level: number) =>
+        LEVEL_KEYS[level] ? t(LEVEL_KEYS[level]) : `${t('projects.workTypes.hierarchyLevel')} ${level}`;
+
     const activeWorkflowName =
         workflows.find((w) => w.is_default)?.name ?? workflows[0]?.name ?? t('projects.workTypes.defaultWorkflow');
 
     return (
         <div className="space-y-6">
-            {/* Per-Work-Type Editor (Jira: Configure work item) */}
             {selectedType && (
-                <Card data-testid="work-type-detail-editor">
-                    <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
-                        <div className="flex items-start gap-3">
-                            <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)]">
-                                <IssueTypeIcon
-                                    slug={selectedType.slug}
-                                    icon={selectedType.icon}
-                                    color={selectedType.color}
-                                    size={18}
-                                />
+                <SettingsCard
+                    data-testid="work-type-detail-editor"
+                    title={
+                        <>
+                            <IssueTypeIcon
+                                slug={selectedType.slug}
+                                icon={selectedType.icon}
+                                color={selectedType.color}
+                                size={18}
+                            />
+                            {selectedType.name}
+                        </>
+                    }
+                    badges={
+                        <span className="text-xs font-normal text-[var(--text-muted)]">
+                            {levelLabel(selectedType.hierarchy_level)}
+                        </span>
+                    }
+                    description={selectedType.description || t('projects.workTypes.layoutSubtitle')}
+                    action={
+                        <Button type="button" variant="ghost" size="sm" onClick={() => selectType(null)}>
+                            {t('projects.workTypes.allTypesBtn')}
+                        </Button>
+                    }
+                >
+                    <dl className="grid border-t border-[var(--border-subtle)] sm:grid-cols-2 sm:divide-x sm:divide-[var(--border-subtle)]">
+                        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+                            <div className="min-w-0">
+                                <dt className="text-xs text-[var(--text-muted)]">
+                                    {t('projects.workTypes.activeWorkflowLabel')}
+                                </dt>
+                                <dd className="mt-0.5 text-sm font-medium text-[var(--text-primary)]">
+                                    {activeWorkflowName}
+                                </dd>
                             </div>
-                            <div className="space-y-0.5">
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <CardTitle className="text-base">{selectedType.name}</CardTitle>
-                                    <Badge variant="outline" className="text-[10px]">
-                                        L{selectedType.hierarchy_level}
-                                    </Badge>
-                                    {restrictedRoleIds.length > 0 && (
-                                        <Badge variant="warning" className="gap-1 text-[10px]">
-                                            <Lock className="size-2.5" />
-                                            {t('projects.workTypes.restrictedBadge', {
-                                                count: restrictedRoleIds.length,
-                                            })}
-                                        </Badge>
-                                    )}
-                                </div>
-                                <CardDescription>
-                                    {selectedType.description || t('projects.workTypes.layoutSubtitle')}
-                                </CardDescription>
-                            </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
                             <Button variant="outline" size="sm" asChild>
-                                <Link
-                                    href={`/organizations/workflows?project_id=${project.id}`}
-                                    className="gap-1.5 text-xs"
-                                >
-                                    <GitFork className="size-3.5" />
-                                    <span>{t('projects.workTypes.editWorkflow')}</span>
-                                    <ExternalLink className="size-3" />
+                                <Link href={`/organizations/workflows?project_id=${project.id}`}>
+                                    {t('projects.workTypes.editWorkflow')}
+                                    <ExternalLink className="size-3.5" />
                                 </Link>
                             </Button>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 max-sm:border-t max-sm:border-[var(--border-subtle)]">
+                            <div className="min-w-0">
+                                <dt className="text-xs text-[var(--text-muted)]">
+                                    {t('projects.workTypes.restrictionsLabel')}
+                                </dt>
+                                <dd className="mt-0.5 text-sm font-medium text-[var(--text-primary)]">
+                                    {restrictedRoleIds.length > 0
+                                        ? t('projects.workTypes.restrictedBadge', { count: restrictedRoleIds.length })
+                                        : t('projects.workTypes.noRestrictions')}
+                                </dd>
+                            </div>
                             {canAdminister && (
                                 <Button
                                     type="button"
                                     variant="outline"
                                     size="sm"
                                     onClick={() => setRestrictModalOpen(true)}
-                                    className="gap-1.5 text-xs"
+                                    aria-label={`${t('common.edit')}: ${t('projects.workTypes.restrictionsLabel')}`}
                                     data-testid="work-type-restrictions-btn"
                                 >
                                     <Lock className="size-3.5" />
-                                    <span>
-                                        {restrictedRoleIds.length > 0
-                                            ? t('projects.workTypes.restrictedBadge', {
-                                                  count: restrictedRoleIds.length,
-                                              })
-                                            : t('projects.workTypes.noRestrictions')}
-                                    </span>
+                                    {t('common.edit')}
                                 </Button>
                             )}
-                            <Button type="button" variant="ghost" size="sm" onClick={() => selectType(null)}>
-                                {t('projects.workTypes.allTypesBtn')}
-                            </Button>
                         </div>
-                    </CardHeader>
+                    </dl>
 
-                    <CardContent className="pt-5">
-                        <div className="mb-4 flex items-center justify-between rounded-md bg-[var(--bg-surface)] px-3.5 py-2 text-xs text-[var(--text-secondary)]">
-                            <span>
-                                {t('projects.workTypes.activeWorkflowLabel')}:{' '}
-                                <strong className="text-[var(--text-primary)]">{activeWorkflowName}</strong>
-                            </span>
-                        </div>
+                    <div className="grid border-t border-[var(--border-subtle)] lg:grid-cols-3 lg:divide-x lg:divide-[var(--border-subtle)]">
+                        <div className="divide-y divide-[var(--border-subtle)] lg:col-span-2">
+                            <LayoutGroup title={t('projects.workTypes.descriptionFields')}>
+                                <LayoutFields>
+                                    <LayoutField label={t('search.admin.fieldSummary')}>
+                                        <span className="text-xs text-[var(--text-muted)]">{t('common.required')}</span>
+                                    </LayoutField>
+                                    <LayoutField label={t('issues.description')}>
+                                        <Lock
+                                            aria-label={t('projects.fields.alwaysOn')}
+                                            className="size-3.5 text-[var(--text-muted)]"
+                                        />
+                                    </LayoutField>
+                                </LayoutFields>
+                            </LayoutGroup>
 
-                        <div className="grid gap-5 lg:grid-cols-3">
-                            {/* Main layout columns */}
-                            <div className="space-y-4 lg:col-span-2">
-                                {/* Description fields (locked required core) */}
-                                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
-                                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                        {t('projects.workTypes.descriptionFields')}
+                            <LayoutGroup
+                                title={t('projects.workTypes.contextFields')}
+                                hint={t('projects.workTypes.contextFieldsInfo')}
+                                data-testid="work-type-context-fields"
+                            >
+                                <LayoutFields>
+                                    {contextFields.map((key, idx) => (
+                                        <LayoutField key={key} label={fieldLabel(key)}>
+                                            {canAdminister && (
+                                                <>
+                                                    <FieldAction
+                                                        label={t('issues.detailsSidebar.moveUp')}
+                                                        field={fieldLabel(key)}
+                                                        disabled={idx === 0}
+                                                        onClick={() =>
+                                                            setDraftContext(reorderList(contextFields, idx, -1))
+                                                        }
+                                                    >
+                                                        <ChevronUp className="size-4" />
+                                                    </FieldAction>
+                                                    <FieldAction
+                                                        label={t('issues.detailsSidebar.moveDown')}
+                                                        field={fieldLabel(key)}
+                                                        disabled={idx === contextFields.length - 1}
+                                                        onClick={() =>
+                                                            setDraftContext(reorderList(contextFields, idx, 1))
+                                                        }
+                                                    >
+                                                        <ChevronDown className="size-4" />
+                                                    </FieldAction>
+                                                    <FieldAction
+                                                        label={t('projects.workTypes.moveToHidden')}
+                                                        field={fieldLabel(key)}
+                                                        onClick={() => {
+                                                            setDraftContext(contextFields.filter((f) => f !== key));
+                                                            setDraftHidden([...hiddenFields, key]);
+                                                        }}
+                                                    >
+                                                        <ArrowDown className="size-4" />
+                                                    </FieldAction>
+                                                    <FieldAction
+                                                        danger
+                                                        label={t('common.remove')}
+                                                        field={fieldLabel(key)}
+                                                        onClick={() =>
+                                                            setDraftContext(contextFields.filter((f) => f !== key))
+                                                        }
+                                                    >
+                                                        <X className="size-4" />
+                                                    </FieldAction>
+                                                </>
+                                            )}
+                                        </LayoutField>
+                                    ))}
+                                </LayoutFields>
+                            </LayoutGroup>
+
+                            <LayoutGroup
+                                title={t('projects.workTypes.hideWhenEmpty')}
+                                hint={t('projects.workTypes.hideWhenEmptyHint')}
+                                data-testid="work-type-hidden-fields"
+                            >
+                                {hiddenFields.length === 0 ? (
+                                    <p className="text-sm text-[var(--text-muted)]">
+                                        {t('projects.workTypes.noHiddenFields')}
                                     </p>
-                                    <div className="space-y-1.5">
-                                        <div className="flex items-center justify-between rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs">
-                                            <span className="font-medium">Summary</span>
-                                            <Badge variant="outline" className="text-[10px]">
-                                                {t('common.required')}
-                                            </Badge>
-                                        </div>
-                                        <div className="flex items-center justify-between rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs">
-                                            <span className="font-medium">Description</span>
-                                            <Lock className="size-3 text-[var(--text-muted)]" />
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {/* Context fields */}
-                                <div
-                                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5"
-                                    data-testid="work-type-context-fields"
-                                >
-                                    <div className="mb-2 flex items-center justify-between gap-2">
-                                        <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                            <Pin className="size-3 text-[var(--accent-fg)]" />
-                                            <span>{t('projects.workTypes.contextFields')}</span>
-                                        </p>
-                                        <Badge variant="outline" className="text-[10px]">
-                                            {t('issues.detailsSidebar.pinnedByAdmin')}
-                                        </Badge>
-                                    </div>
-                                    <div className="mb-3 flex items-start gap-2 rounded-md border border-blue-200/70 bg-blue-50/70 px-2.5 py-2 text-[11px] leading-snug text-blue-900 dark:border-blue-800/60 dark:bg-blue-950/40 dark:text-blue-200">
-                                        <Info className="mt-0.5 size-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
-                                        <span>{t('projects.workTypes.contextFieldsInfo')}</span>
-                                    </div>
-                                    <div className="space-y-1.5">
-                                        {contextFields.map((key, idx) => (
-                                            <div
-                                                key={key}
-                                                className="flex items-center justify-between rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs"
-                                            >
-                                                <span className="font-medium">{fieldLabel(key)}</span>
+                                ) : (
+                                    <LayoutFields>
+                                        {hiddenFields.map((key, idx) => (
+                                            <LayoutField key={key} label={fieldLabel(key)}>
                                                 {canAdminister && (
-                                                    <div className="flex items-center gap-0.5">
-                                                        <Button
-                                                            type="button"
-                                                            size="icon"
-                                                            variant="ghost"
-                                                            className="size-6"
+                                                    <>
+                                                        <FieldAction
+                                                            label={t('issues.detailsSidebar.moveUp')}
+                                                            field={fieldLabel(key)}
                                                             disabled={idx === 0}
-                                                            title={t('issues.detailsSidebar.moveUp')}
                                                             onClick={() =>
-                                                                setDraftContext(reorderList(contextFields, idx, -1))
+                                                                setDraftHidden(reorderList(hiddenFields, idx, -1))
                                                             }
                                                         >
-                                                            <ChevronUp className="size-3" />
-                                                        </Button>
-                                                        <Button
-                                                            type="button"
-                                                            size="icon"
-                                                            variant="ghost"
-                                                            className="size-6"
-                                                            disabled={idx === contextFields.length - 1}
-                                                            title={t('issues.detailsSidebar.moveDown')}
+                                                            <ChevronUp className="size-4" />
+                                                        </FieldAction>
+                                                        <FieldAction
+                                                            label={t('issues.detailsSidebar.moveDown')}
+                                                            field={fieldLabel(key)}
+                                                            disabled={idx === hiddenFields.length - 1}
                                                             onClick={() =>
-                                                                setDraftContext(reorderList(contextFields, idx, 1))
+                                                                setDraftHidden(reorderList(hiddenFields, idx, 1))
                                                             }
                                                         >
-                                                            <ChevronDown className="size-3" />
-                                                        </Button>
-                                                        <Button
-                                                            type="button"
-                                                            size="icon"
-                                                            variant="ghost"
-                                                            className="size-6"
-                                                            title={t('projects.workTypes.moveToHidden')}
+                                                            <ChevronDown className="size-4" />
+                                                        </FieldAction>
+                                                        <FieldAction
+                                                            label={t('projects.workTypes.moveToContext')}
+                                                            field={fieldLabel(key)}
                                                             onClick={() => {
-                                                                setDraftContext(contextFields.filter((f) => f !== key));
-                                                                setDraftHidden([...hiddenFields, key]);
+                                                                setDraftHidden(hiddenFields.filter((f) => f !== key));
+                                                                setDraftContext([...contextFields, key]);
                                                             }}
                                                         >
-                                                            <ArrowDown className="size-3" />
-                                                        </Button>
-                                                        <Button
-                                                            type="button"
-                                                            size="icon"
-                                                            variant="ghost"
-                                                            className="size-6 text-[var(--danger-fg)]"
-                                                            title={t('common.remove')}
+                                                            <ArrowUp className="size-4" />
+                                                        </FieldAction>
+                                                        <FieldAction
+                                                            danger
+                                                            label={t('common.remove')}
+                                                            field={fieldLabel(key)}
                                                             onClick={() =>
-                                                                setDraftContext(contextFields.filter((f) => f !== key))
+                                                                setDraftHidden(hiddenFields.filter((f) => f !== key))
                                                             }
                                                         >
-                                                            <X className="size-3" />
-                                                        </Button>
-                                                    </div>
+                                                            <X className="size-4" />
+                                                        </FieldAction>
+                                                    </>
                                                 )}
-                                            </div>
+                                            </LayoutField>
                                         ))}
-                                    </div>
-                                </div>
+                                    </LayoutFields>
+                                )}
+                            </LayoutGroup>
+                        </div>
 
-                                {/* Hide when empty */}
-                                <div
-                                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5"
-                                    data-testid="work-type-hidden-fields"
-                                >
-                                    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                        {t('projects.workTypes.hideWhenEmpty')}
-                                    </p>
-                                    <p className="mb-2.5 text-[11px] text-[var(--text-muted)]">
-                                        {t('projects.workTypes.hideWhenEmptyHint')}
-                                    </p>
-                                    {hiddenFields.length === 0 ? (
-                                        <p className="text-xs text-[var(--text-muted)]">
-                                            {t('projects.workTypes.noHiddenFields')}
-                                        </p>
-                                    ) : (
-                                        <div className="space-y-1.5">
-                                            {hiddenFields.map((key, idx) => (
-                                                <div
-                                                    key={key}
-                                                    className="flex items-center justify-between rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs"
-                                                >
-                                                    <span>{fieldLabel(key)}</span>
-                                                    {canAdminister && (
-                                                        <div className="flex items-center gap-0.5">
-                                                            <Button
-                                                                type="button"
-                                                                size="icon"
-                                                                variant="ghost"
-                                                                className="size-6"
-                                                                disabled={idx === 0}
-                                                                title={t('issues.detailsSidebar.moveUp')}
-                                                                onClick={() =>
-                                                                    setDraftHidden(reorderList(hiddenFields, idx, -1))
-                                                                }
-                                                            >
-                                                                <ChevronUp className="size-3" />
-                                                            </Button>
-                                                            <Button
-                                                                type="button"
-                                                                size="icon"
-                                                                variant="ghost"
-                                                                className="size-6"
-                                                                disabled={idx === hiddenFields.length - 1}
-                                                                title={t('issues.detailsSidebar.moveDown')}
-                                                                onClick={() =>
-                                                                    setDraftHidden(reorderList(hiddenFields, idx, 1))
-                                                                }
-                                                            >
-                                                                <ChevronDown className="size-3" />
-                                                            </Button>
-                                                            <Button
-                                                                type="button"
-                                                                size="icon"
-                                                                variant="ghost"
-                                                                className="size-6"
-                                                                title={t('projects.workTypes.moveToContext')}
-                                                                onClick={() => {
-                                                                    setDraftHidden(
-                                                                        hiddenFields.filter((f) => f !== key),
-                                                                    );
-                                                                    setDraftContext([...contextFields, key]);
-                                                                }}
-                                                            >
-                                                                <ArrowUp className="size-3" />
-                                                            </Button>
-                                                            <Button
-                                                                type="button"
-                                                                size="icon"
-                                                                variant="ghost"
-                                                                className="size-6 text-[var(--danger-fg)]"
-                                                                title={t('common.remove')}
-                                                                onClick={() =>
-                                                                    setDraftHidden(
-                                                                        hiddenFields.filter((f) => f !== key),
-                                                                    )
-                                                                }
-                                                            >
-                                                                <X className="size-3" />
-                                                            </Button>
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-
-                            {/* Right palette: Available fields */}
-                            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
-                                <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                    {t('projects.workTypes.availableFields')}
-                                </p>
-                                <p className="mb-3 text-[11px] text-[var(--text-muted)]">
-                                    {t('projects.workTypes.availableFieldsHint')}
-                                </p>
+                        <div className="max-lg:border-t max-lg:border-[var(--border-subtle)]">
+                            <LayoutGroup
+                                title={t('projects.workTypes.availableFields')}
+                                hint={t('projects.workTypes.availableFieldsHint')}
+                            >
                                 {paletteFields.length === 0 ? (
-                                    <p className="text-xs text-[var(--text-muted)]">
+                                    <p className="text-sm text-[var(--text-muted)]">
                                         {t('projects.workTypes.allFieldsPlaced')}
                                     </p>
                                 ) : (
-                                    <div className="space-y-1.5">
+                                    <LayoutFields>
                                         {paletteFields.map((field) => (
-                                            <div
-                                                key={field.key}
-                                                className="flex items-center justify-between rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs"
-                                            >
-                                                <span className="truncate">{field.label}</span>
+                                            <LayoutField key={field.key} label={field.label}>
                                                 {canAdminister && (
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        variant="ghost"
-                                                        className="h-6 px-2 text-[11px]"
+                                                    <FieldAction
+                                                        label={t('common.add')}
+                                                        field={field.label}
                                                         onClick={() => setDraftContext([...contextFields, field.key])}
                                                     >
-                                                        <Plus className="mr-0.5 size-3" />
-                                                        {t('common.add')}
-                                                    </Button>
+                                                        <Plus className="size-4" />
+                                                    </FieldAction>
                                                 )}
-                                            </div>
+                                            </LayoutField>
                                         ))}
-                                    </div>
+                                    </LayoutFields>
                                 )}
-                            </div>
+                            </LayoutGroup>
                         </div>
+                    </div>
 
-                        {canAdminister && hasUnsavedLayout && (
-                            <div className="mt-5 flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => {
-                                        setDraftContext(null);
-                                        setDraftHidden(null);
-                                        setDraftRoles(null);
-                                    }}
-                                >
-                                    {t('systemSettings.actions.discard')}
-                                </Button>
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    disabled={savingLayout}
-                                    onClick={saveWorkTypeLayout}
-                                    data-testid="save-work-type-layout-btn"
-                                >
-                                    {savingLayout ? t('common.saving') : t('common.save')}
-                                </Button>
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
+                    {canAdminister && (
+                        <SettingsSaveBar
+                            dirty={hasUnsavedLayout}
+                            processing={savingLayout}
+                            onDiscard={discardLayout}
+                            onSave={saveWorkTypeLayout}
+                            data-testid="save-work-type-layout-btn"
+                        />
+                    )}
+                </SettingsCard>
             )}
 
-            {/* Overview Grid: Work Types Scope & Categories */}
-            <div className="grid gap-6 lg:grid-cols-2">
-                <Card>
-                    <CardHeader className="flex flex-row items-start justify-between gap-3">
-                        <div className="space-y-1">
-                            <CardTitle className="flex items-center gap-2 text-base">
-                                <Tag className="size-4 text-[var(--accent-fg)]" />
-                                <span>{t('projects.issueTypesTitle')}</span>
-                            </CardTitle>
-                            <CardDescription>{t('projects.issueTypesScopeHint')}</CardDescription>
-                        </div>
-                        {canAdminister && (
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="h-8 gap-1 text-xs"
-                                onClick={() => onAddModalOpenChange?.(true)}
-                            >
-                                <Plus className="size-3.5" />
-                                <span>{t('projects.workTypes.addWorkType')}</span>
-                            </Button>
-                        )}
-                    </CardHeader>
-                    <CardContent className="space-y-2">
-                        {issueTypes.map((it) => {
-                            const active = projectUsesType(it.id);
-                            const isSelected = selectedType?.id === it.id;
-                            return (
-                                <div
-                                    key={it.id}
-                                    className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${
-                                        isSelected
-                                            ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/40'
-                                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
-                                    } ${active ? '' : 'opacity-60'}`}
-                                >
-                                    <div className="flex min-w-0 items-center gap-2.5">
+            <SettingsCard
+                title={t('projects.issueTypesTitle')}
+                count={issueTypes.length}
+                description={t('projects.issueTypesScopeHint')}
+                action={
+                    canAdminister && (
+                        <Button type="button" size="sm" onClick={() => onAddModalOpenChange?.(true)}>
+                            <Plus className="size-3.5" />
+                            {t('projects.workTypes.addWorkType')}
+                        </Button>
+                    )
+                }
+            >
+                <SettingsRows>
+                    {issueTypes.map((it) => {
+                        const active = projectUsesType(it.id);
+                        return (
+                            <SettingsRow
+                                key={it.id}
+                                inactive={!active}
+                                className={
+                                    selectedType?.id === it.id
+                                        ? 'bg-[var(--accent-subtle)]/40 hover:bg-[var(--accent-subtle)]/40'
+                                        : undefined
+                                }
+                                media={
+                                    <>
                                         {canAdminister && (
-                                            <input
-                                                type="checkbox"
-                                                className="h-3.5 w-3.5 cursor-pointer accent-[var(--accent-fg)]"
-                                                checked={active}
-                                                onChange={() => toggleProjectIssueType(it.id)}
-                                                aria-label={t('projects.useIssueTypeInProject', { name: it.name })}
-                                                data-testid={`project-issue-type-${it.slug}`}
-                                            />
+                                            <label className="-m-3 flex cursor-pointer p-3">
+                                                <Checkbox
+                                                    checked={active}
+                                                    onCheckedChange={() => toggleProjectIssueType(it.id)}
+                                                    aria-label={t('projects.useIssueTypeInProject', { name: it.name })}
+                                                    data-testid={`project-issue-type-${it.slug}`}
+                                                />
+                                            </label>
                                         )}
-                                        <IssueTypeIcon slug={it.slug} icon={it.icon} color={it.color} size={14} />
-                                        <button
-                                            type="button"
-                                            onClick={() => selectType(it.id)}
-                                            className="cursor-pointer truncate text-left font-medium text-[var(--text-primary)] hover:text-[var(--accent-fg)]"
-                                        >
-                                            {it.name}
-                                        </button>
-                                        <Badge variant="outline" className="text-[10px]">
-                                            L{it.hierarchy_level}
-                                        </Badge>
-                                    </div>
-                                    <div className="flex shrink-0 items-center gap-1">
+                                        <span className="shrink-0">
+                                            <IssueTypeIcon slug={it.slug} icon={it.icon} color={it.color} size={18} />
+                                        </span>
+                                    </>
+                                }
+                                title={
+                                    <button
+                                        type="button"
+                                        onClick={() => selectType(it.id)}
+                                        className="cursor-pointer text-left hover:text-[var(--accent-fg)]"
+                                    >
+                                        {it.name}
+                                    </button>
+                                }
+                                meta={
+                                    <span className="text-xs font-normal text-[var(--text-muted)]">
+                                        {levelLabel(it.hierarchy_level)}
+                                    </span>
+                                }
+                                actions={
+                                    <>
                                         <Button
                                             type="button"
                                             size="sm"
                                             variant="ghost"
-                                            className="h-6 px-2 text-[11px]"
+                                            aria-label={`${t('projects.workTypes.configureBtn')}: ${it.name}`}
                                             onClick={() => selectType(it.id)}
                                         >
                                             {t('projects.workTypes.configureBtn')}
                                         </Button>
                                         {canAdminister && !it.is_system && (
-                                            <button
+                                            <Button
                                                 type="button"
+                                                size="icon"
+                                                variant="ghost"
                                                 aria-label={t('ui.removeIssueType')}
                                                 title={t('ui.removeIssueType')}
-                                                onClick={() => router.delete(`/organizations/issue-types/${it.id}`)}
-                                                className="cursor-pointer p-1 text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                                                onClick={() =>
+                                                    setDeleteTarget({
+                                                        url: `/organizations/issue-types/${it.id}`,
+                                                        name: it.name,
+                                                    })
+                                                }
+                                                className="text-[var(--text-muted)] hover:text-[var(--danger-fg)] max-sm:size-10"
                                             >
-                                                <Trash2 className="size-3.5" />
-                                            </button>
+                                                <Trash2 className="size-4" />
+                                            </Button>
                                         )}
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </CardContent>
-                </Card>
+                                    </>
+                                }
+                            />
+                        );
+                    })}
+                </SettingsRows>
+            </SettingsCard>
 
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Tag className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('projects.categoriesTitle')}</span>
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                        {canAdminister && (
-                            <form onSubmit={addCategory} className="flex gap-2">
-                                <Input
-                                    value={catName}
-                                    onChange={(e) => setCatName(e.target.value)}
-                                    placeholder={t('projects.categoryNamePlaceholder')}
-                                    className="h-8 text-xs"
-                                />
-                                <Button type="submit" size="sm" className="h-8 text-xs">
-                                    <Plus className="size-3.5" />
-                                    <span>{t('common.add')}</span>
-                                </Button>
-                            </form>
-                        )}
-
-                        <div className="flex flex-wrap gap-2">
-                            {categories.map((c) => (
-                                <Badge key={c.id} variant="outline" className="gap-1.5 py-1.5">
-                                    <span>{c.name}</span>
-                                    {canAdminister && (
-                                        <button
+            <SettingsCard title={t('projects.categoriesTitle')} count={categories.length || undefined}>
+                {canAdminister && (
+                    <SettingsBody>
+                        <form onSubmit={addCategory} className="flex max-w-md gap-2">
+                            <Input
+                                value={catName}
+                                onChange={(e) => setCatName(e.target.value)}
+                                placeholder={t('projects.categoryNamePlaceholder')}
+                                aria-label={t('projects.categoryLabel')}
+                            />
+                            <Button type="submit" variant="outline">
+                                <Plus className="size-4" />
+                                {t('common.add')}
+                            </Button>
+                        </form>
+                    </SettingsBody>
+                )}
+                {categories.length === 0 ? (
+                    <SettingsEmpty>{t('projects.workTypes.noCategories')}</SettingsEmpty>
+                ) : (
+                    <SettingsRows>
+                        {categories.map((c) => (
+                            <SettingsRow
+                                key={c.id}
+                                icon={Tag}
+                                title={c.name}
+                                actions={
+                                    canAdminister && (
+                                        <Button
                                             type="button"
+                                            size="icon"
+                                            variant="ghost"
                                             aria-label={t('ui.removeCategory')}
                                             title={t('ui.removeCategory')}
-                                            onClick={() => router.delete(`/organizations/project-categories/${c.id}`)}
-                                            className="cursor-pointer text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                                            onClick={() =>
+                                                setDeleteTarget({
+                                                    url: `/organizations/project-categories/${c.id}`,
+                                                    name: c.name,
+                                                })
+                                            }
+                                            className="text-[var(--text-muted)] hover:text-[var(--danger-fg)] max-sm:size-10"
                                         >
-                                            ×
-                                        </button>
-                                    )}
-                                </Badge>
-                            ))}
-                        </div>
-                    </CardContent>
-                </Card>
-            </div>
+                                            <Trash2 className="size-4" />
+                                        </Button>
+                                    )
+                                }
+                            />
+                        ))}
+                    </SettingsRows>
+                )}
+            </SettingsCard>
 
-            {/* Add Work Type Modal */}
+            <ConfirmDialog
+                open={deleteTarget !== null}
+                onOpenChange={(open) => !open && setDeleteTarget(null)}
+                title={`${t('common.delete')}: ${deleteTarget?.name ?? ''}`}
+                description={t('common.confirmDeleteDesc')}
+                confirmLabel={t('common.delete')}
+                cancelLabel={t('common.cancel')}
+                destructive
+                onConfirm={() => {
+                    if (deleteTarget) router.delete(deleteTarget.url);
+                    setDeleteTarget(null);
+                }}
+            />
+
             <Dialog open={Boolean(addModalOpen)} onOpenChange={(v) => onAddModalOpenChange?.(v)}>
-                <DialogContent>
-                    <DialogHeader>
-                        <DialogTitle>{t('projects.workTypes.addWorkType')}</DialogTitle>
-                        <DialogDescription>{t('projects.workTypes.addModalDesc')}</DialogDescription>
-                    </DialogHeader>
+                <DialogContent
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>{t('projects.workTypes.addWorkType')}</DialogTitle>
+                            <DialogDescription>{t('projects.workTypes.addModalDesc')}</DialogDescription>
+                        </DialogHeader>
+                    }
+                >
                     <form onSubmit={addIssueType} className="space-y-4">
-                        <div className="space-y-1.5">
-                            <Label className="text-xs">{t('projects.issueTypeNamePlaceholder')}</Label>
+                        <SettingsField id="work-type-name" label={t('projects.access.nameCol')}>
                             <Input
+                                id="work-type-name"
                                 value={typeName}
                                 onChange={(e) => setTypeName(e.target.value)}
                                 placeholder={t('projects.issueTypeNamePlaceholder')}
                                 required
                             />
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label className="text-xs">{t('projects.workTypes.hierarchyLevel')}</Label>
+                        </SettingsField>
+                        <SettingsField id="work-type-level" label={t('projects.workTypes.hierarchyLevel')}>
                             <Select value={typeLevel} onValueChange={setTypeLevel}>
-                                <SelectTrigger>
+                                <SelectTrigger id="work-type-level">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="5">L5 · Initiative</SelectItem>
-                                    <SelectItem value="4">L4 · Theme</SelectItem>
-                                    <SelectItem value="3">L3 · Feature</SelectItem>
-                                    <SelectItem value="2">{t('projects.epicLevel')}</SelectItem>
-                                    <SelectItem value="1">{t('projects.standardLevel')}</SelectItem>
-                                    <SelectItem value="0">{t('projects.subtaskLevel')}</SelectItem>
+                                    {[5, 4, 3, 2, 1, 0].map((level) => (
+                                        <SelectItem key={level} value={String(level)}>
+                                            {levelLabel(level)}
+                                        </SelectItem>
+                                    ))}
                                 </SelectContent>
                             </Select>
-                        </div>
-                        <div className="flex justify-end gap-2 pt-2">
-                            <Button type="button" variant="ghost" onClick={() => onAddModalOpenChange?.(false)}>
+                        </SettingsField>
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button type="button" variant="outline" onClick={() => onAddModalOpenChange?.(false)}>
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit">{t('common.add')}</Button>
@@ -760,49 +786,58 @@ export function IssueTypesAndCategoriesSection({
                 </DialogContent>
             </Dialog>
 
-            {/* Role Restrictions Modal */}
             <Dialog open={restrictModalOpen} onOpenChange={setRestrictModalOpen}>
-                <DialogContent>
-                    <DialogHeader>
-                        <DialogTitle>
-                            {t('projects.workTypes.restrictTitle', { name: selectedType?.name ?? '' })}
-                        </DialogTitle>
-                        <DialogDescription>{t('projects.workTypes.restrictDesc')}</DialogDescription>
-                    </DialogHeader>
-                    <div className="space-y-2 py-2">
-                        {roles.map((role) => {
-                            const checked = restrictedRoleIds.includes(role.id);
-                            return (
-                                <label
-                                    key={role.id}
-                                    className="flex cursor-pointer items-center justify-between rounded-md border border-[var(--border-subtle)] px-3 py-2 text-xs hover:bg-[var(--bg-hover)]"
-                                >
-                                    <span className="font-medium text-[var(--text-primary)]">{role.name}</span>
-                                    <input
-                                        type="checkbox"
-                                        checked={checked}
-                                        onChange={() => {
-                                            const next = checked
-                                                ? restrictedRoleIds.filter((id) => id !== role.id)
-                                                : [...restrictedRoleIds, role.id];
-                                            setDraftRoles(next);
-                                        }}
-                                        className="h-3.5 w-3.5 accent-[var(--accent-fg)]"
-                                    />
-                                </label>
-                            );
-                        })}
-                    </div>
-                    <div className="flex justify-end gap-2">
-                        <Button type="button" variant="outline" onClick={() => setRestrictModalOpen(false)}>
-                            {t('common.done')}
-                        </Button>
+                <DialogContent
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>
+                                {t('projects.workTypes.restrictTitle', { name: selectedType?.name ?? '' })}
+                            </DialogTitle>
+                            <DialogDescription>{t('projects.workTypes.restrictDesc')}</DialogDescription>
+                        </DialogHeader>
+                    }
+                >
+                    <div className="space-y-4">
+                        <div className="divide-y divide-[var(--border-subtle)]">
+                            {roles.map((role) => {
+                                const checked = restrictedRoleIds.includes(role.id);
+                                return (
+                                    <label
+                                        key={role.id}
+                                        className="flex min-h-11 cursor-pointer items-center gap-3 py-2 text-sm text-[var(--text-primary)]"
+                                    >
+                                        <Checkbox
+                                            checked={checked}
+                                            onCheckedChange={() =>
+                                                setDraftRoles(
+                                                    checked
+                                                        ? restrictedRoleIds.filter((id) => id !== role.id)
+                                                        : [...restrictedRoleIds, role.id],
+                                                )
+                                            }
+                                        />
+                                        {role.name}
+                                    </label>
+                                );
+                            })}
+                        </div>
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button type="button" onClick={() => setRestrictModalOpen(false)}>
+                                {t('common.done')}
+                            </Button>
+                        </div>
                     </div>
                 </DialogContent>
             </Dialog>
         </div>
     );
 }
+
+const REQUEST_STATUS_KEYS: Record<string, TranslationKey> = {
+    pending: 'projects.access.requestStatus.pending',
+    approved: 'projects.access.requestStatus.approved',
+    denied: 'projects.access.requestStatus.denied',
+};
 
 export function AccessAndPermissionsSection({
     project,
@@ -829,6 +864,8 @@ export function AccessAndPermissionsSection({
     const [typeFilter, setTypeFilter] = useState<'all' | 'user' | 'group'>('all');
     const [roleFilter, setRoleFilter] = useState<string>('all');
     const [approveRoleByReq, setApproveRoleByReq] = useState<Record<number, string>>({});
+    const [assignOpen, setAssignOpen] = useState(false);
+    const [removeTarget, setRemoveTarget] = useState<RoleAssignmentDto | null>(null);
 
     const accessLevel: ProjectAccessLevel = project.access_level ?? 'open';
     const pendingRequests = accessRequests.filter((r) => r.status === 'pending');
@@ -864,7 +901,14 @@ export function AccessAndPermissionsSection({
                 subject_type: roleForm.data.subject_type,
                 subject_id: Number(roleForm.data.subject_id),
             },
-            { preserveScroll: true },
+            {
+                preserveScroll: true,
+                onSuccess: () => setAssignOpen(false),
+                onError: (errors) => {
+                    const first = Object.values(errors)[0];
+                    toast.error(typeof first === 'string' ? first : t('errors.serverErrorTitle'));
+                },
+            },
         );
     };
 
@@ -917,168 +961,90 @@ export function AccessAndPermissionsSection({
             icon: Lock,
         },
     };
-    const AccessIcon = accessBannerCopy[accessLevel].icon;
+    const permissionLabel = (permission: string) => {
+        const key = `orgs.permissionLabels.${permission}`;
+        const label = t(key as TranslationKey);
+        return label === key ? permission.replace(/_/g, ' ') : label;
+    };
 
     return (
         <div className="space-y-6" data-testid="project-access-section">
-            {/* Access Level Selector & Banner (Jira Access header) */}
-            <Card>
-                <CardContent className="flex flex-wrap items-center justify-between gap-4 pt-5">
-                    <div className="flex min-w-0 flex-1 items-start gap-3">
-                        <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-subtle)] text-[var(--accent-fg)]">
-                            <AccessIcon className="size-4" />
-                        </div>
-                        <div className="min-w-0 space-y-0.5">
-                            <p className="text-sm font-semibold text-[var(--text-primary)]">
-                                {accessBannerCopy[accessLevel].title}
-                            </p>
-                            <p className="text-xs text-[var(--text-muted)]">{accessBannerCopy[accessLevel].desc}</p>
-                        </div>
-                    </div>
-                    <Select
-                        disabled={!canAdminister}
-                        value={accessLevel}
-                        onValueChange={(v) => changeAccessLevel(v as ProjectAccessLevel)}
+            <SettingsCard>
+                <SettingsRows className="border-t-0">
+                    <SettingsRow
+                        icon={accessBannerCopy[accessLevel].icon}
+                        title={accessBannerCopy[accessLevel].title}
+                        description={accessBannerCopy[accessLevel].desc}
+                        actions={
+                            <Select
+                                disabled={!canAdminister}
+                                value={accessLevel}
+                                onValueChange={(v) => changeAccessLevel(v as ProjectAccessLevel)}
+                            >
+                                <SelectTrigger
+                                    className="w-44"
+                                    aria-label={t('projects.settingsHeaders.accessTitle')}
+                                    data-testid="project-access-level-select"
+                                >
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="open">{t('projects.access.levelOpen')}</SelectItem>
+                                    <SelectItem value="limited">{t('projects.access.levelLimited')}</SelectItem>
+                                    <SelectItem value="private">{t('projects.access.levelPrivate')}</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        }
+                    />
+                </SettingsRows>
+            </SettingsCard>
+
+            <Tabs value={tab} onValueChange={(next) => setTab(next as 'users' | 'requests')}>
+                <TabsList className="max-w-full overflow-x-auto">
+                    <TabsTrigger
+                        value="users"
+                        data-testid="access-tab-users"
+                        className="whitespace-nowrap max-sm:min-h-10"
                     >
-                        <SelectTrigger className="w-44 text-xs" data-testid="project-access-level-select">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="open">{t('projects.access.levelOpen')}</SelectItem>
-                            <SelectItem value="limited">{t('projects.access.levelLimited')}</SelectItem>
-                            <SelectItem value="private">{t('projects.access.levelPrivate')}</SelectItem>
-                        </SelectContent>
-                    </Select>
-                </CardContent>
-            </Card>
+                        {t('projects.access.tabUsers')} ({roleAssignments.length})
+                    </TabsTrigger>
+                    <TabsTrigger
+                        value="requests"
+                        data-testid="access-tab-requests"
+                        className="whitespace-nowrap max-sm:min-h-10"
+                    >
+                        {t('projects.access.tabRequests')} ({pendingRequests.length})
+                    </TabsTrigger>
+                </TabsList>
 
-            {/* Tabs: Current users | Access requests */}
-            <div className="inline-flex rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-1">
-                <button
-                    type="button"
-                    onClick={() => setTab('users')}
-                    data-testid="access-tab-users"
-                    className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                        tab === 'users'
-                            ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                >
-                    {t('projects.access.tabUsers')} ({roleAssignments.length})
-                </button>
-                <button
-                    type="button"
-                    onClick={() => setTab('requests')}
-                    data-testid="access-tab-requests"
-                    className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                        tab === 'requests'
-                            ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                >
-                    {t('projects.access.tabRequests')} · {pendingRequests.length}
-                </button>
-            </div>
-
-            {tab === 'users' ? (
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Users className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('projects.accessRolesTitle')}</span>
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                        {canAdminister && (
-                            <form onSubmit={submitRole} className="grid gap-2.5 sm:grid-cols-4">
-                                <Select
-                                    value={roleForm.data.project_role_id}
-                                    onValueChange={(val) => roleForm.setData('project_role_id', val)}
-                                >
-                                    <SelectTrigger>
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {roles.map((r) => (
-                                            <SelectItem key={r.id} value={String(r.id)}>
-                                                {r.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-
-                                <Select
-                                    value={roleForm.data.subject_type}
-                                    onValueChange={(val: 'user' | 'group') => {
-                                        const defaultId =
-                                            val === 'user'
-                                                ? users[0]?.id
-                                                    ? String(users[0].id)
-                                                    : ''
-                                                : groups[0]?.id
-                                                  ? String(groups[0].id)
-                                                  : '';
-                                        roleForm.setData((prev) => ({
-                                            ...prev,
-                                            subject_type: val,
-                                            subject_id: defaultId,
-                                        }));
-                                    }}
-                                >
-                                    <SelectTrigger>
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="user">{t('projects.subjectUser')}</SelectItem>
-                                        <SelectItem value="group">{t('projects.subjectGroup')}</SelectItem>
-                                    </SelectContent>
-                                </Select>
-
-                                <Select
-                                    value={roleForm.data.subject_id}
-                                    onValueChange={(val) => roleForm.setData('subject_id', val)}
-                                >
-                                    <SelectTrigger>
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {roleForm.data.subject_type === 'user'
-                                            ? users.map((u) => (
-                                                  <SelectItem key={u.id} value={String(u.id)}>
-                                                      {u.name}
-                                                  </SelectItem>
-                                              ))
-                                            : groups.map((g) => (
-                                                  <SelectItem key={g.id} value={String(g.id)}>
-                                                      {g.name}
-                                                  </SelectItem>
-                                              ))}
-                                    </SelectContent>
-                                </Select>
-
-                                <Button type="submit" size="sm">
-                                    <UserPlus className="size-4" />
-                                    <span>{t('projects.assignRole')}</span>
+                <TabsContent value="users">
+                    <SettingsCard
+                        title={t('projects.accessRolesTitle')}
+                        action={
+                            canAdminister && (
+                                <Button type="button" size="sm" onClick={() => setAssignOpen(true)}>
+                                    <UserPlus className="size-3.5" />
+                                    {t('projects.assignRole')}
                                 </Button>
-                            </form>
-                        )}
-
-                        {/* Search & Filter bar */}
-                        <div className="flex flex-wrap items-center gap-2">
-                            <div className="relative min-w-[200px] flex-1">
-                                <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-[var(--text-muted)]" />
+                            )
+                        }
+                    >
+                        <SettingsBody className="flex flex-wrap items-center gap-2.5 space-y-0">
+                            <div className="relative min-w-0 flex-1 basis-56">
+                                <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--text-muted)]" />
                                 <Input
                                     value={search}
                                     onChange={(e) => setSearch(e.target.value)}
                                     placeholder={t('projects.access.searchPlaceholder')}
-                                    className="h-8 pl-8 text-xs"
+                                    aria-label={t('projects.access.searchPlaceholder')}
+                                    className="pl-9"
                                 />
                             </div>
                             <Select
                                 value={typeFilter}
                                 onValueChange={(v) => setTypeFilter(v as 'all' | 'user' | 'group')}
                             >
-                                <SelectTrigger className="h-8 w-32 text-xs">
+                                <SelectTrigger className="w-36 max-sm:flex-1" aria-label={t('projects.access.typeCol')}>
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -1088,7 +1054,7 @@ export function AccessAndPermissionsSection({
                                 </SelectContent>
                             </Select>
                             <Select value={roleFilter} onValueChange={setRoleFilter}>
-                                <SelectTrigger className="h-8 w-40 text-xs">
+                                <SelectTrigger className="w-44 max-sm:flex-1" aria-label={t('projects.access.roleCol')}>
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -1100,35 +1066,39 @@ export function AccessAndPermissionsSection({
                                     ))}
                                 </SelectContent>
                             </Select>
-                        </div>
+                        </SettingsBody>
 
                         {filteredAssignments.length === 0 ? (
-                            <p className="rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] py-6 text-center text-sm text-[var(--text-muted)]">
-                                {t('projects.noAssignments')}
-                            </p>
+                            <SettingsEmpty>
+                                {roleAssignments.length === 0 ? t('projects.noAssignments') : t('common.noResults')}
+                            </SettingsEmpty>
                         ) : (
-                            <div className="overflow-x-auto rounded-lg border border-[var(--border-subtle)]">
-                                <table className="w-full text-left text-xs">
-                                    <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                            <SettingsTable>
+                                <table>
+                                    <thead>
                                         <tr>
-                                            <th className="px-4 py-2.5">{t('projects.access.nameCol')}</th>
-                                            <th className="px-4 py-2.5">{t('projects.access.typeCol')}</th>
-                                            <th className="px-4 py-2.5">{t('projects.access.roleCol')}</th>
-                                            <th className="px-4 py-2.5 text-right">{t('projects.access.actionCol')}</th>
+                                            <th>{t('projects.access.nameCol')}</th>
+                                            <th>{t('projects.access.typeCol')}</th>
+                                            <th>{t('projects.access.roleCol')}</th>
+                                            {canAdminister && (
+                                                <th>
+                                                    <span className="sr-only">{t('projects.access.actionCol')}</span>
+                                                </th>
+                                            )}
                                         </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-[var(--border-subtle)]">
+                                    <tbody>
                                         {filteredAssignments.map((a) => (
-                                            <tr key={a.id} className="hover:bg-[var(--bg-hover)]/40">
-                                                <td className="px-4 py-2.5 font-medium text-[var(--text-primary)]">
+                                            <tr key={a.id}>
+                                                <td className="w-full min-w-36 font-medium text-[var(--text-primary)]">
                                                     {a.subject_label}
                                                 </td>
-                                                <td className="px-4 py-2.5">
-                                                    <Badge variant="outline" className="capitalize">
-                                                        {a.subject_type}
-                                                    </Badge>
+                                                <td className="whitespace-nowrap text-[var(--text-secondary)]">
+                                                    {a.subject_type === 'group'
+                                                        ? t('projects.subjectGroup')
+                                                        : t('projects.subjectUser')}
                                                 </td>
-                                                <td className="px-4 py-2.5">
+                                                <td className="whitespace-nowrap">
                                                     {canAdminister ? (
                                                         <Select
                                                             value={String(a.project_role_id)}
@@ -1137,7 +1107,8 @@ export function AccessAndPermissionsSection({
                                                             }
                                                         >
                                                             <SelectTrigger
-                                                                className="h-7 w-40 text-xs"
+                                                                className="w-44"
+                                                                aria-label={`${t('projects.access.roleCol')}: ${a.subject_label}`}
                                                                 data-testid={`inline-role-select-${a.id}`}
                                                             >
                                                                 <SelectValue />
@@ -1151,149 +1122,239 @@ export function AccessAndPermissionsSection({
                                                             </SelectContent>
                                                         </Select>
                                                     ) : (
-                                                        <Badge variant="primary">{a.role_name}</Badge>
+                                                        a.role_name
                                                     )}
                                                 </td>
-                                                <td className="px-4 py-2.5 text-right">
-                                                    {canAdminister && (
+                                                {canAdminister && (
+                                                    <td className="text-right">
                                                         <Button
                                                             type="button"
                                                             size="icon"
                                                             variant="ghost"
                                                             aria-label={t('ui.removeRoleAssignment')}
                                                             title={t('ui.removeRoleAssignment')}
-                                                            onClick={() =>
-                                                                router.delete(`/projects/${project.id}/roles`, {
-                                                                    data: { assignment_id: a.id },
-                                                                    preserveScroll: true,
-                                                                })
-                                                            }
+                                                            onClick={() => setRemoveTarget(a)}
+                                                            className="text-[var(--text-muted)] hover:text-[var(--danger-fg)] max-sm:size-10"
                                                         >
-                                                            <Trash2 className="size-4 text-[var(--danger-fg)]" />
+                                                            <Trash2 className="size-4" />
                                                         </Button>
-                                                    )}
-                                                </td>
+                                                    </td>
+                                                )}
                                             </tr>
                                         ))}
                                     </tbody>
                                 </table>
-                            </div>
+                            </SettingsTable>
                         )}
-                    </CardContent>
-                </Card>
-            ) : (
-                <Card data-testid="access-requests-card">
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <UserCheck className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('projects.access.requestsTitle')}</span>
-                        </CardTitle>
-                        <CardDescription>{t('projects.access.requestsSubtitle')}</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        {accessRequests.length === 0 ? (
-                            <p className="rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] py-8 text-center text-sm text-[var(--text-muted)]">
-                                {t('projects.access.noRequests')}
-                            </p>
-                        ) : (
-                            <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)]">
-                                {accessRequests.map((req) => (
-                                    <div
-                                        key={req.id}
-                                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
-                                    >
-                                        <div className="min-w-0 space-y-0.5">
-                                            <div className="flex items-center gap-2">
-                                                <span className="font-medium text-[var(--text-primary)]">
-                                                    {req.user_name}
-                                                </span>
-                                                <span className="text-[var(--text-muted)]">{req.user_email}</span>
-                                                <Badge
-                                                    variant={
-                                                        req.status === 'approved'
-                                                            ? 'success'
-                                                            : req.status === 'denied'
-                                                              ? 'danger'
-                                                              : 'warning'
-                                                    }
-                                                    className="capitalize text-[10px]"
-                                                >
-                                                    {req.status}
-                                                </Badge>
-                                            </div>
-                                            {req.message && (
-                                                <p className="text-[var(--text-secondary)]">{req.message}</p>
-                                            )}
-                                        </div>
-                                        {req.status === 'pending' && canAdminister && (
-                                            <div className="flex items-center gap-2">
-                                                <Select
-                                                    value={
-                                                        approveRoleByReq[req.id] ??
-                                                        (req.requested_role_id
-                                                            ? String(req.requested_role_id)
-                                                            : roles[0]
-                                                              ? String(roles[0].id)
-                                                              : '')
-                                                    }
-                                                    onValueChange={(v) =>
-                                                        setApproveRoleByReq((prev) => ({ ...prev, [req.id]: v }))
-                                                    }
-                                                >
-                                                    <SelectTrigger className="h-7 w-36 text-xs">
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        {roles.map((r) => (
-                                                            <SelectItem key={r.id} value={String(r.id)}>
-                                                                {r.name}
-                                                            </SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    className="h-7 gap-1 text-xs"
-                                                    onClick={() => approveRequest(req)}
-                                                >
-                                                    <Check className="size-3" />
-                                                    <span>{t('projects.access.approve')}</span>
-                                                </Button>
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="ghost"
-                                                    className="h-7 text-xs text-[var(--danger-fg)]"
-                                                    onClick={() => denyRequest(req.id)}
-                                                >
-                                                    {t('projects.access.deny')}
-                                                </Button>
-                                            </div>
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
-            )}
+                    </SettingsCard>
+                </TabsContent>
 
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                        <Shield className="size-4 text-[var(--accent-fg)]" />
-                        <span>{t('projects.effectivePermissions')}</span>
-                    </CardTitle>
-                </CardHeader>
-                <CardContent className="flex flex-wrap gap-1.5">
-                    {grantedPermissions.map((perm) => (
-                        <Badge key={perm} variant="success" className="font-mono text-[11px]">
-                            {perm}
-                        </Badge>
-                    ))}
-                </CardContent>
-            </Card>
+                <TabsContent value="requests">
+                    <SettingsCard
+                        data-testid="access-requests-card"
+                        title={t('projects.access.requestsTitle')}
+                        count={accessRequests.length || undefined}
+                    >
+                        {accessRequests.length === 0 ? (
+                            <SettingsEmpty>{t('projects.access.noRequests')}</SettingsEmpty>
+                        ) : (
+                            <SettingsRows>
+                                {accessRequests.map((req) => (
+                                    <SettingsRow
+                                        key={req.id}
+                                        icon={UserPlus}
+                                        title={req.user_name}
+                                        meta={
+                                            <Badge
+                                                variant={
+                                                    req.status === 'approved'
+                                                        ? 'success'
+                                                        : req.status === 'denied'
+                                                          ? 'danger'
+                                                          : 'warning'
+                                                }
+                                            >
+                                                {REQUEST_STATUS_KEYS[req.status]
+                                                    ? t(REQUEST_STATUS_KEYS[req.status])
+                                                    : req.status}
+                                            </Badge>
+                                        }
+                                        description={
+                                            <>
+                                                {req.user_email}
+                                                {req.message && (
+                                                    <p className="mt-1 text-[var(--text-secondary)]">{req.message}</p>
+                                                )}
+                                            </>
+                                        }
+                                        actions={
+                                            req.status === 'pending' &&
+                                            canAdminister && (
+                                                <>
+                                                    <Select
+                                                        value={
+                                                            approveRoleByReq[req.id] ??
+                                                            (req.requested_role_id
+                                                                ? String(req.requested_role_id)
+                                                                : roles[0]
+                                                                  ? String(roles[0].id)
+                                                                  : '')
+                                                        }
+                                                        onValueChange={(v) =>
+                                                            setApproveRoleByReq((prev) => ({ ...prev, [req.id]: v }))
+                                                        }
+                                                    >
+                                                        <SelectTrigger
+                                                            className="w-40"
+                                                            aria-label={`${t('projects.access.roleCol')}: ${req.user_name}`}
+                                                        >
+                                                            <SelectValue />
+                                                        </SelectTrigger>
+                                                        <SelectContent>
+                                                            {roles.map((r) => (
+                                                                <SelectItem key={r.id} value={String(r.id)}>
+                                                                    {r.name}
+                                                                </SelectItem>
+                                                            ))}
+                                                        </SelectContent>
+                                                    </Select>
+                                                    <Button type="button" size="sm" onClick={() => approveRequest(req)}>
+                                                        <Check className="size-3.5" />
+                                                        {t('projects.access.approve')}
+                                                    </Button>
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="ghost"
+                                                        className="hover:text-[var(--danger-fg)]"
+                                                        onClick={() => denyRequest(req.id)}
+                                                    >
+                                                        {t('projects.access.deny')}
+                                                    </Button>
+                                                </>
+                                            )
+                                        }
+                                    />
+                                ))}
+                            </SettingsRows>
+                        )}
+                    </SettingsCard>
+                </TabsContent>
+            </Tabs>
+
+            <SettingsCard title={t('projects.effectivePermissions')} count={grantedPermissions.length}>
+                <SettingsBody>
+                    <ul className="grid gap-x-6 gap-y-2 text-sm text-[var(--text-secondary)] sm:grid-cols-2 xl:grid-cols-3">
+                        {grantedPermissions.map((perm) => (
+                            <li key={perm} className="flex items-start gap-2">
+                                <Check className="mt-0.5 size-4 shrink-0 text-[var(--success-fg)]" />
+                                {permissionLabel(perm)}
+                            </li>
+                        ))}
+                    </ul>
+                </SettingsBody>
+            </SettingsCard>
+
+            <Dialog open={assignOpen} onOpenChange={setAssignOpen}>
+                <DialogContent
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>{t('projects.assignRole')}</DialogTitle>
+                        </DialogHeader>
+                    }
+                    aria-describedby={undefined}
+                >
+                    <form onSubmit={submitRole} className="space-y-4">
+                        <SettingsField id="assign-subject-type" label={t('projects.subjectType')}>
+                            <Select
+                                value={roleForm.data.subject_type}
+                                onValueChange={(val: 'user' | 'group') => {
+                                    const first = val === 'user' ? users[0]?.id : groups[0]?.id;
+                                    roleForm.setData((prev) => ({
+                                        ...prev,
+                                        subject_type: val,
+                                        subject_id: first ? String(first) : '',
+                                    }));
+                                }}
+                            >
+                                <SelectTrigger id="assign-subject-type">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="user">{t('projects.subjectUser')}</SelectItem>
+                                    <SelectItem value="group">{t('projects.subjectGroup')}</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </SettingsField>
+                        <SettingsField
+                            id="assign-subject"
+                            label={
+                                roleForm.data.subject_type === 'user'
+                                    ? t('projects.subjectUser')
+                                    : t('projects.subjectGroup')
+                            }
+                        >
+                            <Select
+                                value={roleForm.data.subject_id}
+                                onValueChange={(val) => roleForm.setData('subject_id', val)}
+                            >
+                                <SelectTrigger id="assign-subject">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {(roleForm.data.subject_type === 'user' ? users : groups).map((subject) => (
+                                        <SelectItem key={subject.id} value={String(subject.id)}>
+                                            {subject.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </SettingsField>
+                        <SettingsField id="assign-role" label={t('projects.access.roleCol')}>
+                            <Select
+                                value={roleForm.data.project_role_id}
+                                onValueChange={(val) => roleForm.setData('project_role_id', val)}
+                            >
+                                <SelectTrigger id="assign-role">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {roles.map((r) => (
+                                        <SelectItem key={r.id} value={String(r.id)}>
+                                            {r.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </SettingsField>
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button type="button" variant="outline" onClick={() => setAssignOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit">{t('projects.assignRole')}</Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            <ConfirmDialog
+                open={removeTarget !== null}
+                onOpenChange={(open) => !open && setRemoveTarget(null)}
+                title={`${t('ui.removeRoleAssignment')}: ${removeTarget?.subject_label ?? ''}`}
+                description={t('common.confirmDeleteDesc')}
+                confirmLabel={t('common.remove')}
+                cancelLabel={t('common.cancel')}
+                destructive
+                onConfirm={() => {
+                    if (removeTarget) {
+                        router.delete(`/projects/${project.id}/roles`, {
+                            data: { assignment_id: removeTarget.id },
+                            preserveScroll: true,
+                        });
+                    }
+                    setRemoveTarget(null);
+                }}
+            />
         </div>
     );
 }

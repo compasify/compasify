@@ -1,4 +1,3 @@
-import { AlertTriangle, FlaskConical, ShieldAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
     AlertDialog,
@@ -10,11 +9,13 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { developmentFor, developmentPreview, postDevelopment } from '@/lib/developmentApps';
 import { local } from '@/lib/managedApps';
 import type { AppCatalog, DevelopmentApp } from '@/types/integrations';
+import { AlertTriangle, FlaskConical, ShieldAlert } from 'lucide-react';
+import { SettingsCard, SettingsNote, SettingsRow, SettingsRows } from '@/components/settings/SettingsPrimitives';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 
 type Entry = { row: DevelopmentApp; origin: string | null; vi: boolean };
 
@@ -51,18 +52,9 @@ function Preview({ row, origin, vi }: Entry) {
     }, [snapshot, origin]);
     if (failed)
         return (
-            <p
-                role="alert"
-                className="flex items-center gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
-            >
-                <ShieldAlert className="size-3.5 shrink-0" />
-                <span>
-                    {t(
-                        'Preview unavailable. Reload and check access.',
-                        'Không thể xem thử. Tải lại và kiểm tra quyền.',
-                    )}
-                </span>
-            </p>
+            <SettingsNote role="alert" icon={ShieldAlert} tone="danger">
+                {t('Preview unavailable. Reload and check access.', 'Không thể xem thử. Tải lại và kiểm tra quyền.')}
+            </SettingsNote>
         );
     if (!result)
         return (
@@ -71,7 +63,7 @@ function Preview({ row, origin, vi }: Entry) {
             </p>
         );
     return (
-        <div className="space-y-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs">
+        <div className="space-y-2 text-xs">
             <p role="status" className="break-words text-[var(--text-primary)]">
                 {result.message}
             </p>
@@ -122,21 +114,26 @@ function DevelopmentCard({ row, origin, vi, reload }: Entry & { reload: () => vo
 
     return (
         <>
-            <article className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 text-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
+            <SettingsRow
+                icon={FlaskConical}
+                title={label}
+                meta={
+                    <>
                         <Badge variant="warning">DEV</Badge>
-                        <h4 className="break-all font-semibold text-[var(--text-primary)]">{label}</h4>
-                        <Badge variant={row.installed ? 'success' : 'default'}>
+                        <span className="text-xs font-normal text-[var(--text-muted)]">
                             {row.installed
                                 ? t('Installed for testing', 'Đã cài để thử')
                                 : t('Not installed', 'Chưa cài')}
-                        </Badge>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
+                        </span>
+                    </>
+                }
+                description={<span className="font-mono text-[11px] break-all">SHA-256: {row.digest}</span>}
+                actions={
+                    <>
                         <Button
                             type="button"
                             size="sm"
+                            className="max-sm:h-11"
                             disabled={pending}
                             variant="outline"
                             onClick={() => setConfirmOpen(true)}
@@ -147,6 +144,8 @@ function DevelopmentCard({ row, origin, vi, reload }: Entry & { reload: () => vo
                             <Button
                                 type="button"
                                 size="sm"
+                                variant="outline"
+                                className="max-sm:h-11"
                                 disabled={pending || !canPreview}
                                 aria-expanded={preview && canPreview}
                                 onClick={() => setPreview(!preview)}
@@ -154,40 +153,31 @@ function DevelopmentCard({ row, origin, vi, reload }: Entry & { reload: () => vo
                                 {preview ? t('Close preview', 'Đóng bản xem thử') : t('Preview', 'Xem thử')}
                             </Button>
                         )}
-                    </div>
-                </div>
-                <code className="block break-all rounded bg-[var(--bg-subtle)] px-2 py-1 font-mono text-[11px] text-[var(--text-muted)]">
-                    SHA-256: {row.digest}
-                </code>
-                {failed && (
-                    <p
-                        role="alert"
-                        className="flex items-center gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
-                    >
-                        <ShieldAlert className="size-3.5 shrink-0" />
-                        <span>
+                    </>
+                }
+            >
+                <div className="mt-2 space-y-2 empty:hidden sm:pl-12">
+                    {failed && (
+                        <SettingsNote role="alert" icon={ShieldAlert} tone="danger">
                             {t(
                                 'Change not confirmed. Reload to verify.',
                                 'Chưa xác nhận thay đổi. Tải lại để kiểm tra.',
                             )}
-                        </span>
-                    </p>
-                )}
-                {row.installed && !canPreview && (
-                    <p className="flex items-center gap-2 rounded-md border border-[var(--warning-fg)]/25 bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-fg)]">
-                        <AlertTriangle className="size-3.5 shrink-0" />
-                        <span>
+                        </SettingsNote>
+                    )}
+                    {row.installed && !canPreview && (
+                        <SettingsNote icon={AlertTriangle} tone="warning">
                             {t(
                                 'Configure a separate HTTPS origin to preview this panel.',
                                 'Cần cấu hình địa chỉ HTTPS tách biệt để xem thử bảng này.',
                             )}
-                        </span>
-                    </p>
-                )}
-                {preview && row.installed && canPreview && (
-                    <Preview key={[row.revision, row.digest, origin].join(':')} row={row} origin={origin} vi={vi} />
-                )}
-            </article>
+                        </SettingsNote>
+                    )}
+                    {preview && row.installed && canPreview && (
+                        <Preview key={[row.revision, row.digest, origin].join(':')} row={row} origin={origin} vi={vi} />
+                    )}
+                </div>
+            </SettingsRow>
 
             <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
                 <AlertDialogContent>
@@ -195,7 +185,7 @@ function DevelopmentCard({ row, origin, vi, reload }: Entry & { reload: () => vo
                         <AlertDialogTitle>{action}?</AlertDialogTitle>
                         <AlertDialogDescription>{label}</AlertDialogDescription>
                     </AlertDialogHeader>
-                    <code className="block break-all rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 font-mono text-xs text-[var(--text-secondary)]">
+                    <code className="block font-mono break-all text-xs text-[var(--text-secondary)]">
                         SHA-256: {row.digest}
                     </code>
                     <AlertDialogFooter>
@@ -234,20 +224,15 @@ export function DevelopmentApps({
     if (!rows.length) return null;
     const t = local(vi);
     return (
-        <section className="space-y-3 rounded-lg border border-[var(--warning-fg)]/25 bg-[var(--warning-bg)]/35 p-4">
-            <div className="space-y-1">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-                    <FlaskConical className="size-4 text-[var(--warning-fg)]" />
-                    <span>{t('Development builds', 'Bản phát triển')}</span>
-                </h3>
-                <p className="text-xs text-[var(--text-muted)]">
-                    {t(
-                        'Unsigned builds for this organization only. Previews refresh when a new build arrives. Sign and submit a separate package to release.',
-                        'Gói chưa ký chỉ dành cho tổ chức này. Bản xem thử tự cập nhật khi có bản mới. Muốn phát hành, hãy ký và gửi một gói riêng.',
-                    )}
-                </p>
-            </div>
-            <div className="space-y-2.5">
+        <SettingsCard
+            title={t('Development builds', 'Bản phát triển')}
+            count={rows.length}
+            description={t(
+                'Unsigned builds for this organization only. Previews refresh when a new build arrives. Sign and submit a separate package to release.',
+                'Gói chưa ký chỉ dành cho tổ chức này. Bản xem thử tự cập nhật khi có bản mới. Muốn phát hành, hãy ký và gửi một gói riêng.',
+            )}
+        >
+            <SettingsRows>
                 {rows.map((row) => (
                     <DevelopmentCard
                         key={[org, row.app, row.installed, row.has_panel, data.developmentPanelOrigin].join(':')}
@@ -257,7 +242,7 @@ export function DevelopmentApps({
                         reload={reload}
                     />
                 ))}
-            </div>
-        </section>
+            </SettingsRows>
+        </SettingsCard>
     );
 }

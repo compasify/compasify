@@ -1,23 +1,21 @@
 import { Head, router, usePage } from '@inertiajs/react';
-import {
-    AlertTriangle,
-    Box,
-    ChevronDown,
-    Cpu,
-    Database,
-    KeyRound,
-    Layers,
-    PackageCheck,
-    RefreshCw,
-    Server,
-    Shield,
-    ShieldAlert,
-    Trash2,
-} from 'lucide-react';
+import { AlertTriangle, Box, KeyRound, Layers, PackageCheck, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { SettingsDisclosure, SettingsGroup } from '@/components/admin/SettingsParts';
+import { StatTile } from '@/components/admin/StatTile';
 import { OutboundAccess } from '@/components/integrations/OutboundAccess';
 import { SystemPackages } from '@/components/integrations/SystemPackages';
 import { TestCasesRetention } from '@/components/integrations/TestCasesRetention';
+import {
+    SettingsBody,
+    SettingsCard,
+    SettingsEmpty,
+    SettingsField,
+    SettingsNote,
+    SettingsRow,
+    SettingsRows,
+    SettingsTable,
+} from '@/components/settings/SettingsPrimitives';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -30,9 +28,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { useTranslation } from '@/i18n';
 import { SystemSettingsLayout } from '@/layouts/SystemSettingsLayout';
 import { httpAvailable, requestsHttp } from '@/lib/appHttp';
@@ -125,6 +121,18 @@ function releaseBadgeVariant(state: string): 'success' | 'primary' | 'warning' |
     return 'default';
 }
 
+function Rights({ items }: { items: string[] }) {
+    return (
+        <div className="flex flex-wrap gap-1.5">
+            {items.map((item) => (
+                <Badge key={item} variant="outline" className="font-mono text-[11px] break-all">
+                    {item}
+                </Badge>
+            ))}
+        </div>
+    );
+}
+
 export function SystemCard({ item, vi }: { item: SystemProduct; vi: boolean }) {
     const t = local(vi);
     const { product: p, releases, policy, progress, installed } = item;
@@ -189,76 +197,107 @@ export function SystemCard({ item, vi }: { item: SystemProduct; vi: boolean }) {
 
     return (
         <>
-            <Card className="overflow-hidden">
-                <fieldset className="m-0 min-w-0 border-0 p-0" disabled={busy}>
-                    {/* Card Header */}
-                    <CardHeader className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 pb-4">
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div className="min-w-0 space-y-1.5">
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <PackageCheck className="size-4 shrink-0 text-[var(--accent-fg)]" />
-                                    <CardTitle className="text-base">{p.name ?? p.app}</CardTitle>
-                                    {p.name && p.name !== p.app && (
-                                        <Badge variant="default" className="font-mono text-[11px]">
-                                            {p.app}
-                                        </Badge>
-                                    )}
-                                    <Badge variant="outline">{p.publisher}</Badge>
-                                    <Badge variant={p.distributing ? 'success' : 'default'}>
-                                        {p.distributing ? `#${p.offered}` : t('Closed', 'Đã đóng')}
-                                    </Badge>
-                                    {p.dropping && (
-                                        <Badge variant="danger">{t('Drop pending', 'Đang chờ xóa lược đồ')}</Badge>
-                                    )}
-                                </div>
-                                <p className="text-xs text-[var(--text-muted)]">
-                                    {t('Offered release', 'Bản phân phối')}:{' '}
-                                    <span className="font-medium text-[var(--text-secondary)]">
-                                        {p.distributing ? '#' + p.offered : t('Closed', 'Đã đóng')}
-                                    </span>{' '}
-                                    · {t('Registrations', 'Bản cài')}:{' '}
-                                    <span className="font-medium text-[var(--text-secondary)]">{installed.length}</span>{' '}
-                                    · {t('Data regions', 'Vùng dữ liệu')}:{' '}
-                                    <span className="font-medium text-[var(--text-secondary)]">{item.regions}</span>
-                                </p>
-                            </div>
-                            {p.distributing && (
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => void send({ action: 'withdraw' })}
-                                >
-                                    {t('Close new installs', 'Ngừng phân phối')}
-                                </Button>
+            <fieldset className="min-w-0 border-0 p-0" disabled={busy}>
+                <SettingsCard
+                    title={p.name ?? p.app}
+                    badges={p.dropping && <Badge variant="danger">{t('Drop pending', 'Đang chờ xóa lược đồ')}</Badge>}
+                    description={
+                        <>
+                            {p.name && p.name !== p.app && (
+                                <>
+                                    <code className="font-mono text-[11px]">{p.app}</code> ·{' '}
+                                </>
                             )}
-                        </div>
-                    </CardHeader>
-
-                    <CardContent className="space-y-5 pt-5 text-sm">
-                        {failed && (
-                            <p
-                                role="alert"
-                                className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-xs text-[var(--danger-fg)]"
+                            {p.publisher} · {t('Offered release', 'Bản phân phối')}:{' '}
+                            {p.distributing ? '#' + p.offered : t('Closed', 'Đã đóng')} ·{' '}
+                            {t('Registrations', 'Bản cài')}: {installed.length} · {t('Data regions', 'Vùng dữ liệu')}:{' '}
+                            {item.regions}
+                        </>
+                    }
+                    action={
+                        p.distributing && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => void send({ action: 'withdraw' })}
                             >
-                                <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-                                <span>
-                                    {t(
-                                        'Check the selection and reload before retrying.',
-                                        'Kiểm tra lựa chọn và tải lại trước khi thử lại.',
-                                    )}
-                                </span>
-                            </p>
-                        )}
-
-                        {/* Distribution target scope */}
-                        <div className="max-w-sm space-y-1.5">
-                            <Label htmlFor={`target-org-${p.app}`} className="text-xs text-[var(--text-secondary)]">
+                                {t('Close new installs', 'Ngừng phân phối')}
+                            </Button>
+                        )
+                    }
+                >
+                    {failed && (
+                        <SettingsBody>
+                            <SettingsNote icon={ShieldAlert} tone="danger" role="alert">
                                 {t(
-                                    'Organization ID for distribution (blank = all)',
-                                    'ID tổ chức được cài (để trống = tất cả)',
+                                    'Check the selection and reload before retrying.',
+                                    'Kiểm tra lựa chọn và tải lại trước khi thử lại.',
                                 )}
-                            </Label>
+                            </SettingsNote>
+                        </SettingsBody>
+                    )}
+
+                    {native && !releases.some((r) => r.digest === native.digest) && (
+                        <SettingsGroup
+                            title={
+                                <>
+                                    native · {native.version} ·{' '}
+                                    {t(
+                                        'Self-build, publisher not verified',
+                                        'Tự biên dịch, chưa xác minh nhà phát hành',
+                                    )}
+                                </>
+                            }
+                            className="space-y-3 text-xs"
+                        >
+                            <code className="block font-mono text-[11px] break-all text-[var(--text-secondary)]">
+                                {native.digest}
+                            </code>
+                            {native.capabilities.length > 0 && <Rights items={native.capabilities} />}
+                            <SettingsNote icon={AlertTriangle} tone="warning">
+                                {t(
+                                    'Native code runs inside the server process. Review the source before approval.',
+                                    'Mã native chạy trong tiến trình máy chủ. Đọc mã nguồn trước khi duyệt.',
+                                )}
+                            </SettingsNote>
+                            {native.supported ? (
+                                <Button
+                                    size="sm"
+                                    type="button"
+                                    disabled={p.dropping}
+                                    onClick={() =>
+                                        openConfirm({
+                                            title: t('Approve native self-build?', 'Duyệt bản native tự biên dịch?'),
+                                            description: t(
+                                                'Approve only this build? Schema deployment still requires compasify migrate.',
+                                                'Chỉ duyệt bản này? Để triển khai lược đồ vẫn cần chạy compasify migrate.',
+                                            ),
+                                            confirmLabel: t('Approve this build', 'Duyệt bản này'),
+                                            onConfirm: () =>
+                                                void send({ action: 'approve_native', digest: native.digest }),
+                                        })
+                                    }
+                                >
+                                    {t('Approve this build', 'Duyệt bản này')}
+                                </Button>
+                            ) : (
+                                <p className="font-medium text-[var(--danger-fg)]">
+                                    {t('Unsupported host profile', 'Host chưa hỗ trợ cấu hình này')}
+                                </p>
+                            )}
+                        </SettingsGroup>
+                    )}
+
+                    <SettingsGroup title={t('Releases', 'Các phiên bản')}>
+                        <SettingsField
+                            id={`target-org-${p.app}`}
+                            className="max-w-sm"
+                            label={t(
+                                'Organization ID for distribution (blank = all)',
+                                'ID tổ chức được cài (để trống = tất cả)',
+                            )}
+                        >
                             <Input
                                 id={`target-org-${p.app}`}
                                 value={target}
@@ -267,494 +306,332 @@ export function SystemCard({ item, vi }: { item: SystemProduct; vi: boolean }) {
                                 min={1}
                                 placeholder={t('All organizations', 'Tất cả tổ chức')}
                             />
-                        </div>
-
-                        {/* Unapproved native self-build */}
-                        {native && !releases.some((r) => r.digest === native.digest) && (
-                            <section className="space-y-2.5 rounded-lg border border-[var(--warning-fg)]/30 bg-[var(--warning-bg)]/50 p-4 text-xs">
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <Cpu className="size-4 text-[var(--warning-fg)]" />
-                                    <h3 className="font-semibold text-[var(--text-primary)]">
-                                        native · {native.version} ·{' '}
-                                        {t(
-                                            'Self-build, publisher not verified',
-                                            'Tự biên dịch, chưa xác minh nhà phát hành',
-                                        )}
-                                    </h3>
-                                </div>
-                                <code className="block break-all rounded bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-secondary)]">
-                                    {native.digest}
-                                </code>
-                                {native.capabilities.length > 0 && (
-                                    <div className="flex flex-wrap gap-1.5">
-                                        {native.capabilities.map((cap) => (
-                                            <Badge key={cap} variant="outline" className="font-mono text-[11px]">
-                                                {cap}
-                                            </Badge>
-                                        ))}
-                                    </div>
-                                )}
-                                <p className="text-[var(--warning-fg)]">
-                                    {t(
-                                        'Native code runs inside the server process. Review the source before approval.',
-                                        'Mã native chạy trong tiến trình máy chủ. Đọc mã nguồn trước khi duyệt.',
-                                    )}
-                                </p>
-                                {native.supported ? (
-                                    <Button
-                                        size="sm"
-                                        type="button"
-                                        disabled={p.dropping}
-                                        onClick={() =>
-                                            openConfirm({
-                                                title: t(
-                                                    'Approve native self-build?',
-                                                    'Duyệt bản native tự biên dịch?',
-                                                ),
-                                                description: t(
-                                                    'Approve only this build? Schema deployment still requires compasify migrate.',
-                                                    'Chỉ duyệt bản này? Để triển khai lược đồ vẫn cần chạy compasify migrate.',
-                                                ),
-                                                confirmLabel: t('Approve this build', 'Duyệt bản này'),
-                                                onConfirm: () =>
-                                                    void send({ action: 'approve_native', digest: native.digest }),
-                                            })
-                                        }
-                                    >
-                                        {t('Approve this build', 'Duyệt bản này')}
-                                    </Button>
-                                ) : (
-                                    <p className="font-medium text-[var(--danger-fg)]">
-                                        {t('Unsupported host profile', 'Host chưa hỗ trợ cấu hình này')}
-                                    </p>
-                                )}
-                            </section>
-                        )}
-
-                        {/* Releases list */}
-                        {releases.length > 0 && (
-                            <div className="space-y-3">
-                                <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    {t('Releases', 'Các phiên bản')} ({releases.length})
-                                </h3>
-                                <div className="space-y-2.5">
-                                    {releases.map((r) => (
-                                        <section
-                                            key={r.id}
-                                            className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-xs"
+                        </SettingsField>
+                    </SettingsGroup>
+                    {releases.length > 0 && (
+                        <SettingsRows>
+                            {releases.map((r) => (
+                                <SettingsRow
+                                    key={r.id}
+                                    title={`#${r.id} · ${r.manifest.version}`}
+                                    meta={
+                                        <Badge variant={releaseBadgeVariant(r.state)}>
+                                            {releaseState(r.state, vi)}
+                                        </Badge>
+                                    }
+                                    description={
+                                        <>
+                                            {r.runtime === 'wasm'
+                                                ? 'Wasm'
+                                                : r.runtime === 'native'
+                                                  ? 'Native'
+                                                  : r.runtime}{' '}
+                                            ·{' '}
+                                            {r.origin === 'self'
+                                                ? t(
+                                                      'Self-build, publisher not verified',
+                                                      'Tự biên dịch, chưa xác minh nhà phát hành',
+                                                  )
+                                                : r.origin === 'package'
+                                                  ? t('Signed package', 'Gói đã ký')
+                                                  : r.origin}{' '}
+                                            · {t('Approved by', 'Duyệt bởi')} #{r.approved_by}
+                                        </>
+                                    }
+                                    actions={
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            disabled={
+                                                !ready(r) ||
+                                                p.dropping ||
+                                                (target !== '' &&
+                                                    (!Number.isSafeInteger(Number(target)) || Number(target) < 1))
+                                            }
+                                            onClick={() =>
+                                                void send({
+                                                    action: 'distribute',
+                                                    release: r.id,
+                                                    target_org: target === '' ? null : Number(target),
+                                                })
+                                            }
                                         >
-                                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                                <div className="flex flex-wrap items-center gap-2">
-                                                    <h4 className="text-sm font-semibold text-[var(--text-primary)]">
-                                                        #{r.id} · {r.manifest.version}
-                                                    </h4>
-                                                    <Badge variant={releaseBadgeVariant(r.state)}>
-                                                        {releaseState(r.state, vi)}
-                                                    </Badge>
-                                                    <Badge variant="outline" className="font-mono text-[11px]">
-                                                        {r.runtime}
-                                                    </Badge>
-                                                    <Badge variant="default" className="text-[11px]">
-                                                        {r.origin}
-                                                    </Badge>
-                                                </div>
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    disabled={
-                                                        !ready(r) ||
-                                                        p.dropping ||
-                                                        (target !== '' &&
-                                                            (!Number.isSafeInteger(Number(target)) ||
-                                                                Number(target) < 1))
-                                                    }
-                                                    onClick={() =>
-                                                        void send({
-                                                            action: 'distribute',
-                                                            release: r.id,
-                                                            target_org: target === '' ? null : Number(target),
-                                                        })
-                                                    }
-                                                >
-                                                    {t('Offer for new installs', 'Phân phối cho bản cài mới')}
-                                                </Button>
-                                            </div>
-
-                                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[var(--text-secondary)]">
-                                                <span>
-                                                    {t('Approved by', 'Duyệt bởi')} #{r.approved_by}
-                                                </span>
-                                                {r.manifest.capabilities.length > 0 && (
-                                                    <span className="flex flex-wrap items-center gap-1">
-                                                        {r.manifest.capabilities.map((cap) => (
-                                                            <Badge
-                                                                key={cap}
-                                                                variant="outline"
-                                                                className="font-mono text-[11px]"
-                                                            >
-                                                                {cap}
-                                                            </Badge>
-                                                        ))}
-                                                    </span>
-                                                )}
-                                            </div>
-
-                                            {r.in_binary === false && (
-                                                <p className="flex items-center gap-2 rounded-md border border-[var(--warning-fg)]/25 bg-[var(--warning-bg)] px-3 py-1.5 text-[var(--warning-fg)]">
-                                                    <AlertTriangle className="size-3.5 shrink-0" />
-                                                    <span>
-                                                        {t(
-                                                            'Not included in this server build. Data is retained.',
-                                                            'Máy chủ thiếu bản native này. Dữ liệu vẫn được giữ.',
-                                                        )}
-                                                    </span>
-                                                </p>
-                                            )}
-                                            {r.origin === 'self' && (
-                                                <p className="text-[var(--warning-fg)]">
-                                                    {t(
-                                                        'Self-build, publisher not verified',
-                                                        'Tự biên dịch, chưa xác minh nhà phát hành',
-                                                    )}
-                                                </p>
-                                            )}
-                                            {r.in_binary && r.state === 'approved' && (
-                                                <p className="text-[var(--text-muted)]">
-                                                    {t(
-                                                        'Awaiting deployment: compasify migrate',
-                                                        'Chờ triển khai: compasify migrate',
-                                                    )}
-                                                </p>
-                                            )}
-
-                                            <OutboundAccess
-                                                label={'#' + r.id}
-                                                vi={vi}
-                                                rights={r.manifest.capabilities}
-                                                rules={r.manifest.outbound}
-                                                available={httpAvailable(
-                                                    r.manifest.capabilities,
-                                                    r.manifest.outbound,
-                                                    r.http_supported,
-                                                )}
-                                            />
-
-                                            <code className="block break-all rounded bg-[var(--bg-subtle)] px-2 py-1 font-mono text-[11px] text-[var(--text-muted)]">
-                                                {r.digest}
-                                            </code>
-                                        </section>
-                                    ))}
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Installed releases and rollback */}
-                        <details className="group rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)]">
-                            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-medium text-[var(--text-primary)] select-none hover:bg-[var(--bg-hover)]/50">
-                                <span className="flex items-center gap-2">
-                                    <Server className="size-3.5 text-[var(--accent-fg)]" />
-                                    <span>
-                                        {t('Installed releases and rollback', 'Bản đang dùng và khôi phục phiên bản')}
-                                    </span>
-                                </span>
-                                <span className="flex items-center gap-2">
-                                    <Badge variant="default">{installed.length}</Badge>
-                                    <ChevronDown className="size-4 text-[var(--text-muted)] transition-transform group-open:rotate-180" />
-                                </span>
-                            </summary>
-                            <div className="border-t border-[var(--border-subtle)] p-3">
-                                {installed.length === 0 ? (
-                                    <p className="py-2 text-center text-xs text-[var(--text-muted)]">
-                                        {t('No active installations.', 'Chưa có bản cài đặt nào.')}
-                                    </p>
-                                ) : (
-                                    <div className="divide-y divide-[var(--border-subtle)]">
-                                        {installed.map((b) => (
-                                            <div
-                                                key={b.installation}
-                                                className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs first:pt-0 last:pb-0"
-                                            >
-                                                <div className="flex flex-wrap items-center gap-2">
-                                                    <span className="font-medium text-[var(--text-primary)]">
-                                                        {t('Organization', 'Tổ chức')} {b.org} / {b.scope || '—'}
-                                                    </span>
-                                                    <Badge variant="outline" className="font-mono text-[11px]">
-                                                        #{b.release}
-                                                    </Badge>
-                                                    <Badge variant={b.enabled ? 'success' : 'default'}>
-                                                        {b.enabled ? t('Enabled', 'Đang bật') : t('Off', 'Tắt')}
-                                                    </Badge>
-                                                </div>
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                    {b.policy ? (
-                                                        <Badge variant="primary">
-                                                            {t('Managed by policy', 'Theo chính sách')}
-                                                        </Badge>
-                                                    ) : (
-                                                        releases
-                                                            .filter((r) => ready(r) && r.id !== b.release)
-                                                            .map((r) => (
-                                                                <Button
-                                                                    key={r.id}
-                                                                    type="button"
-                                                                    size="sm"
-                                                                    variant="outline"
-                                                                    onClick={() =>
-                                                                        openConfirm({
-                                                                            title: t(
-                                                                                'Switch release?',
-                                                                                'Chuyển phiên bản?',
-                                                                            ),
-                                                                            description: t(
-                                                                                'Switch release? New rights will require tenant approval.',
-                                                                                'Đổi bản? Quyền mới cần tổ chức chấp thuận.',
-                                                                            ),
-                                                                            confirmLabel: `${t('Switch to', 'Đổi sang')} #${r.id}`,
-                                                                            onConfirm: () =>
-                                                                                void send({
-                                                                                    action: 'switch',
-                                                                                    installation: b.installation,
-                                                                                    generation: b.generation,
-                                                                                    release: r.id,
-                                                                                }),
-                                                                        })
-                                                                    }
-                                                                >
-                                                                    {t('Switch to', 'Đổi sang')} #{r.id} ·{' '}
-                                                                    {r.manifest.version}
-                                                                </Button>
-                                                            ))
-                                                    )}
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        </details>
-
-                        {/* Organization Policy */}
-                        <section className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-xs">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-                                    <Shield className="size-4 text-[var(--accent-fg)]" />
-                                    <span>{t('Organization policy', 'Chính sách toàn hệ thống')}</span>
-                                </h3>
-                                {policy && (
-                                    <Badge variant={policy.mode === 'required' ? 'primary' : 'default'}>
-                                        {releaseState(policy.mode, vi)} · #{policy.release}
-                                    </Badge>
-                                )}
-                            </div>
-
-                            {policy && (
-                                <div className="space-y-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5">
-                                    <p className="text-[var(--text-secondary)]">
-                                        {releaseState(policy.mode, vi)} · #{policy.release} ·{' '}
-                                        {t('Approved by', 'Duyệt bởi')} #{policy.actor} · {t('Executor', 'Người chạy')}{' '}
-                                        #{policy.executor}
-                                    </p>
-
-                                    <div className="flex flex-wrap gap-2">
-                                        <Badge variant="success">
-                                            {t('Applied', 'Đã áp dụng')}:{' '}
-                                            {progress.filter((x) => x.outcome === 'applied').length}
-                                        </Badge>
-                                        <Badge variant={conflicts.length > 0 ? 'warning' : 'default'}>
-                                            {t('Needs a decision', 'Cần quyết định')}: {conflicts.length}
-                                        </Badge>
-                                        <Badge variant="outline">
-                                            {t('Skipped', 'Bỏ qua')}:{' '}
-                                            {progress.filter((x) => x.outcome === 'skipped').length}
-                                        </Badge>
-                                    </div>
-
-                                    {policy.failed_org !== null && (
-                                        <p
-                                            role="alert"
-                                            className="flex items-center gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-[var(--danger-fg)]"
-                                        >
-                                            <ShieldAlert className="size-3.5 shrink-0" />
-                                            <span>
-                                                {t('Failed at organization', 'Lỗi tại tổ chức')} #{policy.failed_org}
-                                            </span>
-                                        </p>
-                                    )}
-
-                                    {!policy.done && (
-                                        <Button type="button" size="sm" onClick={() => void send({ action: 'resume' })}>
-                                            {t('Resume batch', 'Chạy tiếp lô')}
+                                            {t('Offer for new installs', 'Phân phối cho bản cài mới')}
                                         </Button>
-                                    )}
+                                    }
+                                >
+                                    <div className="mt-3 space-y-3 text-xs">
+                                        {r.manifest.capabilities.length > 0 && (
+                                            <Rights items={r.manifest.capabilities} />
+                                        )}
+                                        {r.in_binary === false && (
+                                            <SettingsNote icon={AlertTriangle} tone="warning">
+                                                {t(
+                                                    'Not included in this server build. Data is retained.',
+                                                    'Máy chủ thiếu bản native này. Dữ liệu vẫn được giữ.',
+                                                )}
+                                            </SettingsNote>
+                                        )}
+                                        {r.in_binary && r.state === 'approved' && (
+                                            <p className="text-[var(--text-muted)]">
+                                                {t(
+                                                    'Awaiting deployment: compasify migrate',
+                                                    'Chờ triển khai: compasify migrate',
+                                                )}
+                                            </p>
+                                        )}
+                                        <OutboundAccess
+                                            label={'#' + r.id}
+                                            vi={vi}
+                                            rights={r.manifest.capabilities}
+                                            rules={r.manifest.outbound}
+                                            available={httpAvailable(
+                                                r.manifest.capabilities,
+                                                r.manifest.outbound,
+                                                r.http_supported,
+                                            )}
+                                        />
 
-                                    {conflicts.length > 0 && (
-                                        <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5">
-                                            {conflicts.map((x) => (
-                                                <div
-                                                    key={x.org}
-                                                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2"
-                                                >
-                                                    <span className="font-medium text-[var(--text-primary)]">
-                                                        #{x.org} · {releaseState(x.outcome, vi)}
-                                                    </span>
+                                        <code className="block font-mono text-[11px] break-all text-[var(--text-muted)]">
+                                            {r.digest}
+                                        </code>
+                                    </div>
+                                </SettingsRow>
+                            ))}
+                        </SettingsRows>
+                    )}
+
+                    <SettingsDisclosure
+                        title={t('Installed releases and rollback', 'Bản đang dùng và khôi phục phiên bản')}
+                        badges={<Badge>{installed.length}</Badge>}
+                    >
+                        {installed.length === 0 ? (
+                            <SettingsEmpty>{t('No active installations.', 'Chưa có bản cài đặt nào.')}</SettingsEmpty>
+                        ) : (
+                            <SettingsRows>
+                                {installed.map((b) => (
+                                    <SettingsRow
+                                        key={b.installation}
+                                        title={
+                                            <>
+                                                {t('Organization', 'Tổ chức')} {b.org} / {b.scope || '—'}
+                                            </>
+                                        }
+                                        meta={!b.enabled && <Badge>{t('Off', 'Tắt')}</Badge>}
+                                        description={
+                                            <>
+                                                {t('Release', 'Phiên bản')} #{b.release}
+                                                {b.policy && ' · ' + t('Managed by policy', 'Theo chính sách')}
+                                            </>
+                                        }
+                                        actions={
+                                            !b.policy &&
+                                            releases
+                                                .filter((r) => ready(r) && r.id !== b.release)
+                                                .map((r) => (
                                                     <Button
+                                                        key={r.id}
                                                         type="button"
                                                         size="sm"
                                                         variant="outline"
-                                                        disabled={!p.distributing || !removable || x.revision === null}
                                                         onClick={() =>
                                                             openConfirm({
-                                                                title: t('Resolve conflict?', 'Xử lý xung đột?'),
+                                                                title: t('Switch release?', 'Chuyển phiên bản?'),
                                                                 description: t(
-                                                                    'Override the block or adopt the existing app for this organization?',
-                                                                    'Bỏ chặn hoặc liên kết bản cài hiện tại của tổ chức này?',
+                                                                    'Switch release? New rights will require tenant approval.',
+                                                                    'Đổi bản? Quyền mới cần tổ chức chấp thuận.',
                                                                 ),
-                                                                confirmLabel: t('Resolve explicitly', 'Áp dụng riêng'),
+                                                                confirmLabel: `${t('Switch to', 'Đổi sang')} #${r.id}`,
                                                                 onConfirm: () =>
                                                                     void send({
-                                                                        action: 'resolve',
-                                                                        org: x.org,
-                                                                        org_revision: x.revision,
+                                                                        action: 'switch',
+                                                                        installation: b.installation,
+                                                                        generation: b.generation,
+                                                                        release: r.id,
                                                                     }),
                                                             })
                                                         }
                                                     >
-                                                        {t('Resolve explicitly', 'Áp dụng riêng')}
+                                                        {t('Switch to', 'Đổi sang')} #{r.id} · {r.manifest.version}
                                                     </Button>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
+                                                ))
+                                        }
+                                    />
+                                ))}
+                            </SettingsRows>
+                        )}
+                    </SettingsDisclosure>
 
-                                    {removable && (
-                                        <div className="flex flex-wrap gap-2 border-t border-[var(--border-subtle)] pt-3">
-                                            {[false, true].map((uninstall) => (
+                    <SettingsGroup title={t('Organization policy', 'Chính sách toàn hệ thống')} className="text-xs">
+                        {policy && (
+                            <>
+                                <p className="text-[var(--text-secondary)]">
+                                    {releaseState(policy.mode, vi)} · #{policy.release} · {t('Applied', 'Đã áp dụng')}:{' '}
+                                    {progress.filter((x) => x.outcome === 'applied').length} ·{' '}
+                                    <span className={conflicts.length > 0 ? 'text-[var(--warning-fg)]' : undefined}>
+                                        {t('Needs a decision', 'Cần quyết định')}: {conflicts.length}
+                                    </span>{' '}
+                                    · {t('Skipped', 'Bỏ qua')}: {progress.filter((x) => x.outcome === 'skipped').length}
+                                </p>
+                                {policy.failed_org !== null && (
+                                    <SettingsNote icon={ShieldAlert} tone="danger" role="alert">
+                                        {t('Failed at organization', 'Lỗi tại tổ chức')} #{policy.failed_org}
+                                    </SettingsNote>
+                                )}
+                                {!policy.done && (
+                                    <Button type="button" size="sm" onClick={() => void send({ action: 'resume' })}>
+                                        {t('Resume batch', 'Chạy tiếp lô')}
+                                    </Button>
+                                )}
+
+                                {conflicts.length > 0 && (
+                                    <ul className="-mx-5 divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                                        {conflicts.map((x) => (
+                                            <li
+                                                key={x.org}
+                                                className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5"
+                                            >
+                                                <span className="font-medium text-[var(--text-primary)]">
+                                                    {t('Organization', 'Tổ chức')} #{x.org} ·{' '}
+                                                    {releaseState(x.outcome, vi)}
+                                                </span>
                                                 <Button
-                                                    key={String(uninstall)}
                                                     type="button"
                                                     size="sm"
                                                     variant="outline"
-                                                    className={
-                                                        uninstall
-                                                            ? 'text-[var(--danger-fg)] hover:border-[var(--danger-fg)]/40 hover:bg-[var(--danger-bg)]'
-                                                            : undefined
-                                                    }
+                                                    disabled={!p.distributing || !removable || x.revision === null}
                                                     onClick={() =>
                                                         openConfirm({
-                                                            title: t('Remove policy?', 'Gỡ chính sách?'),
+                                                            title: t('Resolve conflict?', 'Xử lý xung đột?'),
                                                             description: t(
-                                                                'Remove this policy? Application data will be retained.',
-                                                                'Gỡ chính sách này? Dữ liệu ứng dụng được giữ lại.',
+                                                                'Override the block or adopt the existing app for this organization?',
+                                                                'Bỏ chặn hoặc liên kết bản cài hiện tại của tổ chức này?',
                                                             ),
-                                                            confirmLabel: uninstall
-                                                                ? t(
-                                                                      'Uninstall all linked apps',
-                                                                      'Gỡ toàn bộ bản liên kết',
-                                                                  )
-                                                                : t(
-                                                                      'Transfer to organizations',
-                                                                      'Chuyển thành bản thường',
-                                                                  ),
-                                                            destructive: uninstall,
+                                                            confirmLabel: t('Resolve explicitly', 'Áp dụng riêng'),
                                                             onConfirm: () =>
-                                                                void send({ action: 'remove_policy', uninstall }),
+                                                                void send({
+                                                                    action: 'resolve',
+                                                                    org: x.org,
+                                                                    org_revision: x.revision,
+                                                                }),
                                                         })
                                                     }
                                                 >
-                                                    {uninstall
-                                                        ? t('Uninstall all linked apps', 'Gỡ toàn bộ bản liên kết')
-                                                        : t('Transfer to organizations', 'Chuyển thành bản thường')}
+                                                    {t('Resolve explicitly', 'Áp dụng riêng')}
                                                 </Button>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-
-                            {offer &&
-                                p.distributing &&
-                                p.target_org === null &&
-                                ready(offer) &&
-                                (!policy || removable) && (
-                                    <div className="space-y-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5">
-                                        <p className="text-[var(--text-secondary)]">
-                                            <span className="font-medium text-[var(--text-primary)]">
-                                                {t('Release', 'Phiên bản')} #{offer.id}:
-                                            </span>{' '}
-                                            {offer.manifest.capabilities.join(', ') || '—'}
-                                        </p>
-
-                                        <div className="space-y-2">
-                                            <label className="flex cursor-pointer items-center gap-2 text-[var(--text-primary)]">
-                                                <input
-                                                    type="checkbox"
-                                                    className="size-4 rounded border-[var(--border-default)] accent-[var(--accent-primary)]"
-                                                    checked={required}
-                                                    onChange={(e) => setRequired(e.target.checked)}
-                                                />{' '}
-                                                {t('Required (configuration only)', 'Bắt buộc (chỉ cấu hình)')}
-                                            </label>
-
-                                            <label className="flex cursor-pointer items-start gap-2 text-[var(--text-primary)]">
-                                                <input
-                                                    type="checkbox"
-                                                    className="mt-0.5 size-4 rounded border-[var(--border-default)] accent-[var(--accent-primary)]"
-                                                    disabled={!autoAllowed}
-                                                    checked={auto && autoAllowed}
-                                                    onChange={(e) => setAuto(e.target.checked)}
-                                                />{' '}
-                                                {t(
-                                                    'Approve requested rights. Only app-local data can auto-enable; other rights require tenant consent.',
-                                                    'Duyệt quyền yêu cầu. Chỉ tự bật với dữ liệu riêng của app; quyền rộng hơn cần tổ chức duyệt.',
-                                                )}
-                                            </label>
-                                        </div>
-
-                                        <div className="space-y-1.5">
-                                            <Label
-                                                htmlFor={`policy-defaults-${p.app}`}
-                                                className="text-xs text-[var(--text-secondary)]"
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                                {removable && (
+                                    <div className="flex flex-wrap gap-2">
+                                        {[false, true].map((uninstall) => (
+                                            <Button
+                                                key={String(uninstall)}
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                className={
+                                                    uninstall
+                                                        ? 'text-[var(--danger-fg)] hover:border-[var(--danger-fg)]/40 hover:bg-[var(--danger-bg)]'
+                                                        : undefined
+                                                }
+                                                onClick={() =>
+                                                    openConfirm({
+                                                        title: t('Remove policy?', 'Gỡ chính sách?'),
+                                                        description: t(
+                                                            'Remove this policy? Application data will be retained.',
+                                                            'Gỡ chính sách này? Dữ liệu ứng dụng được giữ lại.',
+                                                        ),
+                                                        confirmLabel: uninstall
+                                                            ? t('Uninstall all linked apps', 'Gỡ toàn bộ bản liên kết')
+                                                            : t('Transfer to organizations', 'Chuyển thành bản thường'),
+                                                        destructive: uninstall,
+                                                        onConfirm: () =>
+                                                            void send({ action: 'remove_policy', uninstall }),
+                                                    })
+                                                }
                                             >
-                                                {t(
-                                                    'Default settings: JSON flags and integers only',
-                                                    'Cấu hình mặc định: JSON chỉ gồm cờ và số nguyên',
-                                                )}
-                                            </Label>
-                                            <Input
-                                                id={`policy-defaults-${p.app}`}
-                                                className="font-mono text-xs"
-                                                value={defaults}
-                                                onChange={(e) => setDefaults(e.target.value)}
-                                            />
-                                        </div>
-
-                                        <Button type="button" size="sm" onClick={requestSavePolicy}>
-                                            {t('Apply to every organization', 'Áp dụng cho mọi tổ chức')}
-                                        </Button>
+                                                {uninstall
+                                                    ? t('Uninstall all linked apps', 'Gỡ toàn bộ bản liên kết')
+                                                    : t('Transfer to organizations', 'Chuyển thành bản thường')}
+                                            </Button>
+                                        ))}
                                     </div>
                                 )}
+                            </>
+                        )}
 
-                            {!policy && !(offer && p.distributing && p.target_org === null && ready(offer)) && (
-                                <p className="text-[var(--text-muted)]">
-                                    {t(
-                                        'Distribute a ready release to all organizations to configure a system-wide policy.',
-                                        'Phân phối một phiên bản sẵn sàng tới tất cả tổ chức để cấu hình chính sách toàn hệ thống.',
-                                    )}
+                        {offer && p.distributing && p.target_org === null && ready(offer) && (!policy || removable) && (
+                            <>
+                                <p className="text-[var(--text-secondary)] wrap-anywhere">
+                                    {t('Release', 'Phiên bản')} #{offer.id}:{' '}
+                                    {offer.manifest.capabilities.join(', ') || '—'}
                                 </p>
-                            )}
-                        </section>
+                                <div className="space-y-2">
+                                    <label className="flex cursor-pointer items-center gap-2 text-[var(--text-primary)]">
+                                        <input
+                                            type="checkbox"
+                                            className="size-4 rounded border-[var(--border-default)] accent-[var(--accent-primary)]"
+                                            checked={required}
+                                            onChange={(e) => setRequired(e.target.checked)}
+                                        />{' '}
+                                        {t('Required (configuration only)', 'Bắt buộc (chỉ cấu hình)')}
+                                    </label>
 
-                        {/* Schema lifecycle / Danger zone */}
-                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 px-4 py-3 text-xs">
-                            <p className="flex items-center gap-2 text-[var(--text-muted)]">
-                                <Database className="size-3.5 shrink-0" />
-                                <span>
-                                    {t(
-                                        'The host verifies requests before changes to the shared schema.',
-                                        'Host kiểm tra yêu cầu trước khi thay đổi lược đồ dùng chung.',
+                                    <label className="flex cursor-pointer items-start gap-2 text-[var(--text-primary)]">
+                                        <input
+                                            type="checkbox"
+                                            className="mt-0.5 size-4 rounded border-[var(--border-default)] accent-[var(--accent-primary)]"
+                                            disabled={!autoAllowed}
+                                            checked={auto && autoAllowed}
+                                            onChange={(e) => setAuto(e.target.checked)}
+                                        />{' '}
+                                        {t(
+                                            'Approve requested rights. Only app-local data can auto-enable; other rights require tenant consent.',
+                                            'Duyệt quyền yêu cầu. Chỉ tự bật với dữ liệu riêng của app; quyền rộng hơn cần tổ chức duyệt.',
+                                        )}
+                                    </label>
+                                </div>
+
+                                <SettingsField
+                                    id={`policy-defaults-${p.app}`}
+                                    label={t(
+                                        'Default settings: JSON flags and integers only',
+                                        'Cấu hình mặc định: JSON chỉ gồm cờ và số nguyên',
                                     )}
-                                </span>
+                                >
+                                    <Input
+                                        id={`policy-defaults-${p.app}`}
+                                        className="font-mono text-xs"
+                                        value={defaults}
+                                        onChange={(e) => setDefaults(e.target.value)}
+                                    />
+                                </SettingsField>
+                                <Button type="button" size="sm" onClick={requestSavePolicy}>
+                                    {t('Apply to every organization', 'Áp dụng cho mọi tổ chức')}
+                                </Button>
+                            </>
+                        )}
+
+                        {!policy && !(offer && p.distributing && p.target_org === null && ready(offer)) && (
+                            <p className="text-[var(--text-muted)]">
+                                {t(
+                                    'Distribute a ready release to all organizations to configure a system-wide policy.',
+                                    'Phân phối một phiên bản sẵn sàng tới tất cả tổ chức để cấu hình chính sách toàn hệ thống.',
+                                )}
                             </p>
+                        )}
+                    </SettingsGroup>
+
+                    {(p.dropping || p.app === 'test-cases') && (
+                        <SettingsGroup
+                            title={t('Shared schema', 'Lược đồ dùng chung')}
+                            description={t(
+                                'The host verifies requests before changes to the shared schema.',
+                                'Host kiểm tra yêu cầu trước khi thay đổi lược đồ dùng chung.',
+                            )}
+                        >
                             {p.dropping ? (
                                 <div className="flex flex-wrap items-center gap-2">
                                     <Button
@@ -801,10 +678,10 @@ export function SystemCard({ item, vi }: { item: SystemProduct; vi: boolean }) {
                                     {t('Request schema deletion', 'Yêu cầu xóa lược đồ')}
                                 </Button>
                             ) : null}
-                        </div>
-                    </CardContent>
-                </fieldset>
-            </Card>
+                        </SettingsGroup>
+                    )}
+                </SettingsCard>
+            </fieldset>
 
             <AlertDialog open={confirmDialog !== null} onOpenChange={(open) => !open && setConfirmDialog(null)}>
                 <AlertDialogContent>
@@ -830,9 +707,7 @@ export function SystemCard({ item, vi }: { item: SystemProduct; vi: boolean }) {
                             disabled={
                                 confirmDialog?.requireText !== undefined && confirmInput !== confirmDialog.requireText
                             }
-                            className={
-                                confirmDialog?.destructive ? 'bg-[#C9372C] text-white hover:bg-[#AE2E24]' : undefined
-                            }
+                            variant={confirmDialog?.destructive ? 'destructive' : 'default'}
                             onClick={() => {
                                 if (
                                     confirmDialog?.requireText !== undefined &&
@@ -884,7 +759,6 @@ export default function SystemApps({
             activeSection="system-apps"
             title={title}
             subtitle={subtitle}
-            maxWidth="max-w-6xl"
             headerActions={
                 <Button type="button" size="sm" variant="outline" onClick={() => router.reload()}>
                     <RefreshCw className="size-3.5" />
@@ -894,138 +768,96 @@ export default function SystemApps({
         >
             <Head title={title} />
             <div className="space-y-6">
-                {/* Summary KPI Strip */}
                 {isSuperAdmin && (
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                        <div className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4">
-                            <div className="flex items-center justify-between text-xs font-medium text-[var(--text-muted)]">
-                                <span>{t('Trusted keys', 'Khóa tin cậy')}</span>
-                                <KeyRound className="size-4 text-[var(--accent-fg)]" />
-                            </div>
-                            <p className="mt-2 text-2xl font-bold text-[var(--text-primary)]">{activeKeysCount}</p>
-                            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                                {totalKeysCount} {t('total registered', 'tổng số khóa')}
-                            </p>
-                        </div>
-
-                        <div className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4">
-                            <div className="flex items-center justify-between text-xs font-medium text-[var(--text-muted)]">
-                                <span>{t('Packages in review', 'Gói chờ duyệt')}</span>
-                                <Box className="size-4 text-[var(--accent-fg)]" />
-                            </div>
-                            <p className="mt-2 text-2xl font-bold text-[var(--text-primary)]">{openPackagesCount}</p>
-                            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                                {packages?.entries.length ?? 0} {t('submitted total', 'tổng gói đã gửi')}
-                            </p>
-                        </div>
-
-                        <div className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4">
-                            <div className="flex items-center justify-between text-xs font-medium text-[var(--text-muted)]">
-                                <span>{t('Distributing apps', 'Ứng dụng đang phân phối')}</span>
-                                <PackageCheck className="size-4 text-[var(--accent-fg)]" />
-                            </div>
-                            <p className="mt-2 text-2xl font-bold text-[var(--text-primary)]">
-                                {distributingAppsCount}
-                            </p>
-                            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                                {catalog.apps.length} {t('approved apps', 'ứng dụng đã duyệt')}
-                            </p>
-                        </div>
-
-                        <div className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4">
-                            <div className="flex items-center justify-between text-xs font-medium text-[var(--text-muted)]">
-                                <span>{t('Installations', 'Bản cài đặt')}</span>
-                                <Layers className="size-4 text-[var(--accent-fg)]" />
-                            </div>
-                            <p className="mt-2 text-2xl font-bold text-[var(--text-primary)]">{totalInstallations}</p>
-                            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                                {t('Across all organizations', 'Trên tất cả tổ chức')}
-                            </p>
-                        </div>
+                        <StatTile
+                            icon={KeyRound}
+                            label={t('Trusted keys', 'Khóa tin cậy')}
+                            value={activeKeysCount}
+                            hint={`${totalKeysCount} ${t('total registered', 'tổng số khóa')}`}
+                        />
+                        <StatTile
+                            icon={Box}
+                            label={t('Packages in review', 'Gói chờ duyệt')}
+                            value={openPackagesCount}
+                            hint={`${packages?.entries.length ?? 0} ${t('submitted total', 'tổng gói đã gửi')}`}
+                        />
+                        <StatTile
+                            icon={PackageCheck}
+                            label={t('Distributing apps', 'Ứng dụng đang phân phối')}
+                            value={distributingAppsCount}
+                            hint={`${catalog.apps.length} ${t('approved apps', 'ứng dụng đã duyệt')}`}
+                        />
+                        <StatTile
+                            icon={Layers}
+                            label={t('Installations', 'Bản cài đặt')}
+                            value={totalInstallations}
+                            hint={t('Across all organizations', 'Trên tất cả tổ chức')}
+                        />
                     </div>
                 )}
 
                 {isSuperAdmin && packages && <SystemPackages index={packages} vi={vi} />}
 
                 {isSuperAdmin && !!catalog.bundled?.length && (
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2 text-base">
-                                <Box className="size-4 text-[var(--accent-fg)]" />
-                                <span>
-                                    {t(
-                                        'Verified image packages seen by this instance',
-                                        'Gói trong image đã được xác minh trên hệ thống này',
-                                    )}
-                                </span>
-                            </CardTitle>
-                            <CardDescription>
-                                {t(
-                                    'Import with app:import, then review separately. No automatic installs.',
-                                    'Nhập bằng app:import, sau đó duyệt riêng. Không tự cài.',
-                                )}
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="overflow-x-auto rounded-md border border-[var(--border-subtle)]">
-                                <table className="w-full text-left text-xs">
-                                    <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]">
-                                        <tr>
-                                            <th className="px-3.5 py-2.5 font-medium">{t('App', 'Ứng dụng')}</th>
-                                            <th className="px-3.5 py-2.5 font-medium">{t('Version', 'Phiên bản')}</th>
-                                            <th className="px-3.5 py-2.5 font-medium">{t('Digest', 'Mã băm')}</th>
+                    <SettingsCard
+                        title={t(
+                            'Verified image packages seen by this instance',
+                            'Gói trong image đã được xác minh trên hệ thống này',
+                        )}
+                        count={catalog.bundled.length}
+                        description={t(
+                            'Import with app:import, then review separately. No automatic installs.',
+                            'Nhập bằng app:import, sau đó duyệt riêng. Không tự cài.',
+                        )}
+                    >
+                        <SettingsTable className="[&_table]:min-w-[36rem]">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>{t('App', 'Ứng dụng')}</th>
+                                        <th>{t('Version', 'Phiên bản')}</th>
+                                        <th>{t('Digest', 'Mã băm')}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {catalog.bundled.map((b) => (
+                                        <tr key={b.digest}>
+                                            <td className="font-medium">{b.app}</td>
+                                            <td className="font-mono text-xs">{b.version}</td>
+                                            <td className="font-mono text-[11px] break-all text-[var(--text-secondary)]">
+                                                {b.digest}
+                                            </td>
                                         </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-[var(--border-subtle)]">
-                                        {catalog.bundled.map((b) => (
-                                            <tr key={b.digest} className="hover:bg-[var(--bg-surface)]/50">
-                                                <td className="px-3.5 py-2.5 font-medium text-[var(--text-primary)]">
-                                                    {b.app}
-                                                </td>
-                                                <td className="px-3.5 py-2.5">
-                                                    <Badge variant="outline" className="font-mono text-[11px]">
-                                                        {b.version}
-                                                    </Badge>
-                                                </td>
-                                                <td className="px-3.5 py-2.5 font-mono text-[11px] break-all text-[var(--text-secondary)]">
-                                                    {b.digest}
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </CardContent>
-                    </Card>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </SettingsTable>
+                    </SettingsCard>
                 )}
 
-                <section className="space-y-4">
-                    <div className="flex items-center justify-between gap-2">
-                        <h2 className="flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
-                            <Layers className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('Release distribution', 'Phân phối phiên bản')}</span>
+                {catalog.apps.length === 0 ? (
+                    <SettingsCard title={t('Release distribution', 'Phân phối phiên bản')} count={0}>
+                        <SettingsEmpty>
+                            {t('No approved releases.', 'Chưa có bản phát hành được duyệt.')}{' '}
+                            {t(
+                                'Approve and deploy a signed package above to distribute it to organizations.',
+                                'Duyệt và triển khai gói đã ký ở trên để phân phối tới các tổ chức.',
+                            )}
+                        </SettingsEmpty>
+                    </SettingsCard>
+                ) : (
+                    <section className="space-y-4">
+                        <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                            {t('Release distribution', 'Phân phối phiên bản')}
+                            <Badge>{catalog.apps.length}</Badge>
                         </h2>
-                        <Badge variant="default">{catalog.apps.length}</Badge>
-                    </div>
-                    {catalog.apps.length === 0 && (
-                        <div className="rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-10 text-center">
-                            <PackageCheck className="mx-auto mb-2 size-7 text-[var(--text-muted)]" />
-                            <p className="text-sm font-medium text-[var(--text-secondary)]">
-                                {t('No approved releases.', 'Chưa có bản phát hành được duyệt.')}
-                            </p>
-                            <p className="mt-1 text-xs text-[var(--text-muted)]">
-                                {t(
-                                    'Approve and deploy a signed package above to distribute it to organizations.',
-                                    'Duyệt và triển khai gói đã ký ở trên để phân phối tới các tổ chức.',
-                                )}
-                            </p>
-                        </div>
-                    )}
-                    {isSuperAdmin &&
-                        catalog.apps.map((item) => (
-                            <SystemCard key={item.product.app + ':' + item.product.revision} item={item} vi={vi} />
-                        ))}
-                </section>
+                        {isSuperAdmin &&
+                            catalog.apps.map((item) => (
+                                <SystemCard key={item.product.app + ':' + item.product.revision} item={item} vi={vi} />
+                            ))}
+                    </section>
+                )}
             </div>
         </SystemSettingsLayout>
     );

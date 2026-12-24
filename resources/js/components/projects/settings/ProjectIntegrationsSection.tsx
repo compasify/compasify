@@ -10,12 +10,22 @@ import {
     Trash2,
     Webhook,
 } from 'lucide-react';
-import { useState } from 'react';
+import { type ComponentType, type FormEvent, type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
+import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
+import { connectionTitle } from '@/components/integrations/GitConnectionsTab';
 import { GitLabRepoPicker } from '@/components/projects/settings/GitLabRepoPicker';
+import {
+    SettingsCard,
+    SettingsEmpty,
+    SettingsField,
+    SettingsRow,
+    SettingsRows,
+    SettingsToggle,
+} from '@/components/settings/SettingsPrimitives';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
@@ -81,6 +91,104 @@ export function matchGitLabInstanceIdByUrl(raw: string, instances: GitLabInstanc
     return null;
 }
 
+/** Product names, the same in every language. */
+const PROVIDER_NAMES: Record<string, string> = {
+    github: 'GitHub',
+    gitlab: 'GitLab',
+    jenkins: 'Jenkins',
+    github_actions: 'GitHub Actions',
+    gitlab_ci: 'GitLab CI',
+    sentry: 'Sentry',
+    prometheus: 'Prometheus',
+    grafana: 'Grafana',
+};
+
+function ToolchainRow({
+    icon,
+    title,
+    description,
+    count,
+    children,
+}: {
+    icon: ComponentType<{ className?: string }>;
+    title: string;
+    description: string;
+    count: number;
+    children: ReactNode;
+}) {
+    const { t } = useTranslation();
+    return (
+        <SettingsRow
+            icon={icon}
+            title={title}
+            meta={
+                count > 0 ? (
+                    <Badge variant="success">
+                        {count} {t('projects.toolchain.connected')}
+                    </Badge>
+                ) : (
+                    <span className="text-xs font-normal text-[var(--text-muted)]">
+                        {t('projects.toolchain.available')}
+                    </span>
+                )
+            }
+            description={description}
+            actions={children}
+        />
+    );
+}
+
+function LinkButton({ href, children }: { href: string; children: ReactNode }) {
+    return (
+        <Button asChild size="sm" variant="outline">
+            <Link href={href}>
+                {children}
+                <ExternalLink className="size-3.5" />
+            </Link>
+        </Button>
+    );
+}
+
+function AddDialog({
+    open,
+    onOpenChange,
+    title,
+    description,
+    onSubmit,
+    children,
+}: {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    title: string;
+    description: string;
+    onSubmit: (event: FormEvent) => void;
+    children: ReactNode;
+}) {
+    const { t } = useTranslation();
+    return (
+        <Dialog open={open} onOpenChange={onOpenChange}>
+            <DialogContent
+                header={
+                    <DialogHeader>
+                        <DialogTitle>{title}</DialogTitle>
+                        <DialogDescription>{description}</DialogDescription>
+                    </DialogHeader>
+                }
+            >
+                <form onSubmit={onSubmit} className="space-y-4">
+                    {children}
+                    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                        <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+                            {t('common.cancel')}
+                        </Button>
+                        <Button type="submit">{t('common.add')}</Button>
+                    </div>
+                </form>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
 export function ProjectIntegrationsSection({
     project,
     canAdminister,
@@ -128,6 +236,37 @@ export function ProjectIntegrationsSection({
     const [recProvider, setRecProvider] = useState('sentry');
     const [recName, setRecName] = useState('');
 
+    const [adding, setAdding] = useState<'confluence' | 'gitlab' | 'chat' | 'receiver' | null>(null);
+    const [removeTarget, setRemoveTarget] = useState<{ url: string; name: string } | null>(null);
+    const closeAddDialog = (open: boolean) => {
+        if (!open) setAdding(null);
+    };
+
+    const providerName = (provider: string, kind?: string) =>
+        provider === 'generic'
+            ? t(kind === 'ci' ? 'ui.genericCi' : 'ui.genericAlert')
+            : (PROVIDER_NAMES[provider] ?? provider);
+
+    const removeButton = (url: string, name: string) => (
+        <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className="text-[var(--text-muted)] hover:text-[var(--danger-fg)] max-sm:size-10"
+            aria-label={`${t('common.delete')}: ${name}`}
+            onClick={() => setRemoveTarget({ url, name })}
+        >
+            <Trash2 className="size-4" />
+        </Button>
+    );
+
+    const addButton = (target: NonNullable<typeof adding>, label: string) => (
+        <Button type="button" size="sm" onClick={() => setAdding(target)}>
+            <Plus className="size-3.5" />
+            {label}
+        </Button>
+    );
+
     const showInertiaError = (errors: Record<string, string | undefined>) => {
         const first = Object.values(errors)[0];
         toast.error(typeof first === 'string' ? first : t('errors.serverErrorTitle'));
@@ -149,6 +288,7 @@ export function ProjectIntegrationsSection({
                 onSuccess: () => {
                     setConfSpaceKey('');
                     setConfSpaceName('');
+                    setAdding(null);
                 },
                 onError: showInertiaError,
             },
@@ -195,6 +335,7 @@ export function ProjectIntegrationsSection({
                     setGlProjectId('');
                     setGlRepoPath('');
                     setGlWebUrl('');
+                    setAdding(null);
                 },
                 onError: showInertiaError,
             },
@@ -218,6 +359,7 @@ export function ProjectIntegrationsSection({
                 onSuccess: () => {
                     setChatChannelId('');
                     setChatChannelName('');
+                    setAdding(null);
                 },
                 onError: showInertiaError,
             },
@@ -237,714 +379,583 @@ export function ProjectIntegrationsSection({
             },
             {
                 preserveScroll: true,
-                onSuccess: () => setRecName(''),
+                onSuccess: () => {
+                    setRecName('');
+                    setAdding(null);
+                },
                 onError: showInertiaError,
             },
         );
     };
 
     const activeDevCount = devIntegrations.filter((d) => d.is_active).length + gitlabRepoMappings.length;
+    const showWebhooksCard = devIntegrations.length > 0 || gitlabRepoMappings.length === 0;
 
     return (
         <div className="space-y-6" data-testid="project-enterprise-integrations">
-            {/* Jira-style Toolchain Lifecycle Overview */}
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="project-toolchain-overview">
-                <Card>
-                    <CardContent className="space-y-1.5 pt-4">
-                        <div className="flex items-center justify-between">
-                            <BookOpen className="size-4 text-[var(--accent-fg)]" />
-                            <Badge
-                                variant={confluenceSpaceMappings.length > 0 ? 'success' : 'outline'}
-                                className="text-[10px]"
-                            >
-                                {confluenceSpaceMappings.length > 0
-                                    ? `${confluenceSpaceMappings.length} ${t('projects.toolchain.connected')}`
-                                    : t('projects.toolchain.available')}
-                            </Badge>
-                        </div>
-                        <p className="text-xs font-semibold text-[var(--text-primary)]">
-                            {t('projects.toolchain.docsTitle')}
-                        </p>
-                        <p className="text-[11px] text-[var(--text-muted)]">{t('projects.toolchain.docsDesc')}</p>
-                        <Link
-                            href={`/projects/${project.id}/confluence`}
-                            className="inline-flex items-center gap-1 pt-1 text-[11px] font-medium text-[var(--accent-fg)] hover:underline"
-                        >
-                            <span>{t('projects.toolchain.viewPages')}</span>
-                            <ExternalLink className="size-3" />
-                        </Link>
-                    </CardContent>
-                </Card>
-
-                <Card>
-                    <CardContent className="space-y-1.5 pt-4">
-                        <div className="flex items-center justify-between">
-                            <GitBranch className="size-4 text-[var(--accent-fg)]" />
-                            <Badge variant={activeDevCount > 0 ? 'success' : 'outline'} className="text-[10px]">
-                                {activeDevCount > 0
-                                    ? `${activeDevCount} ${t('projects.toolchain.connected')}`
-                                    : t('projects.toolchain.available')}
-                            </Badge>
-                        </div>
-                        <p className="text-xs font-semibold text-[var(--text-primary)]">
-                            {t('projects.toolchain.scmTitle')}
-                        </p>
-                        <p className="text-[11px] text-[var(--text-muted)]">{t('projects.toolchain.scmDesc')}</p>
-                        <div className="flex flex-wrap items-center gap-3 pt-1">
-                            <Link
-                                href={`/projects/${project.id}/development`}
-                                className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-fg)] hover:underline"
-                            >
-                                <span>{t('projects.toolchain.viewCode')}</span>
-                                <ExternalLink className="size-3" />
-                            </Link>
-                            <Link
-                                href="/admin/integrations?tab=git"
-                                className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--accent-fg)] hover:underline"
-                            >
-                                <span>{t('projects.toolchain.manageGitWebhooks')}</span>
-                                <ExternalLink className="size-3" />
-                            </Link>
-                        </div>
-                    </CardContent>
-                </Card>
-
-                <Card>
-                    <CardContent className="space-y-1.5 pt-4">
-                        <div className="flex items-center justify-between">
-                            <ShieldAlert className="size-4 text-[var(--accent-fg)]" />
-                            <Badge
-                                variant={ciAlertReceivers.length > 0 ? 'success' : 'outline'}
-                                className="text-[10px]"
-                            >
-                                {ciAlertReceivers.length > 0
-                                    ? `${ciAlertReceivers.length} ${t('projects.toolchain.connected')}`
-                                    : t('projects.toolchain.available')}
-                            </Badge>
-                        </div>
-                        <p className="text-xs font-semibold text-[var(--text-primary)]">
-                            {t('projects.toolchain.ciIncidentsTitle')}
-                        </p>
-                        <p className="text-[11px] text-[var(--text-muted)]">
-                            {t('projects.toolchain.ciIncidentsDesc')}
-                        </p>
-                        <Link
-                            href={`/projects/${project.id}/deployments`}
-                            className="inline-flex items-center gap-1 pt-1 text-[11px] font-medium text-[var(--accent-fg)] hover:underline"
-                        >
-                            <span>{t('projects.toolchain.viewDeployments')}</span>
-                            <ExternalLink className="size-3" />
-                        </Link>
-                    </CardContent>
-                </Card>
-
-                <Card>
-                    <CardContent className="space-y-1.5 pt-4">
-                        <div className="flex items-center justify-between">
-                            <MessageSquare className="size-4 text-[var(--accent-fg)]" />
-                            <Badge
-                                variant={chatProjectChannels.length > 0 ? 'success' : 'outline'}
-                                className="text-[10px]"
-                            >
-                                {chatProjectChannels.length > 0
-                                    ? `${chatProjectChannels.length} ${t('projects.toolchain.connected')}`
-                                    : t('projects.toolchain.available')}
-                            </Badge>
-                        </div>
-                        <p className="text-xs font-semibold text-[var(--text-primary)]">
-                            {t('projects.toolchain.chatTitle')}
-                        </p>
-                        <p className="text-[11px] text-[var(--text-muted)]">{t('projects.toolchain.chatDesc')}</p>
-                        <Link
-                            href="/admin/integrations"
-                            className="inline-flex items-center gap-1 pt-1 text-[11px] font-medium text-[var(--accent-fg)] hover:underline"
-                        >
-                            <span>{t('projects.toolchain.orgIntegrations')}</span>
-                            <ExternalLink className="size-3" />
-                        </Link>
-                    </CardContent>
-                </Card>
-            </div>
+            <SettingsCard data-testid="project-toolchain-overview">
+                <SettingsRows className="border-t-0">
+                    <ToolchainRow
+                        icon={BookOpen}
+                        title={t('projects.toolchain.docsTitle')}
+                        description={t('projects.toolchain.docsDesc')}
+                        count={confluenceSpaceMappings.length}
+                    >
+                        <LinkButton href={`/projects/${project.id}/confluence`}>
+                            {t('projects.toolchain.viewPages')}
+                        </LinkButton>
+                    </ToolchainRow>
+                    <ToolchainRow
+                        icon={GitBranch}
+                        title={t('projects.toolchain.scmTitle')}
+                        description={t('projects.toolchain.scmDesc')}
+                        count={activeDevCount}
+                    >
+                        {!showWebhooksCard && (
+                            <LinkButton href="/admin/integrations?tab=git">
+                                {t('projects.toolchain.manageGitWebhooks')}
+                            </LinkButton>
+                        )}
+                        <LinkButton href={`/projects/${project.id}/development`}>
+                            {t('projects.toolchain.viewCode')}
+                        </LinkButton>
+                    </ToolchainRow>
+                    <ToolchainRow
+                        icon={ShieldAlert}
+                        title={t('projects.toolchain.ciIncidentsTitle')}
+                        description={t('projects.toolchain.ciIncidentsDesc')}
+                        count={ciAlertReceivers.length}
+                    >
+                        <LinkButton href={`/projects/${project.id}/deployments`}>
+                            {t('projects.toolchain.viewDeployments')}
+                        </LinkButton>
+                    </ToolchainRow>
+                    <ToolchainRow
+                        icon={MessageSquare}
+                        title={t('projects.toolchain.chatTitle')}
+                        description={t('projects.toolchain.chatDesc')}
+                        count={chatProjectChannels.length}
+                    >
+                        <LinkButton href="/admin/integrations">{t('projects.toolchain.orgIntegrations')}</LinkButton>
+                    </ToolchainRow>
+                </SettingsRows>
+            </SettingsCard>
 
             {/* Organization-wide webhooks; this project's own repositories are in the GitLab card */}
-            {(devIntegrations.length > 0 || gitlabRepoMappings.length === 0) && (
-                <Card data-testid="project-git-webhooks-card">
-                    <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-                        <div className="space-y-1">
-                            <CardTitle className="flex items-center gap-2 text-base">
-                                <Webhook className="size-4 text-[var(--accent-fg)]" />
-                                <span>{t('projects.toolchain.gitWebhooksTitle')}</span>
-                            </CardTitle>
-                            <CardDescription>{t('projects.toolchain.gitWebhooksDesc')}</CardDescription>
-                        </div>
-                        <Button asChild size="sm" variant="outline" className="h-8 shrink-0 gap-1.5 text-xs">
-                            <Link href="/admin/integrations?tab=git">
-                                <span>{t('projects.toolchain.manageGitWebhooks')}</span>
-                                <ExternalLink className="size-3.5" />
-                            </Link>
-                        </Button>
-                    </CardHeader>
-                    <CardContent>
-                        {devIntegrations.length === 0 ? (
-                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-3 text-xs">
-                                <p className="text-[var(--text-muted)]">{t('projects.toolchain.gitWebhooksEmpty')}</p>
-                                <Button asChild size="sm" className="h-8 shrink-0 gap-1.5 text-xs">
-                                    <Link href="/admin/integrations?tab=git">
-                                        <Plus className="size-3.5" />
-                                        <span>{t('projects.toolchain.manageGitWebhooks')}</span>
-                                    </Link>
-                                </Button>
-                            </div>
-                        ) : (
-                            <div className="divide-y divide-[var(--border-subtle)] text-xs">
-                                {devIntegrations.map((di) => (
-                                    <div key={di.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                                        <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                            <Badge variant="outline" className="text-[10px] uppercase">
-                                                {di.provider}
+            {showWebhooksCard && (
+                <SettingsCard
+                    data-testid="project-git-webhooks-card"
+                    title={t('projects.toolchain.gitWebhooksTitle')}
+                    description={t('projects.toolchain.gitWebhooksDesc')}
+                    action={
+                        <LinkButton href="/admin/integrations?tab=git">
+                            {t('projects.toolchain.manageGitWebhooks')}
+                        </LinkButton>
+                    }
+                >
+                    {devIntegrations.length === 0 ? (
+                        <SettingsEmpty>{t('projects.toolchain.gitWebhooksEmpty')}</SettingsEmpty>
+                    ) : (
+                        <SettingsRows>
+                            {devIntegrations.map((di) => {
+                                const { title, filter } = connectionTitle(di);
+                                return (
+                                    <SettingsRow
+                                        key={di.id}
+                                        icon={Webhook}
+                                        title={title}
+                                        inactive={!di.is_active}
+                                        description={[
+                                            providerName(di.provider),
+                                            filter ?? (di.repo_filter ? null : t('projects.toolchain.allRepos')),
+                                        ]
+                                            .filter(Boolean)
+                                            .join(' · ')}
+                                        actions={
+                                            <Badge variant={di.is_active ? 'success' : 'default'}>
+                                                {di.is_active
+                                                    ? t('projects.toolchain.statusActive')
+                                                    : t('projects.toolchain.statusPaused')}
                                             </Badge>
-                                            <span className="font-semibold text-[var(--text-primary)]">{di.name}</span>
-                                            <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                                                {di.repo_filter || t('projects.toolchain.allRepos')}
-                                            </span>
-                                        </div>
-                                        <Badge variant={di.is_active ? 'success' : 'default'} className="text-[10px]">
-                                            {di.is_active
-                                                ? t('projects.toolchain.statusActive')
-                                                : t('projects.toolchain.statusPaused')}
-                                        </Badge>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
+                                        }
+                                    />
+                                );
+                            })}
+                        </SettingsRows>
+                    )}
+                </SettingsCard>
             )}
 
-            <div className="grid gap-6 lg:grid-cols-2">
-                {/* Confluence Space Mapping */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <BookOpen className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('enterpriseIntegrations.confluence.spaceMappingsTitle')}</span>
-                        </CardTitle>
-                        <CardDescription>{t('enterpriseIntegrations.confluence.spaceMappingsDesc')}</CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-3">
-                        {confluenceInstances.length === 0 ? (
-                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-3 text-xs">
-                                <p className="text-[var(--text-muted)]">
-                                    {t('projects.toolchain.setupConfluenceInstanceHint')}
-                                </p>
-                                <Button asChild size="sm" variant="outline" className="h-8 shrink-0 gap-1.5 text-xs">
-                                    <Link href="/admin/integrations?tab=confluence">
-                                        <span>{t('projects.toolchain.connectConfluenceInstance')}</span>
-                                        <ExternalLink className="size-3.5" />
-                                    </Link>
-                                </Button>
-                            </div>
-                        ) : (
-                            canAdminister && (
-                                <form onSubmit={addConfluenceMapping} className="grid gap-2 sm:grid-cols-3">
-                                    <Select value={confInstanceId} onValueChange={setConfInstanceId}>
-                                        <SelectTrigger className="h-8 text-xs">
-                                            <SelectValue
-                                                placeholder={t('enterpriseIntegrations.confluence.instanceLabel')}
-                                            />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {confluenceInstances.map((inst) => (
-                                                <SelectItem key={inst.id} value={String(inst.id)}>
-                                                    {inst.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                    <Input
-                                        value={confSpaceKey}
-                                        onChange={(e) => setConfSpaceKey(e.target.value)}
-                                        placeholder={t('enterpriseIntegrations.confluence.spaceKey')}
-                                        className="h-8 text-xs"
-                                        required
-                                    />
-                                    <div className="flex gap-1.5">
-                                        <Input
-                                            value={confSpaceName}
-                                            onChange={(e) => setConfSpaceName(e.target.value)}
-                                            placeholder={t('enterpriseIntegrations.confluence.spaceName')}
-                                            className="h-8 text-xs"
-                                        />
-                                        <Button type="submit" size="sm" className="h-8 shrink-0 text-xs">
-                                            <Plus className="size-3.5" />
-                                        </Button>
-                                    </div>
-                                </form>
-                            )
-                        )}
-                        {confluenceSpaceMappings.length === 0 ? (
-                            <p className="text-xs text-[var(--text-muted)]">
-                                {t('enterpriseIntegrations.confluence.noSpaceMappings')}
+            <SettingsCard
+                title={t('enterpriseIntegrations.gitlab.repoMappingsTitle')}
+                description={t('enterpriseIntegrations.gitlab.repoMappingsDesc')}
+                action={
+                    gitlabInstances.length === 0 ? (
+                        <LinkButton href="/admin/integrations?tab=gitlab">
+                            {t('projects.toolchain.connectGitlabInstance')}
+                        </LinkButton>
+                    ) : (
+                        canAdminister && addButton('gitlab', t('enterpriseIntegrations.gitlab.addRepoMapping'))
+                    )
+                }
+            >
+                <AddDialog
+                    open={adding === 'gitlab'}
+                    onOpenChange={closeAddDialog}
+                    title={t('enterpriseIntegrations.gitlab.addRepoMapping')}
+                    description={t('enterpriseIntegrations.gitlab.repoMappingsDesc')}
+                    onSubmit={addGitLabMapping}
+                >
+                    <SettingsField
+                        id="gitlab-mapping-instance"
+                        label={t('enterpriseIntegrations.gitlab.instanceLabel')}
+                    >
+                        <Select value={glInstanceId} onValueChange={setGlInstanceId}>
+                            <SelectTrigger id="gitlab-mapping-instance">
+                                <SelectValue placeholder={t('enterpriseIntegrations.gitlab.instanceLabel')} />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {gitlabInstances.map((inst) => (
+                                    <SelectItem key={inst.id} value={String(inst.id)}>
+                                        {inst.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </SettingsField>
+                    <SettingsField id="gitlab-mapping-path" label={t('enterpriseIntegrations.gitlab.repoLabel')}>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <Input
+                                id="gitlab-mapping-path"
+                                value={glRepoPath}
+                                onChange={(e) => handleGlRepoPathChange(e.target.value)}
+                                placeholder={t('enterpriseIntegrations.gitlab.pathWithNamespace')}
+                                className="min-w-0 flex-1 basis-52"
+                                required
+                            />
+                            <GitLabRepoPicker
+                                instanceId={glInstanceId}
+                                onSelect={(repo) => {
+                                    setGlRepoPath(repo.path_with_namespace);
+                                    setGlProjectId(String(repo.id));
+                                    setGlDefaultBranch(repo.default_branch || 'main');
+                                    setGlWebUrl(repo.web_url);
+                                }}
+                            />
+                        </div>
+                        {normalizedGlRepoPath && normalizedGlRepoPath !== glRepoPath.trim() && (
+                            <p className="mt-1 truncate font-mono text-xs text-[var(--accent-fg)]">
+                                → {normalizedGlRepoPath}
                             </p>
-                        ) : (
-                            <div className="divide-y divide-[var(--border-subtle)] text-xs">
-                                {confluenceSpaceMappings.map((m) => (
-                                    <div key={m.id} className="flex items-center justify-between py-2">
-                                        <div className="flex items-center gap-2">
-                                            <Badge variant="outline" className="font-mono text-[10px]">
-                                                {m.space_key}
-                                            </Badge>
-                                            <span>{m.space_name || m.space_key}</span>
-                                        </div>
-                                        {canAdminister && (
+                        )}
+                    </SettingsField>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        <SettingsField
+                            id="gitlab-mapping-project-id"
+                            label={t('enterpriseIntegrations.gitlab.gitlabProjectId')}
+                        >
+                            <Input
+                                id="gitlab-mapping-project-id"
+                                value={glProjectId}
+                                onChange={(e) => setGlProjectId(e.target.value)}
+                            />
+                        </SettingsField>
+                        <SettingsField
+                            id="gitlab-mapping-branch"
+                            label={t('enterpriseIntegrations.gitlab.defaultBranch')}
+                        >
+                            <Input
+                                id="gitlab-mapping-branch"
+                                value={glDefaultBranch}
+                                onChange={(e) => setGlDefaultBranch(e.target.value)}
+                            />
+                        </SettingsField>
+                    </div>
+                    <div>
+                        <SettingsToggle
+                            id="gitlab-mapping-smart-commits"
+                            label={t('enterpriseIntegrations.gitlab.smartCommitsEnabled')}
+                            checked={glSmartCommits}
+                            onCheckedChange={setGlSmartCommits}
+                            className="px-0"
+                        />
+                        <SettingsToggle
+                            id="gitlab-mapping-two-way"
+                            label={t('enterpriseIntegrations.gitlab.bidirectionalSync')}
+                            checked={glBidirectional}
+                            onCheckedChange={setGlBidirectional}
+                            className="px-0"
+                        />
+                    </div>
+                </AddDialog>
+                {gitlabRepoMappings.length === 0 ? (
+                    <SettingsEmpty>
+                        {gitlabInstances.length === 0
+                            ? t('projects.toolchain.setupGitlabInstanceHint')
+                            : t('enterpriseIntegrations.gitlab.noRepoMappings')}
+                    </SettingsEmpty>
+                ) : (
+                    <SettingsRows>
+                        {gitlabRepoMappings.map((rm) => (
+                            <SettingsRow
+                                key={rm.id}
+                                icon={GitBranch}
+                                title={rm.path_with_namespace}
+                                meta={
+                                    <Badge variant={rm.remote_webhook_id ? 'success' : 'default'}>
+                                        {rm.remote_webhook_id
+                                            ? t('enterpriseIntegrations.gitlab.webhookActive', {
+                                                  id: rm.remote_webhook_id,
+                                              })
+                                            : t('enterpriseIntegrations.gitlab.webhookNone')}
+                                    </Badge>
+                                }
+                                description={`${t('enterpriseIntegrations.gitlab.defaultBranch')}: ${rm.default_branch}`}
+                            >
+                                {canAdminister && (
+                                    <div className="mt-3 flex flex-wrap items-center gap-2 sm:pl-12">
+                                        <label className="mr-auto flex items-center gap-2 text-xs text-[var(--text-secondary)] max-sm:w-full max-sm:py-1">
+                                            <Switch
+                                                checked={rm.bidirectional_issue_sync}
+                                                onCheckedChange={(checked) =>
+                                                    router.patch(
+                                                        `/projects/${project.id}/gitlab/repo-mappings/${rm.id}`,
+                                                        { bidirectional_issue_sync: checked },
+                                                        { preserveScroll: true, onError: showInertiaError },
+                                                    )
+                                                }
+                                            />
+                                            <span>{t('enterpriseIntegrations.gitlab.bidirectionalSync')}</span>
+                                        </label>
+                                        {rm.remote_webhook_id ? (
                                             <Button
                                                 type="button"
-                                                size="icon"
-                                                variant="ghost"
-                                                className="h-7 w-7 text-[var(--danger-fg)]"
+                                                size="sm"
+                                                variant="outline"
+                                                aria-label={`${t('enterpriseIntegrations.gitlab.removeWebhook')}: ${rm.path_with_namespace}`}
                                                 onClick={() =>
                                                     router.delete(
-                                                        `/projects/${project.id}/confluence/space-mappings/${m.id}`,
+                                                        `/projects/${project.id}/gitlab/repo-mappings/${rm.id}/webhook`,
                                                         { preserveScroll: true, onError: showInertiaError },
                                                     )
                                                 }
                                             >
-                                                <Trash2 className="size-3.5" />
+                                                <Webhook className="size-3.5" />
+                                                {t('enterpriseIntegrations.gitlab.removeWebhook')}
                                             </Button>
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
-
-                {/* GitLab Repo Mapping */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <GitBranch className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('enterpriseIntegrations.gitlab.repoMappingsTitle')}</span>
-                        </CardTitle>
-                        <CardDescription>{t('enterpriseIntegrations.gitlab.repoMappingsDesc')}</CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-3">
-                        {gitlabInstances.length === 0 ? (
-                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-3 text-xs">
-                                <p className="text-[var(--text-muted)]">
-                                    {t('projects.toolchain.setupGitlabInstanceHint')}
-                                </p>
-                                <Button asChild size="sm" variant="outline" className="h-8 shrink-0 gap-1.5 text-xs">
-                                    <Link href="/admin/integrations?tab=gitlab">
-                                        <span>{t('projects.toolchain.connectGitlabInstance')}</span>
-                                        <ExternalLink className="size-3.5" />
-                                    </Link>
-                                </Button>
-                            </div>
-                        ) : (
-                            canAdminister && (
-                                <form onSubmit={addGitLabMapping} className="space-y-2">
-                                    <div className="grid gap-2 sm:grid-cols-2">
-                                        <Select value={glInstanceId} onValueChange={setGlInstanceId}>
-                                            <SelectTrigger className="h-8 text-xs">
-                                                <SelectValue
-                                                    placeholder={t('enterpriseIntegrations.gitlab.instanceLabel')}
-                                                />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {gitlabInstances.map((inst) => (
-                                                    <SelectItem key={inst.id} value={String(inst.id)}>
-                                                        {inst.name}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                        <div className="col-span-full min-w-0 space-y-1">
-                                            <div className="flex items-center gap-1.5">
-                                                <Input
-                                                    value={glRepoPath}
-                                                    onChange={(e) => handleGlRepoPathChange(e.target.value)}
-                                                    placeholder={t('enterpriseIntegrations.gitlab.pathWithNamespace')}
-                                                    className="h-8 min-w-0 flex-1 text-xs"
-                                                    required
-                                                />
-                                                <GitLabRepoPicker
-                                                    instanceId={glInstanceId}
-                                                    onSelect={(repo) => {
-                                                        setGlRepoPath(repo.path_with_namespace);
-                                                        setGlProjectId(String(repo.id));
-                                                        setGlDefaultBranch(repo.default_branch || 'main');
-                                                        setGlWebUrl(repo.web_url);
-                                                    }}
-                                                />
-                                            </div>
-                                            {normalizedGlRepoPath && normalizedGlRepoPath !== glRepoPath.trim() && (
-                                                <p className="truncate font-mono text-[11px] text-[var(--accent-fg)]">
-                                                    → {normalizedGlRepoPath}
-                                                </p>
-                                            )}
-                                        </div>
-                                        <Input
-                                            value={glProjectId}
-                                            onChange={(e) => setGlProjectId(e.target.value)}
-                                            placeholder={t('enterpriseIntegrations.gitlab.gitlabProjectId')}
-                                            className="h-8 text-xs"
-                                        />
-                                        <Input
-                                            value={glDefaultBranch}
-                                            onChange={(e) => setGlDefaultBranch(e.target.value)}
-                                            placeholder={t('enterpriseIntegrations.gitlab.defaultBranch')}
-                                            className="h-8 text-xs"
-                                        />
-                                    </div>
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <div className="flex flex-wrap items-center gap-4 text-xs">
-                                            <label className="flex items-center gap-1.5">
-                                                <Switch checked={glSmartCommits} onCheckedChange={setGlSmartCommits} />
-                                                <span>{t('enterpriseIntegrations.gitlab.smartCommitsEnabled')}</span>
-                                            </label>
-                                            <label className="flex items-center gap-1.5">
-                                                <Switch
-                                                    checked={glBidirectional}
-                                                    onCheckedChange={setGlBidirectional}
-                                                />
-                                                <span>{t('enterpriseIntegrations.gitlab.bidirectionalSync')}</span>
-                                            </label>
-                                        </div>
-                                        <Button type="submit" size="sm" className="h-8 text-xs">
-                                            <Plus className="mr-1 size-3.5" />
-                                            {t('enterpriseIntegrations.gitlab.addRepoMapping')}
-                                        </Button>
-                                    </div>
-                                </form>
-                            )
-                        )}
-                        {gitlabRepoMappings.length === 0 ? (
-                            <p className="text-xs text-[var(--text-muted)]">
-                                {t('enterpriseIntegrations.gitlab.noRepoMappings')}
-                            </p>
-                        ) : (
-                            <div className="divide-y divide-[var(--border-subtle)] text-xs">
-                                {gitlabRepoMappings.map((rm) => (
-                                    <div key={rm.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                                        <div className="min-w-0 space-y-0.5">
-                                            <div className="flex items-center gap-2">
-                                                <span className="font-mono font-semibold text-[var(--text-primary)]">
-                                                    {rm.path_with_namespace}
-                                                </span>
-                                                <Badge variant="outline" className="text-[10px]">
-                                                    {rm.default_branch}
-                                                </Badge>
-                                                <Badge
-                                                    variant={rm.remote_webhook_id ? 'success' : 'default'}
-                                                    className="text-[10px]"
-                                                >
-                                                    {rm.remote_webhook_id
-                                                        ? t('enterpriseIntegrations.gitlab.webhookActive', {
-                                                              id: rm.remote_webhook_id,
-                                                          })
-                                                        : t('enterpriseIntegrations.gitlab.webhookNone')}
-                                                </Badge>
-                                            </div>
-                                        </div>
-                                        {canAdminister && (
-                                            <div className="flex items-center gap-2">
-                                                <label className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-                                                    <Switch
-                                                        checked={rm.bidirectional_issue_sync}
-                                                        onCheckedChange={(checked) =>
-                                                            router.patch(
-                                                                `/projects/${project.id}/gitlab/repo-mappings/${rm.id}`,
-                                                                { bidirectional_issue_sync: checked },
-                                                                { preserveScroll: true, onError: showInertiaError },
-                                                            )
-                                                        }
-                                                    />
-                                                    <span>{t('enterpriseIntegrations.gitlab.syncShort')}</span>
-                                                </label>
-                                                {rm.remote_webhook_id ? (
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        variant="outline"
-                                                        className="h-7 text-[11px]"
-                                                        onClick={() =>
-                                                            router.delete(
-                                                                `/projects/${project.id}/gitlab/repo-mappings/${rm.id}/webhook`,
-                                                                { preserveScroll: true, onError: showInertiaError },
-                                                            )
-                                                        }
-                                                    >
-                                                        <Webhook className="mr-1 size-3" />
-                                                        {t('enterpriseIntegrations.gitlab.removeWebhook')}
-                                                    </Button>
-                                                ) : (
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        variant="outline"
-                                                        className="h-7 text-[11px]"
-                                                        onClick={() =>
-                                                            router.post(
-                                                                `/projects/${project.id}/gitlab/repo-mappings/${rm.id}/webhook`,
-                                                                {},
-                                                                { preserveScroll: true, onError: showInertiaError },
-                                                            )
-                                                        }
-                                                    >
-                                                        <Webhook className="mr-1 size-3" />
-                                                        {t('enterpriseIntegrations.gitlab.registerWebhook')}
-                                                    </Button>
-                                                )}
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="outline"
-                                                    className="h-7 text-[11px]"
-                                                    title={t('enterpriseIntegrations.gitlab.linkHistoryHint')}
-                                                    onClick={() =>
-                                                        router.post(
-                                                            `/projects/${project.id}/gitlab/repo-mappings/${rm.id}/history`,
-                                                            {},
-                                                            { preserveScroll: true, onError: showInertiaError },
-                                                        )
-                                                    }
-                                                >
-                                                    {t('enterpriseIntegrations.gitlab.linkHistory')}
-                                                </Button>
-                                                <Button
-                                                    type="button"
-                                                    size="icon"
-                                                    variant="ghost"
-                                                    className="h-7 w-7 text-[var(--danger-fg)]"
-                                                    onClick={() =>
-                                                        router.delete(
-                                                            `/projects/${project.id}/gitlab/repo-mappings/${rm.id}`,
-                                                            { preserveScroll: true, onError: showInertiaError },
-                                                        )
-                                                    }
-                                                >
-                                                    <Trash2 className="size-3.5" />
-                                                </Button>
-                                            </div>
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
-
-                {/* ChatOps Project Channels */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <MessageSquare className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('enterpriseIntegrations.chatops.projectChannelsTitle')}</span>
-                        </CardTitle>
-                        <CardDescription>{t('enterpriseIntegrations.chatops.projectChannelsDesc')}</CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-3">
-                        {chatConnections.length === 0 ? (
-                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-3 text-xs">
-                                <p className="text-[var(--text-muted)]">
-                                    {t('projects.toolchain.setupChatConnectionHint')}
-                                </p>
-                                <Button asChild size="sm" variant="outline" className="h-8 shrink-0 gap-1.5 text-xs">
-                                    <Link href="/admin/integrations?tab=chatops">
-                                        <span>{t('projects.toolchain.connectChatConnection')}</span>
-                                        <ExternalLink className="size-3.5" />
-                                    </Link>
-                                </Button>
-                            </div>
-                        ) : (
-                            canAdminister && (
-                                <form onSubmit={addChatChannel} className="grid gap-2 sm:grid-cols-3">
-                                    <Select value={chatConnId} onValueChange={setChatConnId}>
-                                        <SelectTrigger className="h-8 text-xs">
-                                            <SelectValue
-                                                placeholder={t('enterpriseIntegrations.chatops.connectionLabel')}
-                                            />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {chatConnections.map((c) => (
-                                                <SelectItem key={c.id} value={String(c.id)}>
-                                                    {c.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                    <Input
-                                        value={chatChannelId}
-                                        onChange={(e) => setChatChannelId(e.target.value)}
-                                        placeholder={t('enterpriseIntegrations.chatops.channelId')}
-                                        className="h-8 text-xs"
-                                        required
-                                    />
-                                    <div className="flex gap-1.5">
-                                        <Input
-                                            value={chatChannelName}
-                                            onChange={(e) => setChatChannelName(e.target.value)}
-                                            placeholder={t('enterpriseIntegrations.chatops.channelName')}
-                                            className="h-8 text-xs"
-                                        />
-                                        <Button type="submit" size="sm" className="h-8 shrink-0 text-xs">
-                                            <Plus className="size-3.5" />
-                                        </Button>
-                                    </div>
-                                </form>
-                            )
-                        )}
-                        {chatProjectChannels.length === 0 ? (
-                            <p className="text-xs text-[var(--text-muted)]">
-                                {t('enterpriseIntegrations.chatops.noChannels')}
-                            </p>
-                        ) : (
-                            <div className="divide-y divide-[var(--border-subtle)] text-xs">
-                                {chatProjectChannels.map((ch) => (
-                                    <div key={ch.id} className="flex items-center justify-between py-2">
-                                        <div className="flex items-center gap-2">
-                                            <Badge variant="outline" className="font-mono text-[10px]">
-                                                {ch.channel_id}
-                                            </Badge>
-                                            <span>{ch.channel_name}</span>
-                                        </div>
-                                        {canAdminister && (
-                                            <Button
-                                                type="button"
-                                                size="icon"
-                                                variant="ghost"
-                                                className="h-7 w-7 text-[var(--danger-fg)]"
-                                                onClick={() =>
-                                                    router.delete(`/projects/${project.id}/chat-channels/${ch.id}`, {
-                                                        preserveScroll: true,
-                                                        onError: showInertiaError,
-                                                    })
-                                                }
-                                            >
-                                                <Trash2 className="size-3.5" />
-                                            </Button>
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
-
-                {/* Project CI / Alert Receivers */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Activity className="size-4 text-[var(--accent-fg)]" />
-                            <span>{t('enterpriseIntegrations.ciAlerts.title')}</span>
-                        </CardTitle>
-                        <CardDescription>{t('enterpriseIntegrations.ciAlerts.subtitle')}</CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-3">
-                        {canAdminister && (
-                            <form onSubmit={addProjectReceiver} className="grid gap-2 sm:grid-cols-3">
-                                <Select
-                                    value={recKind}
-                                    onValueChange={(v) => {
-                                        const k = v as 'ci' | 'alert';
-                                        setRecKind(k);
-                                        setRecProvider(k === 'ci' ? 'jenkins' : 'sentry');
-                                    }}
-                                >
-                                    <SelectTrigger className="h-8 text-xs">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="alert">
-                                            {t('enterpriseIntegrations.ciAlerts.kindAlert')}
-                                        </SelectItem>
-                                        <SelectItem value="ci">
-                                            {t('enterpriseIntegrations.ciAlerts.kindCi')}
-                                        </SelectItem>
-                                    </SelectContent>
-                                </Select>
-                                <Select value={recProvider} onValueChange={setRecProvider}>
-                                    <SelectTrigger className="h-8 text-xs">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {recKind === 'ci' ? (
-                                            <>
-                                                <SelectItem value="jenkins">Jenkins</SelectItem>
-                                                <SelectItem value="github_actions">GitHub Actions</SelectItem>
-                                                <SelectItem value="gitlab_ci">GitLab CI</SelectItem>
-                                                <SelectItem value="generic">{t('ui.genericCi')}</SelectItem>
-                                            </>
                                         ) : (
-                                            <>
-                                                <SelectItem value="sentry">Sentry</SelectItem>
-                                                <SelectItem value="prometheus">Prometheus</SelectItem>
-                                                <SelectItem value="grafana">Grafana</SelectItem>
-                                                <SelectItem value="generic">{t('ui.genericAlert')}</SelectItem>
-                                            </>
-                                        )}
-                                    </SelectContent>
-                                </Select>
-                                <div className="flex gap-1.5">
-                                    <Input
-                                        value={recName}
-                                        onChange={(e) => setRecName(e.target.value)}
-                                        placeholder={t('enterpriseIntegrations.ciAlerts.name')}
-                                        className="h-8 text-xs"
-                                        required
-                                    />
-                                    <Button type="submit" size="sm" className="h-8 shrink-0 text-xs">
-                                        <Plus className="size-3.5" />
-                                    </Button>
-                                </div>
-                            </form>
-                        )}
-                        {ciAlertReceivers.length === 0 ? (
-                            <p className="text-xs text-[var(--text-muted)]">
-                                {t('enterpriseIntegrations.ciAlerts.empty')}
-                            </p>
-                        ) : (
-                            <div className="divide-y divide-[var(--border-subtle)] text-xs">
-                                {ciAlertReceivers.map((rec) => (
-                                    <div key={rec.id} className="flex items-center justify-between gap-2 py-2">
-                                        <div className="min-w-0">
-                                            <div className="flex items-center gap-2">
-                                                <Badge variant="outline" className="text-[10px] uppercase">
-                                                    {rec.kind} · {rec.provider}
-                                                </Badge>
-                                                <span className="font-medium">{rec.name}</span>
-                                            </div>
-                                            <p className="truncate font-mono text-[10px] text-[var(--text-muted)]">
-                                                {rec.webhook_url}
-                                            </p>
-                                        </div>
-                                        {canAdminister && (
                                             <Button
                                                 type="button"
-                                                size="icon"
-                                                variant="ghost"
-                                                className="h-7 w-7 text-[var(--danger-fg)]"
+                                                size="sm"
+                                                variant="outline"
+                                                aria-label={`${t('enterpriseIntegrations.gitlab.registerWebhook')}: ${rm.path_with_namespace}`}
                                                 onClick={() =>
-                                                    router.delete(
-                                                        `/projects/${project.id}/ci-alert-receivers/${rec.id}`,
-                                                        {
-                                                            preserveScroll: true,
-                                                            onError: showInertiaError,
-                                                        },
+                                                    router.post(
+                                                        `/projects/${project.id}/gitlab/repo-mappings/${rm.id}/webhook`,
+                                                        {},
+                                                        { preserveScroll: true, onError: showInertiaError },
                                                     )
                                                 }
                                             >
-                                                <Trash2 className="size-3.5" />
+                                                <Webhook className="size-3.5" />
+                                                {t('enterpriseIntegrations.gitlab.registerWebhook')}
                                             </Button>
                                         )}
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            aria-label={`${t('enterpriseIntegrations.gitlab.linkHistory')}: ${rm.path_with_namespace}`}
+                                            title={t('enterpriseIntegrations.gitlab.linkHistoryHint')}
+                                            onClick={() =>
+                                                router.post(
+                                                    `/projects/${project.id}/gitlab/repo-mappings/${rm.id}/history`,
+                                                    {},
+                                                    { preserveScroll: true, onError: showInertiaError },
+                                                )
+                                            }
+                                        >
+                                            {t('enterpriseIntegrations.gitlab.linkHistory')}
+                                        </Button>
+                                        {removeButton(
+                                            `/projects/${project.id}/gitlab/repo-mappings/${rm.id}`,
+                                            rm.path_with_namespace,
+                                        )}
                                     </div>
+                                )}
+                            </SettingsRow>
+                        ))}
+                    </SettingsRows>
+                )}
+            </SettingsCard>
+
+            <SettingsCard
+                title={t('enterpriseIntegrations.confluence.spaceMappingsTitle')}
+                description={t('enterpriseIntegrations.confluence.spaceMappingsDesc')}
+                action={
+                    confluenceInstances.length === 0 ? (
+                        <LinkButton href="/admin/integrations?tab=confluence">
+                            {t('projects.toolchain.connectConfluenceInstance')}
+                        </LinkButton>
+                    ) : (
+                        canAdminister && addButton('confluence', t('enterpriseIntegrations.confluence.addSpaceMapping'))
+                    )
+                }
+            >
+                <AddDialog
+                    open={adding === 'confluence'}
+                    onOpenChange={closeAddDialog}
+                    title={t('enterpriseIntegrations.confluence.addSpaceMapping')}
+                    description={t('enterpriseIntegrations.confluence.spaceMappingsDesc')}
+                    onSubmit={addConfluenceMapping}
+                >
+                    <SettingsField
+                        id="confluence-mapping-instance"
+                        label={t('enterpriseIntegrations.confluence.instanceLabel')}
+                    >
+                        <Select value={confInstanceId} onValueChange={setConfInstanceId}>
+                            <SelectTrigger id="confluence-mapping-instance">
+                                <SelectValue placeholder={t('enterpriseIntegrations.confluence.instanceLabel')} />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {confluenceInstances.map((inst) => (
+                                    <SelectItem key={inst.id} value={String(inst.id)}>
+                                        {inst.name}
+                                    </SelectItem>
                                 ))}
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
-            </div>
+                            </SelectContent>
+                        </Select>
+                    </SettingsField>
+                    <SettingsField id="confluence-mapping-key" label={t('enterpriseIntegrations.confluence.spaceKey')}>
+                        <Input
+                            id="confluence-mapping-key"
+                            value={confSpaceKey}
+                            onChange={(e) => setConfSpaceKey(e.target.value)}
+                            required
+                        />
+                    </SettingsField>
+                    <SettingsField
+                        id="confluence-mapping-name"
+                        label={t('enterpriseIntegrations.confluence.spaceName')}
+                    >
+                        <Input
+                            id="confluence-mapping-name"
+                            value={confSpaceName}
+                            onChange={(e) => setConfSpaceName(e.target.value)}
+                        />
+                    </SettingsField>
+                </AddDialog>
+                {confluenceSpaceMappings.length === 0 ? (
+                    <SettingsEmpty>
+                        {confluenceInstances.length === 0
+                            ? t('projects.toolchain.setupConfluenceInstanceHint')
+                            : t('enterpriseIntegrations.confluence.noSpaceMappings')}
+                    </SettingsEmpty>
+                ) : (
+                    <SettingsRows>
+                        {confluenceSpaceMappings.map((m) => (
+                            <SettingsRow
+                                key={m.id}
+                                icon={BookOpen}
+                                title={m.space_name || m.space_key}
+                                description={<span className="font-mono">{m.space_key}</span>}
+                                actions={
+                                    canAdminister &&
+                                    removeButton(
+                                        `/projects/${project.id}/confluence/space-mappings/${m.id}`,
+                                        m.space_name || m.space_key,
+                                    )
+                                }
+                            />
+                        ))}
+                    </SettingsRows>
+                )}
+            </SettingsCard>
+
+            <SettingsCard
+                title={t('enterpriseIntegrations.ciAlerts.title')}
+                description={t('enterpriseIntegrations.ciAlerts.subtitle')}
+                action={canAdminister && addButton('receiver', t('enterpriseIntegrations.ciAlerts.addReceiver'))}
+            >
+                <AddDialog
+                    open={adding === 'receiver'}
+                    onOpenChange={closeAddDialog}
+                    title={t('enterpriseIntegrations.ciAlerts.addReceiver')}
+                    description={t('enterpriseIntegrations.ciAlerts.subtitle')}
+                    onSubmit={addProjectReceiver}
+                >
+                    <SettingsField id="receiver-kind" label={t('enterpriseIntegrations.ciAlerts.kind')}>
+                        <Select
+                            value={recKind}
+                            onValueChange={(v) => {
+                                const k = v as 'ci' | 'alert';
+                                setRecKind(k);
+                                setRecProvider(k === 'ci' ? 'jenkins' : 'sentry');
+                            }}
+                        >
+                            <SelectTrigger id="receiver-kind">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="alert">{t('enterpriseIntegrations.ciAlerts.kindAlert')}</SelectItem>
+                                <SelectItem value="ci">{t('enterpriseIntegrations.ciAlerts.kindCi')}</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </SettingsField>
+                    <SettingsField id="receiver-provider" label={t('enterpriseIntegrations.ciAlerts.provider')}>
+                        <Select value={recProvider} onValueChange={setRecProvider}>
+                            <SelectTrigger id="receiver-provider">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {recKind === 'ci' ? (
+                                    <>
+                                        <SelectItem value="jenkins">Jenkins</SelectItem>
+                                        <SelectItem value="github_actions">GitHub Actions</SelectItem>
+                                        <SelectItem value="gitlab_ci">GitLab CI</SelectItem>
+                                        <SelectItem value="generic">{t('ui.genericCi')}</SelectItem>
+                                    </>
+                                ) : (
+                                    <>
+                                        <SelectItem value="sentry">Sentry</SelectItem>
+                                        <SelectItem value="prometheus">Prometheus</SelectItem>
+                                        <SelectItem value="grafana">Grafana</SelectItem>
+                                        <SelectItem value="generic">{t('ui.genericAlert')}</SelectItem>
+                                    </>
+                                )}
+                            </SelectContent>
+                        </Select>
+                    </SettingsField>
+                    <SettingsField id="receiver-name" label={t('enterpriseIntegrations.ciAlerts.name')}>
+                        <Input
+                            id="receiver-name"
+                            value={recName}
+                            onChange={(e) => setRecName(e.target.value)}
+                            required
+                        />
+                    </SettingsField>
+                </AddDialog>
+                {ciAlertReceivers.length === 0 ? (
+                    <SettingsEmpty>{t('enterpriseIntegrations.ciAlerts.empty')}</SettingsEmpty>
+                ) : (
+                    <SettingsRows>
+                        {ciAlertReceivers.map((rec) => (
+                            <SettingsRow
+                                key={rec.id}
+                                icon={rec.kind === 'ci' ? Activity : ShieldAlert}
+                                title={rec.name}
+                                meta={
+                                    <span className="text-xs font-normal text-[var(--text-muted)]">
+                                        {t(
+                                            rec.kind === 'ci'
+                                                ? 'integrations.connections.kindCi'
+                                                : 'integrations.connections.kindAlert',
+                                        )}
+                                        {' · '}
+                                        {providerName(rec.provider, rec.kind)}
+                                    </span>
+                                }
+                                description={<span className="font-mono">{rec.webhook_url}</span>}
+                                actions={
+                                    canAdminister &&
+                                    removeButton(`/projects/${project.id}/ci-alert-receivers/${rec.id}`, rec.name)
+                                }
+                            />
+                        ))}
+                    </SettingsRows>
+                )}
+            </SettingsCard>
+
+            <SettingsCard
+                title={t('enterpriseIntegrations.chatops.projectChannelsTitle')}
+                description={t('enterpriseIntegrations.chatops.projectChannelsDesc')}
+                action={
+                    chatConnections.length === 0 ? (
+                        <LinkButton href="/admin/integrations?tab=chatops">
+                            {t('projects.toolchain.connectChatConnection')}
+                        </LinkButton>
+                    ) : (
+                        canAdminister && addButton('chat', t('enterpriseIntegrations.chatops.addChannel'))
+                    )
+                }
+            >
+                <AddDialog
+                    open={adding === 'chat'}
+                    onOpenChange={closeAddDialog}
+                    title={t('enterpriseIntegrations.chatops.addChannel')}
+                    description={t('enterpriseIntegrations.chatops.projectChannelsDesc')}
+                    onSubmit={addChatChannel}
+                >
+                    <SettingsField id="chat-connection" label={t('enterpriseIntegrations.chatops.connectionLabel')}>
+                        <Select value={chatConnId} onValueChange={setChatConnId}>
+                            <SelectTrigger id="chat-connection">
+                                <SelectValue placeholder={t('enterpriseIntegrations.chatops.connectionLabel')} />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {chatConnections.map((c) => (
+                                    <SelectItem key={c.id} value={String(c.id)}>
+                                        {c.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </SettingsField>
+                    <SettingsField id="chat-channel-id" label={t('enterpriseIntegrations.chatops.channelId')}>
+                        <Input
+                            id="chat-channel-id"
+                            value={chatChannelId}
+                            onChange={(e) => setChatChannelId(e.target.value)}
+                            required
+                        />
+                    </SettingsField>
+                    <SettingsField id="chat-channel-name" label={t('enterpriseIntegrations.chatops.channelName')}>
+                        <Input
+                            id="chat-channel-name"
+                            value={chatChannelName}
+                            onChange={(e) => setChatChannelName(e.target.value)}
+                        />
+                    </SettingsField>
+                </AddDialog>
+                {chatProjectChannels.length === 0 ? (
+                    <SettingsEmpty>
+                        {chatConnections.length === 0
+                            ? t('projects.toolchain.setupChatConnectionHint')
+                            : t('enterpriseIntegrations.chatops.noChannels')}
+                    </SettingsEmpty>
+                ) : (
+                    <SettingsRows>
+                        {chatProjectChannels.map((ch) => (
+                            <SettingsRow
+                                key={ch.id}
+                                icon={MessageSquare}
+                                title={ch.channel_name}
+                                description={<span className="font-mono">{ch.channel_id}</span>}
+                                actions={
+                                    canAdminister &&
+                                    removeButton(`/projects/${project.id}/chat-channels/${ch.id}`, ch.channel_name)
+                                }
+                            />
+                        ))}
+                    </SettingsRows>
+                )}
+            </SettingsCard>
+
+            <ConfirmDialog
+                open={removeTarget !== null}
+                onOpenChange={(open) => {
+                    if (!open) setRemoveTarget(null);
+                }}
+                title={`${t('common.delete')}: ${removeTarget?.name ?? ''}`}
+                description={t('common.confirmDeleteDesc')}
+                confirmLabel={t('common.delete')}
+                cancelLabel={t('common.cancel')}
+                destructive
+                onConfirm={() => {
+                    if (!removeTarget) return;
+                    router.delete(removeTarget.url, { preserveScroll: true, onError: showInertiaError });
+                    setRemoveTarget(null);
+                }}
+            />
         </div>
     );
 }

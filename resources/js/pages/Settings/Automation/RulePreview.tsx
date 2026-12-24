@@ -1,7 +1,6 @@
-import { FlaskConical } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
+import { SettingsBody, SettingsCard } from '@/components/settings/SettingsPrimitives';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { type TranslationKey, useTranslation } from '@/i18n';
@@ -135,18 +134,11 @@ export function RulePreview({ basePath, draft }: { basePath: string; draft: Draf
     }
 
     return (
-        <Card className="mt-5">
-            <CardHeader className="pb-2">
-                <CardTitle className="flex items-center gap-2 text-sm">
-                    <FlaskConical className="h-4 w-4" />
-                    {copy.title}
-                </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-                <p className="text-sm text-[var(--text-muted)]">{supported ? copy.hint : copy.unsupported}</p>
+        <SettingsCard className="mt-6" title={copy.title} description={supported ? copy.hint : copy.unsupported}>
+            <SettingsBody>
                 {supported && (
                     <form onSubmit={runTest} className="flex flex-wrap items-end gap-3">
-                        <div className="space-y-1">
+                        <div className="space-y-1.5">
                             <Label htmlFor="automation-test-issue">{copy.issueKey}</Label>
                             <Input
                                 id="automation-test-issue"
@@ -184,7 +176,7 @@ export function RulePreview({ basePath, draft }: { basePath: string; draft: Draf
                     </p>
                 )}
                 {currentResponse?.data && (
-                    <div aria-live="polite" className="space-y-3 rounded-md border p-3 text-sm">
+                    <div aria-live="polite" className="space-y-3 text-sm">
                         <ol className="list-decimal space-y-1 pl-5">
                             {currentResponse.data.steps.map((step) => (
                                 <li key={step.step}>
@@ -214,7 +206,7 @@ export function RulePreview({ basePath, draft }: { basePath: string; draft: Draf
                         )}
                     </div>
                 )}
-            </CardContent>
-        </Card>
+            </SettingsBody>
+        </SettingsCard>
     );
 }
