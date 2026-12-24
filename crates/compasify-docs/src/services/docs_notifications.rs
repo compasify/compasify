@@ -729,7 +729,7 @@ async fn deliver_notification(
             page_url: full_url.to_owned(),
             is_vietnamese,
         };
-        mail::to(recipient).send(mail_item).await?;
+        mail::to(recipient).queue(mail_item).await?;
         dev_mailbox::record(
             &recipient.email,
             format!("[Compasify] {event_label}: {}", page.title),

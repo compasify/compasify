@@ -333,7 +333,7 @@ async fn watchers_subtree_cooldown_mutes_and_preferences(app: Application) -> la
         1
     );
     // Instant email went to viewer, NOT to owner (Digest)
-    mailer.assert_sent_times::<PageNotificationMail>(1);
+    mailer.assert_queued_times::<PageNotificationMail>(1);
 
     // Second autosave within 300s cooldown emits 0 additional page_updated notifications
     app.patch(format!("/docs/{child_id}/content"))

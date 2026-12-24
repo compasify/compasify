@@ -1,0 +1,171 @@
+{#-
+    Compasify's mail components. This file replaces every component of the framework, so `button`,
+    `panel`, `table`, `subcopy`, `header` and `footer` keep the framework's signatures.
+
+    Each email renders twice: as HTML, and (with `mail_text` true) as simple markup the framework
+    converts to the plain text body.
+
+    Styles are inline because some clients ignore `<style>`. Every cell repeats its font size and color
+    because Outlook does not inherit them into nested tables. The hex values mirror the light tokens in
+    `resources/css/app.css`; the classes only let `layout` recolor them for dark mode.
+-#}
+
+{#- Space below a block. Outlook desktop ignores the margins of a table, so blocks end with this instead. -#}
+{% macro spacer(height=24) -%}
+{%- if not mail_text -%}
+<div style="clear: both; height: {{ height }}px; font-size: 1px; line-height: {{ height }}px; mso-line-height-rule: exactly;">&nbsp;</div>
+{%- endif -%}
+{%- endmacro %}
+
+{#-
+    Outlook desktop ignores link padding and cannot size a table to its content inside the fixed
+    column, so it gets its own cell with a width estimated from the label.
+    Left is the default without `align`, which would float the table and wrap later text beside it.
+-#}
+{% macro button(label, url, color="primary", align="left") -%}
+{%- if mail_text -%}
+<p><a href="{{ url }}">{{ label }}</a></p>
+{%- else -%}
+{%- set secondary = color == "secondary" -%}
+{%- set background = "#ffffff" if secondary else "#0c66e4" -%}
+{%- set border = "#b3b9c4" if secondary else "#0c66e4" -%}
+{%- set outlook_width = label | length * 8 + 40 -%}
+<!--[if mso]><table{% if align != "left" %} align="{{ align }}"{% endif %} width="{{ outlook_width }}" border="0" cellpadding="0" cellspacing="0" role="presentation"><tr><td width="{{ outlook_width }}" align="center" bgcolor="{{ background }}" style="padding: 11px 0; border: 1px solid {{ border }};"><![endif]-->
+<!--[if !mso]><!--><table{% if align != "left" %} align="{{ align }}"{% endif %} border="0" cellpadding="0" cellspacing="0" role="presentation">
+<tr>
+<td align="center" bgcolor="{{ background }}"{% if secondary %} class="card"{% endif %} style="border: 1px solid {{ border }}; border-radius: 6px; background-color: {{ background }};"><!--<![endif]-->
+<a href="{{ url }}"{% if secondary %} class="strong"{% endif %} target="_blank" rel="noopener" style="display: inline-block; padding: 11px 20px; border-radius: 6px; color: {{ '#172b4d' if secondary else '#ffffff' }}; font-size: 14px; font-weight: 600; line-height: 20px; text-decoration: none;">{{ label }}</a>
+</td>
+</tr>
+</table>
+{{ spacer() }}
+{%- endif -%}
+{%- endmacro %}
+
+{#- A short label above the title, such as what happened. -#}
+{% macro eyebrow(label) -%}
+{%- if mail_text -%}
+<p>{{ label }}</p>
+{%- else -%}
+<p class="muted" style="margin: 0 0 6px; color: #626f86; font-size: 13px; font-weight: 600; line-height: 20px;">{{ label }}</p>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro title(text) -%}
+<h1 class="strong" style="margin: 0 0 16px; color: #172b4d; font-size: 22px; font-weight: 700; line-height: 30px; letter-spacing: -0.01em; word-wrap: break-word; word-break: break-word;">{{ text }}</h1>
+{%- endmacro %}
+
+{% macro text() -%}
+<p class="body" style="margin: 0 0 20px; color: #44546f; font-size: 15px; line-height: 24px; word-wrap: break-word; word-break: break-word;">{{ caller() }}</p>
+{%- endmacro %}
+
+{#- A sentence about a person, beside their initials. The initials follow `getInitials` in the app. -#}
+{% macro byline(name) -%}
+{%- if mail_text -%}
+<p>{{ caller() }}</p>
+{%- else -%}
+{%- set person = name | split("(") | first | default("") | trim -%}
+{%- set words = (person or name) | split | list -%}
+<table border="0" cellpadding="0" cellspacing="0" role="presentation">
+<tr>
+{%- if words %}
+<td width="48" valign="top" style="width: 48px;">
+<table border="0" cellpadding="0" cellspacing="0" role="presentation">
+<tr>
+<td class="avatar" width="36" height="36" align="center" valign="middle" bgcolor="#e9f2ff" aria-hidden="true" style="width: 36px; height: 36px; border-radius: 18px; background-color: #e9f2ff; color: #0055cc; font-size: 13px; font-weight: 600; line-height: 18px;">{{ words[0][:1] | upper }}{% if words | length > 1 %}{{ words[-1][:1] | upper }}{% endif %}</td>
+</tr>
+</table>
+</td>
+{%- endif %}
+<td class="byline body" valign="middle" style="color: #44546f; font-size: 15px; line-height: 22px; word-wrap: break-word; word-break: break-word;">{{ caller() }}</td>
+</tr>
+</table>
+{{ spacer(20) }}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro panel() -%}
+{%- if mail_text -%}
+<blockquote>{{ caller() }}</blockquote>
+{%- else -%}
+<table width="100%" border="0" cellpadding="0" cellspacing="0" role="presentation" style="width: 100%; table-layout: fixed; mso-table-layout-alt:fixed;">
+<tr>
+<td class="panel strong" width="100%" bgcolor="#f7f8f9" style="padding: 14px 16px; border: 1px solid #dfe1e6; border-radius: 8px; background-color: #f7f8f9; color: #172b4d; font-size: 15px; line-height: 24px; word-wrap: break-word; word-break: break-word;">{{ caller() }}</td>
+</tr>
+</table>
+{{ spacer() }}
+{%- endif -%}
+{%- endmacro %}
+
+{#- Text someone wrote, set apart with its line breaks. Shows nothing when there is no text. -#}
+{% macro quote(content) -%}
+{%- if content and content | trim -%}
+{%- call panel() -%}
+{%- for line in content | trim | lines %}{% if not loop.first %}<br>{% endif %}{{ line }}{% endfor -%}
+{%- endcall -%}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro code(content) -%}
+<span class="mono" style="font-family: 'JetBrains Mono', Consolas, Menlo, 'Courier New', monospace; font-size: 13px;">{{ content }}</span>
+{%- endmacro %}
+
+{#- A short link that stays on one line, such as an issue key. -#}
+{% macro link(label, url) -%}
+<a href="{{ url }}" class="link" target="_blank" rel="noopener" style="color: #0c66e4; font-weight: 600; text-decoration: none; white-space: nowrap;">{{ label }}</a>
+{%- endmacro %}
+
+{% macro lozenge(label) -%}
+<span class="lozenge" style="display: inline-block; padding: 2px 8px; border-radius: 4px; background-color: #dfe1e6; color: #44546f; font-size: 12px; font-weight: 600; line-height: 18px;">{{ label }}</span>
+{%- endmacro %}
+
+{% macro table() -%}
+<div class="table" style="margin: 0 0 24px;">{{ caller() }}</div>
+{%- endmacro %}
+
+{% macro subcopy() -%}
+<div class="muted rule" style="margin: 0; padding: 16px 0 0; border-top: 1px solid #ebecf0; color: #626f86; font-size: 13px; line-height: 20px; word-wrap: break-word; word-break: break-word;">{{ caller() }}</div>
+{{ spacer() }}
+{%- endmacro %}
+
+{#- The address behind a button, for clients that don't show or follow it. -#}
+{% macro fallback_link(url, is_vietnamese=false) -%}
+{%- if not mail_text -%}
+{%- call subcopy() -%}
+{{ "Nếu nút không hoạt động, hãy dán địa chỉ này vào trình duyệt:" if is_vietnamese else "If the button doesn't work, paste this address into your browser:" }}<br>
+<a href="{{ url }}" class="link" style="color: #0c66e4; text-decoration: underline; word-break: break-all;">{{ url }}</a>
+{%- endcall -%}
+{%- endif -%}
+{%- endmacro %}
+
+{#-
+    The wordmark is text, so the header still names the app while images are blocked. `SystemMailTransport`
+    attaches the image behind `cid:compasify-mark`. An installation with its own name gets its initial.
+    Outlook desktop crops an image to its line height, so that cell must not set a small one.
+-#}
+{% macro header(name, url, logo=none) -%}
+<tr>
+<td style="padding: 0 0 20px;">
+{%- if mail_text -%}
+<p><a href="{{ url }}">{{ name }}</a></p>
+{%- elif logo -%}
+<a href="{{ url }}" class="strong" style="color: #172b4d; font-size: 18px; font-weight: 700; text-decoration: none;"><img src="{{ logo }}" alt="{{ name }}" height="32" style="display: block; height: 32px; width: auto; border: 0;"></a>
+{%- else -%}
+<table border="0" cellpadding="0" cellspacing="0" role="presentation">
+<tr>
+{%- if name == "Compasify" %}
+<td width="32" valign="middle" style="width: 32px; line-height: normal; mso-line-height-rule: at-least;"><img src="cid:compasify-mark" alt="" width="32" height="32" style="display: block; width: 32px; height: 32px; border: 0;"></td>
+{%- else %}
+<td width="28" height="28" align="center" valign="middle" bgcolor="#0c66e4" aria-hidden="true" style="width: 28px; height: 28px; border-radius: 7px; background-color: #0c66e4; color: #ffffff; font-size: 16px; font-weight: 700; line-height: 20px;">{{ name[:1] | upper }}</td>
+{%- endif %}
+<td class="wordmark" valign="middle" style="padding: 0 0 0 10px; font-size: 18px; line-height: 28px;"><a href="{{ url }}" class="strong" style="color: #172b4d; font-size: 18px; font-weight: 700; letter-spacing: -0.03em; text-decoration: none;">{{ name }}</a></td>
+</tr>
+</table>
+{%- endif -%}
+</td>
+</tr>
+{%- endmacro %}
+
+{% macro footer() -%}
+<div class="muted" style="color: #626f86; font-size: 12px; line-height: 18px;">{{ caller() }}</div>
+{%- endmacro %}

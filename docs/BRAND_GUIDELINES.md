@@ -17,6 +17,7 @@ Biểu tượng **Compasify** sử dụng hình khối tối giản, hiện đ�
 | Tài sản | Đường dẫn | Mục đích sử dụng |
 |---|---|---|
 | Icon Mark (Full Color) | `public/brand/compasify-mark.svg` | Biểu tượng chính, avatar ứng dụng, tài liệu |
+| Icon Mark (PNG) | `public/brand/compasify-mark.png` | Đầu email (`96×96px`, hiển thị `32×32px`), vì Outlook và Gmail không hiện SVG |
 | Logo Lockup (Light) | `public/brand/compasify-logo.svg` | Header, tài liệu, slide nền sáng |
 | Logo Lockup (Dark) | `public/brand/compasify-logo-dark.svg` | Header, tài liệu, slide nền tối |
 | Icon Mark (Monochrome) | `public/brand/compasify-mark-mono.svg` | Watermark, in ấn đơn sắc, icon `currentColor` |

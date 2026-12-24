@@ -323,6 +323,23 @@ async fn registration_domains_password_policy_and_maintenance_mode_are_enforced(
     Ok(())
 }
 
+#[test]
+fn brand_mark_travels_inside_the_email() {
+    let mime = "From: a@example.com\r\nContent-Type: multipart/alternative;\r\n boundary=\"alt\"\r\nSubject: Hi\r\n\r\n--alt\r\n\r\nHello\r\n--alt--\r\n";
+    let sent = String::from_utf8(app::services::system_mail::embed_brand_mark(mime.as_bytes(), "1")).unwrap();
+    let (headers, body) = sent.split_once("\r\n\r\n").unwrap();
+
+    assert_eq!(
+        headers,
+        "From: a@example.com\r\nSubject: Hi\r\nContent-Type: multipart/related; boundary=\"related-1\""
+    );
+    assert!(body.starts_with(
+        "--related-1\r\nContent-Type: multipart/alternative;\r\n boundary=\"alt\"\r\n\r\n--alt\r\n\r\nHello\r\n--alt--\r\n"
+    ));
+    assert!(body.contains("Content-ID: <compasify-mark>\r\n"));
+    assert!(body.ends_with("--related-1--\r\n"));
+}
+
 #[laravel::test]
 async fn super_admin_can_configure_outbound_mail_and_send_test_email(app: Application) -> laravel::Result<()> {
     let admin = create_super_admin("mail-admin@acme.io").await?;
@@ -363,6 +380,10 @@ async fn super_admin_can_configure_outbound_mail_and_send_test_email(app: Applic
         .await
         .assert_redirect();
 
+    mail_fake.assert_sent_where::<SystemTestMail>(|sent| {
+        // A renamed installation is not branded as Compasify.
+        sent.html().is_some_and(|html| !html.contains("cid:compasify-mark"))
+    });
     mail_fake.assert_sent_where::<SystemTestMail>(|sent| {
         sent.has_to("ops@acme.io")
             && sent.subject() == "Test email from Acme Tracker"

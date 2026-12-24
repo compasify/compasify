@@ -1,0 +1,10 @@
+{#-
+    Extend this view to write an email. Blocks: `preheader` is the inbox preview line, `content` the
+    body, `subcopy` fine print inside the card, and `reason` tells people why they got the email.
+-#}
+{% extends "laravel::mail.layout" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block header %}{{ mail.header(app_name, app_url, logo=mail_logo) }}{% endblock %}
+
+{% block footer %}{% if not mail_text %}{% call mail.footer() %}{{ "Gửi từ" if is_vietnamese else "Sent by" }} {{ app_name }}{% endcall %}{% endif %}{% endblock %}

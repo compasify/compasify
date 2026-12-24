@@ -1,0 +1,74 @@
+{#-
+    The frame every email shares: a wordmark, a white card, and a quiet footer. Dark mode only recolors
+    the classes the components set, in clients that read the media query.
+
+    The conditional table is for Outlook desktop, which ignores `max-width`. Its `mso-table-layout-alt`
+    keeps long unbroken text from widening the column, but only while no percentage-width table
+    encloses it, so the canvas is a `div`.
+    Word reads only the first class of an element, so classes used in its style block come first.
+-#}
+<!DOCTYPE html>
+<html lang="{{ 'vi' if is_vietnamese else 'en' }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>{{ app_name }}</title>
+<!--[if mso]>
+<style>
+table { border-collapse: collapse; }
+.wordmark { width: 480px; }
+.byline { width: 480px; }
+body, table, td, p, a, h1, span { font-family: 'Segoe UI', Arial, sans-serif; }
+.mono { font-family: Consolas, 'Courier New', monospace !important; }
+</style>
+<![endif]-->
+<style>
+:root { color-scheme: light dark; }
+body { margin: 0; padding: 0; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+@media only screen and (max-width: 600px) {
+.gutter { padding: 24px 12px !important; }
+.card-cell { padding: 24px 20px 0 !important; }
+}
+@media (prefers-color-scheme: dark) {
+.canvas { background-color: #1d2125 !important; }
+.card { background-color: #282e33 !important; border-color: #38414a !important; }
+.panel { background-color: #22272b !important; border-color: #38414a !important; }
+.rule { border-color: #38414a !important; }
+.strong { color: #dee4ea !important; }
+.body { color: #b6c2cf !important; }
+.muted { color: #8c9bab !important; }
+.link { color: #579dff !important; }
+.avatar { background-color: #1c2b41 !important; color: #85b8ff !important; }
+.lozenge { background-color: #38414a !important; color: #b6c2cf !important; }
+}
+</style>
+{% block head %}{% endblock %}
+</head>
+<body class="canvas" bgcolor="#f7f8f9" style="margin: 0; padding: 0; background-color: #f7f8f9;">
+{%- if not mail_text %}
+<div aria-hidden="true" style="display: none; max-height: 0; max-width: 0; overflow: hidden; opacity: 0; color: transparent; font-size: 1px; line-height: 1px; mso-hide: all;">{% block preheader %}{% endblock %}{% for _ in range(80) %}&#847;&zwnj;&nbsp;{% endfor %}</div>
+{%- endif %}
+<div class="canvas gutter" style="padding: 40px 16px; background-color: #f7f8f9;">
+<!--[if mso]><p style="margin: 0; line-height: 24px;">&nbsp;</p><table width="600" align="center" border="0" cellpadding="0" cellspacing="0" role="presentation" style="width: 600px; table-layout: fixed; mso-table-layout-alt:fixed;"><tr><td width="600" style="width: 600px;"><![endif]-->
+<table width="100%" align="center" border="0" cellpadding="0" cellspacing="0" role="presentation" style="width: 100%; max-width: 600px; margin: 0 auto; table-layout: fixed; mso-table-layout-alt:fixed; font-family: Inter, 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; text-align: left;">
+{% block header %}{% endblock %}
+<tr>
+<td class="card card-cell" width="100%" bgcolor="#ffffff" style="padding: 32px 32px 8px; border: 1px solid #dfe1e6; border-radius: 8px; background-color: #ffffff; color: #44546f; font-size: 15px; line-height: 24px;">
+{% block content %}{% endblock %}
+{% block subcopy %}{% endblock %}
+</td>
+</tr>
+<tr>
+<td class="muted" style="padding: 20px 4px 0; color: #626f86; font-size: 12px; line-height: 18px;">
+<div style="margin: 0 0 4px;">{% block reason %}{% endblock %}</div>
+{% block footer %}{% endblock %}
+</td>
+</tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</div>
+</body>
+</html>

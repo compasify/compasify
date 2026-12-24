@@ -1,29 +1,13 @@
 {% extends "laravel::mail.message" %}
 {% import "laravel::mail.components" as mail %}
 
+{% block preheader %}{{ actor_name }}{% if body | trim %}: {{ (body | trim)[:140] }}{% else %} · {{ issue_key }}{% endif %}{% endblock %}
+
 {% block content %}
-    <h1>{{ issue_key }} — {{ title }}</h1>
-    {% if is_vietnamese %}
-    <p>
-        <strong>{{ actor_name }}</strong> vừa có hoạt động ở <strong>{{ issue_key }}</strong>.
-    </p>
-    <p>{{ body }}</p>
-
-    {{ mail.button("Xem công việc", issue_url) }}
-
-    <p>
-        Bạn nhận email này theo cấu hình thông báo của dự án.
-    </p>
-    {% else %}
-    <p>
-        <strong>{{ actor_name }}</strong> triggered an update on <strong>{{ issue_key }}</strong>.
-    </p>
-    <p>{{ body }}</p>
-
-    {{ mail.button("View issue", issue_url) }}
-
-    <p>
-        You are receiving this alert based on your project notification scheme.
-    </p>
-    {% endif %}
+    {{ mail.title(title) }}
+    {% call mail.byline(actor_name) %}<strong class="strong" style="color: #172b4d;">{{ actor_name }}</strong> {{ "vừa có hoạt động ở" if is_vietnamese else "made an update on" }} {% if mail_text %}{{ issue_key }}{% else %}{{ mail.link(issue_key, issue_url) }}{% endif %}{% endcall %}
+    {{ mail.quote(body) }}
+    {{ mail.button("Xem công việc" if is_vietnamese else "View issue", issue_url) }}
 {% endblock %}
+
+{% block reason %}{{ "Bạn nhận email này theo cấu hình thông báo của dự án." if is_vietnamese else "You are receiving this email because of the project's notification settings." }}{% endblock %}

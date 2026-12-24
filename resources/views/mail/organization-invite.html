@@ -1,30 +1,22 @@
 {% extends "laravel::mail.message" %}
 {% import "laravel::mail.components" as mail %}
 
+{% block preheader %}{% if is_vietnamese %}{{ inviter_name }} mời bạn làm việc cùng {{ organization_name }}.{% else %}{{ inviter_name }} invited you to work with {{ organization_name }}.{% endif %}{% endblock %}
+
 {% block content %}
-{% if is_vietnamese %}
-    <h1>Tham gia {{ organization_name }} trên {{ app_name }}</h1>
-    <p>
-        <strong>{{ inviter_name }}</strong> mời bạn làm việc cùng
-        <strong>{{ organization_name }}</strong> với vai trò <strong>{{ role }}</strong>.
-    </p>
-
-    {{ mail.button("Nhận lời mời", accept_url) }}
-
-    <p>
-        Nếu bạn không chờ lời mời này, bạn có thể bỏ qua email.
-    </p>
-{% else %}
-    <h1>Join {{ organization_name }} on {{ app_name }}</h1>
-    <p>
-        <strong>{{ inviter_name }}</strong> invited you to collaborate in
-        <strong>{{ organization_name }}</strong> as a <strong>{{ role }}</strong>.
-    </p>
-
-    {{ mail.button("Accept invitation", accept_url) }}
-
-    <p>
-        If you weren't expecting this invitation, you can safely ignore this email.
-    </p>
-{% endif %}
+    {{ mail.title(("Tham gia " ~ organization_name ~ " trên " ~ app_name) if is_vietnamese else ("Join " ~ organization_name ~ " on " ~ app_name)) }}
+    {% call mail.byline(inviter_name) %}
+        {%- set strong = 'color: #172b4d;' -%}
+        <strong class="strong" style="{{ strong }}">{{ inviter_name }}</strong>
+        {% if is_vietnamese -%}
+            mời bạn làm việc cùng <strong class="strong" style="{{ strong }}">{{ organization_name }}</strong> với vai trò <strong class="strong" style="{{ strong }}">{{ role }}</strong>.
+        {%- else -%}
+            invited you to work with <strong class="strong" style="{{ strong }}">{{ organization_name }}</strong>. Your role will be <strong class="strong" style="{{ strong }}">{{ role }}</strong>.
+        {%- endif %}
+    {% endcall %}
+    {{ mail.button("Nhận lời mời" if is_vietnamese else "Accept invitation", accept_url) }}
 {% endblock %}
+
+{% block subcopy %}{{ mail.fallback_link(accept_url, is_vietnamese) }}{% endblock %}
+
+{% block reason %}{{ "Nếu bạn không chờ lời mời này, bạn có thể bỏ qua email." if is_vietnamese else "If you weren't expecting this invitation, you can safely ignore this email." }}{% endblock %}

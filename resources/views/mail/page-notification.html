@@ -1,22 +1,14 @@
 {% extends "laravel::mail.message" %}
 {% import "laravel::mail.components" as mail %}
 
+{% block preheader %}{{ actor_name }}{% if body | trim %}: {{ (body | trim)[:140] }}{% else %} · {{ event_label }}{% endif %}{% endblock %}
+
 {% block content %}
-    <h1>{{ page_title }}</h1>
-    <p>
-        <strong>{{ actor_name }}</strong> — {{ event_label }}
-    </p>
-    {% if body %}
-        <p>{{ body }}</p>
-    {% endif %}
-
+    {{ mail.eyebrow(event_label) }}
+    {{ mail.title(page_title) }}
+    {% call mail.byline(actor_name) %}<strong class="strong" style="color: #172b4d;">{{ actor_name }}</strong>{% endcall %}
+    {{ mail.quote(body) }}
     {{ mail.button("Xem trang" if is_vietnamese else "View page", page_url) }}
-
-    <p>
-        {% if is_vietnamese %}
-            Bạn nhận được email này vì bạn theo dõi, được nhắc đến hoặc được nhờ duyệt trang này.
-        {% else %}
-            You are receiving this alert because you watch, were mentioned on or were asked to review this page.
-        {% endif %}
-    </p>
 {% endblock %}
+
+{% block reason %}{{ "Bạn nhận email này vì bạn theo dõi, được nhắc đến hoặc được nhờ duyệt trang này." if is_vietnamese else "You are receiving this email because you watch, were mentioned on or were asked to review this page." }}{% endblock %}

@@ -140,7 +140,18 @@ Always reuse primitives from `@/components/ui/*` (and `cn()` from `@/lib/utils`)
 
 ---
 
-## 6. UI Refinements & Micro-Patterns
+## 6. Transactional Email (`resources/views/vendor/laravel/mail/`)
+
+- **One look for every email**: Views extend `laravel::mail.message` and import `laravel::mail.components`; our overrides of both (and of `layout`) also style the framework's password reset and verification emails. Keep each view to its content: `eyebrow` (optional), `title`, `byline`, `quote`, one `button`.
+- **Every email fills** `preheader` (inbox preview line), `content` and `reason` (why the person got it). Use `subcopy` for fine print, with `fallback_link` on account and invitation links.
+- **Logo**: The header shows `cid:compasify-mark`, which `SystemMailTransport` attaches from `public/brand/compasify-mark.png`, so it also appears when the server is not public. Never link header images to `APP_URL`, and never use SVG.
+- **Colors are hex copies of the light tokens**, because mail clients do not read CSS variables. When a token changes, update `components.html` and the dark-mode classes in `layout.html`.
+- **Outlook desktop sets the limits**: tables and inline styles only, `mail.spacer()` instead of table margins, column widths on every cell, and no percentage-width table outside the 600px column. Never rely on images, web fonts, or a media query for the layout to work. Two columns is the most a phone fits.
+- **Text people wrote** goes through `mail.quote()` and is never marked `safe`. Check the plain text version too; `mail_text` is true while it renders.
+
+---
+
+## 7. UI Refinements & Micro-Patterns
 
 Add generalized refinements here whenever UI edits solve recurring layout, overflow, visual, or interaction issues:
 

@@ -1,41 +1,54 @@
 {% extends "laravel::mail.message" %}
 {% import "laravel::mail.components" as mail %}
 
-{% block content %}
-    <h1>{{ filter_name }}</h1>
-    <p>
-        {% if is_vietnamese %}Báo cáo định kỳ theo bộ lọc: <strong>{{ total_count }}</strong> issue phù hợp.{% else %}Scheduled JQL subscription report: <strong>{{ total_count }}</strong> matching issue(s).{% endif %}
-    </p>
-    <p><code>{{ jql }}</code></p>
+{% block preheader %}{% if is_vietnamese %}{{ total_count }} công việc phù hợp{% else %}{{ total_count }} matching {{ "issue" if total_count == 1 else "issues" }}{% endif %}{% for item in issues[:2] %} · {{ item.key }} {{ item.summary[:60] }}{% endfor %}{% endblock %}
 
-    {% if issues %}
-        {% call mail.table() %}
-            <table>
-                <thead>
+{% block content %}
+    {{ mail.eyebrow("Báo cáo định kỳ theo bộ lọc" if is_vietnamese else "Scheduled filter report") }}
+    {{ mail.title(filter_name) }}
+    {% call mail.text() %}
+        {%- if total_count == 0 -%}
+            {{ "Hiện không có công việc nào phù hợp." if is_vietnamese else "No issues match this filter right now." }}
+        {%- else -%}
+            <strong class="strong" style="color: #172b4d;">{{ total_count }}</strong> {% if is_vietnamese %}công việc phù hợp{% else %}matching {{ "issue" if total_count == 1 else "issues" }}{% endif %}
+            {%- if total_count > issues | length %}{{ ", dưới đây là " ~ issues | length ~ " công việc đầu tiên" if is_vietnamese else ", showing the first " ~ issues | length }}{% endif %}.
+        {%- endif -%}
+    {% endcall %}
+
+    {% if mail_text %}
+        {% for item in issues %}
+            <p>{{ item.key }} - {{ item.summary }}<br>{{ item.status_name }} | {{ item.priority_name }} | {{ item.assignee_name }}<br>{{ item.url }}</p>
+        {% endfor %}
+    {% elif issues %}
+        {#- Two columns fit a phone without a media query, which several mail apps ignore. -#}
+        <table width="100%" border="0" cellpadding="0" cellspacing="0" style="width: 100%; table-layout: fixed; mso-table-layout-alt:fixed; border-collapse: collapse;">
+            <thead>
+                <tr>
+                    <th class="muted rule" width="64%" align="left" style="width: 64%; padding: 0 12px 8px 0; border-bottom: 1px solid #dfe1e6; color: #626f86; font-size: 12px; font-weight: 600; line-height: 18px;">{{ "Công việc" if is_vietnamese else "Issue" }}</th>
+                    <th class="muted rule" width="36%" align="left" style="width: 36%; padding: 0 0 8px; border-bottom: 1px solid #dfe1e6; color: #626f86; font-size: 12px; font-weight: 600; line-height: 18px;">{{ "Trạng thái" if is_vietnamese else "Status" }}</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in issues %}
                     <tr>
-                        <th align="left">{{ "Mã" if is_vietnamese else "Key" }}</th>
-                        <th align="left">{{ "Tiêu đề" if is_vietnamese else "Summary" }}</th>
-                        <th align="left">{{ "Trạng thái" if is_vietnamese else "Status" }}</th>
-                        <th align="left">{{ "Ưu tiên" if is_vietnamese else "Priority" }}</th>
-                        <th align="left">{{ "Người thực hiện" if is_vietnamese else "Assignee" }}</th>
+                        <td class="strong rule" width="64%" valign="top" style="width: 64%; padding: 12px 12px 12px 0; border-bottom: 1px solid #ebecf0; color: #172b4d; font-size: 14px; line-height: 20px; word-wrap: break-word; word-break: break-word;">
+                            {{ mail.link(item.key, item.url) }}<br>
+                            {{ item.summary }}<br>
+                            <span class="muted" style="color: #626f86; font-size: 12px; line-height: 20px;">{{ item.assignee_name }} · {{ "Ưu tiên" if is_vietnamese else "Priority" }}: {{ item.priority_name }}</span>
+                        </td>
+                        <td class="rule" width="36%" valign="top" style="width: 36%; padding: 12px 0; border-bottom: 1px solid #ebecf0; font-size: 12px; line-height: 20px; word-wrap: break-word; word-break: break-word;">{{ mail.lozenge(item.status_name) }}</td>
                     </tr>
-                </thead>
-                <tbody>
-                    {% for item in issues %}
-                        <tr>
-                            <td><a href="{{ item.url }}">{{ item.key }}</a></td>
-                            <td>{{ item.summary }}</td>
-                            <td>{{ item.status_name }}</td>
-                            <td>{{ item.priority_name }}</td>
-                            <td>{{ item.assignee_name }}</td>
-                        </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        {% endcall %}
-    {% else %}
-        <p>{% if is_vietnamese %}Hiện không có issue nào phù hợp.{% else %}No matching issues at this time.{% endif %}</p>
+                {% endfor %}
+            </tbody>
+        </table>
+        {{ mail.spacer() }}
     {% endif %}
 
-    {{ mail.button("Mở danh sách issue" if is_vietnamese else "Open in Issue Navigator", filter_url) }}
+    {{ mail.button("Mở danh sách công việc" if is_vietnamese else "Open in Issue Navigator", filter_url) }}
+
+    {% if jql | trim %}
+        {% call mail.subcopy() %}JQL: {{ mail.code(jql) }}{% endcall %}
+    {% endif %}
 {% endblock %}
+
+{% block reason %}{{ "Bạn nhận email này theo lịch gửi báo cáo của bộ lọc." if is_vietnamese else "You are receiving this email because this filter is scheduled to be sent to you." }}{% endblock %}

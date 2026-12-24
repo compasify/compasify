@@ -20,6 +20,10 @@ use crate::models::SystemSetting;
 
 const RESEND_KEY_AAD: &[u8] = b"system_settings:mail_resend_api_key";
 const SMTP_PASSWORD_AAD: &[u8] = b"system_settings:mail_smtp_password";
+/// The mark that the mail header shows as `cid:compasify-mark`. It travels inside the email because mail
+/// clients cannot load images from a private or local server.
+const BRAND_MARK_ID: &str = "compasify-mark";
+const BRAND_MARK: &[u8] = include_bytes!("../../public/brand/compasify-mark.png");
 const SMTP_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -286,6 +290,17 @@ async fn send_via_resend(
     if let Some(text) = email.text() {
         body.insert("text".into(), json!(text));
     }
+    if shows_brand_mark(email) {
+        body.insert(
+            "attachments".into(),
+            json!([{
+                "filename": "compasify-mark.png",
+                "content": STANDARD.encode(BRAND_MARK),
+                "content_type": "image/png",
+                "content_id": BRAND_MARK_ID,
+            }]),
+        );
+    }
 
     let response = client::post("https://api.resend.com/emails")
         .token(api_key)
@@ -345,6 +360,10 @@ async fn send_via_smtp(
             &raw_mime,
             &format_from_header(&effective_from.0, effective_from.1.as_deref()),
         );
+    }
+
+    if shows_brand_mark(email) {
+        raw_mime = embed_brand_mark(&raw_mime, email.id());
     }
 
     let mut recipients: Vec<String> = Vec::new();
@@ -414,6 +433,49 @@ async fn send_via_smtp(
     .map_err(|_| mail_err("SMTP connection timed out."))??;
 
     Ok(SentMessage::new(format!("smtp-{}", email.id())))
+}
+
+fn shows_brand_mark(email: &Email) -> bool {
+    email
+        .html()
+        .is_some_and(|html| html.contains(&format!("cid:{BRAND_MARK_ID}")))
+}
+
+/// Wraps the message body in `multipart/related` together with the brand mark. The transport adds the
+/// image, rather than each mailable, so the framework's own account emails show it too.
+pub fn embed_brand_mark(mime: &[u8], email_id: &str) -> Vec<u8> {
+    let Some(split) = mime.windows(4).position(|window| window == b"\r\n\r\n") else {
+        return mime.to_vec();
+    };
+    let headers = String::from_utf8_lossy(&mime[..split + 2]);
+    let (mut outer, mut inner) = (String::new(), String::new());
+    let mut describes_body = false;
+    for line in headers.split_inclusive('\n') {
+        if !line.starts_with([' ', '\t']) {
+            describes_body = line.to_ascii_lowercase().starts_with("content-");
+        }
+        if describes_body { &mut inner } else { &mut outer }.push_str(line);
+    }
+
+    let boundary = format!("related-{email_id}");
+    let mut out =
+        format!("{outer}Content-Type: multipart/related; boundary=\"{boundary}\"\r\n\r\n--{boundary}\r\n{inner}\r\n")
+            .into_bytes();
+    out.extend_from_slice(&mime[split + 4..]);
+    out.extend_from_slice(
+        format!(
+            "\r\n--{boundary}\r\nContent-Type: image/png; name=\"compasify-mark.png\"\r\n\
+             Content-Transfer-Encoding: base64\r\nContent-ID: <{BRAND_MARK_ID}>\r\n\
+             Content-Disposition: inline; filename=\"compasify-mark.png\"\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    for line in STANDARD.encode(BRAND_MARK).as_bytes().chunks(76) {
+        out.extend_from_slice(line);
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    out
 }
 
 fn replace_from_header(mime: &[u8], new_from: &str) -> Vec<u8> {
