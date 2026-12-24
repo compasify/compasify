@@ -5,16 +5,17 @@ import {
     CheckCircle2,
     ChevronDown,
     ChevronRight,
+    Copy,
     ExternalLink,
     GitBranch,
     GitCommit,
     GitPullRequest,
     Link2,
-    Plus,
+    MoreHorizontal,
     Rocket,
     X,
 } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
     commitMessage,
@@ -25,8 +26,14 @@ import {
 } from '@/components/issues/development-links';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { CopyableText } from '@/components/ui/copyable-text';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -102,11 +109,14 @@ export function DevPanel({
     const [linkAddress, setLinkAddress] = useState('');
     const [linkError, setLinkError] = useState<string | null>(null);
     const [linking, setLinking] = useState(false);
+    const [linkFormOpen, setLinkFormOpen] = useState(false);
+    const linkInputRef = useRef<HTMLInputElement>(null);
 
     const suggestedBranch = issueKey ? suggestedBranchName(issueKey, issueSummary, isBug) : '';
     const suggestedCommit = issueKey ? commitMessage(issueKey, issueSummary) : '';
     const activeMappingId = selectedMappingId || (gitlabMappings[0]?.id ? String(gitlabMappings[0].id) : '');
     const showGitLabActions = !compact && canEdit && Boolean(issueId) && gitlabMappings.length > 0;
+    const canCopy = Boolean(issueKey) && gitlabMappings.length > 0;
     const totalCount = links.length + pipelines.length + deployments.length;
 
     const submitCreateBranch = (e: React.FormEvent) => {
@@ -153,6 +163,7 @@ export function DevPanel({
                 onFinish: () => setLinking(false),
                 onSuccess: () => {
                     setLinkAddress('');
+                    setLinkFormOpen(false);
                     onUpdated?.();
                 },
                 onError: (errors) => {
@@ -163,6 +174,33 @@ export function DevPanel({
                 },
             },
         );
+    };
+
+    const copy = async (text: string) => {
+        try {
+            await navigator.clipboard.writeText(text);
+            toast.success(t('common.copied'));
+        } catch {
+            toast.error(t('common.copyFailed'));
+        }
+    };
+
+    const openBranchModal = () => {
+        const mapping = gitlabMappings.find((m) => String(m.id) === activeMappingId);
+        setSourceBranch(mapping?.default_branch ?? 'main');
+        setBranchName(suggestedBranch);
+        setBranchError(null);
+        setBranchModalOpen(true);
+    };
+
+    const openMrModal = () => {
+        const mapping = gitlabMappings.find((m) => String(m.id) === activeMappingId);
+        setTargetBranch(mapping?.default_branch ?? 'main');
+        setBranchName(branches[0]?.branch_name ?? branches[0]?.title ?? suggestedBranch);
+        setMrTitle(suggestedCommit);
+        setMrDescription(issueKey ? issueUrl(issueKey) : '');
+        setMrError(null);
+        setMrModalOpen(true);
     };
 
     const removeLink = (link: IssueDevLinkDto) => {
@@ -180,14 +218,14 @@ export function DevPanel({
     };
 
     const withRemove = (link: IssueDevLinkDto, row: ReactNode) => (
-        <div key={link.id} className="flex items-center gap-1">
-            <div className="min-w-0 flex-1">{row}</div>
+        <div key={link.id} className="group/link relative pointer-coarse:[&>a]:pr-10">
+            {row}
             {!compact && canEdit && issueId && (
                 <Button
                     type="button"
                     size="icon"
                     variant="ghost"
-                    className="h-7 w-7 shrink-0 text-[var(--text-muted)] print:hidden"
+                    className="absolute top-1/2 right-1 size-6 -translate-y-1/2 bg-[var(--bg-hover)] text-[var(--text-muted)] opacity-0 hover:text-[var(--danger-fg)] focus-visible:opacity-100 group-hover/link:opacity-100 pointer-coarse:size-8 pointer-coarse:opacity-100 print:hidden"
                     title={t('platform.devPanel.removeLink')}
                     aria-label={`${t('platform.devPanel.removeLink')}: ${link.title}`}
                     onClick={() => removeLink(link)}
@@ -249,72 +287,108 @@ export function DevPanel({
                     )}
                 </button>
                 <div className="flex items-center gap-1">
-                    {showGitLabActions && (
-                        <>
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => {
-                                    const mapping = gitlabMappings.find((m) => String(m.id) === activeMappingId);
-                                    setSourceBranch(mapping?.default_branch ?? 'main');
-                                    setBranchName(suggestedBranch);
-                                    setBranchError(null);
-                                    setBranchModalOpen(true);
-                                }}
-                                data-testid="dev-panel-create-branch-btn"
-                                className="h-6 px-1.5 text-[11px] text-[var(--accent-fg)]"
-                            >
-                                <Plus className="mr-0.5 h-3 w-3" />
-                                {t('enterpriseIntegrations.gitlab.createBranch')}
-                            </Button>
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => {
-                                    const mapping = gitlabMappings.find((m) => String(m.id) === activeMappingId);
-                                    setTargetBranch(mapping?.default_branch ?? 'main');
-                                    setBranchName(branches[0]?.branch_name ?? branches[0]?.title ?? suggestedBranch);
-                                    setMrTitle(suggestedCommit);
-                                    setMrDescription(issueKey ? issueUrl(issueKey) : '');
-                                    setMrError(null);
-                                    setMrModalOpen(true);
-                                }}
-                                data-testid="dev-panel-create-mr-btn"
-                                className="h-6 px-1.5 text-[11px] text-[var(--accent-fg)]"
-                            >
-                                <GitPullRequest className="mr-0.5 h-3 w-3" />
-                                MR
-                            </Button>
-                        </>
+                    {totalCount > 0 && (
+                        <Badge variant="outline" className="text-[10px]">
+                            {totalCount}
+                        </Badge>
                     )}
-                    <Badge variant="outline" className="text-[10px]">
-                        {totalCount}
-                    </Badge>
+                    {!compact && issueKey && (canCopy || projectId) && (
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="ghost"
+                                    className="size-6 text-[var(--text-muted)] pointer-coarse:size-8 print:hidden"
+                                    title={t('platform.devPanel.actions')}
+                                    aria-label={t('platform.devPanel.actions')}
+                                    data-testid="dev-panel-actions-btn"
+                                >
+                                    <MoreHorizontal className="size-4" />
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                                align="end"
+                                onCloseAutoFocus={(event) => {
+                                    if (!linkInputRef.current) return;
+                                    event.preventDefault();
+                                    linkInputRef.current.focus();
+                                }}
+                            >
+                                {canCopy && (
+                                    <>
+                                        <DropdownMenuItem onSelect={() => void copy(suggestedBranch)}>
+                                            <Copy className="size-3.5" />
+                                            {t('platform.devPanel.copyBranch')}
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem onSelect={() => void copy(suggestedCommit)}>
+                                            <Copy className="size-3.5" />
+                                            {t('platform.devPanel.copyCommit')}
+                                        </DropdownMenuItem>
+                                        <DropdownMenuSeparator />
+                                    </>
+                                )}
+                                {showGitLabActions && (
+                                    <>
+                                        <DropdownMenuItem
+                                            onSelect={() => {
+                                                setExpanded(true);
+                                                setLinkFormOpen(true);
+                                            }}
+                                            data-testid="dev-panel-paste-link-btn"
+                                        >
+                                            <Link2 className="size-3.5" />
+                                            {t('platform.devPanel.pasteAddress')}
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            onSelect={openBranchModal}
+                                            data-testid="dev-panel-create-branch-btn"
+                                        >
+                                            <GitBranch className="size-3.5" />
+                                            {t('enterpriseIntegrations.gitlab.createBranch')}
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem onSelect={openMrModal} data-testid="dev-panel-create-mr-btn">
+                                            <GitPullRequest className="size-3.5" />
+                                            {t('enterpriseIntegrations.gitlab.createMr')}
+                                        </DropdownMenuItem>
+                                        {projectId && <DropdownMenuSeparator />}
+                                    </>
+                                )}
+                                {projectId && (
+                                    <>
+                                        <DropdownMenuItem asChild>
+                                            <Link href={developmentUrl(projectId, 'development', issueKey)}>
+                                                <Activity className="size-3.5" />
+                                                {t('platform.devPanel.openDevelopment')}
+                                            </Link>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem asChild>
+                                            <Link href={developmentUrl(projectId, 'deployments', issueKey)}>
+                                                <Rocket className="size-3.5" />
+                                                {t('platform.devPanel.openDeployments')}
+                                            </Link>
+                                        </DropdownMenuItem>
+                                    </>
+                                )}
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    )}
                     {dragHandle}
                 </div>
             </div>
             {expanded && (
                 <>
-                    {!compact && projectId && issueKey && (
-                        <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--accent-fg)]">
-                            <Link href={developmentUrl(projectId, 'development', issueKey)} className="hover:underline">
-                                {t('projects.views.development')}
-                            </Link>
-                            <Link href={developmentUrl(projectId, 'deployments', issueKey)} className="hover:underline">
-                                {t('enterpriseIntegrations.sidebar.deployments')}
-                            </Link>
-                        </div>
-                    )}
-
                     {totalCount === 0 ? (
-                        <p className="text-xs text-[var(--text-muted)]">{t('platform.devPanel.empty')}</p>
+                        <p className="text-xs text-[var(--text-muted)]">
+                            {canCopy && issueKey
+                                ? t('platform.devPanel.emptyHint', { key: issueKey })
+                                : t('platform.devPanel.empty')}
+                        </p>
                     ) : (
-                        <div className="space-y-2.5 text-xs">
+                        <div className="space-y-3 text-xs">
                             {prs.length > 0 && (
                                 <div className="space-y-1">
-                                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                    <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                                         {t('platform.devPanel.pullRequests')} ({prs.length})
                                     </span>
                                     {prs.slice(0, compact ? 2 : 8).map((pr) => {
@@ -380,7 +454,7 @@ export function DevPanel({
 
                             {branches.length > 0 && (
                                 <div className="space-y-1">
-                                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                    <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                                         {t('platform.devPanel.branches')} ({branches.length})
                                     </span>
                                     {branches.slice(0, compact ? 2 : 6).map((b) =>
@@ -407,7 +481,7 @@ export function DevPanel({
 
                             {commits.length > 0 && !compact && (
                                 <div className="space-y-1">
-                                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                    <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                                         {t('platform.devPanel.commits')} ({commits.length})
                                     </span>
                                     {commits.slice(0, 6).map((c) =>
@@ -434,7 +508,7 @@ export function DevPanel({
 
                             {(ciRuns.length > 0 || pipelines.length > 0) && (
                                 <div className="space-y-1">
-                                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                    <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                                         {t('platform.devPanel.ciStatus')} ({ciRuns.length + pipelines.length})
                                     </span>
                                     {pipelines.slice(0, compact ? 2 : 5).map((pl) => (
@@ -478,7 +552,7 @@ export function DevPanel({
 
                             {deployments.length > 0 && !compact && (
                                 <div className="space-y-1">
-                                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                    <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                                         {t('enterpriseIntegrations.gitlab.deploymentsTitle')} ({deployments.length})
                                     </span>
                                     {deployments.slice(0, 5).map((dep) => (
@@ -506,11 +580,17 @@ export function DevPanel({
                         </div>
                     )}
 
-                    {showGitLabActions && (
+                    {showGitLabActions && linkFormOpen && (
                         <form onSubmit={submitLink} className="space-y-1 print:hidden">
                             <div className="flex items-center gap-1.5">
                                 <Input
+                                    ref={linkInputRef}
                                     type="url"
+                                    onKeyDown={(e) => {
+                                        if (e.key !== 'Escape') return;
+                                        e.stopPropagation();
+                                        setLinkFormOpen(false);
+                                    }}
                                     value={linkAddress}
                                     onChange={(e) => {
                                         setLinkAddress(e.target.value);
@@ -530,7 +610,6 @@ export function DevPanel({
                                     data-testid="dev-panel-link-btn"
                                     className="h-8 shrink-0 text-xs"
                                 >
-                                    <Link2 className="mr-1 h-3.5 w-3.5" />
                                     {t('platform.devPanel.link')}
                                 </Button>
                             </div>
@@ -540,23 +619,6 @@ export function DevPanel({
                                 </p>
                             )}
                         </form>
-                    )}
-
-                    {!compact && issueKey && gitlabMappings.length > 0 && (
-                        <div className="space-y-2 print:hidden">
-                            {[
-                                { label: t('platform.devPanel.branchToCopy'), text: suggestedBranch },
-                                { label: t('platform.devPanel.commitToCopy'), text: suggestedCommit },
-                            ].map((item) => (
-                                <div key={item.label} className="space-y-1">
-                                    <span className="text-[11px] text-[var(--text-muted)]">{item.label}</span>
-                                    <CopyableText text={item.text} label={item.label} className="py-2 text-[11px]" />
-                                </div>
-                            ))}
-                            <p className="text-[11px] text-[var(--text-muted)]">
-                                {t('enterpriseIntegrations.gitlab.smartCommitHint', { key: issueKey })}
-                            </p>
-                        </div>
                     )}
                 </>
             )}

@@ -238,9 +238,17 @@ export function ProjectIntegrationsSection({
 
     const [adding, setAdding] = useState<'confluence' | 'gitlab' | 'chat' | 'receiver' | null>(null);
     const [removeTarget, setRemoveTarget] = useState<{ url: string; name: string } | null>(null);
+    const [syncTarget, setSyncTarget] = useState<GitLabRepoMappingDto | null>(null);
     const closeAddDialog = (open: boolean) => {
         if (!open) setAdding(null);
     };
+
+    const setIssueSync = (mapping: GitLabRepoMappingDto, enabled: boolean) =>
+        router.patch(
+            `/projects/${project.id}/gitlab/repo-mappings/${mapping.id}`,
+            { bidirectional_issue_sync: enabled },
+            { preserveScroll: true, onError: showInertiaError },
+        );
 
     const providerName = (provider: string, kind?: string) =>
         provider === 'generic'
@@ -582,6 +590,7 @@ export function ProjectIntegrationsSection({
                         <SettingsToggle
                             id="gitlab-mapping-two-way"
                             label={t('enterpriseIntegrations.gitlab.bidirectionalSync')}
+                            description={t('enterpriseIntegrations.gitlab.bidirectionalSyncHint')}
                             checked={glBidirectional}
                             onCheckedChange={setGlBidirectional}
                             className="px-0"
@@ -618,14 +627,17 @@ export function ProjectIntegrationsSection({
                                             <Switch
                                                 checked={rm.bidirectional_issue_sync}
                                                 onCheckedChange={(checked) =>
-                                                    router.patch(
-                                                        `/projects/${project.id}/gitlab/repo-mappings/${rm.id}`,
-                                                        { bidirectional_issue_sync: checked },
-                                                        { preserveScroll: true, onError: showInertiaError },
-                                                    )
+                                                    checked ? setSyncTarget(rm) : setIssueSync(rm, false)
                                                 }
                                             />
-                                            <span>{t('enterpriseIntegrations.gitlab.bidirectionalSync')}</span>
+                                            <span>
+                                                <span className="block">
+                                                    {t('enterpriseIntegrations.gitlab.bidirectionalSync')}
+                                                </span>
+                                                <span className="block text-[var(--text-muted)]">
+                                                    {t('enterpriseIntegrations.gitlab.bidirectionalSyncHint')}
+                                                </span>
+                                            </span>
                                         </label>
                                         {rm.remote_webhook_id ? (
                                             <Button
@@ -939,6 +951,23 @@ export function ProjectIntegrationsSection({
                     </SettingsRows>
                 )}
             </SettingsCard>
+
+            <ConfirmDialog
+                open={syncTarget !== null}
+                onOpenChange={(open) => {
+                    if (!open) setSyncTarget(null);
+                }}
+                title={t('enterpriseIntegrations.gitlab.issueSyncConfirmTitle')}
+                description={t('enterpriseIntegrations.gitlab.issueSyncConfirmDesc', {
+                    repo: syncTarget?.path_with_namespace ?? '',
+                })}
+                confirmLabel={t('enterpriseIntegrations.gitlab.issueSyncConfirm')}
+                cancelLabel={t('common.cancel')}
+                onConfirm={() => {
+                    if (syncTarget) setIssueSync(syncTarget, true);
+                    setSyncTarget(null);
+                }}
+            />
 
             <ConfirmDialog
                 open={removeTarget !== null}
