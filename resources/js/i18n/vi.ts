@@ -509,6 +509,7 @@ export const vi: TranslationDict = {
                     versions_created: 'Bản phát hành',
                     components_created: 'Thành phần',
                     projects_nested: 'Dự án được đặt dưới dự án cha',
+                    older_issues_completed: 'Issue nhập trước đây đã bổ sung ngày gốc',
                     private_issues_restricted: 'Issue riêng tư đã giới hạn quyền xem',
                     wiki_pages_imported: 'Trang wiki',
                     time_entries_imported: 'Giờ công',
@@ -591,6 +592,7 @@ export const vi: TranslationDict = {
             },
             pendingDetailsNotice:
                 'Còn {count} công việc chưa tải chi tiết (bình luận/liên kết). Công việc vẫn được import đầy đủ tiêu đề/mô tả/trạng thái; bạn có thể quét tiếp và import lại sau để bổ sung bình luận.',
+            completeExistingButton: 'Bổ sung ngày gốc, lịch sử và thông tin thiếu cho {count} công việc đã nhập',
             confirmApplyButton: 'Xác nhận Import ({count} tạo mới)',
             importingButton: 'Đang import {count} công việc…',
             importedToast: 'Đã import {created} công việc ({skipped} bỏ qua).',

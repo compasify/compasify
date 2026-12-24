@@ -17,6 +17,7 @@ const COUNTERS = [
     'versions_created',
     'components_created',
     'projects_nested',
+    'older_issues_completed',
     'private_issues_restricted',
     'wiki_pages_imported',
     'time_entries_imported',

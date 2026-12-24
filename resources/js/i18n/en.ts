@@ -506,6 +506,7 @@ export const en = {
                     versions_created: 'Releases',
                     components_created: 'Components',
                     projects_nested: 'Projects placed under a parent',
+                    older_issues_completed: 'Older issues completed with original dates',
                     private_issues_restricted: 'Private issues, access restricted',
                     wiki_pages_imported: 'Wiki pages',
                     time_entries_imported: 'Time entries',
@@ -588,6 +589,7 @@ export const en = {
             },
             pendingDetailsNotice:
                 '{count} issues have not fetched details yet. Their core fields will be imported now; you can finish scanning and re-import later to backfill comments/links.',
+            completeExistingButton: 'Add dates, history and missing details to {count} imported issues',
             confirmApplyButton: 'Confirm Import ({count} new)',
             importingButton: 'Importing {count} issues…',
             importedToast: 'Imported {created} issues ({skipped} skipped).',

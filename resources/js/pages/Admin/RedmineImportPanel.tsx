@@ -1615,7 +1615,11 @@ export default function RedmineImportPanel({
                                         {submitting && <Loader2 className="size-3.5 animate-spin" />}
                                         {submitting
                                             ? t('redmine.import.importingButton', { count: preview.to_create })
-                                            : t('redmine.import.confirmApplyButton', { count: preview.to_create })}
+                                            : preview.to_create === 0 && preview.already_imported > 0
+                                              ? t('redmine.import.completeExistingButton', {
+                                                    count: preview.already_imported,
+                                                })
+                                              : t('redmine.import.confirmApplyButton', { count: preview.to_create })}
                                     </Button>
                                 </div>
                             </div>

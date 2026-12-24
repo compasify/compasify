@@ -1763,6 +1763,23 @@ async fn staged_import_keeps_history_planning_data_and_privacy_and_never_duplica
             db::query!("DELETE FROM sync_graph_content WHERE connection_id={conn_id}")
                 .delete()
                 .await?;
+            // They also stamped the day of the import and left planning data out.
+            db::query!(
+                "UPDATE issues SET created_at='2024-01-01T00:00:00Z',updated_at='2024-01-01T00:00:05Z',
+                   resolved_at='2024-01-01T00:00:01Z',percent_complete_mode='status_based',manual_percent_complete=NULL
+                 WHERE id={open}"
+            )
+            .update()
+            .await?;
+            db::query!("UPDATE comments SET created_at='2024-01-01T00:00:05Z' WHERE issue_id={open}")
+                .update()
+                .await?;
+            db::query!("UPDATE issue_status_histories SET entered_at='2024-01-01T00:00:01Z' WHERE issue_id={open}")
+                .update()
+                .await?;
+            db::query!("DELETE FROM issue_fix_versions WHERE issue_id={open}")
+                .delete()
+                .await?;
             for _ in 0..2 {
                 let again = import().await;
                 assert_eq!(again["created"], 0);
@@ -1774,6 +1791,22 @@ async fn staged_import_keeps_history_planning_data_and_privacy_and_never_duplica
                     .scalar::<i64>()
                     .await?,
                 Some(2)
+            );
+
+            assert_eq!(
+                db::query!(
+                    "SELECT i.created_at='2020-01-02T03:04:05Z' AND i.updated_at='2021-06-07T08:09:10Z'
+                        AND i.resolved_at='2021-05-01T00:00:00Z' AND i.manual_percent_complete=40
+                        AND (SELECT count(*) FROM comments c WHERE c.issue_id=i.id
+                             AND c.created_at='2020-03-04T05:06:07Z')=2
+                        AND (SELECT count(*) FROM issue_fix_versions f WHERE f.issue_id=i.id)=1
+                        AND (SELECT min(entered_at) FROM issue_status_histories h WHERE h.issue_id=i.id)
+                            ='2021-05-01T00:00:00Z'
+                     FROM issues i WHERE i.id={open}"
+                )
+                .scalar::<bool>()
+                .await?,
+                Some(true)
             );
 
             // An interrupted run continues from its saved step instead of starting again.

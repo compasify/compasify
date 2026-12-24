@@ -144,7 +144,10 @@ pub fn to_issue_doc(
 ) -> Value {
     match format {
         TextFormatting::PlainText => tiptap::plain_text_to_doc(raw),
-        TextFormatting::Markdown => markdown_to_sanitized_doc(raw, attachments_by_name, staged_attachments),
+        TextFormatting::Markdown => {
+            let markdown = textile_leftovers_to_markdown(raw);
+            markdown_to_sanitized_doc(&markdown, attachments_by_name, staged_attachments)
+        }
         TextFormatting::Textile => {
             let markdown = textile_to_markdown(raw);
             markdown_to_sanitized_doc(&markdown, attachments_by_name, staged_attachments)
@@ -166,6 +169,13 @@ pub fn plain_text_variants(
     if !raw_trimmed.is_empty() {
         variants.insert(raw_trimmed.to_owned());
     }
+    // Earlier imports read Markdown without the Textile habits people mix into it.
+    for files in [&empty, attachments_by_name] {
+        let strict = tiptap::extract_text(&markdown_to_sanitized_doc(raw, files, staged_attachments));
+        if !strict.trim().is_empty() {
+            variants.insert(strict.trim().to_owned());
+        }
+    }
     for format in [
         TextFormatting::PlainText,
         TextFormatting::Markdown,
@@ -183,6 +193,60 @@ pub fn plain_text_variants(
         }
     }
     variants
+}
+
+/// Teams write `h3.` headings, `!picture.png!` and `** items` on servers set to Markdown too.
+/// Only forms that mean nothing in Markdown are converted, and never inside code.
+fn textile_leftovers_to_markdown(raw: &str) -> String {
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let mut fence: Option<&str> = None;
+    let mut out = Vec::new();
+    for line in normalized.split('\n') {
+        let trimmed = line.trim_start();
+        let marker = ["```", "~~~"].into_iter().find(|mark| trimmed.starts_with(mark));
+        if let Some(mark) = marker
+            && fence.is_none_or(|open| open == mark)
+        {
+            fence = if fence.is_some() { None } else { Some(mark) };
+            out.push(line.to_owned());
+            continue;
+        }
+        let indented_code = line.starts_with("    ") || line.starts_with('\t');
+        if fence.is_some() || indented_code {
+            out.push(line.to_owned());
+        } else if let Some((level, rest)) = parse_textile_heading(trimmed) {
+            out.push(format!("{} {}", "#".repeat(level), textile_images_to_markdown(rest)));
+        } else if let Some(rest) = trimmed.strip_prefix("** ").filter(|rest| !rest.contains("**")) {
+            out.push(format!("- {}", textile_images_to_markdown(rest)));
+        } else {
+            out.push(textile_images_to_markdown(line));
+        }
+    }
+    out.join("\n")
+}
+
+fn textile_images_to_markdown(line: &str) -> String {
+    let mut out = String::with_capacity(line.len() + 8);
+    let mut in_code = false;
+    let mut pos = 0;
+    while let Some(ch) = line[pos..].chars().next() {
+        if ch == '`' {
+            in_code = !in_code;
+        }
+        let word_before = line[..pos].chars().next_back().is_some_and(char::is_alphanumeric);
+        if ch == '!'
+            && !in_code
+            && !word_before
+            && let Some((consumed, image)) = parse_textile_image(&line[pos..])
+        {
+            out.push_str(&image);
+            pos += consumed;
+            continue;
+        }
+        out.push(ch);
+        pos += ch.len_utf8();
+    }
+    out
 }
 
 fn markdown_to_sanitized_doc(
@@ -1122,6 +1186,29 @@ mod tests {
         assert!(s.contains("/attachments/12"));
         assert!(s.contains("https://example.com/docs"));
         assert!(!s.contains("compasify-import://"));
+    }
+
+    #[test]
+    fn markdown_understands_textile_habits_but_leaves_code_alone() {
+        let raw = "h3. 1. Mô tả lỗi\nNội dung\n!shot-1.png!\n!shot-2.png!\n** Các bước:\nMở app `!raw.png!`\n```\nh3. code\n!code.png!\n```\n**đậm** xong! rồi!";
+        let attachments = build_attachment_map(&[(5, "shot-1.png".to_owned()), (6, "shot-2.png".to_owned())]);
+        let doc = to_issue_doc(raw, TextFormatting::Markdown, &attachments, &[]);
+        let all = doc.to_string();
+        assert_eq!(doc["content"][0]["type"], "heading");
+        assert_eq!(doc["content"][0]["attrs"]["level"], 3);
+        assert!(
+            all.contains("/attachments/5") && all.contains("/attachments/6"),
+            "{all}"
+        );
+        assert!(all.contains("\"type\":\"bulletList\""), "{all}");
+        assert!(all.contains("h3. code\\n!code.png!"), "{all}");
+        assert!(all.contains("!raw.png!"), "{all}");
+        assert!(tiptap::extract_text(&doc).contains("đậm xong! rồi!"), "{all}");
+
+        // A comment that an earlier import stored literally is still recognised.
+        assert!(plain_text_variants("h3. Kết quả", &HashMap::new(), &[]).contains("h3. Kết quả"));
+        let mixed = "h3. **Kết quả**\n!shot-1.png!";
+        assert!(plain_text_variants(mixed, &HashMap::new(), &[]).contains("h3. Kết quả\n!shot-1.png!"));
     }
 
     #[test]

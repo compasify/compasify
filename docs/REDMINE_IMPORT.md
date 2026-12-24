@@ -29,9 +29,13 @@ An unmapped Redmine author becomes the person who runs the import. Map users fir
 
 Redmine only lists field types to an administrator API key. With any other key, the values are stored as text. A field that only some Redmine roles can see is not imported.
 
+## Text formatting
+
+Choose the format that the Redmine server uses. With Markdown, the import also understands the Textile forms people often mix in: `h3.` headings, `!picture.png!` and `** item`. Pictures appear in the text after attachments are imported.
+
 ## Running it again
 
-Each imported record keeps its Redmine ID, so a second run skips what exists. Comments and attachments from older imports have no ID; they are recognised once by their content. Issues imported by an older version keep the dates they already have.
+Each imported record keeps its Redmine ID, so a second run skips what exists. Comments and attachments from older imports have no ID; they are recognised once by their content. Issues imported by an older version, which look newer than their Redmine source, get their original dates and any missing version, category, custom fields and progress. Changes made here are kept.
 
 If a run stops, use **Continue import**. The background worker and the scheduler must be running. The scheduler restarts a run whose worker disappeared.
 

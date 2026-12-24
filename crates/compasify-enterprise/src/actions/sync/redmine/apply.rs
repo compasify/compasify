@@ -335,44 +335,7 @@ async fn create_issues(run: &mut Run, targets: &HashMap<i64, Project>, fresh: &[
         .statement()
         .await?;
 
-        if let Some(version) = &item.fixed_version {
-            let details = run.memo.versions.get(&version.id);
-            let id = ensure_version(target, &version.name, details, &mut run.report, source_project).await?;
-            db::query!(
-                "INSERT INTO issue_fix_versions(issue_id,version_id) VALUES({local},{id}) ON CONFLICT DO NOTHING"
-            )
-            .statement()
-            .await?;
-        }
-        if let Some(category) = &item.category {
-            let id = ensure_component(target, &category.name, &mut run.report, source_project).await?;
-            db::query!(
-                "INSERT INTO issue_components(issue_id,component_id) VALUES({local},{id}) ON CONFLICT DO NOTHING"
-            )
-            .statement()
-            .await?;
-        }
-
-        let mut values = HashMap::new();
-        for source in &item.custom_fields {
-            // Fields without a target were already reported during setup.
-            let Some(field) = run.memo.fields.get(&source.id) else {
-                continue;
-            };
-            match field_value(field, &source.values, &item.attachments) {
-                Some(value) => {
-                    values.insert(field.id as u64, value);
-                }
-                None => run.report.warn(
-                    source_project,
-                    "custom_values_skipped",
-                    format!("#{}", item.id),
-                    source.name.clone(),
-                ),
-            }
-        }
-        run.report.add(source_project, "custom_values_imported", values.len());
-        CustomFieldService::sync_values_in_tx(created.id, &json!({}), &values).await?;
+        planning(run, item, target, local).await?;
 
         // Last write to the row: the model and the field service stamp the current time.
         let done = item.done_ratio.filter(|ratio| (1..=100).contains(ratio));
@@ -394,6 +357,63 @@ async fn create_issues(run: &mut Run, targets: &HashMap<i64, Project>, fresh: &[
         run.report
             .add(source_project, "issues_without_details", usize::from(!item.has_detail));
     }
+    Ok(())
+}
+
+/// Sets the version, category and custom fields. What the issue already has is kept.
+async fn planning(run: &mut Run, item: &StagedIssue, target: i64, local: i64) -> laravel::Result<()> {
+    let source_project = item.project_id;
+    if let Some(version) = &item.fixed_version {
+        let details = run.memo.versions.get(&version.id);
+        let id = ensure_version(target, &version.name, details, &mut run.report, source_project).await?;
+        db::query!(
+            "INSERT INTO issue_fix_versions(issue_id,version_id) SELECT {local},{id}
+             WHERE NOT EXISTS (SELECT 1 FROM issue_fix_versions WHERE issue_id={local})"
+        )
+        .statement()
+        .await?;
+    }
+    if let Some(category) = &item.category {
+        let id = ensure_component(target, &category.name, &mut run.report, source_project).await?;
+        db::query!(
+            "INSERT INTO issue_components(issue_id,component_id) SELECT {local},{id}
+             WHERE NOT EXISTS (SELECT 1 FROM issue_components WHERE issue_id={local})"
+        )
+        .statement()
+        .await?;
+    }
+
+    let mut values = HashMap::new();
+    for source in &item.custom_fields {
+        // Fields without a target were already reported during setup.
+        let Some(field) = run.memo.fields.get(&source.id) else {
+            continue;
+        };
+        let Some(value) = field_value(field, &source.values, &item.attachments) else {
+            run.report.warn(
+                source_project,
+                "custom_values_skipped",
+                format!("#{}", item.id),
+                source.name.clone(),
+            );
+            continue;
+        };
+        let field_id = field.id as i64;
+        let filled = db::query!(
+            "SELECT count(*) FROM issue_custom_field_values WHERE issue_id={local} AND custom_field_id={field_id}"
+        )
+        .scalar::<i64>()
+        .await?;
+        if filled.unwrap_or_default() == 0 {
+            values.insert(field_id as u64, value);
+        }
+    }
+    run.report.add(source_project, "custom_values_imported", values.len());
+    let current = db::query!("SELECT custom_fields FROM issues WHERE id={local}")
+        .scalar::<Value>()
+        .await?
+        .unwrap_or_else(|| json!({}));
+    CustomFieldService::sync_values_in_tx(local as u64, &current, &values).await?;
     Ok(())
 }
 
@@ -429,6 +449,7 @@ pub(super) async fn content(run: &mut Run, end: usize) -> laravel::Result<Next> 
             if let Some(&local) = origins.get(&item.id) {
                 restrict_existing(run, item, local as i64, &targets).await?;
                 attach_parent(run, item, local as i64, &origins).await?;
+                complete_older_import(run, item, local as i64).await?;
             }
         }
         Box::pin(journals(run, &staged, &origins)).await?;
@@ -471,6 +492,69 @@ async fn restrict_existing(
     .await?;
     run.report
         .add(item.project_id, "private_issues_restricted", changed as usize);
+    Ok(())
+}
+
+/// Imports used to stamp the day of the import and leave planning data out. An issue that
+/// looks younger than its source comes from one of them; later local changes are kept.
+async fn complete_older_import(run: &mut Run, item: &StagedIssue, local: i64) -> laravel::Result<()> {
+    let Some(created_at) = instant(item.created_on.as_deref()) else {
+        return Ok(());
+    };
+    if local > run.memo.first_issue_id {
+        return Ok(());
+    }
+    let Some(untouched) = db::query!(
+        "SELECT updated_at <= created_at + interval '10 minutes' FROM issues
+         WHERE id={local} AND created_at > {created_at}"
+    )
+    .scalar::<bool>()
+    .await?
+    else {
+        return Ok(());
+    };
+    let target = db::query!("SELECT project_id FROM issues WHERE id={local}")
+        .scalar::<i64>()
+        .await?
+        .or_abort(409)?;
+    planning(run, item, target, local).await?;
+
+    let updated_at = instant(item.updated_on.as_deref()).unwrap_or(created_at);
+    let status_since = instant(last_status_change(item));
+    let closed_at = instant(item.closed_on.as_deref())
+        .or(status_since)
+        .unwrap_or(updated_at);
+    let entered_at = instant(item.closed_on.as_deref())
+        .or(status_since)
+        .unwrap_or(created_at);
+    db::query!(
+        "UPDATE issue_status_histories h SET entered_at={entered_at} FROM issues i
+         WHERE i.id={local} AND h.issue_id=i.id AND h.from_status_id IS NULL
+           AND h.entered_at <= i.created_at + interval '10 minutes'"
+    )
+    .update()
+    .await?;
+    db::query!(
+        "UPDATE issue_activities SET created_at={created_at}
+         WHERE issue_id={local} AND action='created' AND created_at > {created_at}"
+    )
+    .update()
+    .await?;
+    let done = item.done_ratio.filter(|ratio| (1..=100).contains(ratio));
+    db::query!(
+        "UPDATE issues i SET created_at={created_at},
+           updated_at=CASE WHEN {untouched} THEN {updated_at} ELSE i.updated_at END,
+           resolved_at=CASE WHEN s.category::text='done'
+               AND (i.resolved_at IS NULL OR i.resolved_at <= i.created_at + interval '10 minutes')
+             THEN {closed_at} ELSE i.resolved_at END,
+           manual_percent_complete=CASE WHEN i.percent_complete_mode::text='manual' THEN i.manual_percent_complete
+             ELSE COALESCE({done}::integer,i.manual_percent_complete) END,
+           percent_complete_mode=CASE WHEN {done}::integer IS NULL THEN i.percent_complete_mode ELSE 'manual' END
+         FROM statuses s WHERE i.id={local} AND s.id=i.status_id"
+    )
+    .update()
+    .await?;
+    run.report.add(item.project_id, "older_issues_completed", 1);
     Ok(())
 }
 
@@ -647,7 +731,24 @@ async fn journals(run: &mut Run, staged: &[StagedIssue], origins: &HashMap<i64, 
                         || markup::plain_text_variants(&formatted, files, &item.attachments).contains(text)
                 };
                 let comment = if let Some(at) = unclaimed.iter().position(|(_, text)| same(text)) {
-                    unclaimed.remove(at).0
+                    let known = unclaimed.remove(at).0;
+                    db::query!(
+                        "UPDATE issue_activities a SET created_at={created_at} FROM comments c
+                         WHERE c.id={known} AND a.issue_id=c.issue_id AND a.action='commented'
+                           AND a.sync_content_id IS NULL AND a.new_display=left(c.body_text,180)
+                           AND a.created_at BETWEEN c.created_at - interval '1 minute'
+                             AND c.created_at + interval '1 minute' AND a.created_at > {created_at}"
+                    )
+                    .update()
+                    .await?;
+                    db::query!(
+                        "UPDATE comments SET created_at={created_at},
+                           updated_at=CASE WHEN edited_at IS NULL THEN {created_at} ELSE updated_at END
+                         WHERE id={known} AND created_at > {created_at}"
+                    )
+                    .update()
+                    .await?;
+                    known
                 } else {
                     let comment = add_comment(run, journal, issue, actor, created_at, content, doc, &body).await?;
                     run.report.add(item.project_id, "comments_imported", 1);
