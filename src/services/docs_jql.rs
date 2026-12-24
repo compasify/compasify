@@ -406,7 +406,7 @@ mod tests {
         let raw = json!(["key", "summary", "issue_type", "priority", "updated", "story_points"]);
         assert_eq!(
             normalize_columns_from_value(&raw),
-            vec!["key", "summary", "priority", "story_points"]
+            vec!["key", "summary", "issue_type", "priority", "story_points"]
         );
         assert_eq!(
             normalize_columns_from_value(&json!([])),

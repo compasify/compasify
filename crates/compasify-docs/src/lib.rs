@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::collapsible_if,

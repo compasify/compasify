@@ -254,6 +254,8 @@ async fn two_sessions_serialize_install_quota_and_restore_vs_purge(_app: Applica
     let prefix = format!("{}_", url.path().trim_start_matches('/'));
     assert!(slot.strip_prefix(&prefix).is_some_and(|s| s.parse::<u32>().is_ok()));
     url.set_path(&format!("/{slot}"));
+    // The workers commit rows. Committing the slot's claim too makes the next test rebuild it.
+    db::query!("COMMIT").statement().await?;
     let workers = Application::configure()
         .replace_env(laravel::config::Env::default())
         .with_envs([

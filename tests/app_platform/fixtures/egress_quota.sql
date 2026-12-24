@@ -13,7 +13,9 @@ BEGIN
     IF inet_server_addr() IS NULL OR inet_server_addr() NOT IN ('127.0.0.1'::inet,'::1'::inet)
         OR EXISTS(SELECT 1 FROM users) OR EXISTS(SELECT 1 FROM app_runs)
         OR EXISTS(SELECT 1 FROM app_http_calls) THEN
-        RAISE EXCEPTION 'requires an empty disposable loopback database';
+        RAISE EXCEPTION 'requires an empty disposable loopback database (server %, users %, runs %, calls %)',
+            inet_server_addr(), (SELECT count(*) FROM users), (SELECT count(*) FROM app_runs),
+            (SELECT count(*) FROM app_http_calls);
     END IF;
     INSERT INTO users(name,email,password,created_at,updated_at)
         VALUES('Budget fixture','budget@example.invalid','!',now(),now()) RETURNING id INTO person;

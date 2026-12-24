@@ -572,6 +572,8 @@ async fn conflicts_two_independent_approvers_one_audit_one_decision(_app: Applic
             .is_some_and(|tail| tail.parse::<u32>().is_ok())
     );
     url.set_path(&format!("/{slot}"));
+    // The workers commit rows. Committing the slot's claim too makes the next test rebuild it.
+    db::query!("COMMIT").statement().await?;
     let s = Server::isolated(Some(url.as_str()), true).await;
     s.app.boot().await?;
     s.app

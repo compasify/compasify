@@ -1,6 +1,6 @@
 //! Writes approved issues, then their comments, history and relations, in batches.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque, hash_map::Entry};
 
 use laravel::model::create;
 use laravel::time::Timestamp;
@@ -161,7 +161,7 @@ async fn create_issues(run: &mut Run, targets: &HashMap<i64, Project>, fresh: &[
         let wanted = run.mapping.statuses[&item.status.id] as u64;
 
         let key = (project.id, issue_type_id);
-        if !workflows.contains_key(&key) {
+        if let Entry::Vacant(slot) = workflows.entry(key) {
             let (initial, _) = WorkflowEngine::creation_statuses(project, issue_type_id, true).await?;
             let workflow = WorkflowEngine::resolve_workflow(project, issue_type_id)
                 .await?
@@ -173,7 +173,7 @@ async fn create_issues(run: &mut Run, targets: &HashMap<i64, Project>, fresh: &[
                 .into_iter()
                 .map(|node| node.status_id)
                 .collect();
-            workflows.insert(key, (initial, members));
+            slot.insert((initial, members));
         }
         let (initial, allowed) = &workflows[&key];
         let status_id = if allowed.contains(&wanted) || wanted == *initial {
@@ -398,7 +398,7 @@ async fn planning(run: &mut Run, item: &StagedIssue, target: i64, local: i64) ->
             );
             continue;
         };
-        let field_id = field.id as i64;
+        let field_id = field.id;
         let filled = db::query!(
             "SELECT count(*) FROM issue_custom_field_values WHERE issue_id={local} AND custom_field_id={field_id}"
         )

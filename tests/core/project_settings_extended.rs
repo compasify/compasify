@@ -43,7 +43,7 @@ async fn project_settings_loads_all_extended_props(app: Application) -> laravel:
     let (owner, _member, _org_id, project) = create_fixture(&app, "PSET").await?;
 
     let page = app
-        .get(&format!("/projects/{}/settings", project.id))
+        .get(format!("/projects/{}/settings", project.id))
         .acting_as(&owner)
         .await
         .assert_ok()
@@ -73,7 +73,7 @@ async fn project_feature_flags_and_work_type_settings_persist(app: Application) 
         .await?
         .expect("task issue type");
 
-    app.patch(&format!("/projects/{}/settings", project.id))
+    app.patch(format!("/projects/{}/settings", project.id))
         .acting_as(&owner)
         .json(json!({
             "feature_flags": {
@@ -119,7 +119,7 @@ async fn project_access_request_and_inline_role_update_flow(app: Application) ->
             .expect("viewers role");
 
     let req_res = app
-        .post(&format!("/projects/{}/access-requests", project.id))
+        .post(format!("/projects/{}/access-requests", project.id))
         .acting_as(&member)
         .header("accept", "application/json")
         .json(json!({
@@ -136,7 +136,7 @@ async fn project_access_request_and_inline_role_update_flow(app: Application) ->
     .expect("access request saved");
     assert_eq!(access_req.status, ProjectAccessRequestStatus::Pending);
 
-    app.post(&format!(
+    app.post(format!(
         "/projects/{}/access-requests/{}/approve",
         project.id, access_req.id
     ))
@@ -159,7 +159,7 @@ async fn project_access_request_and_inline_role_update_flow(app: Application) ->
     assert_eq!(assignment.project_role_id, dev_role.id);
 
     // Inline role update to Viewers
-    app.patch(&format!("/projects/{}/roles/{}", project.id, assignment.id))
+    app.patch(format!("/projects/{}/roles/{}", project.id, assignment.id))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({ "project_role_id": viewer_role.id }))
@@ -176,7 +176,7 @@ async fn project_custom_filters_crud_and_jql_validation(app: Application) -> lar
     let (owner, _member, _org_id, project) = create_fixture(&app, "PCFL").await?;
 
     // Reject invalid JQL
-    app.post(&format!("/projects/{}/custom-filters", project.id))
+    app.post(format!("/projects/{}/custom-filters", project.id))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({
@@ -188,7 +188,7 @@ async fn project_custom_filters_crud_and_jql_validation(app: Application) -> lar
 
     // Create valid JQL custom filter
     let create_res = app
-        .post(&format!("/projects/{}/custom-filters", project.id))
+        .post(format!("/projects/{}/custom-filters", project.id))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({
@@ -202,7 +202,7 @@ async fn project_custom_filters_crud_and_jql_validation(app: Application) -> lar
     let filter_id = created["id"].as_u64().expect("filter id");
 
     // Update filter
-    app.patch(&format!("/projects/{}/custom-filters/{filter_id}", project.id))
+    app.patch(format!("/projects/{}/custom-filters/{filter_id}", project.id))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({
@@ -219,7 +219,7 @@ async fn project_custom_filters_crud_and_jql_validation(app: Application) -> lar
     assert_eq!(updated.jql.as_deref(), Some("priority in (High, Highest)"));
 
     // Delete filter
-    app.delete(&format!("/projects/{}/custom-filters/{filter_id}", project.id))
+    app.delete(format!("/projects/{}/custom-filters/{filter_id}", project.id))
         .acting_as(&owner)
         .header("accept", "application/json")
         .await
@@ -271,7 +271,7 @@ async fn project_field_toggle_scopes_per_project_without_affecting_siblings(app:
     assert!(fields_b.iter().any(|f| f.id == field.id));
 
     // Disable on Project A only
-    app.patch(&format!("/projects/{}/fields/{}", project_a.id, field.id))
+    app.patch(format!("/projects/{}/fields/{}", project_a.id, field.id))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({ "enabled": false }))
@@ -284,7 +284,7 @@ async fn project_field_toggle_scopes_per_project_without_affecting_siblings(app:
     assert!(fields_b_after.iter().any(|f| f.id == field.id));
 
     // Re-enable on Project A
-    app.patch(&format!("/projects/{}/fields/{}", project_a.id, field.id))
+    app.patch(format!("/projects/{}/fields/{}", project_a.id, field.id))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({ "enabled": true }))

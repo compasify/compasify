@@ -172,7 +172,7 @@ async fn test_set_as_space_home_and_publish_watcher_notification(app: Applicatio
     .await?;
 
     let silent_res: Value = app
-        .post(&format!("/docs/{home_id}/versions"))
+        .post(format!("/docs/{home_id}/versions"))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({
@@ -192,7 +192,7 @@ async fn test_set_as_space_home_and_publish_watcher_notification(app: Applicatio
     assert!(silent_notifs.is_empty(), "silent update must not notify watchers");
 
     let notify_res: Value = app
-        .post(&format!("/docs/{home_id}/versions"))
+        .post(format!("/docs/{home_id}/versions"))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({
@@ -220,7 +220,7 @@ async fn test_set_as_space_home_and_publish_watcher_notification(app: Applicatio
 
     let space_key = index["space"]["key"].as_str().expect("space key");
     let invalid_mode = app
-        .patch(&format!("/docs/spaces/{space_key}"))
+        .patch(format!("/docs/spaces/{space_key}"))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({ "settings": { "default_open_mode": "invalid" } }))
@@ -228,7 +228,7 @@ async fn test_set_as_space_home_and_publish_watcher_notification(app: Applicatio
     invalid_mode.assert_status(422);
 
     let updated_edit: Value = app
-        .patch(&format!("/docs/spaces/{space_key}"))
+        .patch(format!("/docs/spaces/{space_key}"))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({ "settings": { "default_open_mode": "edit" } }))
@@ -238,7 +238,7 @@ async fn test_set_as_space_home_and_publish_watcher_notification(app: Applicatio
     assert_eq!(updated_edit["space"]["settings"]["default_open_mode"], "edit");
 
     let updated_view: Value = app
-        .patch(&format!("/docs/spaces/{space_key}"))
+        .patch(format!("/docs/spaces/{space_key}"))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({ "settings": { "default_open_mode": "view" } }))
@@ -248,7 +248,7 @@ async fn test_set_as_space_home_and_publish_watcher_notification(app: Applicatio
     assert_eq!(updated_view["space"]["settings"]["default_open_mode"], "view");
 
     let patched_props: Value = app
-        .patch(&format!("/docs/{home_id}"))
+        .patch(format!("/docs/{home_id}"))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({
@@ -270,7 +270,7 @@ async fn test_set_as_space_home_and_publish_watcher_notification(app: Applicatio
     assert_eq!(patched_props["view_props"]["banner_status"]["color"], "blue");
 
     let invalid_width: Value = app
-        .patch(&format!("/docs/{home_id}"))
+        .patch(format!("/docs/{home_id}"))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({ "view_props": { "page_width": "bogus" } }))

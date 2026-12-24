@@ -197,7 +197,7 @@ impl DocsHost for AppDocsHost {
                 add("merged", Some(merge.name), merge.at);
             }
         }
-        changes.sort_by(|a, b| b.0.cmp(&a.0));
+        changes.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         Ok(changes.into_iter().map(|(_, change)| change).collect())
     }
 

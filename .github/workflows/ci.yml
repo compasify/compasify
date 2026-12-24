@@ -171,7 +171,9 @@ jobs:
                   cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --lib wasm_database_postgres -- --test-threads=1
                   cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --test app_platform wasm -- --test-threads=1
                   export COMPASIFY_TEST_HTTP_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/examples/http_probe.wasm"
-                  cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --test app_platform egress -- --test-threads=1
+                  # The quota fixture refuses a database that already holds rows.
+                  "$bindir/createdb" egress
+                  DATABASE_URL="${DATABASE_URL%/*}/egress" cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --test app_platform egress -- --test-threads=1
 
                   cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --test app_platform dual_runtime -- --test-threads=1
                   cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --test app_platform development -- --test-threads=1

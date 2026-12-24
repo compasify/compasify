@@ -952,6 +952,8 @@ async fn concurrent_operations_are_serialized(_app: Application) -> laravel::Res
         "expected an isolated Laravel test database"
     );
     url.set_path(&format!("/{slot}"));
+    // The workers commit rows. Committing the slot's claim too makes the next test rebuild it.
+    db::query!("COMMIT").statement().await?;
     let workers = Application::configure()
         .replace_env(laravel::config::Env::default())
         .with_envs([

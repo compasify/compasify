@@ -403,6 +403,8 @@ async fn concurrent_workers_use_distinct_postgres_sessions(_app: Application) ->
         "expected an isolated Laravel test slot"
     );
     url.set_path(&format!("/{slot}"));
+    // The workers commit rows. Committing the slot's claim too makes the next test rebuild it.
+    db::query!("COMMIT").statement().await?;
     let workers = Application::configure()
         .replace_env(laravel::config::Env::default())
         .with_envs([
