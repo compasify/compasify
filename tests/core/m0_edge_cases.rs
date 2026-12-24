@@ -1,12 +1,13 @@
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
+use app::mail::VerifyEmailMail;
 use app::models::{
     DefaultAssignee, Group, GroupMember, OrgRole, OrganizationInvitation, OrganizationMember, PermissionScheme,
     PersonalApiToken, Project, ProjectPermission, ProjectPolicy, ProjectRole, ProjectTemplate, SystemSetting, Team,
     User,
 };
 use app::services::permissions::{PermissionContext, PermissionService};
+use laravel::auth::Access;
 use laravel::auth::social::{self, Provider};
-use laravel::auth::{Access, VerificationEmail};
 use laravel::db::{self, col};
 use laravel::mail;
 use laravel::model::{create, update};
@@ -403,6 +404,7 @@ async fn email_verification_notice_resend_and_tampered_link_work(app: Applicatio
     let mut unverified = create!(User::factory() {
         email: "unverified@example.com",
         password: "password123",
+        locale: "vi",
     })
     .await?;
     update!(unverified {
@@ -418,9 +420,16 @@ async fn email_verification_notice_resend_and_tampered_link_work(app: Applicatio
         .assert_inertia()
         .component("Auth/VerifyEmail");
 
-    // Resend queues VerificationEmail
+    // Resend queues the verification email in the language of the account
     app.post("/verify-email").acting_as(&unverified).await.assert_redirect();
-    assert_eq!(mail.queued::<VerificationEmail>().len(), 1);
+    let emails = mail.queued::<VerifyEmailMail>();
+    assert_eq!(emails.len(), 1);
+    assert_eq!(emails[0].subject(), "Xác minh địa chỉ email");
+    assert!(
+        emails[0]
+            .html()
+            .is_some_and(|html| html.contains("hết hạn sau 60 phút"))
+    );
 
     // Tampered verification link does not verify user and redirects back to notice
     app.get(format!("/verify-email/{}/tampered-hash-value", unverified.id))

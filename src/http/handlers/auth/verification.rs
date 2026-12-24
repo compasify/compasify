@@ -1,9 +1,11 @@
 use laravel::auth::{EmailVerification, InvalidVerificationLink, MustVerifyEmail};
 use laravel::inertia::{self, props};
+use laravel::mail;
 use laravel::prelude::*;
 use laravel::url::InvalidSignature;
 
 use crate::http::handlers::your_work;
+use crate::mail::VerifyEmailMail;
 use crate::models::User;
 use crate::services::dev_mailbox;
 
@@ -16,22 +18,35 @@ pub async fn notice(user: Authenticated<User>) -> Response {
     inertia::render("Auth/VerifyEmail", props! { "email" => &user.email }).into_response()
 }
 
+/// Emails the user a verification link in their language, unless their address is already verified.
+pub async fn send_link(verification: &EmailVerification<User>, user: &User) -> laravel::Result<()> {
+    if user.has_verified_email() {
+        return Ok(());
+    }
+
+    let url = verification.url(user)?;
+    let email = VerifyEmailMail {
+        url: url.clone(),
+        is_vietnamese: user.locale.starts_with("vi"),
+    };
+    dev_mailbox::record(
+        &user.email,
+        email.subject(),
+        "verification",
+        Some(url.clone()),
+        None,
+        format!("Verify your email: {url}"),
+    );
+
+    mail::to(user).queue(email).await
+}
+
 pub async fn resend(user: Authenticated<User>, verification: EmailVerification<User>) -> laravel::Result<Redirect> {
     if user.has_verified_email() {
         return Ok(Redirect::intended(your_work::index, ()));
     }
 
-    verification.send_link(&user).await?;
-    if let Ok(verify_url) = verification.url(&user) {
-        dev_mailbox::record(
-            &user.email,
-            "Verify your email address",
-            "verification",
-            Some(verify_url.clone()),
-            None,
-            format!("Verify your email for Compasify: {verify_url}"),
-        );
-    }
+    send_link(&verification, &user).await?;
 
     Ok(Redirect::back().with("status", "Verification link sent."))
 }

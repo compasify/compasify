@@ -19,7 +19,7 @@ Read [docs/UPGRADE.md](docs/UPGRADE.md) before updating an existing installation
 - Docker Compose requires `APP_KEY`, `POSTGRES_PASSWORD` and `REVERB_APP_SECRET`, publishes ports on `127.0.0.1`, passes optional settings to the app containers, rotates logs, and runs the app as an unprivileged user.
 - The browser finds Reverb at the address of the page, so one image works on any host.
 - Public registration is closed on new installations.
-- Emails share one redesigned layout with the Compasify logo, including password reset and address verification.
+- Emails share one redesigned layout with the Compasify logo, including password reset and address verification, which now follow the language of the account.
 - Docs emails go through the queue, so saving a page no longer waits for the mail server.
 
 ### Removed

@@ -33,15 +33,24 @@ pub async fn store(
     let app_name = settings.effective_app_name();
     let driver = settings.mail_driver.clone();
 
+    let is_vietnamese = user.locale.starts_with("vi");
+    let subject = if is_vietnamese {
+        format!("Email thử từ {app_name}")
+    } else {
+        format!("Test email from {app_name}")
+    };
+
     let mailable = SystemTestMail {
-        app_name: app_name.clone(),
+        subject: subject.clone(),
+        is_vietnamese,
+        app_name,
         sender_name: user.name.clone(),
         driver: driver.clone(),
     };
 
     dev_mailbox::record(
         &recipient,
-        format!("Test email from {app_name}"),
+        subject,
         "system_test_mail",
         None,
         None,

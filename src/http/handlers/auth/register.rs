@@ -5,9 +5,9 @@ use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
+use crate::http::handlers::auth::verification;
 use crate::http::handlers::{invitation_accepts, your_work};
 use crate::models::{SystemSetting, User};
-use crate::services::dev_mailbox;
 
 #[laravel::input]
 #[validate(anyone)]
@@ -49,7 +49,7 @@ pub async fn show(session: Session) -> laravel::Result<Response> {
 pub async fn store(
     auth: Auth<User>,
     session: Session,
-    verification: EmailVerification<User>,
+    email_verification: EmailVerification<User>,
     Valid(input): Valid<RegisterInput>,
 ) -> laravel::Result<Redirect> {
     if !User::query().exists().await? {
@@ -92,10 +92,6 @@ pub async fn store(
         .as_ref()
         .map(SystemSetting::normalized_default_timezone)
         .unwrap_or("UTC");
-    let app_name = settings
-        .as_ref()
-        .map(SystemSetting::effective_app_name)
-        .unwrap_or_else(|| "Compasify".to_owned());
 
     let locale = match input.locale.as_deref() {
         Some("vi") => "vi",
@@ -116,17 +112,7 @@ pub async fn store(
 
     auth.login(&user).await?;
 
-    verification.send_link(&user).await?;
-    if let Ok(verify_url) = verification.url(&user) {
-        dev_mailbox::record(
-            &user.email,
-            "Verify your email address",
-            "verification",
-            Some(verify_url.clone()),
-            None,
-            format!("Verify your email for {app_name}: {verify_url}"),
-        );
-    }
+    verification::send_link(&email_verification, &user).await?;
 
     Ok(Redirect::intended(your_work::index, ()))
 }

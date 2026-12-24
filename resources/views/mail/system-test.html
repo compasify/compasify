@@ -1,12 +1,17 @@
 {% extends "laravel::mail.message" %}
 {% import "laravel::mail.components" as mail %}
 
-{% block preheader %}Your outbound mail configuration is working.{% endblock %}
+{% block preheader %}{{ "Cấu hình gửi email đang hoạt động." if is_vietnamese else "Your outbound mail configuration is working." }}{% endblock %}
 
 {% block content %}
-    {{ mail.title("Test email from " ~ app_name) }}
+    {{ mail.title(subject) }}
+    {% if is_vietnamese %}
+    {% call mail.text() %}Nếu bạn đọc được email này thì cấu hình gửi email đang hoạt động.{% endcall %}
+    {% call mail.byline(sender_name) %}<strong class="strong" style="color: #172b4d;">{{ sender_name }}</strong> đã gửi email thử này từ Cài đặt hệ thống, qua bộ gửi {{ mail.code(driver) }}.{% endcall %}
+    {% else %}
     {% call mail.text() %}If you can read this message, your outbound mail configuration is working.{% endcall %}
     {% call mail.byline(sender_name) %}<strong class="strong" style="color: #172b4d;">{{ sender_name }}</strong> sent this test from System Settings using the {{ mail.code(driver) }} mail driver.{% endcall %}
+    {% endif %}
 {% endblock %}
 
-{% block reason %}You are receiving this email because an administrator entered this address for a mail test.{% endblock %}
+{% block reason %}{{ "Bạn nhận email này vì quản trị viên đã nhập địa chỉ này để gửi email thử." if is_vietnamese else "You are receiving this email because an administrator entered this address for a mail test." }}{% endblock %}

@@ -1,10 +1,10 @@
+use app::mail::{ResetPasswordMail, VerifyEmailMail};
 use app::models::{
     Group, OrgRole, Organization, OrganizationInvitation, OrganizationMember, PersonalApiToken, SystemSetting, Team,
     User,
 };
 use app::seeders;
 use laravel::auth::social::{self, Provider};
-use laravel::auth::{ResetPasswordEmail, VerificationEmail};
 use laravel::db::{self, col};
 use laravel::http::client::Attachment;
 use laravel::mail;
@@ -65,7 +65,7 @@ async fn user_registration_sends_verification_without_creating_org(app: Applicat
         .equals("canCreateOrganization", false);
     assert!(!Organization::query().exists().await?);
 
-    let emails = mail.queued::<VerificationEmail>();
+    let emails = mail.queued::<VerifyEmailMail>();
     assert_eq!(emails.len(), 1);
     let verify_url = emails[0].mailable().url.clone();
 
@@ -253,6 +253,7 @@ async fn password_reset_flow_works(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() {
         email: "reset@example.com",
         password: "old-password1",
+        locale: "vi",
     })
     .await?;
 
@@ -261,8 +262,14 @@ async fn password_reset_flow_works(app: Application) -> laravel::Result<()> {
         .await
         .assert_redirect();
 
-    let emails = mail.queued::<ResetPasswordEmail>();
+    let emails = mail.queued::<ResetPasswordMail>();
     assert_eq!(emails.len(), 1);
+    assert_eq!(emails[0].subject(), "Đặt lại mật khẩu");
+    assert!(
+        emails[0]
+            .html()
+            .is_some_and(|html| html.contains("hết hạn sau 60 phút"))
+    );
     let token = emails[0].mailable().token.clone();
 
     app.post("/reset-password")

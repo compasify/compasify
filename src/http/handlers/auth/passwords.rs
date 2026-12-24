@@ -1,10 +1,11 @@
-use laravel::auth::{Passwords, ResetPasswordEmail};
+use laravel::auth::Passwords;
 use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
 use laravel::mail;
 use laravel::prelude::*;
 
 use crate::http::handlers::auth::login;
+use crate::mail::ResetPasswordMail;
 use crate::models::{SystemSetting, User};
 use crate::services::dev_mailbox;
 
@@ -53,16 +54,22 @@ pub async fn send_reset_link(
                 .map(|s| s.effective_app_name())
                 .unwrap_or_else(|| "Compasify".to_owned());
 
+            let email = ResetPasswordMail {
+                url: url.clone(),
+                token: token.clone(),
+                is_vietnamese: user.locale.starts_with("vi"),
+            };
+
             dev_mailbox::record(
                 &user.email,
-                "Reset your password",
+                email.subject(),
                 "password_reset",
                 Some(url.clone()),
-                Some(token.clone()),
+                Some(token),
                 format!("Reset your {app_name} password: {url}"),
             );
 
-            mail::to(&user).queue(ResetPasswordEmail { url, token }).await
+            mail::to(&user).queue(email).await
         })
         .await?;
 

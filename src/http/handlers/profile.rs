@@ -10,9 +10,8 @@ use laravel::validation::{Sometimes, ValidatesRequest, invalid};
 use serde::Serialize;
 
 use crate::http::handlers::api_tokens::AVAILABLE_TOKEN_SCOPES;
-use crate::http::handlers::auth::{sessions, two_factor as two_factor_handler};
+use crate::http::handlers::auth::{sessions, two_factor as two_factor_handler, verification};
 use crate::models::{OrganizationMember, PersonalApiToken, User, UserSocialAccount};
-use crate::services::dev_mailbox;
 use crate::services::permissions::PermissionService;
 
 #[derive(Debug, Serialize)]
@@ -155,7 +154,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, session: Session) ->
 
 pub async fn update(
     Authenticated(mut user): Authenticated<User>,
-    verification: EmailVerification<User>,
+    email_verification: EmailVerification<User>,
     Valid(input): Valid<UpdateProfileInput>,
 ) -> laravel::Result<Redirect> {
     let mut email_changed = false;
@@ -180,17 +179,7 @@ pub async fn update(
             email_verified_at: None,
         })
         .await?;
-        verification.send_link(&user).await?;
-        if let Ok(verify_url) = verification.url(&user) {
-            dev_mailbox::record(
-                &user.email,
-                "Verify your email address",
-                "verification",
-                Some(verify_url.clone()),
-                None,
-                format!("Verify your email for Compasify: {verify_url}"),
-            );
-        }
+        verification::send_link(&email_verification, &user).await?;
     }
 
     inertia::flash("toast", "Profile updated.")?;

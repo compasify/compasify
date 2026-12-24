@@ -1,16 +1,23 @@
-{#- The framework's email verification. It only passes `url` and `minutes`, so there is no language to choose by. -#}
+{#- Sent by `VerifyEmailMail`, which adds `is_vietnamese` to what the framework passes. -#}
 {% extends "laravel::mail.message" %}
 {% import "laravel::mail.components" as mail %}
 
-{% block preheader %}Confirm this address to finish setting up your {{ app_name }} account.{% endblock %}
+{% block preheader %}{% if is_vietnamese %}Xác nhận địa chỉ này để hoàn tất tài khoản {{ app_name }} của bạn.{% else %}Confirm this address to finish setting up your {{ app_name }} account.{% endif %}{% endblock %}
 
 {% block content %}
+    {% if is_vietnamese %}
+    {{ mail.title("Xác minh địa chỉ email") }}
+    {% call mail.text() %}Bấm nút bên dưới để xác minh địa chỉ email cho tài khoản {{ app_name }} của bạn.{% endcall %}
+    {{ mail.button("Xác minh địa chỉ email", url) }}
+    {% call mail.text() %}Liên kết này hết hạn sau {{ minutes }} phút. Nếu bạn không tạo tài khoản, bạn có thể bỏ qua email này.{% endcall %}
+    {% else %}
     {{ mail.title("Verify your email address") }}
     {% call mail.text() %}Use the button below to verify the email address for your {{ app_name }} account.{% endcall %}
     {{ mail.button("Verify email address", url) }}
     {% call mail.text() %}This link expires in {{ minutes }} minutes. If you didn't create an account, you can ignore this email.{% endcall %}
+    {% endif %}
 {% endblock %}
 
-{% block subcopy %}{{ mail.fallback_link(url) }}{% endblock %}
+{% block subcopy %}{{ mail.fallback_link(url, is_vietnamese) }}{% endblock %}
 
-{% block reason %}You are receiving this email because this address was used for a {{ app_name }} account.{% endblock %}
+{% block reason %}{% if is_vietnamese %}Bạn nhận email này vì địa chỉ này được dùng cho một tài khoản {{ app_name }}.{% else %}You are receiving this email because this address was used for a {{ app_name }} account.{% endif %}{% endblock %}
