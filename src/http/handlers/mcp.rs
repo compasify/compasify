@@ -1,6 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use compasify_agent_runtime::mcp::{self, Call, Kind, PROTOCOL_VERSION};
+use compasify_mcp::ToolGroup;
 use laravel::auth::Access;
 use laravel::broadcast;
 use laravel::db;
@@ -13,6 +14,7 @@ use serde_json::{Value, json};
 use crate::actions::agent_continuations;
 use crate::actions::agent_runs;
 use crate::actions::issues::create::resolve_mentioned_targets;
+use crate::config::modules::{ModulesConfig, optional_module};
 use crate::events::{PageCommentChanged, PageCommented};
 use crate::http::guards::TokenScopeContext;
 use crate::http::handlers::api_v1::{agent_runs::principal, work_leases::lease_credential_digest};
@@ -34,53 +36,119 @@ use crate::services::{
 };
 use crate::support::provenance::{self, ActorType};
 
-/// What a person's own AI assistant may do. Agent-run and lease tools stay with sponsored agents.
-const PERSONAL_TOOLS: &[(&str, &str)] = &[
-    ("identity", "read:user"),
-    ("projects", "read:projects"),
-    ("project_workflows", "read:projects"),
-    ("search", "read:issues"),
-    ("work_queue", "read:issues"),
-    ("issue", "read:issues"),
-    ("subtasks", "read:issues"),
-    ("transitions", "read:issues"),
-    ("issue_comments", "read:comments"),
-    ("issue_dev_links", "read:issues"),
-    ("create_issue", "write:issues"),
-    ("create_subtask", "write:issues"),
-    ("update_issue", "write:issues"),
-    ("transition_issue", "write:issues"),
-    ("comment_issue", "write:comments"),
-    ("log_work", "write:issues"),
-    ("docs_search", "read:docs"),
-    ("docs_tree", "read:docs"),
-    ("docs_read", "read:docs"),
-    ("docs_comments", "read:docs"),
-    ("docs_versions", "read:docs"),
-    ("docs_diff", "read:docs"),
-    ("docs_create", "write:docs"),
-    ("docs_update_section", "write:docs"),
-    ("docs_comment", "write:docs"),
-    ("docs_propose_change_request", "write:docs"),
+/// The hand-written tools a person's own AI assistant may use, next to those in `REST_TOOLS`: name,
+/// scope, group and whether a new key offers it. Agent-run and lease tools stay with sponsored agents.
+const PERSONAL_TOOLS: &[(&str, &str, ToolGroup, bool)] = &[
+    ("identity", "read:user", ToolGroup::Admin, true),
+    ("projects", "read:projects", ToolGroup::Admin, true),
+    ("project_workflows", "read:projects", ToolGroup::Admin, true),
+    ("users", "read:user", ToolGroup::Admin, true),
+    ("sprints", "read:projects", ToolGroup::Planning, true),
+    ("search", "read:issues", ToolGroup::Issues, true),
+    ("issue", "read:issues", ToolGroup::Issues, true),
+    ("subtasks", "read:issues", ToolGroup::Issues, true),
+    ("transitions", "read:issues", ToolGroup::Issues, true),
+    ("issue_comments", "read:comments", ToolGroup::Issues, true),
+    ("issue_dev_links", "read:issues", ToolGroup::Issues, true),
+    ("issue_links", "read:issues", ToolGroup::Issues, true),
+    ("issue_worklogs", "read:issues", ToolGroup::Issues, true),
+    ("create_issue", "write:issues", ToolGroup::Issues, true),
+    ("create_subtask", "write:issues", ToolGroup::Issues, true),
+    ("update_issue", "write:issues", ToolGroup::Issues, true),
+    ("transition_issue", "write:issues", ToolGroup::Issues, true),
+    ("comment_issue", "write:comments", ToolGroup::Issues, true),
+    ("log_work", "write:issues", ToolGroup::Issues, true),
+    ("link_issue", "write:issues", ToolGroup::Issues, true),
+    ("unlink_issue", "write:issues", ToolGroup::Issues, true),
+    ("docs_spaces", "read:docs", ToolGroup::Docs, true),
+    ("docs_search", "read:docs", ToolGroup::Docs, true),
+    ("docs_tree", "read:docs", ToolGroup::Docs, true),
+    ("docs_read", "read:docs", ToolGroup::Docs, true),
+    ("docs_comments", "read:docs", ToolGroup::Docs, true),
+    ("docs_versions", "read:docs", ToolGroup::Docs, true),
+    ("docs_diff", "read:docs", ToolGroup::Docs, true),
+    ("docs_create", "write:docs", ToolGroup::Docs, true),
+    ("update_doc", "write:docs", ToolGroup::Docs, true),
+    ("docs_update_section", "write:docs", ToolGroup::Docs, true),
+    ("docs_comment", "write:docs", ToolGroup::Docs, true),
+    ("docs_propose_change_request", "write:docs", ToolGroup::Review, true),
+    ("schedule_compute", "read:projects", ToolGroup::Planning, false),
+    ("schedule_level_resources", "read:projects", ToolGroup::Planning, false),
+    ("schedule_monte_carlo", "read:projects", ToolGroup::Planning, false),
+    ("schedule_evm", "read:projects", ToolGroup::Planning, false),
 ];
 
-fn personal_scope(tool: &str) -> Option<&'static str> {
-    PERSONAL_TOOLS
-        .iter()
-        .find(|(name, _)| *name == tool)
-        .map(|(_, scope)| *scope)
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct PersonalTool {
+    pub name: &'static str,
+    pub scope: &'static str,
+    #[serde(serialize_with = "group_name")]
+    pub group: ToolGroup,
+    pub everyday: bool,
 }
 
-fn personal_tools(scopes: &[String]) -> Vec<Value> {
+fn group_name<S: serde::Serializer>(group: &ToolGroup, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    serializer.serialize_str(group.as_str())
+}
+
+impl PersonalTool {
+    /// `chosen` is the key's own selection; without one the everyday tools are on.
+    fn is_on(&self, scopes: &[String], chosen: Option<&[String]>) -> bool {
+        chosen.map_or(self.everyday, |names| names.iter().any(|name| name == self.name)) && self.is_permitted(scopes)
+    }
+
+    fn is_permitted(&self, scopes: &[String]) -> bool {
+        self.scope
+            .split(' ')
+            .all(|scope| PersonalApiToken::scope_satisfied(scopes, scope))
+    }
+}
+
+/// Whether a key may name this tool in its selection, even while the module behind it is off.
+pub(crate) fn is_personal_tool(name: &str) -> bool {
+    PERSONAL_TOOLS.iter().any(|tool| tool.0 == name) || compasify_mcp::REST_TOOLS.iter().any(|tool| tool.name == name)
+}
+
+/// Every tool a person can turn on for a key, in the order the profile page lists them. Tools of a
+/// module this installation has not turned on are left out.
+pub(crate) fn personal_catalog() -> impl Iterator<Item = PersonalTool> {
+    let modules = laravel::config().section::<ModulesConfig>().clone();
+    PERSONAL_TOOLS
+        .iter()
+        .map(|&(name, scope, group, everyday)| PersonalTool {
+            name,
+            scope,
+            group,
+            everyday,
+        })
+        .chain(
+            compasify_mcp::REST_TOOLS
+                .iter()
+                .filter(move |tool| {
+                    optional_module(&format!("/{}", tool.path)).is_none_or(|module| modules.is_enabled(module))
+                })
+                .map(|tool| PersonalTool {
+                    name: tool.name,
+                    scope: tool.scope,
+                    group: tool.group,
+                    everyday: tool.everyday,
+                }),
+        )
+}
+
+fn personal_tool(name: &str) -> Option<PersonalTool> {
+    personal_catalog().find(|tool| tool.name == name)
+}
+
+fn personal_tools(scopes: &[String], chosen: Option<&[String]>) -> Vec<Value> {
     let Value::Array(mut tools) = compasify_mcp::tools() else {
         return Vec::new();
     };
-    tools.retain(|tool| {
-        tool["name"]
-            .as_str()
-            .and_then(personal_scope)
-            .is_some_and(|scope| PersonalApiToken::scope_satisfied(scopes, scope))
-    });
+    let on: HashSet<&str> = personal_catalog()
+        .filter(|tool| tool.is_on(scopes, chosen))
+        .map(|tool| tool.name)
+        .collect();
+    tools.retain(|tool| tool["name"].as_str().is_some_and(|name| on.contains(name)));
     for tool in &mut tools {
         if let Some(properties) = tool["inputSchema"]["properties"].as_object_mut() {
             properties.retain(|name, _| !matches!(name.as_str(), "dry_run" | "agent_run_id" | "correlation_id"));
@@ -89,9 +157,19 @@ fn personal_tools(scopes: &[String]) -> Vec<Value> {
     tools
 }
 
+async fn chosen_tools(scope: &TokenScopeContext) -> laravel::Result<Option<Vec<String>>> {
+    let Some(id) = scope.token_id else {
+        return Ok(None);
+    };
+    Ok(PersonalApiToken::find(id)
+        .await?
+        .and_then(|token| token.mcp_tools)
+        .map(|names| names.0))
+}
+
 /// Forwards to this server's own REST API with the caller's token, so scopes, project limits,
 /// policies, workflows and idempotency are decided in one place.
-async fn call_as_person(token: &str, name: &str, arguments: Value) -> Result<Value, &'static str> {
+async fn call_as_person(token: &str, name: &str, arguments: Value) -> Result<Value, String> {
     let origin = format!("http://127.0.0.1:{}", laravel::config().server.port);
     compasify_mcp::Server::new(&origin, token.to_owned())?
         .call(name, arguments)
@@ -142,7 +220,7 @@ impl Envelope {
         self.method == "tools/call"
             && self.params["name"].as_str().is_none_or(|name| match Kind::parse(name) {
                 Some(kind) => kind.writes(),
-                None => personal_scope(name).is_none_or(|scope| scope.starts_with("write:")),
+                None => personal_tool(name).is_none_or(|tool| tool.scope.starts_with("write:")),
             })
     }
 }
@@ -299,7 +377,7 @@ pub(crate) async fn handle(Authenticated(user): Authenticated<User>, request: Re
             }
             let tools = match who {
                 Some(_) => mcp::tools(Some(&scope.scopes), false),
-                None => personal_tools(&scope.scopes),
+                None => personal_tools(&scope.scopes, chosen_tools(scope).await?.as_deref()),
             };
             json!({ "tools": tools })
         }
@@ -313,7 +391,15 @@ pub(crate) async fn handle(Authenticated(user): Authenticated<User>, request: Re
             }
             let Some(who) = who else {
                 let name = envelope.params["name"].as_str().unwrap_or_default();
-                if personal_scope(name).is_none_or(|needed| !PersonalApiToken::scope_satisfied(&scope.scopes, needed)) {
+                let tool = personal_tool(name).filter(|tool| tool.is_permitted(&scope.scopes));
+                let chosen = chosen_tools(scope).await?;
+                if tool.is_some_and(|tool| !tool.is_on(&scope.scopes, chosen.as_deref())) {
+                    let message = "This tool is turned off for this key. Its owner can turn it on in their Compasify profile, under AI & API.";
+                    let mut response = Json(json_error(id.clone(), -32602, message)).into_response();
+                    response.extensions_mut().insert(McpDenial(403));
+                    return Ok(response);
+                }
+                if tool.is_none() {
                     let mut response = Json(json_error(id.clone(), -32602, "Tool unavailable")).into_response();
                     response.extensions_mut().insert(McpDenial(403));
                     return Ok(response);
@@ -322,7 +408,7 @@ pub(crate) async fn handle(Authenticated(user): Authenticated<User>, request: Re
                 let (failed, text) = match call_as_person(request.bearer_token().or_abort(401)?, name, arguments).await
                 {
                     Ok(data) => (false, data.to_string()),
-                    Err(message) => (true, message.to_owned()),
+                    Err(message) => (true, message),
                 };
                 return Ok(Json(json!({
                     "jsonrpc": "2.0",
@@ -346,7 +432,10 @@ pub(crate) async fn handle(Authenticated(user): Authenticated<User>, request: Re
             };
             let digest = lease_credential_digest(request.bearer_token().or_abort(401)?);
             match dispatch(&user, who, &digest, call).await {
-                Ok(data) => json!({"content":[{"type":"text","text":data.to_string()}]}),
+                Ok(mut data) => {
+                    compasify_mcp::trim_profiles(&mut data);
+                    json!({"content":[{"type":"text","text":data.to_string()}]})
+                }
                 Err(err) => {
                     if err.status().is_client_error() {
                         denial = Some(McpDenial(err.status().as_u16()));
@@ -635,16 +724,9 @@ async fn dispatch(user: &User, who: agent_runs::Principal, digest: &str, call: C
             let from_doc = tiptap::agent_document(&from_version.content_json);
             let to_doc = tiptap::agent_document(&to_version.content_json);
             let diff = docs_diff::diff_documents(&from_version.title, &from_doc, &to_version.title, &to_doc);
-            let mut from_summary = version_summary(&from_version);
-            let mut to_summary = version_summary(&to_version);
-            for summary in [&mut from_summary, &mut to_summary] {
-                if let Some(author) = summary.get_mut("author").and_then(Value::as_object_mut) {
-                    author.remove("email");
-                }
-            }
             Ok(json!({
-                "from_version": from_summary,
-                "to_version": to_summary,
+                "from_version": version_summary(&from_version),
+                "to_version": version_summary(&to_version),
                 "title_changed": diff.title_changed,
                 "old_title": diff.old_title,
                 "new_title": diff.new_title,

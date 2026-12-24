@@ -8,6 +8,145 @@ fn insert_paths(paths: &mut Map<String, Value>, section: Value) {
     }
 }
 
+/// Method, path, tag and summary of routes that need no further description.
+const OPERATIONS: &[(&str, &str, &str, &str)] = &[
+    ("get", "/issues/{key}/activity", "Issues", "Read an issue's history"),
+    (
+        "patch",
+        "/issues/{key}/comments/{comment}",
+        "Issues",
+        "Edit a comment (body_json, body_text or body_markdown)",
+    ),
+    (
+        "delete",
+        "/issues/{key}/comments/{comment}",
+        "Issues",
+        "Delete a comment",
+    ),
+    (
+        "post",
+        "/issues/{key}/comments/{comment}/resolve",
+        "Issues",
+        "Resolve a comment thread",
+    ),
+    (
+        "delete",
+        "/issues/{key}/comments/{comment}/resolve",
+        "Issues",
+        "Reopen a comment thread",
+    ),
+    (
+        "delete",
+        "/issues/{key}/worklogs/{worklog}",
+        "Issues",
+        "Remove a time log",
+    ),
+    ("get", "/issues/{key}/checklists", "Issues", "List checklist items"),
+    ("post", "/issues/{key}/checklists", "Issues", "Add a checklist item"),
+    (
+        "patch",
+        "/issues/{key}/checklists/{checklist_item}",
+        "Issues",
+        "Change a checklist item",
+    ),
+    (
+        "delete",
+        "/issues/{key}/checklists/{checklist_item}",
+        "Issues",
+        "Delete a checklist item",
+    ),
+    (
+        "post",
+        "/issues/{key}/checklists/{checklist_item}/convert",
+        "Issues",
+        "Turn a checklist item into a subtask",
+    ),
+    ("post", "/issues/{key}/clone", "Issues", "Copy an issue"),
+    (
+        "post",
+        "/issues/{key}/move",
+        "Issues",
+        "Move an issue to another project",
+    ),
+    ("post", "/issues/{key}/archive", "Issues", "Archive an issue"),
+    ("delete", "/issues/{key}/archive", "Issues", "Restore an archived issue"),
+    ("post", "/issues/{key}/flag", "Issues", "Flag an issue"),
+    (
+        "delete",
+        "/issues/{key}/flag",
+        "Issues",
+        "Remove the flag from an issue",
+    ),
+    ("get", "/issues/{key}/web-links", "Issues", "List web links"),
+    ("post", "/issues/{key}/web-links", "Issues", "Add a web link"),
+    (
+        "delete",
+        "/issues/{key}/web-links/{issue_web_link}",
+        "Issues",
+        "Remove a web link",
+    ),
+    ("post", "/projects/{project}/sprints", "Agile", "Create a sprint"),
+    ("patch", "/sprints/{sprint}", "Agile", "Change a sprint"),
+    ("delete", "/sprints/{sprint}", "Agile", "Delete a sprint"),
+    ("post", "/sprints/{sprint}/start", "Agile", "Start a sprint"),
+    ("post", "/sprints/{sprint}/complete", "Agile", "Complete a sprint"),
+    ("get", "/projects/{project}/components", "Projects", "List components"),
+    (
+        "post",
+        "/projects/{project}/components",
+        "Projects",
+        "Create a component",
+    ),
+    (
+        "patch",
+        "/projects/{project}/components/{component}",
+        "Projects",
+        "Change a component",
+    ),
+    (
+        "delete",
+        "/projects/{project}/components/{component}",
+        "Projects",
+        "Delete a component",
+    ),
+    ("get", "/projects/{project}/releases", "Projects", "List releases"),
+    ("post", "/projects/{project}/releases", "Projects", "Create a release"),
+    (
+        "patch",
+        "/projects/{project}/releases/{version}",
+        "Projects",
+        "Change or publish a release",
+    ),
+    (
+        "delete",
+        "/projects/{project}/releases/{version}",
+        "Projects",
+        "Delete a release",
+    ),
+];
+
+fn insert_operations(paths: &mut Map<String, Value>) {
+    for &(method, path, tag, summary) in OPERATIONS {
+        let mut parameters: Vec<Value> = path
+            .split('/')
+            .filter_map(|part| part.strip_prefix('{')?.strip_suffix('}'))
+            .map(|name| {
+                let kind = if name == "key" { "string" } else { "integer" };
+                json!({ "name": name, "in": "path", "required": true, "schema": { "type": kind } })
+            })
+            .collect();
+        if method == "post" {
+            parameters.push(json!({ "$ref": "#/components/parameters/IdempotencyKey" }));
+        }
+        paths.entry(path).or_insert_with(|| json!({}))[method] = json!({
+            "summary": summary,
+            "tags": [tag],
+            "parameters": parameters,
+            "responses": { "2XX": { "description": "Success" }, "404": { "description": "Not found" } }
+        });
+    }
+}
+
 fn agent_event_paths() -> Value {
     json!({
         "/agent-events/subscriptions": {
@@ -235,9 +374,10 @@ fn core_and_issue_paths() -> Value {
             },
             "patch": {
                 "summary": "Update issue fields",
+                "description": "description is plain text and replaces the whole description. Send expected_description_version to refuse the change with 409 when someone edited it since you read it; no other field is saved then.",
                 "tags": ["Issues"],
                 "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }, idem.clone()],
-                "responses": { "200": { "description": "Issue updated" } }
+                "responses": { "200": { "description": "Issue updated" }, "409": { "description": "The description changed since it was read" } }
             },
             "delete": {
                 "summary": "Delete issue",
@@ -695,7 +835,7 @@ fn docs_paths() -> Value {
         },
         "/projects/{project}/workflows": {
             "get": {
-                "summary": "List active workflows, statuses, transitions, and handoff schemas configured for a project",
+                "summary": "List issue types, priorities, active workflows, statuses, transitions, and handoff schemas configured for a project",
                 "tags": ["Projects"],
                 "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
                 "responses": { "200": { "description": "Project workflow definitions and handoff contracts" } }
@@ -859,8 +999,8 @@ fn docs_paths() -> Value {
                 "tags": ["Docs"],
                 "parameters": [
                     { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
-                    { "name": "from", "in": "query", "required": true, "schema": { "type": "integer" } },
-                    { "name": "to", "in": "query", "required": true, "schema": { "type": "integer" } }
+                    { "name": "from", "in": "query", "required": true, "description": "Version id (not version_number)", "schema": { "type": "integer" } },
+                    { "name": "to", "in": "query", "required": true, "description": "Version id (not version_number)", "schema": { "type": "integer" } }
                 ],
                 "responses": { "200": { "description": "Visual diff blocks between from and to versions" }, "404": { "description": "Page or version not found" }, "422": { "description": "Validation error" } }
             }
@@ -2002,6 +2142,7 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
     insert_paths(&mut paths, docs_version_paths());
     insert_paths(&mut paths, goals_forms_calendar_paths());
     insert_paths(&mut paths, planning_and_workspace_paths());
+    insert_operations(&mut paths);
 
     json!({
         "openapi": "3.1.0",

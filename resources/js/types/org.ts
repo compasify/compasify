@@ -521,9 +521,18 @@ export interface PersonalApiToken {
     token_prefix: string;
     scopes: string[];
     project_ids?: number[] | null;
+    mcp_tools?: string[] | null;
     last_used_at: string | null;
     expires_at: string | null;
     created_at: string;
+}
+
+export interface AssistantTool {
+    name: string;
+    /** Every permission the tool needs, separated by spaces. */
+    scope: string;
+    group: 'issues' | 'planning' | 'docs' | 'review' | 'goals' | 'admin';
+    everyday: boolean;
 }
 
 export interface TwoFactorStatusDto {

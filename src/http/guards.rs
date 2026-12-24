@@ -32,7 +32,12 @@ fn writes_issue_hierarchy(request: &Request) -> bool {
         (request.method(), path),
         (
             &Method::POST,
-            "/issues" | "/issues/{key}/subtasks" | "/issues/{key}/transitions"
+            "/issues"
+                | "/issues/{key}/subtasks"
+                | "/issues/{key}/transitions"
+                | "/issues/{key}/clone"
+                | "/issues/{key}/move"
+                | "/issues/{key}/checklists/{checklist_item}/convert"
         ) | (&Method::PATCH, "/issues/{key}")
     )
 }
@@ -76,6 +81,10 @@ pub fn required_scope_for_route(method: &Method, uri: &str) -> Option<&'static s
         return Some("read:docs");
     }
 
+    if normalized == "/projects/{project}/docs" && *method == Method::POST {
+        return Some("write:docs");
+    }
+
     if matches!(
         normalized,
         "/docs/ai/ask" | "/docs/ai/deflect" | "/docs/{page}/ai/summarize" | "/docs/{page}/ai/summarize-diff"
@@ -91,7 +100,11 @@ pub fn required_scope_for_route(method: &Method, uri: &str) -> Option<&'static s
         return Some(if is_read { "read:sprints" } else { "write:sprints" });
     }
 
-    if normalized == "/issues/{key}/comments" {
+    if normalized.starts_with("/sprints/") {
+        return Some(if is_read { "read:sprints" } else { "write:sprints" });
+    }
+
+    if normalized.starts_with("/issues/{key}/comments") {
         return Some(if is_read { "read:comments" } else { "write:comments" });
     }
 

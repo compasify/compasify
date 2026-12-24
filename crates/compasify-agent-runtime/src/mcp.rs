@@ -806,7 +806,7 @@ pub fn tools(scopes: Option<&[String]>, local_preview: bool) -> Vec<Value> {
                 "correlation_id":{"type":"string","minLength":1,"maxLength":128}
             })),
             Kind::ProjectWorkflows => (
-                "Inspect active project workflows, statuses, transitions, and handoff schemas",
+                "Inspect a project's issue types and priorities (ids for create_issue and update_issue), active workflows, statuses, transitions, and handoff schemas",
                 json!(["project_id"]),
                 json!({"project_id":id}),
             ),

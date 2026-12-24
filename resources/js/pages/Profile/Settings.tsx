@@ -3,6 +3,7 @@ import { Clock, FolderLock, Key, Link2, ShieldCheck, Trash2, Unlink, Upload } fr
 import { useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { SocialProviderIcon } from '@/components/auth/SocialLoginButtons';
+import { AssistantKeyTools } from '@/components/profile/AssistantToolPicker';
 import { ConnectAiAssistant } from '@/components/profile/ConnectAiAssistant';
 import { SessionManager } from '@/components/profile/SessionManager';
 import { TwoFactorSettings } from '@/components/profile/TwoFactorSettings';
@@ -42,7 +43,13 @@ import type {
     ThemeMode,
     UserSummary,
 } from '@/types/auth';
-import type { ActiveSessionRow, PersonalApiToken, TokenScopeProjectOption, TwoFactorStatusDto } from '@/types/org';
+import type {
+    ActiveSessionRow,
+    AssistantTool,
+    PersonalApiToken,
+    TokenScopeProjectOption,
+    TwoFactorStatusDto,
+} from '@/types/org';
 
 const DEFAULT_TWO_FACTOR: TwoFactorStatusDto = {
     enabled: false,
@@ -73,6 +80,7 @@ export default function ProfileSettings({
     connectedSocialAccounts = [],
     canDisconnectSocial = true,
     mcpUrl = null,
+    assistantTools = [],
 }: {
     profile: UserSummary;
     workHoursConfig?: UserSummary['work_hours_config'];
@@ -85,6 +93,7 @@ export default function ProfileSettings({
     connectedSocialAccounts?: ConnectedSocialAccountDto[];
     canDisconnectSocial?: boolean;
     mcpUrl?: string | null;
+    assistantTools?: AssistantTool[];
 }) {
     const { t, locale } = useTranslation();
     const { theme, setTheme } = useTheme();
@@ -681,7 +690,7 @@ export default function ProfileSettings({
                     </TabsContent>
 
                     <TabsContent value="ai" className="space-y-6">
-                        <ConnectAiAssistant url={mcpUrl} token={newApiToken} />
+                        <ConnectAiAssistant url={mcpUrl} token={newApiToken} tools={assistantTools} />
 
                         <Card data-testid="api-tokens-card">
                             <CardHeader>
@@ -867,6 +876,9 @@ export default function ProfileSettings({
                                                         </div>
                                                     )}
                                                 </div>
+                                                {mcpUrl !== null && (
+                                                    <AssistantKeyTools token={tok} tools={assistantTools} />
+                                                )}
                                                 <AlertDialog>
                                                     <AlertDialogTrigger asChild>
                                                         <Button

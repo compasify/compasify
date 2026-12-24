@@ -15,6 +15,8 @@ pub struct PersonalApiToken {
     #[default]
     pub scopes: Json<Vec<String>>,
     pub project_ids: Option<Json<Vec<u64>>>,
+    /// The MCP tools the person turned on for this key. Null offers the everyday set.
+    pub mcp_tools: Option<Json<Vec<String>>>,
     pub last_used_at: Option<Timestamp>,
     pub expires_at: Option<Timestamp>,
     pub created_at: Timestamp,

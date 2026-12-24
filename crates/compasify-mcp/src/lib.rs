@@ -1,11 +1,16 @@
 mod docs_tools;
+mod rest_tools;
 mod work_tools;
+
+pub use rest_tools::{REST_TOOLS, RestTool, ToolGroup};
 
 use integration_sdk::{SelfHostedHttpClient, SelfHostedTlsConfig};
 use reqwest::{Client, Method, Response, Url};
 use serde_json::{Value, json};
 
 type Result<T> = std::result::Result<T, &'static str>;
+
+const MAX_ERROR_DETAIL_CHARS: usize = 2000;
 
 #[cfg(feature = "agent-runtime")]
 const PROTOCOL_VERSION: &str = compasify_agent_runtime::mcp::PROTOCOL_VERSION;
@@ -188,12 +193,68 @@ pub fn tools() -> Value {
 
     list.extend(docs_tools::tool_definitions());
     list.extend(work_tools::tool_definitions());
+    list.extend(rest_tools::tool_definitions());
     Value::Array(list)
 }
 
-async fn parse_response(response: Response, name: &str) -> Result<Value> {
+/// Reduces every account profile in a tool result to its id and name, leaving user-authored values as they are.
+pub fn trim_profiles(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(trim_profiles),
+        Value::Object(map) => {
+            let is_profile = map.contains_key("id")
+                && map.contains_key("name")
+                && ["email", "auth_source", "is_super_admin"]
+                    .iter()
+                    .any(|key| map.contains_key(*key));
+            if is_profile {
+                map.retain(|key, _| matches!(key.as_str(), "id" | "name"));
+                return;
+            }
+            for (key, item) in map.iter_mut() {
+                if !matches!(key.as_str(), "custom_fields" | "properties") && !key.ends_with("_json") {
+                    trim_profiles(item);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The parts of a refusal that tell the caller what to change; server faults stay generic.
+async fn refusal_detail(response: Response) -> Option<String> {
+    if !matches!(response.status().as_u16(), 403 | 409 | 422) {
+        return None;
+    }
+    let Value::Object(body) = response.json().await.ok()? else {
+        return None;
+    };
+    let detail: serde_json::Map<String, Value> = body
+        .into_iter()
+        .filter(|(key, value)| {
+            matches!(
+                key.as_str(),
+                "message"
+                    | "errors"
+                    | "missing_fields"
+                    | "requires_comment"
+                    | "current_description_version"
+                    | "current_version"
+            ) && !value.is_null()
+        })
+        .collect();
+    (!detail.is_empty()).then(|| {
+        Value::Object(detail)
+            .to_string()
+            .chars()
+            .take(MAX_ERROR_DETAIL_CHARS)
+            .collect()
+    })
+}
+
+async fn parse_response(response: Response, name: &str) -> std::result::Result<Value, String> {
     if !response.status().is_success() {
-        return Err(match response.status().as_u16() {
+        let summary = match response.status().as_u16() {
             401 => "Unauthenticated",
             403 => "Access denied",
             404 => "Not found",
@@ -204,6 +265,10 @@ async fn parse_response(response: Response, name: &str) -> Result<Value> {
             423 => "Execution unavailable",
             429 => "Rate limited",
             _ => "API error",
+        };
+        return Err(match refusal_detail(response).await {
+            Some(detail) => format!("{summary}: {detail}"),
+            None => summary.to_owned(),
         });
     }
     let is_markdown = response
@@ -219,7 +284,9 @@ async fn parse_response(response: Response, name: &str) -> Result<Value> {
         let text = response.text().await.map_err(|_| "Invalid text response")?;
         return Ok(json!({ "content_markdown": text }));
     }
-    response.json().await.map_err(|_| "Invalid JSON response")
+    let mut data = response.json().await.map_err(|_| "Invalid JSON response")?;
+    trim_profiles(&mut data);
+    Ok(data)
 }
 
 impl Server {
@@ -248,7 +315,7 @@ impl Server {
         })
     }
 
-    pub async fn call(&self, name: &str, mut args: Value) -> Result<Value> {
+    pub async fn call(&self, name: &str, mut args: Value) -> std::result::Result<Value, String> {
         if docs_tools::is_docs_tool(name) {
             validate(name, &args)?;
             let args = args.as_object_mut().ok_or("Expected arguments object")?;
@@ -296,11 +363,16 @@ impl Server {
             return parse_response(response, name).await;
         }
 
-        if work_tools::is_work_tool(name) {
+        let is_rest_tool = rest_tools::is_rest_tool(name);
+        if is_rest_tool || work_tools::is_work_tool(name) {
             validate(name, &args)?;
             let args = args.as_object_mut().ok_or("Expected arguments object")?;
             let dry_run = args.remove("dry_run") == Some(Value::Bool(true));
-            let mut req = work_tools::build_request(name, &self.base, args)?;
+            let mut req = if is_rest_tool {
+                rest_tools::build_request(name, &self.base, args)?
+            } else {
+                work_tools::build_request(name, &self.base, args)?
+            };
             if dry_run {
                 if let Some(secret) = req.body.as_mut().and_then(|b| b.get_mut("secret")) {
                     *secret = json!("[redacted]");
@@ -337,7 +409,7 @@ impl Server {
             {
                 None => false,
                 Some(Value::Bool(value)) => value,
-                _ => return Err("Invalid dry_run"),
+                _ => return Err("Invalid dry_run".to_owned()),
             };
             let call = compasify_agent_runtime::mcp::Call::parse(kind, args)?;
             let (path, mut body) = call.rest();
@@ -375,7 +447,7 @@ impl Server {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         {
-            return Err("Invalid issue key");
+            return Err("Invalid issue key".to_owned());
         }
         let (method, path) = match name {
             "identity" => (Method::GET, "me".to_owned()),
@@ -409,7 +481,7 @@ impl Server {
             "heartbeat" => (Method::PATCH, format!("issues/{key}/lease")),
             #[cfg(feature = "agent-runtime")]
             "propose_memory" => (Method::POST, format!("projects/{project}/memories")),
-            _ => return Err("Unknown tool"),
+            _ => return Err("Unknown tool".to_owned()),
         };
         let mut url = self.base.clone();
         url.set_path(&format!("/api/v1/{path}"));
@@ -522,7 +594,7 @@ impl Server {
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
                 let (failed, text) = match self.call(name, args).await {
                     Ok(data) => (false, data.to_string()),
-                    Err(e) => (true, e.to_owned()),
+                    Err(e) => (true, e),
                 };
                 json!({"isError":failed,"content":[{"type":"text","text":text}]})
             }
@@ -551,7 +623,16 @@ fn validate(name: &str, args: &Value) -> Result<()> {
     }
     for (key, v) in args.as_object().ok_or("Expected arguments object")? {
         let rule = &schema["properties"][key];
-        let valid = match rule["type"].as_str() {
+        // A nullable field lists its type first, then "null".
+        let kind = rule["type"].as_array().map_or(&rule["type"], |kinds| &kinds[0]);
+        if v.is_null()
+            && rule["type"]
+                .as_array()
+                .is_some_and(|kinds| kinds.contains(&json!("null")))
+        {
+            continue;
+        }
+        let valid = match kind.as_str() {
             Some("integer") => v.as_u64().is_some_and(|n| {
                 n >= rule["minimum"].as_u64().unwrap_or(0) && n <= rule["maximum"].as_u64().unwrap_or(i64::MAX as u64)
             }),
@@ -696,6 +777,63 @@ mod tests {
                 &json!({"delivery_id":5,"receipt":receipt,"outcome":"delete"})
             )
             .is_err()
+        );
+    }
+
+    #[cfg(feature = "agent-runtime")]
+    #[tokio::test]
+    async fn issue_fields_clear_with_null_and_links_use_their_own_routes() {
+        let server = Server::new("https://example.org", "test-token".into()).unwrap();
+        let cleared = server
+            .call(
+                "update_issue",
+                json!({"key":"A-1","assignee_id":null,"due_date":null,"dry_run":true}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cleared["body"], json!({"assignee_id":null,"due_date":null}));
+        for refused in [
+            json!({"key":"A-1","summary":null}),
+            json!({"key":"A-1","assignee_id":"me"}),
+        ] {
+            assert!(server.call("update_issue", refused).await.is_err());
+        }
+        let unlinked = server
+            .call("unlink_issue", json!({"key":"A-1","link_id":7,"dry_run":true}))
+            .await
+            .unwrap();
+        assert_eq!(unlinked["method"], "DELETE");
+        assert_eq!(unlinked["url"], "https://example.org/api/v1/issues/A-1/links/7");
+        let worklogs = server
+            .call("issue_worklogs", json!({"key":"A-1","dry_run":true}))
+            .await
+            .unwrap();
+        assert_eq!(worklogs["url"], "https://example.org/api/v1/issues/A-1/worklogs");
+    }
+
+    #[test]
+    fn profiles_keep_only_id_and_name() {
+        let person = json!({"id":1,"name":"An","email":"an@example.org","is_super_admin":true});
+        let mut data = json!({
+            "id": 9,
+            "name": "Not a person",
+            "reporter": person,
+            "comments": [{"id":2,"author":person}],
+            "custom_fields": {"contact":person},
+            "content_json": {"attrs":person}
+        });
+        trim_profiles(&mut data);
+        let trimmed = json!({"id":1,"name":"An"});
+        assert_eq!(
+            data,
+            json!({
+                "id": 9,
+                "name": "Not a person",
+                "reporter": trimmed,
+                "comments": [{"id":2,"author":trimmed}],
+                "custom_fields": {"contact":person},
+                "content_json": {"attrs":person}
+            })
         );
     }
 

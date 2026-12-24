@@ -11,8 +11,8 @@ use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::actions::projects::create::{CreateProjectParams, create_project};
 use crate::http::guards;
 use crate::models::{
-    DefaultAssignee, OrganizationMember, OrganizationPolicy, PluginInstallation, Project, ProjectPolicy,
-    ProjectTemplate, Status, User, Workflow, WorkflowSchemeEntry, WorkflowStatus, WorkflowTransition,
+    DefaultAssignee, IssueType, OrganizationMember, OrganizationPolicy, PluginInstallation, Priority, Project,
+    ProjectPolicy, ProjectTemplate, Status, User, Workflow, WorkflowSchemeEntry, WorkflowStatus, WorkflowTransition,
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::permissions::PermissionService;
@@ -286,9 +286,30 @@ pub async fn project_workflows_payload(user: &User, project: &Project) -> larave
         }));
     }
 
+    let allowed_types = project.scoped_issue_type_ids();
+    let issue_types: Vec<Value> = IssueType::query()
+        .filter(IssueType::organization_id.eq(project.organization_id))
+        .order_by(IssueType::id.asc())
+        .get()
+        .await?
+        .into_iter()
+        .filter(|kind| allowed_types.as_ref().is_none_or(|ids| ids.contains(&kind.id)))
+        .map(|kind| json!({ "id": kind.id, "name": kind.name, "is_subtask": kind.is_subtask }))
+        .collect();
+    let priorities: Vec<Value> = Priority::query()
+        .filter(Priority::organization_id.eq(project.organization_id))
+        .order_by(Priority::rank.asc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|item| json!({ "id": item.id, "name": item.name, "is_default": item.is_default }))
+        .collect();
+
     Ok(json!({
         "project_id": project.id,
         "project_key": project.key,
+        "issue_types": issue_types,
+        "priorities": priorities,
         "workflow_scheme_id": project.workflow_scheme_id,
         "mappings": mappings,
         "workflows": workflows_json,

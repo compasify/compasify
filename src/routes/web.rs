@@ -243,6 +243,7 @@ pub fn routes(route: &mut Router) {
 
         route.get("/profile/api-tokens", api_tokens::index);
         route.post("/profile/api-tokens", api_tokens::store);
+        route.patch("/profile/api-tokens/{token}", api_tokens::update);
         route.delete("/profile/api-tokens/{token}", api_tokens::destroy);
 
         route.get("/organizations", organizations::index);

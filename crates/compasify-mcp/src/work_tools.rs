@@ -18,6 +18,11 @@ const READ_TOOLS: &[&str] = &[
     "schedule_level_resources",
     "schedule_monte_carlo",
     "agent_webhook",
+    "users",
+    "sprints",
+    "issue_links",
+    "issue_worklogs",
+    "docs_spaces",
 ];
 
 #[cfg(not(feature = "agent-runtime"))]
@@ -37,6 +42,8 @@ const RUNTIME_TOOLS: &[&str] = &[
     "create_subtask",
     "comment_issue",
     "transition_issue",
+    "link_issue",
+    "unlink_issue",
     "update_doc",
     "set_agent_webhook",
     "delete_agent_webhook",
@@ -63,6 +70,9 @@ pub fn tool_definitions() -> Vec<Value> {
     let dry_run = json!({"type":"boolean","description":"Preview the request locally without contacting the server"});
     #[cfg(feature = "agent-runtime")]
     let idem = json!({"type":"string","minLength":1,"maxLength":128});
+
+    #[cfg(feature = "agent-runtime")]
+    let clearable_id = json!({"type":["integer","null"],"minimum":1});
 
     let mut defs = vec![
         json!({
@@ -159,6 +169,69 @@ pub fn tool_definitions() -> Vec<Value> {
                 "additionalProperties": false
             }
         }),
+        json!({
+            "name": "users",
+            "description": "List members of the organization with the id to use as assignee_id (read:user)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "dry_run": dry_run
+                },
+                "required": [],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "sprints",
+            "description": "List sprints of a project with their state, dates and the id to use as sprint_id (read:projects)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_id": id,
+                    "dry_run": dry_run
+                },
+                "required": ["project_id"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "issue_links",
+            "description": "List links between an issue and other visible issues, with the link id needed by unlink_issue (read:issues)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string", "minLength": 1, "maxLength": 64},
+                    "dry_run": dry_run
+                },
+                "required": ["key"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "issue_worklogs",
+            "description": "List time logged on a visible issue (read:issues)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string", "minLength": 1, "maxLength": 64},
+                    "dry_run": dry_run
+                },
+                "required": ["key"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "docs_spaces",
+            "description": "List visible Docs spaces and their keys (read:docs)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "dry_run": dry_run
+                },
+                "required": [],
+                "additionalProperties": false
+            }
+        }),
     ];
 
     #[cfg(not(feature = "agent-runtime"))]
@@ -166,7 +239,7 @@ pub fn tool_definitions() -> Vec<Value> {
         defs.extend([
             json!({
                 "name": "project_workflows",
-                "description": "Inspect active project workflows, statuses, transitions, and handoff schemas",
+                "description": "Inspect a project's issue types and priorities (ids for create_issue and update_issue), active workflows, statuses, transitions, and handoff schemas",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -234,10 +307,17 @@ pub fn tool_definitions() -> Vec<Value> {
                         "priority_id": id,
                         "assignee_id": id,
                         "parent_id": id,
-                        "description": {"type": "string", "minLength": 1, "maxLength": 65536},
+                        "description": {"type": "string", "minLength": 1, "maxLength": 65536, "description": "Markdown"},
                         "story_points": {"type": "number"},
                         "start_date": {"type": "string", "minLength": 10, "maxLength": 10},
                         "due_date": {"type": "string", "minLength": 10, "maxLength": 10},
+                        "epic_id": id,
+                        "sprint_id": id,
+                        "original_estimate_minutes": {"type": "integer", "minimum": 0},
+                        "component_ids": {"type": "array", "items": id},
+                        "fix_version_ids": {"type": "array", "items": id},
+                        "affects_version_ids": {"type": "array", "items": id},
+                        "labels": {"type": "array", "items": {"type": "string"}},
                         "idempotency_key": idem,
                         "dry_run": dry_run
                     },
@@ -256,10 +336,11 @@ pub fn tool_definitions() -> Vec<Value> {
                         "issue_type_id": id,
                         "priority_id": id,
                         "assignee_id": id,
-                        "description": {"type": "string", "minLength": 1, "maxLength": 65536},
+                        "description": {"type": "string", "minLength": 1, "maxLength": 65536, "description": "Markdown"},
                         "story_points": {"type": "number"},
                         "start_date": {"type": "string", "minLength": 10, "maxLength": 10},
                         "due_date": {"type": "string", "minLength": 10, "maxLength": 10},
+                        "labels": {"type": "array", "items": {"type": "string"}},
                         "idempotency_key": idem,
                         "dry_run": dry_run
                     },
@@ -274,7 +355,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     "type": "object",
                     "properties": {
                         "key": {"type": "string", "minLength": 1, "maxLength": 64},
-                        "body": {"type": "string", "minLength": 1, "maxLength": 8000},
+                        "body": {"type": "string", "minLength": 1, "maxLength": 8000, "description": "Markdown"},
                         "idempotency_key": idem,
                         "dry_run": dry_run
                     },
@@ -297,20 +378,28 @@ pub fn tool_definitions() -> Vec<Value> {
             }),
             json!({
                 "name": "update_issue",
-                "description": "Change fields of a visible issue; send only the fields to change. Use transition_issue for the status (write:issues)",
+                "description": "Change fields of a visible issue; send only the fields to change, and null to clear one that allows it. Use transition_issue for the status (write:issues)",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "key": {"type": "string", "minLength": 1, "maxLength": 64},
                         "summary": {"type": "string", "minLength": 1, "maxLength": 500},
+                        "description": {"type": "string", "minLength": 1, "maxLength": 65536, "description": "Markdown that replaces the whole description, including any images in it"},
+                        "expected_description_version": {"type": "integer", "minimum": 0, "description": "description_version from the issue tool; refuses the change if someone edited the description since"},
                         "issue_type_id": id,
                         "priority_id": id,
-                        "assignee_id": id,
-                        "parent_id": id,
-                        "sprint_id": id,
-                        "story_points": {"type": "number"},
-                        "start_date": {"type": "string", "minLength": 10, "maxLength": 10},
-                        "due_date": {"type": "string", "minLength": 10, "maxLength": 10},
+                        "assignee_id": clearable_id,
+                        "parent_id": clearable_id,
+                        "epic_id": clearable_id,
+                        "sprint_id": clearable_id,
+                        "story_points": {"type": ["number", "null"]},
+                        "original_estimate_minutes": {"type": ["integer", "null"], "minimum": 0},
+                        "remaining_estimate_minutes": {"type": ["integer", "null"], "minimum": 0},
+                        "component_ids": {"type": "array", "items": id, "description": "Replaces the whole list"},
+                        "fix_version_ids": {"type": "array", "items": id, "description": "Replaces the whole list"},
+                        "affects_version_ids": {"type": "array", "items": id, "description": "Replaces the whole list"},
+                        "start_date": {"type": ["string", "null"], "minLength": 10, "maxLength": 10},
+                        "due_date": {"type": ["string", "null"], "minLength": 10, "maxLength": 10},
                         "labels": {"type": "array", "items": {"type": "string"}},
                         "custom_fields": {"type": "object"},
                         "idempotency_key": idem,
@@ -328,6 +417,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     "properties": {
                         "key": {"type": "string", "minLength": 1, "maxLength": 64},
                         "time_spent": {"type": "string", "minLength": 1, "maxLength": 32},
+                        "started_at": {"type": "string", "minLength": 20, "maxLength": 40, "description": "When the work was done, with offset, for example 2026-01-31T09:00:00+07:00; now when left out"},
                         "description": {"type": "string", "minLength": 1, "maxLength": 8000},
                         "idempotency_key": idem,
                         "dry_run": dry_run
@@ -358,8 +448,39 @@ pub fn tool_definitions() -> Vec<Value> {
                 }
             }),
             json!({
+                "name": "link_issue",
+                "description": "Link an issue to another; the direction reads key, link_type, target_key, for example PROJ-1 blocks PROJ-2 (write:issues)",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "key": {"type": "string", "minLength": 1, "maxLength": 64},
+                        "target_key": {"type": "string", "minLength": 1, "maxLength": 64},
+                        "link_type": {"type": "string", "enum": ["blocks","precedes","copied_to","clones","duplicates","relates_to","causes","connects_to","implements","reviews","merged_into"]},
+                        "idempotency_key": idem,
+                        "dry_run": dry_run
+                    },
+                    "required": ["key", "target_key", "link_type"],
+                    "additionalProperties": false
+                }
+            }),
+            json!({
+                "name": "unlink_issue",
+                "description": "Remove one link from an issue, using the link id from issue_links (write:issues)",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "key": {"type": "string", "minLength": 1, "maxLength": 64},
+                        "link_id": id,
+                        "idempotency_key": idem,
+                        "dry_run": dry_run
+                    },
+                    "required": ["key", "link_id"],
+                    "additionalProperties": false
+                }
+            }),
+            json!({
                 "name": "update_doc",
-                "description": "Update an existing Native Docs page by ID (write:docs)",
+                "description": "Rename a Docs page or replace its whole content; use docs_update_section to change one section. Pass content_version from docs_read (json) as expected_version to avoid overwriting a newer edit (write:docs)",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -420,7 +541,7 @@ pub fn tool_definitions() -> Vec<Value> {
     defs
 }
 
-fn validate_issue_key(raw: &str) -> Result<&str> {
+pub(crate) fn validate_issue_key(raw: &str) -> Result<&str> {
     if raw.is_empty()
         || !raw
             .bytes()
@@ -435,6 +556,17 @@ pub fn build_request(name: &str, base: &Url, args: &mut Map<String, Value>) -> R
     let idempotency_key = args
         .remove("idempotency_key")
         .and_then(|v| v.as_str().map(ToOwned::to_owned));
+
+    let markdown_field = match name {
+        "create_issue" | "create_subtask" | "update_issue" => Some(("description", "description_markdown")),
+        "comment_issue" => Some(("body", "body_markdown")),
+        _ => None,
+    };
+    if let Some((field, wire)) = markdown_field
+        && let Some(text) = args.remove(field)
+    {
+        args.insert(wire.to_owned(), text);
+    }
 
     let (method, path, has_body) = match name {
         "project_docs" => {
@@ -461,6 +593,18 @@ pub fn build_request(name: &str, base: &Url, args: &mut Map<String, Value>) -> R
             let project = args.remove("project").ok_or("Missing project")?;
             (Method::POST, format!("projects/{project}/schedule/explain-date"), true)
         }
+        "users" => (Method::GET, "users".to_owned(), false),
+        "sprints" => {
+            let project = args.remove("project_id").ok_or("Missing project_id")?;
+            (Method::GET, format!("projects/{project}/sprints"), false)
+        }
+        "issue_links" | "issue_worklogs" => {
+            let raw = args.remove("key").ok_or("Missing key")?;
+            let key = validate_issue_key(raw.as_str().ok_or("Invalid issue key")?)?;
+            let list = name.trim_start_matches("issue_");
+            (Method::GET, format!("issues/{key}/{list}"), false)
+        }
+        "docs_spaces" => (Method::GET, "docs/spaces".to_owned(), false),
         "agent_webhook" => (Method::GET, "agent-events/webhook".to_owned(), false),
         #[cfg(not(feature = "agent-runtime"))]
         "project_workflows" => {
@@ -520,6 +664,19 @@ pub fn build_request(name: &str, base: &Url, args: &mut Map<String, Value>) -> R
             let raw = args.remove("key").ok_or("Missing key")?;
             let key = validate_issue_key(raw.as_str().ok_or("Invalid issue key")?)?;
             (Method::POST, format!("issues/{key}/transitions"), true)
+        }
+        #[cfg(feature = "agent-runtime")]
+        "link_issue" => {
+            let raw = args.remove("key").ok_or("Missing key")?;
+            let key = validate_issue_key(raw.as_str().ok_or("Invalid issue key")?)?;
+            (Method::POST, format!("issues/{key}/links"), true)
+        }
+        #[cfg(feature = "agent-runtime")]
+        "unlink_issue" => {
+            let raw = args.remove("key").ok_or("Missing key")?;
+            let key = validate_issue_key(raw.as_str().ok_or("Invalid issue key")?)?;
+            let link = args.remove("link_id").ok_or("Missing link_id")?;
+            (Method::DELETE, format!("issues/{key}/links/{link}"), false)
         }
         #[cfg(feature = "agent-runtime")]
         "update_doc" => {

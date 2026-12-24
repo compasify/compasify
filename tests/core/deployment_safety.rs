@@ -181,5 +181,15 @@ async fn only_the_modules_an_installation_asks_for_answer(app: Application) -> l
     app.get("/goals").acting_as(&admin).await.assert_ok();
     let page = app.get("/your-work").acting_as(&admin).await.assert_inertia();
     assert_eq!(page.page().props["enabledModules"], json!(["goals"]));
+
+    #[cfg(feature = "agent-runtime")]
+    {
+        let profile = app.get("/profile").acting_as(&admin).await.assert_inertia();
+        let tools = profile.page().props["assistantTools"].to_string();
+        assert!(
+            tools.contains("\"create_goal\"") && !tools.contains("\"capacity\""),
+            "{tools}"
+        );
+    }
     Ok(())
 }

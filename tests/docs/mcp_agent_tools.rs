@@ -502,6 +502,10 @@ async fn mcp_read_tools_enforce_permissions_and_docs_update_section_preserves_co
         .await,
     );
     assert!(diff_res["blocks"].is_array());
+    for author in [&diff_res["from_version"]["author"], &versions[0]["author"]] {
+        let keys: Vec<_> = author.as_object().expect("author").keys().collect();
+        assert_eq!(keys, ["id", "name"]);
+    }
 
     mcp_result_json(
         &mcp_call(
@@ -923,6 +927,8 @@ static RELAY_PORT: std::sync::LazyLock<u16> = std::sync::LazyLock::new(|| {
 fn listening_app() -> Application {
     app::testing::configure()
         .with_env("SERVER_PORT", RELAY_PORT.to_string())
+        .with_env("API_WRITE_RATE_LIMIT_PER_MINUTE", "600")
+        .with_env("API_RATE_LIMIT_PER_MINUTE", "600")
         .create()
 }
 
@@ -995,6 +1001,137 @@ async fn a_personal_key_works_over_mcp_within_its_scopes_and_projects(app: Appli
     );
     let read = mcp_result_json(&mcp_call(&app, &f.owner_token, 5, "issue", json!({ "key": key })).await);
     assert_eq!(read["summary"], "Sign-in fails after reset");
+    assert_eq!(read["reporter"], json!({ "id": f.owner.id, "name": f.owner.name }));
+
+    let version = read["description_version"].as_i64().expect("description version");
+    let described = mcp_result_json(
+        &mcp_call(
+            &app,
+            &f.owner_token,
+            9,
+            "update_issue",
+            json!({ "key": key, "description": "Steps to reproduce", "expected_description_version": version }),
+        )
+        .await,
+    );
+    assert_eq!(described["description_text"], "Steps to reproduce");
+    let stale = mcp_call(
+        &app,
+        &f.owner_token,
+        10,
+        "update_issue",
+        json!({
+            "key": key, "summary": "Must not be saved",
+            "description": "Overwrites a newer edit", "expected_description_version": version
+        }),
+    )
+    .await;
+    assert_eq!(stale["result"]["isError"], json!(true));
+    assert!(stale.to_string().contains("Read the issue again"), "{stale}");
+    let refused_field = mcp_call(
+        &app,
+        &f.owner_token,
+        11,
+        "update_issue",
+        json!({ "key": key, "description": "Must not be saved", "priority_id": 999_999_999 }),
+    )
+    .await;
+    assert_eq!(refused_field["result"]["isError"], json!(true), "{refused_field}");
+    let kept = mcp_result_json(&mcp_call(&app, &f.owner_token, 12, "issue", json!({ "key": key })).await);
+    assert_eq!(kept["summary"], "Sign-in fails after reset");
+    assert_eq!(kept["description_text"], "Steps to reproduce");
+
+    let call = async |id: u64, name: &str, arguments: Value| mcp_call(&app, &f.owner_token, id, name, arguments).await;
+    let members = mcp_result_json(&call(20, "users", json!({})).await);
+    assert!(
+        members
+            .as_array()
+            .expect("members")
+            .contains(&json!({ "id": f.owner.id, "name": f.owner.name }))
+    );
+    let setup = mcp_result_json(&call(21, "project_workflows", json!({ "project_id": f.project.id })).await);
+    let priority = setup["priorities"][0]["id"].as_u64().expect("priority id");
+    assert!(setup["issue_types"][0]["id"].is_u64(), "{setup}");
+    let assigned = mcp_result_json(
+        &call(
+            22,
+            "update_issue",
+            json!({ "key": key, "assignee_id": f.owner.id, "priority_id": priority, "due_date": "2026-12-31" }),
+        )
+        .await,
+    );
+    assert_eq!(assigned["assignee_id"], f.owner.id);
+    let cleared = mcp_result_json(
+        &call(
+            23,
+            "update_issue",
+            json!({ "key": key, "assignee_id": null, "due_date": null }),
+        )
+        .await,
+    );
+    assert!(
+        cleared["assignee_id"].is_null() && cleared["due_date"].is_null(),
+        "{cleared}"
+    );
+    let blocked = mcp_result_json(
+        &call(
+            24,
+            "create_issue",
+            json!({ "project_id": f.project.id, "summary": "Release", "labels": ["release"] }),
+        )
+        .await,
+    );
+    let link = mcp_result_json(
+        &call(
+            25,
+            "link_issue",
+            json!({ "key": key, "target_key": blocked["key"], "link_type": "blocks" }),
+        )
+        .await,
+    );
+    let links = mcp_result_json(&call(26, "issue_links", json!({ "key": key })).await);
+    assert_eq!(links["outward"][0]["target_key"], blocked["key"]);
+    mcp_result_json(&call(27, "unlink_issue", json!({ "key": key, "link_id": link["id"] })).await);
+    let links = mcp_result_json(&call(28, "issue_links", json!({ "key": key })).await);
+    assert_eq!(links["outward"], json!([]));
+    let worklogs = mcp_result_json(&call(29, "issue_worklogs", json!({ "key": key })).await);
+    assert_eq!(worklogs[0]["time_spent_minutes"], 90, "{worklogs}");
+    let sprints = mcp_result_json(&call(30, "sprints", json!({ "project_id": f.project.id })).await);
+    assert!(sprints.is_array());
+    let spaces = mcp_result_json(&call(31, "docs_spaces", json!({})).await);
+    assert!(spaces.is_object() || spaces.is_array());
+
+    let unexplained = mcp_call(
+        &app,
+        &f.owner_token,
+        13,
+        "log_work",
+        json!({ "key": key, "time_spent": "soon" }),
+    )
+    .await;
+    let reason = unexplained["result"]["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(reason.starts_with("Validation failed: {"), "{unexplained}");
+    let agent_queue = mcp_call(&app, &f.owner_token, 14, "work_queue", json!({})).await;
+    assert_eq!(agent_queue["error"]["message"], "Tool unavailable");
+
+    let writer = create_human_token(&f.owner, "docs writer", vec!["write:docs"]).await?;
+    let page = mcp_result_json(
+        &mcp_call(
+            &app,
+            &writer,
+            15,
+            "docs_create",
+            json!({ "project_id": f.project.id, "title": "Sign-in notes", "content_markdown": "Reset flow" }),
+        )
+        .await,
+    );
+    assert_eq!(page["project_id"], f.project.id);
+    let edit = json!({ "page": page["id"], "title": "Reset notes", "content_markdown": "New flow", "expected_version": page["content_version"] });
+    let renamed = mcp_result_json(&mcp_call(&app, &writer, 32, "update_doc", edit.clone()).await);
+    assert_eq!(renamed["title"], "Reset notes");
+    let outdated = mcp_call(&app, &writer, 33, "update_doc", edit).await;
+    assert_eq!(outdated["result"]["isError"], json!(true));
+    assert!(outdated.to_string().contains("current_version"), "{outdated}");
 
     let reader = create_human_token(&f.owner, "reader", vec!["read:issues"]).await?;
     let refused = mcp_call(
@@ -1023,4 +1160,351 @@ async fn a_personal_key_works_over_mcp_within_its_scopes_and_projects(app: Appli
 
     server.abort();
     Ok(())
+}
+
+#[cfg(feature = "agent-runtime")]
+#[laravel::test(app = listening_app)]
+async fn a_key_offers_the_tools_its_owner_turned_on(app: Application) -> laravel::Result<()> {
+    let _env = EnvRestore::set(&[
+        ("COMPASIFY_MCP_HTTP_ENABLED", "1"),
+        ("COMPASIFY_MCP_LOOPBACK_HTTP", "1"),
+        ("COMPASIFY_MCP_ALLOWED_ORIGINS", "https://allowed.example"),
+    ])
+    .await;
+    let f = setup_fixture(&app).await?;
+    let server = tokio::spawn(app.clone().serve(("127.0.0.1", *RELAY_PORT)));
+    for _ in 0..100 {
+        if tokio::net::TcpStream::connect(("127.0.0.1", *RELAY_PORT)).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    let created: Value = app
+        .post("/profile/api-tokens")
+        .acting_as(&f.owner)
+        .json(json!({ "name": "Assistant", "scopes": ["read", "write"] }))
+        .await
+        .assert_status(201)
+        .json();
+    let key = created["plaintext_token"].as_str().unwrap().to_owned();
+    let settings = format!("/profile/api-tokens/{}", created["token"]["id"]);
+    let call = async |id: u64, name: &str, arguments: Value| mcp_call(&app, &key, id, name, arguments).await;
+
+    let issue = mcp_result_json(
+        &call(
+            1,
+            "create_issue",
+            json!({
+                "project_id": f.project.id, "summary": "Plan the launch",
+                "description": "## Goal\n\n- **Fast**\n\n```mermaid\ngraph TD; A-->B\n```"
+            }),
+        )
+        .await,
+    );
+    let issue_key = issue["key"].as_str().unwrap().to_owned();
+    let document = issue["description_json"].to_string();
+    assert!(
+        document.contains("\"heading\"") && document.contains("\"bold\""),
+        "{document}"
+    );
+    assert!(
+        document.contains("\"codeBlock\"") && !document.contains("mermaidBlock"),
+        "{document}"
+    );
+
+    let off = call(2, "delete_issue", json!({ "key": issue_key })).await;
+    assert!(
+        off["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("turned off for this key"),
+        "{off}"
+    );
+
+    app.patch(&settings)
+        .acting_as(&f.dev)
+        .json(json!({ "mcp_tools": ["delete_issue"] }))
+        .await
+        .assert_status(404);
+    app.patch(&settings)
+        .acting_as(&f.owner)
+        .json(json!({ "mcp_tools": ["no_such_tool"] }))
+        .await
+        .assert_status(422);
+    let everything: Vec<Value> = offered_tool_names(&app, &f.owner).await;
+    app.patch(&settings)
+        .acting_as(&f.owner)
+        .json(json!({ "mcp_tools": everything }))
+        .await
+        .assert_ok();
+
+    let comment = mcp_result_json(&call(3, "comment_issue", json!({ "key": issue_key, "body": "First" })).await);
+    let edited = mcp_result_json(
+        &call(
+            4,
+            "edit_comment",
+            json!({ "key": issue_key, "comment_id": comment["id"], "body": "**Second**" }),
+        )
+        .await,
+    );
+    assert_eq!(edited["body_text"], "Second");
+    mcp_result_json(
+        &call(
+            5,
+            "resolve_comment",
+            json!({ "key": issue_key, "comment_id": comment["id"] }),
+        )
+        .await,
+    );
+    mcp_result_json(
+        &call(
+            6,
+            "delete_comment",
+            json!({ "key": issue_key, "comment_id": comment["id"] }),
+        )
+        .await,
+    );
+
+    mcp_result_json(
+        &call(
+            7,
+            "log_work",
+            json!({ "key": issue_key, "time_spent": "2h", "started_at": "2026-01-05T09:00:00+07:00" }),
+        )
+        .await,
+    );
+    let logs = mcp_result_json(&call(8, "issue_worklogs", json!({ "key": issue_key })).await);
+    assert!(
+        logs[0]["started_at"].as_str().unwrap().starts_with("2026-01-05T02:00"),
+        "{logs}"
+    );
+    mcp_result_json(
+        &call(
+            9,
+            "delete_worklog",
+            json!({ "key": issue_key, "worklog_id": logs[0]["id"] }),
+        )
+        .await,
+    );
+    let logs = mcp_result_json(&call(10, "issue_worklogs", json!({ "key": issue_key })).await);
+    assert_eq!(logs, json!([]));
+
+    mcp_result_json(
+        &call(
+            11,
+            "add_checklist_item",
+            json!({ "key": issue_key, "title": "Book room" }),
+        )
+        .await,
+    );
+    let list = mcp_result_json(&call(12, "issue_checklist", json!({ "key": issue_key })).await);
+    let item = list["items"][0]["id"].clone();
+    assert!(item.is_u64(), "{list}");
+    mcp_result_json(
+        &call(
+            13,
+            "update_checklist_item",
+            json!({ "key": issue_key, "item_id": item, "is_completed": true }),
+        )
+        .await,
+    );
+    mcp_result_json(
+        &call(
+            14,
+            "delete_checklist_item",
+            json!({ "key": issue_key, "item_id": item }),
+        )
+        .await,
+    );
+
+    let release = mcp_result_json(
+        &call(
+            15,
+            "create_release",
+            json!({ "project_id": f.project.id, "name": "1.0" }),
+        )
+        .await,
+    );
+    let component = mcp_result_json(
+        &call(
+            16,
+            "create_component",
+            json!({ "project_id": f.project.id, "name": "API" }),
+        )
+        .await,
+    );
+    let sprint = mcp_result_json(
+        &call(
+            17,
+            "create_sprint",
+            json!({ "project_id": f.project.id, "name": "Sprint A" }),
+        )
+        .await,
+    );
+    let planned = mcp_result_json(
+        &call(
+            18,
+            "update_issue",
+            json!({
+                "key": issue_key, "sprint_id": sprint["id"], "original_estimate_minutes": 240,
+                "fix_version_ids": [release["id"]], "component_ids": [component["id"]]
+            }),
+        )
+        .await,
+    );
+    assert_eq!(planned["original_estimate_minutes"], 240);
+    assert_eq!(planned["sprint_id"], sprint["id"]);
+    mcp_result_json(&call(19, "start_sprint", json!({ "sprint_id": sprint["id"] })).await);
+    let completed = mcp_result_json(&call(20, "complete_sprint", json!({ "sprint_id": sprint["id"] })).await);
+    assert_eq!(completed["rolled_over_count"], 1, "{completed}");
+    for (id, name, field, value) in [
+        (21, "delete_release", "release_id", &release["id"]),
+        (22, "delete_component", "component_id", &component["id"]),
+    ] {
+        let mut arguments = json!({ "project_id": f.project.id });
+        arguments[field] = value.clone();
+        mcp_result_json(&call(id, name, arguments).await);
+    }
+
+    mcp_result_json(&call(23, "flag_issue", json!({ "key": issue_key })).await);
+    mcp_result_json(&call(24, "unflag_issue", json!({ "key": issue_key })).await);
+    let link = mcp_result_json(
+        &call(
+            25,
+            "add_web_link",
+            json!({ "key": issue_key, "url": "https://example.org/plan" }),
+        )
+        .await,
+    );
+    mcp_result_json(
+        &call(
+            26,
+            "delete_web_link",
+            json!({ "key": issue_key, "link_id": link["id"] }),
+        )
+        .await,
+    );
+    let copy = mcp_result_json(&call(27, "clone_issue", json!({ "key": issue_key })).await);
+    let moved = mcp_result_json(
+        &call(
+            28,
+            "move_issue",
+            json!({ "key": copy["key"], "target_project_id": f.other_project.id }),
+        )
+        .await,
+    );
+    assert!(moved["key"].as_str().unwrap().starts_with("OTHER-"), "{moved}");
+    mcp_result_json(&call(29, "archive_issue", json!({ "key": moved["key"] })).await);
+    mcp_result_json(&call(30, "unarchive_issue", json!({ "key": moved["key"] })).await);
+    mcp_result_json(&call(31, "delete_issue", json!({ "key": moved["key"] })).await);
+
+    let page = mcp_result_json(
+        &call(
+            40,
+            "docs_create",
+            json!({ "project_id": f.project.id, "title": "Launch", "content_markdown": "Plan" }),
+        )
+        .await,
+    );
+    let goal = mcp_result_json(&call(41, "create_goal", json!({ "title": "Launch on time" })).await);
+    let goal_id = goal["id"]
+        .as_u64()
+        .or_else(|| goal["goal"]["id"].as_u64())
+        .expect("goal id");
+    let boards = mcp_result_json(&call(42, "boards", json!({ "project_id": f.project.id })).await);
+    let reads = [
+        ("issue_activity", json!({ "key": issue_key })),
+        ("issue_attachments", json!({ "key": issue_key })),
+        ("issue_watchers", json!({ "key": issue_key })),
+        ("issue_web_links", json!({ "key": issue_key })),
+        ("saved_filters", json!({})),
+        ("dashboards", json!({})),
+        ("board", json!({ "board_id": boards["boards"][0]["id"] })),
+        ("releases", json!({ "project_id": f.project.id })),
+        ("components", json!({ "project_id": f.project.id })),
+        ("calendar", json!({ "project_id": f.project.id })),
+        ("timeline", json!({ "project_id": f.project.id })),
+        ("plans", json!({ "project_id": f.project.id })),
+        ("baselines", json!({ "project_id": f.project.id })),
+        ("capacity", json!({ "project_id": f.project.id })),
+        ("schedule_evm", json!({ "project_id": f.project.id })),
+        ("project", json!({ "project_id": f.project.id })),
+        ("forms", json!({ "project_id": f.project.id })),
+        ("webhooks", json!({})),
+        ("docs_labels", json!({})),
+        ("docs_page_labels", json!({ "page_id": page["id"] })),
+        ("docs_links", json!({ "page_id": page["id"] })),
+        ("docs_watchers", json!({ "page_id": page["id"] })),
+        ("docs_assets", json!({ "page_id": page["id"] })),
+        ("docs_templates", json!({})),
+        ("docs_approvals", json!({ "page_id": page["id"] })),
+        ("docs_change_requests", json!({ "page_id": page["id"] })),
+        ("docs_shares", json!({ "page_id": page["id"] })),
+        ("docs_public_links", json!({ "page_id": page["id"] })),
+        ("approval_inbox", json!({})),
+        ("goals", json!({})),
+        ("goal", json!({ "goal_id": goal_id })),
+    ];
+    for (id, (name, arguments)) in reads.into_iter().enumerate() {
+        let answer = call(100 + id as u64, name, arguments).await;
+        assert_eq!(answer["result"]["isError"], json!(false), "{name}: {answer}");
+    }
+    for (id, name, arguments) in [
+        (50, "docs_add_label", json!({ "page_id": page["id"], "name": "launch" })),
+        (
+            51,
+            "docs_save_version",
+            json!({ "page_id": page["id"], "version_name": "Draft" }),
+        ),
+        (52, "docs_duplicate", json!({ "page_id": page["id"] })),
+        (53, "docs_lock", json!({ "page_id": page["id"] })),
+        (54, "docs_unlock", json!({ "page_id": page["id"] })),
+        (55, "docs_archive", json!({ "page_id": page["id"] })),
+        (56, "docs_restore", json!({ "page_id": page["id"] })),
+        (57, "docs_verify", json!({ "page_id": page["id"] })),
+        (58, "docs_unverify", json!({ "page_id": page["id"] })),
+        (
+            59,
+            "docs_set_access",
+            json!({ "page_id": page["id"], "access": "private" }),
+        ),
+        (60, "docs_delete", json!({ "page_id": page["id"] })),
+        (61, "update_goal", json!({ "goal_id": goal_id, "status": "at_risk" })),
+        (62, "create_key_result", json!({ "goal_id": goal_id, "title": "Ship" })),
+        (63, "delete_goal", json!({ "goal_id": goal_id })),
+    ] {
+        let answer = call(id, name, arguments).await;
+        assert_eq!(answer["result"]["isError"], json!(false), "{name}: {answer}");
+    }
+
+    app.patch(&settings)
+        .acting_as(&f.owner)
+        .json(json!({ "mcp_tools": ["issue"] }))
+        .await
+        .assert_ok();
+    let off = call(200, "search", json!({ "jql": "project = DOCS" })).await;
+    assert!(
+        off["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("turned off for this key"),
+        "{off}"
+    );
+    mcp_result_json(&call(201, "issue", json!({ "key": issue_key })).await);
+
+    server.abort();
+    Ok(())
+}
+
+/// The names the profile page offers, as a browser receives them.
+#[cfg(feature = "agent-runtime")]
+async fn offered_tool_names(app: &Application, user: &User) -> Vec<Value> {
+    let page = app.get("/profile").acting_as(user).await.assert_inertia();
+    page.page().props["assistantTools"]
+        .as_array()
+        .expect("assistant tools")
+        .iter()
+        .map(|tool| tool["name"].clone())
+        .collect()
 }

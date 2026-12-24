@@ -32,7 +32,18 @@ pub struct StoreCommentInput {
 pub struct UpdateCommentInput {
     pub comment_id: Option<u64>,
     pub body_json: Option<Value>,
+    pub body_markdown: Option<String>,
     pub body_text: Option<String>,
+}
+
+impl UpdateCommentInput {
+    fn document(&mut self) -> Option<Value> {
+        self.body_json.take().or_else(|| {
+            self.body_markdown
+                .take()
+                .map(|text| tiptap::markdown_to_issue_doc(&text))
+        })
+    }
 }
 
 #[laravel::input]
@@ -169,12 +180,12 @@ pub async fn update(
     issue: Issue,
     input: ValidRequest<UpdateCommentInput>,
 ) -> laravel::Result<Response> {
-    let (form, request) = input.into_parts();
+    let (mut form, request) = input.into_parts();
     let comment_id = form.comment_id.or_abort(422)?;
     let comment = Comment::first_where(Comment::id.eq(comment_id) & Comment::issue_id.eq(issue.id))
         .await?
         .or_abort(404)?;
-    perform_update(user, issue, comment, form.body_json, form.body_text, &request).await
+    perform_update(user, issue, comment, form.document(), form.body_text, &request).await
 }
 
 pub async fn update_by_id(
@@ -186,8 +197,8 @@ pub async fn update_by_id(
     if comment.issue_id != issue.id {
         return Err(laravel::abort(404));
     }
-    let (form, request) = input.into_parts();
-    perform_update(user, issue, comment, form.body_json, form.body_text, &request).await
+    let (mut form, request) = input.into_parts();
+    perform_update(user, issue, comment, form.document(), form.body_text, &request).await
 }
 
 async fn perform_update(

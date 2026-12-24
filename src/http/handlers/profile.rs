@@ -129,6 +129,10 @@ pub async fn show(Authenticated(user): Authenticated<User>, session: Session) ->
         .then(|| format!("{}/mcp", laravel::config().app.url.trim_end_matches('/')));
     #[cfg(not(feature = "agent-runtime"))]
     let mcp_url: Option<String> = None;
+    #[cfg(feature = "agent-runtime")]
+    let assistant_tools: Vec<_> = crate::http::handlers::mcp::personal_catalog().collect();
+    #[cfg(not(feature = "agent-runtime"))]
+    let assistant_tools: Vec<serde_json::Value> = Vec::new();
 
     Ok(inertia::render(
         "Profile/Settings",
@@ -144,6 +148,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, session: Session) ->
             "connectedSocialAccounts" => connected_social_accounts,
             "canDisconnectSocial" => can_disconnect_social,
             "mcpUrl" => mcp_url,
+            "assistantTools" => assistant_tools,
         },
     ))
 }

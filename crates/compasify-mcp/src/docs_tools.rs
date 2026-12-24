@@ -94,7 +94,7 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
         ),
         tool_entry(
             "docs_diff",
-            "Compare two versions of a visible Docs page (read:docs)",
+            "Compare two saved versions of a visible Docs page (read:docs). from_version and to_version take the version `id` from docs_versions, not `version_number`. An edit saves the content it replaces, so the live page may differ from the newest version; use docs_read for the live content.",
             &["page_id", "from_version", "to_version"],
             json!({
                 "page_id": id,

@@ -13,10 +13,11 @@ use laravel::validation::{Sometimes, Valid, ValidRequest, invalid};
 use serde_json::{Value, json};
 
 use crate::actions::issues::create::{
-    CreateIssueParams, create_user_issue_with_options, create_user_subtask, resolve_mentioned_targets,
+    CreateIssueParams, create_user_issue_with_options, create_user_subtask, lock_issue_write_project,
+    resolve_mentioned_targets,
 };
-use crate::actions::issues::update::{UpdateIssueParams, record_activity, update_issue_from_api};
-use crate::actions::issues::worklog::parse_jira_duration;
+use crate::actions::issues::update::{UpdateIssueParams, update_description_optimistic, update_issue_from_api};
+use crate::actions::issues::worklog::{log_work, parse_jira_duration};
 use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
 use crate::events::{IssueCommented, IssueUpdated};
 use crate::http::guards;
@@ -28,6 +29,15 @@ use crate::services::file_storage::{self, UploadPolicy};
 use crate::services::jql_executor::{JqlExecError, JqlExecutor, NavigatorIssueDto};
 use crate::services::tiptap;
 use crate::services::workflow_engine::{TransitionError, TransitionInput, WorkflowEngine};
+
+/// Text sent as Markdown or as plain characters, as the document the issue editor stores.
+fn text_document(markdown: Option<String>, plain: Option<String>) -> Option<Value> {
+    let is_filled = |text: &String| !text.trim().is_empty();
+    markdown
+        .filter(is_filled)
+        .map(|text| tiptap::markdown_to_issue_doc(&text))
+        .or_else(|| plain.filter(is_filled).map(|text| tiptap::plain_text_to_doc(&text)))
+}
 
 #[laravel::query]
 pub struct ApiIssueSearchQuery {
@@ -52,6 +62,7 @@ pub struct ApiStoreIssueInput {
     #[validate(required, max_length(500))]
     pub summary: String,
     pub description: Option<String>,
+    pub description_markdown: Option<String>,
     pub description_json: Option<Value>,
     pub assignee_id: Option<u64>,
     pub team_id: Option<u64>,
@@ -80,6 +91,9 @@ pub struct ApiStoreIssueInput {
 pub struct ApiUpdateIssueInput {
     #[validate(required, max_length(500))]
     pub summary: Sometimes<String>,
+    pub description: Option<String>,
+    pub description_markdown: Option<String>,
+    pub expected_description_version: Option<i32>,
     pub issue_type_id: Sometimes<u64>,
     pub status_id: Sometimes<u64>,
     pub priority_id: Sometimes<u64>,
@@ -90,6 +104,11 @@ pub struct ApiUpdateIssueInput {
     pub epic_id: Sometimes<Option<u64>>,
     pub sprint_id: Sometimes<Option<u64>>,
     pub story_points: Sometimes<Option<f64>>,
+    pub original_estimate_minutes: Sometimes<Option<i32>>,
+    pub remaining_estimate_minutes: Sometimes<Option<i32>>,
+    pub component_ids: Sometimes<Vec<u64>>,
+    pub fix_version_ids: Sometimes<Vec<u64>>,
+    pub affects_version_ids: Sometimes<Vec<u64>>,
     pub start_date: Sometimes<Option<Date>>,
     pub due_date: Sometimes<Option<Date>>,
     pub scheduling_mode: Sometimes<crate::models::SchedulingMode>,
@@ -128,6 +147,7 @@ pub struct ApiTransitionInput {
 #[validate(authenticated)]
 pub struct ApiCommentInput {
     pub body: Option<String>,
+    pub body_markdown: Option<String>,
     pub body_json: Option<Value>,
 }
 
@@ -182,6 +202,7 @@ pub struct ApiStoreSubtaskInput {
     #[validate(required, max_length(500))]
     pub summary: String,
     pub description: Option<String>,
+    pub description_markdown: Option<String>,
     pub description_json: Option<Value>,
     pub issue_type_id: Option<u64>,
     pub priority_id: Option<u64>,
@@ -277,11 +298,9 @@ pub async fn store(
         }
     };
 
-    let description_json = match (form.description_json, form.description) {
-        (Some(doc), _) => Some(doc),
-        (None, Some(text)) if !text.trim().is_empty() => Some(tiptap::plain_text_to_doc(&text)),
-        _ => None,
-    };
+    let description_json = form
+        .description_json
+        .or_else(|| text_document(form.description_markdown, form.description));
 
     let issue = create_user_issue_with_options(
         CreateIssueParams {
@@ -371,43 +390,73 @@ pub async fn update_handler(
         guards::token_allowed_project_ids(&request).is_none_or(|allowed| allowed.contains(&issue.project_id)),
         404,
     )?;
-    let result = update_issue_from_api(
-        issue,
-        &user,
-        UpdateIssueParams {
-            summary: form.summary,
-            issue_type_id: form.issue_type_id,
-            status_id: form.status_id,
-            priority_id: form.priority_id,
-            resolution_id: form.resolution_id,
-            assignee_id: form.assignee_id,
-            team_id: form.team_id,
-            parent_id: form.parent_id,
-            epic_id: form.epic_id,
-            sprint_id: form.sprint_id,
-            story_points: form.story_points,
-            start_date: form.start_date,
-            due_date: form.due_date,
-            scheduling_mode: form.scheduling_mode,
-            constraint_type: form.constraint_type,
-            constraint_date: form.constraint_date,
-            deadline_date: form.deadline_date,
-            task_type: form.task_type,
-            effort_driven: form.effort_driven,
-            is_inactive: form.is_inactive,
-            percent_complete_mode: form.percent_complete_mode,
-            manual_percent_complete: form.manual_percent_complete,
-            duration_minutes: form.duration_minutes,
-            duration_unit: form.duration_unit,
-            duration_basis: form.duration_basis,
-            is_milestone: form.is_milestone,
-            leveling_delay_minutes: form.leveling_delay_minutes,
-            labels: form.labels,
-            custom_fields: form.custom_fields,
-            ..Default::default()
-        },
-    )
-    .await;
+    let params = UpdateIssueParams {
+        summary: form.summary,
+        issue_type_id: form.issue_type_id,
+        status_id: form.status_id,
+        priority_id: form.priority_id,
+        resolution_id: form.resolution_id,
+        assignee_id: form.assignee_id,
+        team_id: form.team_id,
+        parent_id: form.parent_id,
+        epic_id: form.epic_id,
+        sprint_id: form.sprint_id,
+        story_points: form.story_points,
+        original_estimate_minutes: form.original_estimate_minutes,
+        remaining_estimate_minutes: form.remaining_estimate_minutes,
+        component_ids: form.component_ids,
+        fix_version_ids: form.fix_version_ids,
+        affects_version_ids: form.affects_version_ids,
+        start_date: form.start_date,
+        due_date: form.due_date,
+        scheduling_mode: form.scheduling_mode,
+        constraint_type: form.constraint_type,
+        constraint_date: form.constraint_date,
+        deadline_date: form.deadline_date,
+        task_type: form.task_type,
+        effort_driven: form.effort_driven,
+        is_inactive: form.is_inactive,
+        percent_complete_mode: form.percent_complete_mode,
+        manual_percent_complete: form.manual_percent_complete,
+        duration_minutes: form.duration_minutes,
+        duration_unit: form.duration_unit,
+        duration_basis: form.duration_basis,
+        is_milestone: form.is_milestone,
+        leveling_delay_minutes: form.leveling_delay_minutes,
+        labels: form.labels,
+        custom_fields: form.custom_fields,
+        ..Default::default()
+    };
+    let changes_description = form.description.is_some() || form.description_markdown.is_some();
+    let result = match changes_description.then(|| text_document(form.description_markdown, form.description)) {
+        None => update_issue_from_api(issue, &user, params).await,
+        Some(doc) => {
+            // One transaction, so a stale description or a refused field leaves the issue untouched.
+            let outcome = Box::pin(db::transaction(async |_| {
+                lock_issue_write_project(issue.project_id).await?;
+                let expected = form.expected_description_version.unwrap_or(issue.description_version);
+                match update_description_optimistic(issue, &user, doc, expected).await? {
+                    Ok(described) => update_issue_from_api(described, &user, params).await.map(Ok),
+                    Err(conflict) => Ok(Err(conflict)),
+                }
+            }))
+            .await;
+            match outcome {
+                Ok(Ok(updated)) => Ok(updated),
+                Ok(Err(conflict)) => {
+                    return Ok((
+                        StatusCode::CONFLICT,
+                        Json(json!({
+                            "message": "The description changed since it was read. Read the issue again and retry.",
+                            "current_description_version": conflict.current_description_version,
+                        })),
+                    )
+                        .into_response());
+                }
+                Err(err) => Err(err),
+            }
+        }
+    };
 
     match result {
         Ok(updated) => Ok(Json(updated).into_response()),
@@ -571,7 +620,11 @@ pub async fn comments_store(
     let issue = resolve_issue_param(&mut user, &key).await?;
     user.authorize(IssuePolicy::comment, &issue).await?;
 
-    let (body_json, body_text) = match (form.body_json, form.body) {
+    let markdown = form
+        .body_markdown
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| tiptap::markdown_to_issue_doc(&text));
+    let (body_json, body_text) = match (form.body_json.or(markdown), form.body) {
         (Some(doc), _) => {
             let txt = tiptap::extract_text(&doc);
             if txt.trim().is_empty() {
@@ -658,7 +711,7 @@ pub async fn worklogs_store(
     Params(key): Params<String>,
     Valid(form): Valid<ApiWorklogInput>,
 ) -> laravel::Result<Created<Worklog>> {
-    let mut issue = resolve_issue_param(&mut user, &key).await?;
+    let issue = resolve_issue_param(&mut user, &key).await?;
     user.authorize(IssuePolicy::work, &issue).await?;
 
     let minutes = form
@@ -669,36 +722,7 @@ pub async fn worklogs_store(
         invalid!(time_spent_minutes => "Time spent must be greater than 0 minutes.");
     }
     let started_at = form.started_at.unwrap_or_else(|| laravel::now().into());
-    let next_spent = issue.time_spent_minutes + minutes;
-    let next_rem = issue.remaining_estimate_minutes.map(|r| (r - minutes).max(0));
-
-    let worklog = db::transaction(async |_| {
-        let w = create!(Worklog {
-            issue_id: issue.id,
-            author_id: user.id,
-            time_spent_minutes: minutes,
-            started_at,
-            description: form.description.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        })
-        .await?;
-        update!(issue {
-            time_spent_minutes: next_spent,
-            remaining_estimate_minutes: next_rem,
-        })
-        .await?;
-        record_activity(
-            issue.id,
-            user.id,
-            "time_spent_minutes",
-            None,
-            Some(json!(minutes)),
-            None,
-            Some(format!("{minutes}m")),
-        )
-        .await?;
-        Ok(w)
-    })
-    .await?;
+    let (_, worklog) = log_work(issue, &user, minutes, started_at, form.description, None).await?;
 
     Ok(Created(worklog))
 }
@@ -1252,11 +1276,9 @@ pub async fn subtasks_store(
         }
     };
 
-    let description_json = match (form.description_json, form.description) {
-        (Some(doc), _) => Some(doc),
-        (None, Some(text)) if !text.trim().is_empty() => Some(tiptap::plain_text_to_doc(&text)),
-        _ => None,
-    };
+    let description_json = form
+        .description_json
+        .or_else(|| text_document(form.description_markdown, form.description));
 
     let subtask = create_user_subtask(CreateIssueParams {
         project,

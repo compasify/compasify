@@ -2,13 +2,15 @@ use std::collections::BTreeSet;
 
 use laravel::http::{Created, NoContent};
 use laravel::inertia;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::ToSpan;
 use laravel::validation::invalid;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+#[cfg(feature = "agent-runtime")]
+use crate::http::handlers::mcp;
 use crate::models::{PersonalApiToken, Project, ProjectPolicy, User};
 
 pub const AVAILABLE_TOKEN_SCOPES: &[&str] = &[
@@ -42,8 +44,34 @@ pub struct CreateApiTokenInput {
     pub scopes: Vec<String>,
     #[serde(default)]
     pub project_ids: Option<Vec<u64>>,
+    pub mcp_tools: Option<Vec<String>>,
     #[validate(min_value(1), max_value(3650))]
     pub expires_in_days: Option<i64>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateApiTokenInput {
+    /// Null goes back to the everyday set.
+    pub mcp_tools: Option<Vec<String>>,
+}
+
+#[cfg(feature = "agent-runtime")]
+fn is_known_tool(name: &str) -> bool {
+    mcp::is_personal_tool(name)
+}
+
+#[cfg(not(feature = "agent-runtime"))]
+fn is_known_tool(_name: &str) -> bool {
+    false
+}
+
+fn known_tools(names: Vec<String>) -> laravel::Result<laravel::db::Json<Vec<String>>> {
+    let names: BTreeSet<String> = names.into_iter().collect();
+    if let Some(unknown) = names.iter().find(|name| !is_known_tool(name)) {
+        invalid!(mcp_tools => format!("Unknown tool '{unknown}'."));
+    }
+    Ok(laravel::db::Json(names.into_iter().collect()))
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
@@ -128,6 +156,7 @@ pub async fn store(
         token_hash: hash,
         scopes: laravel::db::Json(scopes),
         project_ids,
+        mcp_tools: form.mcp_tools.map(known_tools).transpose()?,
         expires_at,
     })
     .await?;
@@ -142,6 +171,27 @@ pub async fn store(
 
     inertia::flash("new_api_token", plaintext)?;
     inertia::flash("toast", "API token created.")?;
+    Ok(Redirect::back().into_response())
+}
+
+/// Changes which MCP tools the key offers. Its scopes stay as they were, so this never widens a key.
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    Params(token_id): Params<u64>,
+    input: laravel::validation::ValidRequest<UpdateApiTokenInput>,
+) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
+    let mut token = PersonalApiToken::find_or_fail(token_id).await?;
+    laravel::abort_unless(token.user_id == user.id, 404)?;
+
+    let mcp_tools = form.mcp_tools.map(known_tools).transpose()?;
+    update!(token { mcp_tools }).await?;
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(token).into_response());
+    }
+
+    inertia::flash("toast", "Assistant tools updated.")?;
     Ok(Redirect::back().into_response())
 }
 

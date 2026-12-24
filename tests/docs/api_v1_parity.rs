@@ -288,14 +288,16 @@ async fn api_v1_openapi_route_ordering_and_full_docs_parity(app: Application) ->
         .await
         .assert_status(403);
 
-    app.post(format!("/api/v1/projects/{}/docs", f.project.id))
-        .token(&f.scoped_project_token)
-        .json(json!({
-            "title": "Should Require write:projects",
-            "content_markdown": "Denied"
-        }))
-        .await
-        .assert_status(403);
+    for (project, token) in [
+        (&f.project, &f.editor_read_docs_token),
+        (&f.other_project, &f.scoped_project_token),
+    ] {
+        app.post(format!("/api/v1/projects/{}/docs", project.id))
+            .token(token)
+            .json(json!({ "title": "Outside the key's reach", "content_markdown": "Denied" }))
+            .await
+            .assert_status(403);
+    }
 
     let proj_page: Value = app
         .post(format!("/api/v1/projects/{}/docs", f.project.id))

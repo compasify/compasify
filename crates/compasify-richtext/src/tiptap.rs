@@ -210,6 +210,8 @@ pub struct ExtractedExcerpt {
     pub content: Vec<Value>,
 }
 
+pub use crate::issue_markdown::markdown_to_issue_doc;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnresolvedLinkKind {
     WikiPage {

@@ -10,6 +10,7 @@
 )]
 
 pub mod diff;
+mod issue_markdown;
 pub mod macro_context;
 pub mod tiptap;
 

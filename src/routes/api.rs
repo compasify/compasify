@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::http::guards::{ApiTokens, require_oauth_scope};
+use crate::http::handlers::api_v1::issue_operations as operations;
 use crate::http::handlers::{
     api_v1, approval_inbox, automation_webhooks, openapi, page_ai, project_memories, space_approval_flow,
 };
@@ -124,6 +125,8 @@ pub fn routes(route: &mut Router) {
                     route.get("/projects", api_v1::projects::index);
                     route.get("/projects/{project}", api_v1::projects::show);
                     route.get("/projects/{project}/sprints", api_v1::agile::sprints_index);
+                    route.get("/projects/{project}/components", operations::components_index);
+                    route.get("/projects/{project}/releases", operations::releases_index);
                     route.get("/boards/{board}", api_v1::agile::boards_show);
                     route.get("/webhooks", api_v1::workspace::webhooks_index);
 
@@ -192,11 +195,9 @@ pub fn routes(route: &mut Router) {
                     route.post("/projects", api_v1::projects::store);
                     route.patch("/projects/{project}", api_v1::projects::update);
                     route.delete("/projects/{project}", api_v1::projects::destroy);
-                    route.post("/projects/{project}/sprints", api_v1::agile::sprints_store);
                     route.post("/webhooks", api_v1::workspace::webhooks_store);
                     route.delete("/webhooks/{webhook}", api_v1::workspace::webhooks_destroy);
 
-                    route.post("/projects/{project}/docs", api_v1::docs::project_store);
                     route
                         .post(
                             "/projects/{project}/docs/import/preview",
@@ -220,6 +221,18 @@ pub fn routes(route: &mut Router) {
                         api_v1::planning::plans_destroy,
                     );
                     route.post("/projects/{project}/baselines", api_v1::planning::baselines_store);
+                    route.middleware(operations::require_json_response).group(|route| {
+                        use crate::http::handlers::{components, releases};
+                        route.post("/projects/{project}/components", components::store);
+                        route.patch("/projects/{project}/components/{component}", components::update);
+                        route.post("/projects/{project}/releases", releases::store);
+                        route.patch("/projects/{project}/releases/{version}", releases::update);
+                    });
+                    route.delete(
+                        "/projects/{project}/components/{component}",
+                        operations::components_destroy,
+                    );
+                    route.delete("/projects/{project}/releases/{version}", operations::releases_destroy);
                     route.patch(
                         "/projects/{project}/scheduling-config",
                         crate::http::handlers::planning::config::update,
@@ -279,8 +292,22 @@ pub fn routes(route: &mut Router) {
                     route.get("/issues/{key}/dev-links", api_v1::issues::dev_links_index);
                     route.get("/issues/{key}/watchers", api_v1::issues::watchers_index);
                     route.get("/issues/{key}/subtasks", api_v1::issues::subtasks_index);
+                    route.get("/issues/{key}/activity", operations::activity);
+                    route.get("/issues/{key}/checklists", operations::checklists_index);
+                    route.get("/issues/{key}/web-links", operations::web_links_index);
                     route.get("/filters", api_v1::workspace::filters_index);
                     route.get("/dashboards", api_v1::workspace::dashboards_index);
+                });
+
+                route.middleware(require_oauth_scope("write:sprints")).group(|route| {
+                    use crate::http::handlers::{sprint_completions, sprint_starts, sprints};
+                    route.post("/projects/{project}/sprints", api_v1::agile::sprints_store);
+                    route.middleware(operations::require_json_response).group(|route| {
+                        route.patch("/sprints/{sprint}", sprints::update);
+                        route.delete("/sprints/{sprint}", sprints::destroy);
+                        route.post("/sprints/{sprint}/start", sprint_starts::store);
+                        route.post("/sprints/{sprint}/complete", sprint_completions::store);
+                    });
                 });
 
                 route.middleware(require_oauth_scope("write:issues")).group(|route| {
@@ -300,6 +327,37 @@ pub fn routes(route: &mut Router) {
                     route.post("/issues/{key}/watchers", api_v1::issues::watchers_store);
                     route.delete("/issues/{key}/watchers", api_v1::issues::watchers_destroy);
                     route.post("/issues/{key}/subtasks", api_v1::issues::subtasks_store);
+                    route.middleware(operations::require_json_response).group(|route| {
+                        route.patch("/issues/{key}/comments/{comment}", operations::comments_update);
+                        route.delete("/issues/{key}/comments/{comment}", operations::comments_destroy);
+                        route.post("/issues/{key}/comments/{comment}/resolve", operations::comments_resolve);
+                        route.delete("/issues/{key}/comments/{comment}/resolve", operations::comments_reopen);
+                        route.delete("/issues/{key}/worklogs/{worklog}", operations::worklogs_destroy);
+                        route.post("/issues/{key}/checklists", operations::checklists_store);
+                        route.patch(
+                            "/issues/{key}/checklists/{checklist_item}",
+                            operations::checklists_update,
+                        );
+                        route.delete(
+                            "/issues/{key}/checklists/{checklist_item}",
+                            operations::checklists_destroy,
+                        );
+                        route.post(
+                            "/issues/{key}/checklists/{checklist_item}/convert",
+                            operations::checklists_convert,
+                        );
+                        route.post("/issues/{key}/clone", operations::clone);
+                        route.post("/issues/{key}/move", operations::move_to_project);
+                        route.post("/issues/{key}/archive", operations::archive);
+                        route.delete("/issues/{key}/archive", operations::unarchive);
+                        route.post("/issues/{key}/flag", operations::flag);
+                        route.delete("/issues/{key}/flag", operations::unflag);
+                        route.post("/issues/{key}/web-links", operations::web_links_store);
+                        route.delete(
+                            "/issues/{key}/web-links/{issue_web_link}",
+                            operations::web_links_destroy,
+                        );
+                    });
                     route.post("/projects/{project}/forms/{project_form}/submit", api_v1::forms::submit);
                     route.post("/filters", api_v1::workspace::filters_store);
                     route.post("/dashboards", api_v1::workspace::dashboards_store);
@@ -332,6 +390,7 @@ pub fn routes(route: &mut Router) {
             route.middleware(require_oauth_scope("write:docs")).group(|route| {
                 route.middleware(block_guest_workspace_routes).group(|route| {
                     route.post("/pages", api_v1::docs::workspace_store);
+                    route.post("/projects/{project}/docs", api_v1::docs::project_store);
                     route.post("/docs/templates", api_v1::docs_parity::templates_store);
                     route.delete(
                         "/docs/templates/{page_template}",

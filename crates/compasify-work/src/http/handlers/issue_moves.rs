@@ -19,13 +19,21 @@ pub async fn store(
     issue: Issue,
     input: ValidRequest<MoveIssueInput>,
 ) -> laravel::Result<Response> {
-    user.authorize(IssuePolicy::update, &issue).await?;
     let (form, request) = input.into_parts();
+    move_issue_to(&user, issue, form, &request).await
+}
 
+pub async fn move_issue_to(
+    user: &User,
+    issue: Issue,
+    form: MoveIssueInput,
+    request: &Request,
+) -> laravel::Result<Response> {
+    user.authorize(IssuePolicy::update, &issue).await?;
     let target_project = Project::find_or_fail(form.target_project_id).await?;
     user.authorize(ProjectPolicy::create_issues, &target_project).await?;
 
-    let moved = move_issue(issue, target_project, form.issue_type_id, &user).await?;
+    let moved = move_issue(issue, target_project, form.issue_type_id, user).await?;
 
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(json!({

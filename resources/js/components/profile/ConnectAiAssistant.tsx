@@ -2,22 +2,19 @@ import { router } from '@inertiajs/react';
 import { Sparkles } from 'lucide-react';
 import { useState } from 'react';
 
+import {
+    AssistantToolPicker,
+    everydayTools,
+    scopesFor,
+    selectionToSave,
+} from '@/components/profile/AssistantToolPicker';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { CopyableText } from '@/components/ui/copyable-text';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation } from '@/i18n';
+import type { AssistantTool } from '@/types/org';
 
-const ASSISTANT_SCOPES = [
-    'read:user',
-    'read:projects',
-    'read:issues',
-    'write:issues',
-    'read:comments',
-    'write:comments',
-    'read:docs',
-    'write:docs',
-];
 const KEY_LIFETIME_DAYS = 90;
 
 export function assistantSetups(url: string, token: string) {
@@ -50,9 +47,18 @@ export function manualFields(url: string, token: string) {
     ];
 }
 
-export function ConnectAiAssistant({ url, token }: { url: string | null; token: string | null }) {
+export function ConnectAiAssistant({
+    url,
+    token,
+    tools,
+}: {
+    url: string | null;
+    token: string | null;
+    tools: AssistantTool[];
+}) {
     const { t } = useTranslation();
     const [creating, setCreating] = useState(false);
+    const [chosen, setChosen] = useState(() => everydayTools(tools));
     const shownToken = token ?? t('connectAi.keyPlaceholder');
 
     const createKey = () =>
@@ -60,7 +66,8 @@ export function ConnectAiAssistant({ url, token }: { url: string | null; token: 
             '/profile/api-tokens',
             {
                 name: t('connectAi.keyName'),
-                scopes: ASSISTANT_SCOPES,
+                scopes: scopesFor(tools, chosen),
+                mcp_tools: selectionToSave(tools, chosen),
                 project_ids: null,
                 expires_in_days: KEY_LIFETIME_DAYS,
             },
@@ -90,11 +97,17 @@ export function ConnectAiAssistant({ url, token }: { url: string | null; token: 
                                 {token ? t('connectAi.keyReady') : t('connectAi.keyIntro', { days: KEY_LIFETIME_DAYS })}
                             </p>
                             {!token && (
-                                <Button type="button" size="sm" disabled={creating} onClick={createKey}>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={creating || chosen.size === 0}
+                                    onClick={createKey}
+                                >
                                     {t('connectAi.createKey')}
                                 </Button>
                             )}
                         </div>
+                        {!token && <AssistantToolPicker tools={tools} chosen={chosen} onChange={setChosen} />}
                         <Tabs defaultValue="claude-code">
                             <TabsList className="max-w-full overflow-x-auto max-sm:gap-0">
                                 {assistantSetups(url, '').map(({ id, label }) => (
