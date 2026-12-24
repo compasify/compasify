@@ -13,6 +13,7 @@ use crate::models::{
     IssuePolicy, Project, ProjectPolicy, ProjectTeam, StatusCategory, TeamMember, User, UserSummary,
 };
 use crate::services::enterprise_integrations::gitlab_repo_mapping_to_dto;
+use crate::services::gitlab_merge_requests;
 use crate::services::issue_security::IssueSecurityService;
 
 #[derive(Serialize)]
@@ -618,6 +619,7 @@ pub async fn development(
             gitlab_repo_mapping_to_dto(m, inst_name)
         })
         .collect();
+    let unlinked_merge_requests = gitlab_merge_requests::without_issue(&project).await?;
 
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(json!({
@@ -625,6 +627,7 @@ pub async fn development(
             "devLinks": filtered_links,
             "counts": counts,
             "repoMappings": repo_mappings,
+            "unlinkedMergeRequests": unlinked_merge_requests,
             "searchQuery": search_raw,
             "kindFilter": kind_filter,
             "issueKey": issue_key,
@@ -639,6 +642,7 @@ pub async fn development(
             "devLinks" => filtered_links,
             "counts" => counts,
             "repoMappings" => repo_mappings,
+            "unlinkedMergeRequests" => unlinked_merge_requests,
             "searchQuery" => search_raw,
             "kindFilter" => kind_filter,
             "issueKey" => issue_key,

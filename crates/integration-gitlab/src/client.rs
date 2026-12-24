@@ -11,8 +11,8 @@ use url::Url;
 use crate::types::{
     CreateGitLabIssueInput, GitLabAuthMode, GitLabCommitDetail, GitLabConnectionReport, GitLabDeployment,
     GitLabEnvironment, GitLabGroup, GitLabIssueDto, GitLabIssueNote, GitLabMergeRequestDetail,
-    GitLabOAuthTokenResponse, GitLabPipelineDetail, GitLabPipelineJob, GitLabProjectDto, GitLabWebhookInfo,
-    RegisterWebhookInput, UpdateGitLabIssueInput,
+    GitLabMergeRequestMentions, GitLabOAuthTokenResponse, GitLabPipelineDetail, GitLabPipelineJob, GitLabProjectDto,
+    GitLabReviewer, GitLabWebhookInfo, RegisterWebhookInput, UpdateGitLabIssueInput,
 };
 
 /// Pure-Rust GitLab REST API v4 client with SSRF protection, custom CA TLS, PAT/Group/Project
@@ -498,13 +498,59 @@ impl GitLabClient {
             percent_encode_path_segment(sha)
         );
         let val = get_json_value(ctx, &url).await?;
-        let text = |name: &str| val.get(name).and_then(Value::as_str);
-        Ok(GitLabCommitDetail {
-            sha: text("id").unwrap_or(sha).to_owned(),
-            message: text("message").or_else(|| text("title")).unwrap_or("").to_owned(),
-            author_name: text("author_name").map(str::to_owned),
-            web_url: text("web_url").unwrap_or("").to_owned(),
+        Ok(parse_commit_detail(&val, sha))
+    }
+
+    /// Reads the latest commits and public comments of a merge request.
+    pub async fn merge_request_mentions(
+        &self,
+        ctx: &PluginContext,
+        project: &str,
+        iid: u64,
+    ) -> SdkResult<GitLabMergeRequestMentions> {
+        let base = resolve_base_url(None, ctx)?;
+        let url = format!(
+            "{base}/api/v4/projects/{}/merge_requests/{iid}",
+            encode_gitlab_id(project)
+        );
+        let commits = get_json_array(ctx, &format!("{url}/commits?per_page=100")).await?;
+        let notes = get_json_array(ctx, &format!("{url}/notes?per_page=100")).await?;
+        let is_set = |note: &Value, name: &str| note.get(name).and_then(Value::as_bool).unwrap_or(false);
+        Ok(GitLabMergeRequestMentions {
+            commits: commits.iter().map(|commit| parse_commit_detail(commit, "")).collect(),
+            comments: notes
+                .iter()
+                .filter(|note| {
+                    !["system", "internal", "confidential"]
+                        .iter()
+                        .any(|name| is_set(note, name))
+                })
+                .filter_map(|note| note.get("body").and_then(Value::as_str).map(str::to_owned))
+                .collect(),
         })
+    }
+
+    /// Lists who is asked to review a merge request together with whether they answered.
+    pub async fn merge_request_reviewers(
+        &self,
+        ctx: &PluginContext,
+        project: &str,
+        iid: u64,
+    ) -> SdkResult<Vec<GitLabReviewer>> {
+        let base = resolve_base_url(None, ctx)?;
+        let url = format!(
+            "{base}/api/v4/projects/{}/merge_requests/{iid}/reviewers",
+            encode_gitlab_id(project)
+        );
+        let rows = get_json_array(ctx, &url).await?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| {
+                let mut reviewer = GitLabReviewer::from_json(row.get("user")?)?;
+                reviewer.state = row.get("state").and_then(Value::as_str).map(str::to_owned);
+                Some(reviewer)
+            })
+            .collect())
     }
 
     pub async fn branch(&self, ctx: &PluginContext, project: &str, name: &str) -> SdkResult<ScmBranch> {
@@ -979,6 +1025,16 @@ fn parse_webhook_info(v: &Value) -> GitLabWebhookInfo {
     }
 }
 
+fn parse_commit_detail(commit: &Value, sha: &str) -> GitLabCommitDetail {
+    let text = |name: &str| commit.get(name).and_then(Value::as_str);
+    GitLabCommitDetail {
+        sha: text("id").unwrap_or(sha).to_owned(),
+        message: text("message").or_else(|| text("title")).unwrap_or("").to_owned(),
+        author_name: text("author_name").map(str::to_owned),
+        web_url: text("web_url").unwrap_or("").to_owned(),
+    }
+}
+
 fn parse_merge_request_detail(mr: &Value) -> GitLabMergeRequestDetail {
     let title = mr.get("title").and_then(Value::as_str).unwrap_or("").to_owned();
     let draft = mr
@@ -1024,6 +1080,12 @@ fn parse_merge_request_detail(mr: &Value) -> GitLabMergeRequestDetail {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned(),
+        reviewers: mr
+            .get("reviewers")
+            .and_then(Value::as_array)
+            .map(|list| list.iter().filter_map(GitLabReviewer::from_json).collect())
+            .unwrap_or_default(),
+        description: mr.get("description").and_then(Value::as_str).unwrap_or("").to_owned(),
         web_url: mr.get("web_url").and_then(Value::as_str).unwrap_or("").to_owned(),
         updated_at: mr.get("updated_at").and_then(Value::as_str).unwrap_or("").to_owned(),
     }

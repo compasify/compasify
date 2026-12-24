@@ -429,3 +429,17 @@ export interface SmartLinkMetadataDto {
     image_url: string | null;
     provider_label: string;
 }
+
+export interface OpenMergeRequestDto {
+    id: number;
+    project_id: number;
+    iid: number;
+    title: string;
+    draft: boolean;
+    repo_name: string;
+    source_branch: string;
+    target_branch: string;
+    url: string;
+    author_username: string | null;
+    last_activity_at: string;
+}

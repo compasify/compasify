@@ -21,8 +21,9 @@ pub use smart_commits::{
 pub use types::{
     CreateGitLabIssueInput, GitLabAuthMode, GitLabCommitDetail, GitLabConnectionReport, GitLabDeployment,
     GitLabEnvironment, GitLabGroup, GitLabIssueDto, GitLabIssueNote, GitLabMergeRequestDetail,
-    GitLabOAuthTokenResponse, GitLabPipelineDetail, GitLabPipelineJob, GitLabProjectDto, GitLabResource,
-    GitLabWebhookInfo, RegisterWebhookInput, UpdateGitLabIssueInput, parse_gitlab_resource_url,
+    GitLabMergeRequestMentions, GitLabOAuthTokenResponse, GitLabPipelineDetail, GitLabPipelineJob, GitLabProjectDto,
+    GitLabResource, GitLabReviewer, GitLabWebhookInfo, RegisterWebhookInput, UpdateGitLabIssueInput,
+    parse_gitlab_resource_url,
 };
 pub use webhooks::{
     GitLabWebhookKind, NormalizedGitLabCommit, NormalizedGitLabEvent, normalize_gitlab_webhook, verify_gitlab_token,

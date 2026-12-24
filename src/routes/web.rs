@@ -1451,6 +1451,7 @@ pub fn routes(route: &mut Router) {
                 enterprise_integrations::destroy_issue_dev_link,
             );
 
+            route.get("/merge-requests/review-requests", enterprise_integrations::review_requests);
             route.get("/smart-links/resolve", enterprise_integrations::resolve_smart_link);
             route.get("/profile/chat-link", enterprise_integrations::profile_chat_link_show);
             route.post("/profile/chat-link", enterprise_integrations::profile_chat_link_store);

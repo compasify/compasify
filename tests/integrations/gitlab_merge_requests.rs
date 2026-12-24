@@ -212,6 +212,46 @@ async fn spawn_gitlab() -> String {
                 "/api/v4/projects/42/repository/branches/patch%2Fone" => {
                     ("200 OK", json!({ "name": "patch/one", "commit": { "id": "abc" } }))
                 }
+                list if list.starts_with("/api/v4/projects/43/repository/branches?") => ("200 OK", json!([])),
+                list if list.starts_with("/api/v4/projects/43/merge_requests?") => (
+                    "200 OK",
+                    json!([
+                        {
+                            "iid": 50, "title": "Named by a commit", "state": "opened", "source_branch": "patch-50",
+                            "target_branch": "main", "web_url": format!("{web}/acme/web/-/merge_requests/50"),
+                            "author": { "username": "author.gl" },
+                            "reviewers": [{ "username": "dev.gl", "state": "active" }],
+                        },
+                        {
+                            "iid": 51, "title": "Named by a comment", "state": "opened", "source_branch": "patch-51",
+                            "target_branch": "main", "web_url": format!("{web}/acme/web/-/merge_requests/51"),
+                            "reviewers": [{ "username": "dev.gl", "state": "active" }],
+                        },
+                        {
+                            "iid": 52, "title": "Only an internal note", "state": "opened", "source_branch": "patch-52",
+                            "target_branch": "main", "web_url": format!("{web}/acme/web/-/merge_requests/52"),
+                        },
+                    ]),
+                ),
+                "/api/v4/projects/43/merge_requests/50/reviewers" => (
+                    "200 OK",
+                    json!([{ "user": { "username": "dev.gl", "state": "active" }, "state": "unreviewed" }]),
+                ),
+                "/api/v4/projects/43/merge_requests/51/reviewers" => (
+                    "200 OK",
+                    json!([{ "user": { "username": "dev.gl", "state": "active" }, "state": "approved" }]),
+                ),
+                "/api/v4/projects/43/merge_requests/50/commits?per_page=100" => (
+                    "200 OK",
+                    json!([{ "id": "c50c50c50c50", "message": "Fix for KAN-1", "web_url": "" }]),
+                ),
+                "/api/v4/projects/43/merge_requests/51/notes?per_page=100" => {
+                    ("200 OK", json!([{ "body": "see #kan-1", "system": false }]))
+                }
+                "/api/v4/projects/43/merge_requests/52/notes?per_page=100" => {
+                    ("200 OK", json!([{ "body": "secretly KAN-1", "internal": true }]))
+                }
+                quiet if quiet.contains("/merge_requests/5") => ("200 OK", json!([])),
                 _ => ("404 Not Found", json!({ "message": "404 Not found" })),
             };
             let body = body.to_string();
@@ -467,5 +507,169 @@ async fn project_settings_leave_out_repositories_of_other_projects(app: Applicat
         .await
         .assert_inertia()
         .has_count("devIntegrations", 1);
+    Ok(())
+}
+
+#[laravel::test]
+async fn open_merge_requests_are_listed_for_reviewers_and_when_no_issue_is_linked(
+    app: Application,
+) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let org = create_organization_with_defaults(&owner, "Review Org", Some("review-org")).await?;
+    let project = new_project(&app, &owner, org.id, "KAN").await?;
+    let task = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::slug.eq("task"))
+        .await?
+        .unwrap();
+    let issue = new_issue(&owner, &project, task.id, "Planned work").await?;
+    let gitlab = spawn_gitlab().await;
+    let instance: Value = app
+        .post("/admin/gitlab-instances")
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .json(json!({
+            "name": "GitLab", "base_url": gitlab, "auth_mode": "pat", "token": "test-token",
+            "webhook_secret": "test-hook", "ssrf_allowlist": ["127.0.0.1/32"],
+        }))
+        .await
+        .json();
+    let mapping: Value = app
+        .post(format!("/projects/{}/gitlab/repo-mappings", project.id))
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .json(json!({
+            "gitlab_instance_id": instance["id"], "gitlab_project_id": "43", "path_with_namespace": "acme/web",
+        }))
+        .await
+        .assert_status(201)
+        .json();
+    assert!(mapping.is_object());
+
+    let waiting = async |person: &User| -> Value {
+        app.get("/merge-requests/review-requests")
+            .acting_as(person)
+            .header("Accept", "application/json")
+            .await
+            .assert_ok()
+            .json()
+    };
+    let iids = |list: &Value| -> Vec<u64> {
+        let mut iids: Vec<u64> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|mr| mr["iid"].as_u64())
+            .collect();
+        iids.sort_unstable();
+        iids
+    };
+    let unlinked = async || -> Vec<u64> {
+        let page: Value = app
+            .get(format!("/projects/{}/development", project.id))
+            .acting_as(&owner)
+            .header("Accept", "application/json")
+            .await
+            .assert_ok()
+            .json();
+        iids(&page["unlinkedMergeRequests"])
+    };
+
+    // Connecting the repository reads commits and public comments, so only the internal note leaves one unlinked.
+    assert_eq!(unlinked().await, [52]);
+    let unknown = waiting(&owner).await;
+    assert_eq!(unknown["account_linked"], false);
+    assert_eq!(iids(&unknown["merge_requests"]), [0_u64; 0]);
+
+    app.put(format!("/admin/gitlab-instances/{}/user-links", instance["id"]))
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .json(json!({ "links": [{ "member_email": owner.email, "gitlab_username": "Dev.GL" }] }))
+        .await
+        .assert_ok();
+    let mine = waiting(&owner).await;
+    assert_eq!(
+        iids(&mine["merge_requests"]),
+        [50],
+        "an approved one no longer waits: {mine}"
+    );
+    assert_eq!(mine["merge_requests"][0]["issue_keys"], json!([issue.key]));
+
+    let outsider = User::factory().create().await?;
+    create_organization_with_defaults(&outsider, "Elsewhere", Some("elsewhere")).await?;
+    assert_eq!(waiting(&outsider).await["has_repositories"], false);
+
+    let repository = json!({ "id": 43, "path_with_namespace": "acme/web", "web_url": format!("{gitlab}/acme/web") });
+    let send = async |event: &str, body: Value| {
+        app.post(format!("/webhooks/gitlab/instance/{}", instance["id"]))
+            .header("x-gitlab-token", "test-hook")
+            .header("x-gitlab-event", event)
+            .json(body)
+            .await
+            .assert_ok();
+    };
+    let merge_request = |iid: u64, action: &str, state: &str| {
+        json!({
+            "object_kind": "merge_request", "project": repository,
+            "user": { "username": "dev.gl", "name": "Dev" },
+            "reviewers": [{ "username": "dev.gl", "email": "[REDACTED]" }],
+            "object_attributes": {
+                "iid": iid, "title": "Unplanned", "state": state, "action": action,
+                "source_branch": format!("patch-{iid}"), "target_branch": "main",
+                "url": format!("{gitlab}/acme/web/-/merge_requests/{iid}"),
+            },
+        })
+    };
+    for iid in [60, 61] {
+        send("Merge Request Hook", merge_request(iid, "open", "opened")).await;
+    }
+    assert_eq!(unlinked().await, [52, 60, 61]);
+    assert_eq!(iids(&waiting(&owner).await["merge_requests"]), [50, 60, 61]);
+
+    // A commit pushed to its branch links one, a comment on it links the other.
+    send(
+        "Push Hook",
+        json!({
+            "object_kind": "push", "ref": "refs/heads/patch-60", "after": "d60d60d60d60", "project": repository,
+            "commits": [{ "id": "d60d60d60d60", "message": format!("Work on {}", issue.key) }],
+        }),
+    )
+    .await;
+    send(
+        "Note Hook",
+        json!({
+            "object_kind": "note", "project": repository, "user": { "username": "dev.gl" },
+            "object_attributes": { "note": format!("for #{}", issue.key), "noteable_type": "MergeRequest" },
+            "merge_request": {
+                "iid": 61, "title": "Unplanned", "state": "opened", "source_branch": "patch-61",
+                "target_branch": "main", "url": format!("{gitlab}/acme/web/-/merge_requests/61"),
+            },
+        }),
+    )
+    .await;
+    assert_eq!(unlinked().await, [52]);
+
+    // An approval answers the request, also when a later event of an older GitLab omits the review state.
+    send("Merge Request Hook", merge_request(60, "approved", "opened")).await;
+    send("Merge Request Hook", merge_request(60, "update", "opened")).await;
+    send("Merge Request Hook", merge_request(61, "merge", "merged")).await;
+    assert_eq!(iids(&waiting(&owner).await["merge_requests"]), [50]);
+
+    // The merged one names no issue itself; its link came from a comment and still follows it.
+    let links = app
+        .get(format!("/browse/{}", issue.key))
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .page()
+        .props["devLinks"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let merged = links
+        .iter()
+        .find(|link| link["external_id"] == "mr:acme/web!61")
+        .expect("the comment linked the merge request");
+    assert_eq!(merged["status"], "merged");
+    assert_eq!(merged["metadata"]["state"], "merged");
     Ok(())
 }

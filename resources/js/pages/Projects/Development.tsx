@@ -13,13 +13,14 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { developmentUrl, externalDevelopmentUrl } from '@/components/issues/development-links';
+import { UnlinkedMergeRequests } from '@/components/merge-requests/UnlinkedMergeRequests';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { DevLinkKind, IssueDevLinkDto } from '@/types/automation';
-import type { GitLabRepoMappingDto } from '@/types/enterprise-integrations';
+import type { GitLabRepoMappingDto, OpenMergeRequestDto } from '@/types/enterprise-integrations';
 import type { Project } from '@/types/org';
 
 type KindFilter = 'all' | DevLinkKind;
@@ -56,6 +57,7 @@ export default function ProjectDevelopment({
     devLinks = [],
     counts = { branches: 0, commits: 0, pull_requests: 0, ci_runs: 0 },
     repoMappings = [],
+    unlinkedMergeRequests = [],
     searchQuery = '',
     kindFilter = 'all',
     issueKey,
@@ -64,6 +66,7 @@ export default function ProjectDevelopment({
     devLinks?: ProjectDevLinkItem[];
     counts?: DevCounts;
     repoMappings?: GitLabRepoMappingDto[];
+    unlinkedMergeRequests?: OpenMergeRequestDto[];
     searchQuery?: string;
     kindFilter?: KindFilter;
     issueKey?: string | null;
@@ -254,6 +257,10 @@ export default function ProjectDevelopment({
                             </Link>
                         </Button>
                     </div>
+                )}
+
+                {!hasAnyScopeOrFilter && (
+                    <UnlinkedMergeRequests mergeRequests={unlinkedMergeRequests} projectKey={project.key} />
                 )}
 
                 {/* Dev Links Table */}

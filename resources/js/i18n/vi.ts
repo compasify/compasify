@@ -1040,6 +1040,14 @@ export const vi: TranslationDict = {
         goToOrgSettings: 'Cài đặt tổ chức',
         goToMembers: 'Mời đồng nghiệp',
         goToSchemes: 'Sơ đồ phân quyền',
+        reviews: {
+            title: 'MR chờ tôi review',
+            hint: 'Merge request đang mở trên GitLab mà bạn được chọn làm người review và chưa trả lời',
+            empty: 'Không có MR nào đang chờ bạn review.',
+            notLinked:
+                'Chưa biết tài khoản GitLab của bạn. Nhờ quản trị viên thêm tên đăng nhập GitLab của bạn vào mục Thành viên của kết nối GitLab, trong Quản trị > Tích hợp.',
+            failed: 'Chưa tải được danh sách MR. Hãy tải lại trang.',
+        },
     },
     quickSearch: {
         title: 'Tìm kiếm nhanh',
@@ -2064,6 +2072,15 @@ export const vi: TranslationDict = {
             noMatchesDesc: 'Thử thay đổi từ khóa tìm kiếm hoặc bộ lọc loại hoạt động.',
             scopedToIssue: 'Đang lọc theo công việc',
             clearIssueFilter: 'Xem tất cả công việc',
+            unlinked: {
+                title: 'MR chưa gắn công việc',
+                hint: 'MR rời danh sách khi có mã công việc (dạng {key}-1) trong MR, trong commit hoặc bình luận của MR.',
+                link: 'Gắn công việc',
+                keyLabel: 'Mã công việc',
+                invalidKey: 'Nhập mã công việc, ví dụ {key}-12.',
+                issueUnavailable: 'Không tìm thấy {key} hoặc bạn không có quyền sửa công việc này.',
+                draft: 'Nháp',
+            },
         },
         shortcutsPage: {
             title: 'Lối tắt',

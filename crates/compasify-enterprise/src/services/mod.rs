@@ -1,6 +1,7 @@
 pub mod dev_webhooks;
 pub mod directory_auth;
 pub mod enterprise_integrations;
+pub mod gitlab_merge_requests;
 pub mod oauth;
 pub mod oidc;
 pub mod plugin_registry;

@@ -32,7 +32,9 @@ use crate::services::enterprise_integrations::{
     confluence_instance_to_dto, confluence_space_mapping_to_dto, decrypt_enterprise_secret, encrypt_enterprise_secret,
     gitlab_instance_to_dto, gitlab_repo_mapping_to_dto, mail_ingest_config_to_dto, verified_ci_association,
 };
+use crate::services::gitlab_merge_requests;
 use crate::services::issue_security::IssueSecurityService;
+use crate::services::permissions::PermissionService;
 
 fn friendly_confluence_space_error(space_key: &str, instance_name: &str, err: &laravel::Error) -> String {
     let raw = err.to_string();
@@ -3045,6 +3047,29 @@ pub async fn create_issue_gitlab_mr(
 pub struct StoreIssueDevLinkInput {
     #[validate(required, url, max_length(1000))]
     pub url: String,
+}
+
+/// Open merge requests that wait for the signed-in person's review.
+pub async fn review_requests(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Response> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let projects = PermissionService::browsable_projects(&user, org.id).await?;
+    let project_ids: Vec<u64> = projects.iter().map(|project| project.id).collect();
+    let has_repositories = !project_ids.is_empty()
+        && GitLabRepoMapping::query()
+            .filter(GitLabRepoMapping::project_id.is_in(&project_ids))
+            .exists()
+            .await?;
+    let merge_requests = if has_repositories {
+        gitlab_merge_requests::awaiting_review_by(&user, org.id, &projects).await?
+    } else {
+        Vec::new()
+    };
+    Ok(Json(json!({
+        "has_repositories": has_repositories,
+        "account_linked": gitlab_merge_requests::has_linked_account(&user, org.id).await?,
+        "merge_requests": merge_requests,
+    }))
+    .into_response())
 }
 
 pub async fn store_issue_dev_link(

@@ -35,6 +35,33 @@ const baseProject = {
 };
 
 describe('ProjectDevelopment', () => {
+    const unlinked = {
+        id: 8,
+        project_id: 3,
+        iid: 42,
+        title: 'Unplanned change',
+        draft: false,
+        repo_name: 'acme/app',
+        source_branch: 'patch-1',
+        target_branch: 'main',
+        url: 'https://gitlab.example.com/acme/app/-/merge_requests/42',
+        author_username: 'dev',
+        last_activity_at: '2026-12-24T08:00:00Z',
+    };
+
+    it('lists merge requests without a work item only while nothing is filtered', () => {
+        const all = renderToStaticMarkup(
+            <ProjectDevelopment project={baseProject} unlinkedMergeRequests={[unlinked]} />,
+        );
+        expect(all).toContain('Unplanned change');
+        expect(all).toContain('projects.developmentPage.unlinked.link');
+
+        const scoped = renderToStaticMarkup(
+            <ProjectDevelopment project={baseProject} unlinkedMergeRequests={[unlinked]} issueKey="ACME-1" />,
+        );
+        expect(scoped).not.toContain('Unplanned change');
+    });
+
     it('hides the filter toolbar and offers an integrations CTA when empty', () => {
         const html = renderToStaticMarkup(
             <ProjectDevelopment

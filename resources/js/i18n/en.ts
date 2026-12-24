@@ -1037,6 +1037,14 @@ export const en = {
         goToOrgSettings: 'Organization settings',
         goToMembers: 'Invite teammates',
         goToSchemes: 'Permission schemes',
+        reviews: {
+            title: 'Waiting for my review',
+            hint: 'Open GitLab merge requests that ask for your review and have no answer from you yet',
+            empty: 'No merge request is waiting for your review.',
+            notLinked:
+                'Your GitLab account is not known yet. Ask an administrator to add your GitLab username under People on the GitLab connection, in Administration > Integrations.',
+            failed: 'The merge requests could not be loaded. Reload the page to try again.',
+        },
     },
     quickSearch: {
         title: 'Quick search',
@@ -2056,6 +2064,15 @@ export const en = {
             noMatchesDesc: 'Try adjusting your search query or selected type filter.',
             scopedToIssue: 'Filtered by work item',
             clearIssueFilter: 'Show all work items',
+            unlinked: {
+                title: 'Merge requests without a work item',
+                hint: 'One leaves this list when a work item key (like {key}-1) appears in it, in one of its commits or in a comment on it.',
+                link: 'Link work item',
+                keyLabel: 'Work item key',
+                invalidKey: 'Enter a work item key such as {key}-12.',
+                issueUnavailable: '{key} was not found, or you cannot edit it.',
+                draft: 'Draft',
+            },
         },
         shortcutsPage: {
             title: 'Shortcuts',

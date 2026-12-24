@@ -183,6 +183,49 @@ pub fn parse_gitlab_resource_url(repo_web_url: &str, address: &str) -> Option<Gi
     }
 }
 
+/// A person asked to review a merge request. `state` is `None` when GitLab does not say whether they answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitLabReviewer {
+    pub username: String,
+    pub email: Option<String>,
+    pub state: Option<String>,
+}
+
+impl GitLabReviewer {
+    pub fn from_json(value: &serde_json::Value) -> Option<Self> {
+        let text = |name: &str| {
+            value
+                .get(name)
+                .and_then(serde_json::Value::as_str)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        };
+        Some(Self {
+            username: text("username")?,
+            // GitLab writes `[REDACTED]` when the person keeps their address private.
+            email: text("email").filter(|email| email.contains('@')),
+            // Lists of merge requests put the state of the account here instead of the state of the review.
+            state: text("state").filter(|state| {
+                matches!(
+                    state.as_str(),
+                    "unreviewed" | "review_started" | "reviewed" | "requested_changes" | "approved" | "unapproved"
+                )
+            }),
+        })
+    }
+
+    pub fn is(&self, username: &str) -> bool {
+        self.username.eq_ignore_ascii_case(username)
+    }
+}
+
+/// Text around a merge request that can mention issues without being part of the merge request itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GitLabMergeRequestMentions {
+    pub commits: Vec<GitLabCommitDetail>,
+    pub comments: Vec<String>,
+}
+
 /// Detailed GitLab merge request DTO including Draft, Merge Status, Conflicts, and Approvals.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitLabMergeRequestDetail {
@@ -198,6 +241,8 @@ pub struct GitLabMergeRequestDetail {
     pub source_branch: String,
     pub target_branch: String,
     pub author_username: String,
+    pub reviewers: Vec<GitLabReviewer>,
+    pub description: String,
     pub web_url: String,
     pub updated_at: String,
 }

@@ -2,6 +2,7 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import { ArrowRight, Building2, CheckSquare, FolderPlus, Shield, Target, Users } from 'lucide-react';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { IssueTypeIcon, PriorityIcon, ProjectAvatar, StatusBadge } from '@/components/icons/JiraIcons';
+import { ReviewRequestsCard } from '@/components/merge-requests/ReviewRequestsCard';
 import { OnboardingChecklist } from '@/components/onboarding/OnboardingChecklist';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -141,6 +142,8 @@ export default function YourWorkIndex({
                         </CardContent>
                     </Card>
                 </div>
+
+                <ReviewRequestsCard organizationId={organization.id} />
 
                 <section className="space-y-3">
                     <div className="flex items-center justify-between">

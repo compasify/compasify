@@ -63,6 +63,8 @@ use super::dev_webhooks::{
     SmartOutcome, SmartTransitionTarget, announce_dev_links, resolve_issue_by_key, transition_for_merge_request,
 };
 
+use super::gitlab_merge_requests::{self, Snapshot};
+
 type HmacSha256 = Hmac<Sha256>;
 
 pub use compasify_core::config::services::{decrypt_enterprise_secret, encrypt_enterprise_secret};
@@ -1938,6 +1940,7 @@ impl GitLabService {
         mapping: &mut GitLabRepoMapping,
     ) -> laravel::Result<usize> {
         const MAX_PAGES: usize = 5;
+        const MAX_OPEN_DETAILS: usize = 50;
         let ctx = Self::build_context(inst).await?;
         let dev_int_id = Self::ensure_dev_integration_for_mapping(inst, mapping).await?;
         let project_ref = if mapping.gitlab_project_id.trim().is_empty() {
@@ -2009,6 +2012,33 @@ impl GitLabService {
                 )
                 .await?;
                 linked += 1;
+            }
+            gitlab_merge_requests::remember(mapping.id, mapping.organization_id, Snapshot::from_detail(repo, mr))
+                .await?;
+            refresh_merge_request_links(
+                dev_int_id,
+                &format!("mr:{repo}!{}", mr.iid),
+                &format!("!{} {}", mr.iid, mr.title),
+                &mr.state,
+                mr.draft,
+            )
+            .await?;
+        }
+
+        let same_repo: Vec<u64> = GitLabRepoMapping::query()
+            .filter(GitLabRepoMapping::gitlab_instance_id.eq(inst.id) & GitLabRepoMapping::path_with_namespace.eq(repo))
+            .order_by(GitLabRepoMapping::id.asc())
+            .pluck(GitLabRepoMapping::project_id)
+            .await?;
+        for mr in merge_requests
+            .iter()
+            .filter(|mr| mr.state == "opened")
+            .take(MAX_OPEN_DETAILS)
+        {
+            // The merge requests are already saved; one that GitLab refuses to detail must not lose the rest.
+            if let Err(error) = import_open_merge_request(&ctx, mapping, dev_int_id, project_ref, &same_repo, mr).await
+            {
+                tracing::warn!(mapping_id = mapping.id, iid = mr.iid, %error, "Could not read a merge request's details");
             }
         }
         Ok(linked)
@@ -2475,6 +2505,44 @@ impl GitLabService {
                     web_url,
                     ..
                 } => {
+                    gitlab_merge_requests::remember(
+                        mapping.id,
+                        mapping.organization_id,
+                        Snapshot {
+                            repo_path: &event.repo_path,
+                            iid: *iid,
+                            title,
+                            state,
+                            draft: *draft,
+                            source_branch,
+                            target_branch,
+                            web_url,
+                            author_username: event.actor_username.as_deref().filter(|_| action == "open"),
+                            reviewers: gitlab_merge_requests::reviewers_in_event(&event.raw_payload),
+                            last_activity_at: None,
+                        },
+                    )
+                    .await?;
+                    if let Some(reviewer) = event.actor_username.as_deref()
+                        && let Some(approved) = match action.as_str() {
+                            "approved" | "approval" => Some(true),
+                            "unapproved" | "unapproval" => Some(false),
+                            _ => None,
+                        }
+                    {
+                        gitlab_merge_requests::record_approval(mapping.id, *iid, reviewer, approved).await?;
+                    }
+                    touched_issues.extend(
+                        refresh_merge_request_links(
+                            dev_int_id,
+                            &format!("mr:{}!{iid}", event.repo_path),
+                            &format!("!{iid} {title}"),
+                            state,
+                            *draft,
+                        )
+                        .await?,
+                    );
+
                     for key in &event.issue_keys {
                         if let Some(issue) = resolve_mentioned_issue(&mapping, &mapped_projects, key).await? {
                             touched_issues.insert(issue.id);
@@ -3802,6 +3870,99 @@ async fn resolve_mentioned_issue(
     }))
 }
 
+/// Learns who already answered a review, and links the issues named only by the description, commits or comments.
+async fn import_open_merge_request(
+    ctx: &PluginContext,
+    mapping: &GitLabRepoMapping,
+    dev_int_id: u64,
+    project_ref: &str,
+    mapped_projects: &[u64],
+    mr: &integration_gitlab::GitLabMergeRequestDetail,
+) -> laravel::Result<()> {
+    let client = GitLabClient::new();
+    let failed = |err: integration_sdk::SdkError| laravel::Error::msg(err.to_string());
+    let repo = mapping.path_with_namespace.as_str();
+    if !mr.reviewers.is_empty() {
+        let mut snapshot = Snapshot::from_detail(repo, mr);
+        snapshot.reviewers = Some(
+            client
+                .merge_request_reviewers(ctx, project_ref, mr.iid)
+                .await
+                .map_err(failed)?,
+        );
+        gitlab_merge_requests::remember(mapping.id, mapping.organization_id, snapshot).await?;
+    }
+    if gitlab_merge_requests::is_linked(mapping, mr.iid).await? {
+        return Ok(());
+    }
+
+    let mentions = client
+        .merge_request_mentions(ctx, project_ref, mr.iid)
+        .await
+        .map_err(failed)?;
+    for commit in &mentions.commits {
+        for key in mentioned_keys(mapping, &commit.message).await? {
+            let Some(issue) = resolve_mentioned_issue(mapping, mapped_projects, &key).await? else {
+                continue;
+            };
+            upsert_issue_dev_link(
+                issue.id,
+                dev_int_id,
+                DevLinkKind::Commit,
+                &commit.sha,
+                commit.message.lines().next().unwrap_or(&commit.sha),
+                &commit.web_url,
+                repo,
+                Some(&mr.source_branch),
+                "committed",
+                commit.author_name.as_deref(),
+                json!({ "sha": commit.sha, "message": commit.message, "linked_by": "import" }),
+            )
+            .await?;
+        }
+    }
+    for key in mentioned_keys(
+        mapping,
+        &format!("{}\n{}", mr.description, mentions.comments.join("\n")),
+    )
+    .await?
+    {
+        let Some(issue) = resolve_mentioned_issue(mapping, mapped_projects, &key).await? else {
+            continue;
+        };
+        upsert_issue_dev_link(
+            issue.id,
+            dev_int_id,
+            DevLinkKind::PullRequest,
+            &format!("mr:{repo}!{}", mr.iid),
+            &format!("!{} {}", mr.iid, mr.title),
+            &mr.web_url,
+            repo,
+            Some(&mr.source_branch),
+            &mr.state,
+            Some(mr.author_username.as_str()).filter(|name| !name.is_empty()),
+            json!({
+                "iid": mr.iid,
+                "state": mr.state,
+                "draft": mr.draft,
+                "source_branch": mr.source_branch,
+                "target_branch": mr.target_branch,
+                "linked_by": "import",
+            }),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn mentioned_keys(mapping: &GitLabRepoMapping, text: &str) -> laravel::Result<Vec<String>> {
+    let mut keys = integration_gitlab::extract_issue_keys(text);
+    keys.extend(redmine_issue_keys(mapping, &integration_gitlab::extract_numeric_references(text)).await?);
+    keys.sort();
+    keys.dedup();
+    Ok(keys)
+}
+
 async fn dev_link_exists(
     issue_id: u64,
     dev_integration_id: u64,
@@ -3848,6 +4009,40 @@ async fn mark_branch_deleted(dev_integration_id: u64, external_id: &str) -> lara
     let mut issue_ids = Vec::with_capacity(links.len());
     for mut link in links {
         update!(link { status: "deleted" }).await?;
+        issue_ids.push(link.issue_id);
+    }
+    Ok(issue_ids)
+}
+
+/// Brings every link of a merge request up to date and returns the issues that show it. A link made by hand or by a
+/// comment has no key in the merge request itself, so its events would otherwise pass it by.
+async fn refresh_merge_request_links(
+    dev_integration_id: u64,
+    external_id: &str,
+    title: &str,
+    state: &str,
+    draft: bool,
+) -> laravel::Result<Vec<u64>> {
+    let links = IssueDevLink::query()
+        .filter(
+            IssueDevLink::dev_integration_id.eq(dev_integration_id)
+                & IssueDevLink::kind.eq(DevLinkKind::PullRequest)
+                & IssueDevLink::external_id.eq(external_id),
+        )
+        .get()
+        .await?;
+    let title: String = title.chars().take(480).collect();
+    let mut issue_ids = Vec::with_capacity(links.len());
+    for link in links {
+        let id = link.id as i64;
+        let changes = json!({ "state": state, "draft": draft });
+        db::query!(
+            "UPDATE issue_dev_links SET status = {state}, title = {title},
+                metadata = COALESCE(metadata, '{{}}'::jsonb) || {changes}
+             WHERE id = {id}"
+        )
+        .update()
+        .await?;
         issue_ids.push(link.issue_id);
     }
     Ok(issue_ids)
