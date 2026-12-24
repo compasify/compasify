@@ -15,6 +15,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
+import { DocsLineIcon } from '@/components/icons/DocsIcons';
 
 type ExportFormat = 'pdf' | 'docx' | 'md' | 'html' | 'zip';
 type ExportScope = 'single' | 'subtree';
@@ -128,7 +129,7 @@ export function ExportPageModal({
                         <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('docs.export.scope')}>
                             {(
                                 [
-                                    { key: 'single', label: t('docs.export.scopeSingle'), icon: FileText },
+                                    { key: 'single', label: t('docs.export.scopeSingle'), icon: DocsLineIcon },
                                     { key: 'subtree', label: t('docs.export.scopeSubtree'), icon: FolderTree },
                                 ] as const
                             ).map((opt) => {

@@ -5946,7 +5946,7 @@ export const en = {
                 'Check the content before creating the page. It will be private because access to this issue is restricted.',
             pageTitle: 'Page title',
             create: 'Create page',
-            title: 'Mentioned in pages',
+            title: 'Compasify Docs',
             empty: 'No docs mention this issue yet.',
         },
         confluence: {

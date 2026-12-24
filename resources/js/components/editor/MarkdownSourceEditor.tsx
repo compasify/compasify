@@ -1,9 +1,10 @@
-import { Check, Copy, FileText } from 'lucide-react';
+import { Check, Copy } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import type { PageTreeItem } from '@/types/docs';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 export interface MarkdownSourceEditorProps {
     value: string;
@@ -201,7 +202,7 @@ export function MarkdownSourceEditor({
                                     {pg.icon_emoji ? (
                                         <span className="w-4 text-center">{pg.icon_emoji}</span>
                                     ) : (
-                                        <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                        <DocPageIcon className="h-3.5 w-3.5 shrink-0" />
                                     )}
                                     <span className="truncate font-medium">{pg.title || t('docs.untitled')}</span>
                                 </button>

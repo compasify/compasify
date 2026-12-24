@@ -1,17 +1,6 @@
 import { Link } from '@inertiajs/react';
 import { mergeAttributes, Node, type NodeViewProps, NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react';
-import {
-    CheckSquare,
-    FileText,
-    Lock,
-    Plus,
-    RefreshCw,
-    Settings2,
-    TableProperties,
-    Tags,
-    Trash2,
-    X,
-} from 'lucide-react';
+import { CheckSquare, Lock, Plus, RefreshCw, Settings2, TableProperties, Tags, Trash2, X } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -26,6 +15,7 @@ import { docsRequest } from '@/lib/docsApi';
 import type { ContentByLabelItem, InlineTaskItem, PagePropertiesReportRow } from '@/types/docs';
 import { DateInlinePill } from './DateInlineNode';
 import { useDocEditorContext } from './DocEditorContext';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 function sanitizeStringArray(raw: unknown, maxItems: number, maxLen: number): string[] {
     if (!Array.isArray(raw)) return [];
@@ -234,7 +224,7 @@ export function ContentByLabelCard({
                                     {item.icon_emoji ? (
                                         <span className="w-4 shrink-0 text-center">{item.icon_emoji}</span>
                                     ) : (
-                                        <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                        <DocPageIcon className="h-3.5 w-3.5 shrink-0" />
                                     )}
                                     <span className="truncate">{item.title || t('docs.untitled')}</span>
                                 </Link>
@@ -592,7 +582,7 @@ export function PagePropertiesReportCard({
                                             href={row.url}
                                             className="inline-flex items-center gap-1.5 text-[var(--accent-fg)] hover:underline"
                                         >
-                                            <span>{row.icon_emoji ?? '📄'}</span>
+                                            <span>{row.icon_emoji ?? <DocPageIcon className="size-4" />}</span>
                                             <span>{row.title || t('docs.untitled')}</span>
                                         </Link>
                                     </td>

@@ -1,10 +1,10 @@
 import { Link } from '@inertiajs/react';
 import { mergeAttributes, Node, type NodeViewProps, NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react';
-import { FileText } from 'lucide-react';
 import { PageLinkPreviewPopover } from '@/components/docs/PageLinkPreviewPopover';
 import { useTranslation } from '@/i18n';
 import { parseInternalDocPageId } from '@/lib/docsPreviewCache';
 import { useDocEditorContext } from './DocEditorContext';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 export function PageEmbedCard({ href, title, pageId }: { href: string; title: string; pageId?: number | null }) {
     const { t } = useTranslation();
@@ -12,7 +12,7 @@ export function PageEmbedCard({ href, title, pageId }: { href: string; title: st
     return (
         <PageLinkPreviewPopover pageId={resolvedPageId}>
             <Link href={href} className="doc-page-embed" data-testid="page-embed">
-                <FileText className="h-4 w-4 shrink-0 text-[var(--accent-fg)]" />
+                <DocPageIcon className="h-4 w-4 shrink-0" />
                 <span className="truncate font-medium">{title || t('docs.untitled')}</span>
             </Link>
         </PageLinkPreviewPopover>

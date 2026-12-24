@@ -1,14 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import {
-    AlertTriangle,
-    Briefcase,
-    CheckCircle2,
-    ExternalLink,
-    FileText,
-    Flame,
-    Plus,
-    SlidersHorizontal,
-} from 'lucide-react';
+import { AlertTriangle, Briefcase, CheckCircle2, ExternalLink, Flame, Plus, SlidersHorizontal } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -23,6 +14,7 @@ import { type CrmMutationFn, type CrmPayload, fmtMoney } from '@/components/work
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { apiRequest } from '@/lib/http';
+import { DocsLineIcon } from '@/components/icons/DocsIcons';
 
 export default function Crm({ organization, crm }: { organization: { id: number; name: string }; crm: CrmPayload }) {
     const { t } = useTranslation();
@@ -394,7 +386,7 @@ export default function Crm({ organization, crm }: { organization: { id: number;
                                                                             )
                                                                         }
                                                                     >
-                                                                        <FileText className="h-3 w-3" />
+                                                                        <DocsLineIcon className="h-3 w-3" />
                                                                         <span>{t('crmHub.generateProposal')}</span>
                                                                     </Button>
                                                                     <Button

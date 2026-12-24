@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { AlertCircle, BadgeCheck, BookMarked, FileText, GitCompareArrows, Loader2, Send, Sparkles } from 'lucide-react';
+import { AlertCircle, BookMarked, GitCompareArrows, Loader2, Send, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { ReadAloudButton } from '@/components/docs/ReadAloudButton';
@@ -15,6 +15,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation } from '@/i18n';
 import { docsRequest, isUntitled } from '@/lib/docsApi';
 import type { PageVersionSummary } from '@/types/docs';
+import { DocsLineIcon } from '@/components/icons/DocsIcons';
 
 export interface DocsAiSummarizeResponse {
     page_id: number;
@@ -261,7 +262,7 @@ export function DocsAiAssistantDrawer({
                             </TabsTrigger>
                             {page && (
                                 <TabsTrigger value="summarize" data-testid="docs-ai-tab-summarize">
-                                    <FileText className="mr-1.5 h-3.5 w-3.5" />
+                                    <DocsLineIcon className="mr-1.5 h-3.5 w-3.5" />
                                     {t('docs.ai.summarizeTab')}
                                 </TabsTrigger>
                             )}

@@ -1,6 +1,6 @@
 import { isUntitled } from '@/lib/docsApi';
 import { Link } from '@inertiajs/react';
-import { ExternalLink, FileText, Flag, Plus } from 'lucide-react';
+import { ExternalLink, Flag, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
     isSelectionConfirmed,
@@ -30,6 +30,7 @@ import type { AvailableTransitionDto, BoardIssueDto, BoardMetadata, BoardPermiss
 import type { LinkedPage } from '@/types/docs';
 import type { DescriptionConflictPayload } from '@/types/issue';
 import { TransitionScreenModal, type TransitionSubmitPayload } from './TransitionScreenModal';
+import { DocPageIcon, DocsIcon } from '@/components/icons/DocsIcons';
 
 export interface IssuePreviewData {
     issue: BoardIssueDto;
@@ -829,7 +830,7 @@ export function IssueSlideOver({
                             data-testid="slideover-linked-docs"
                         >
                             <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
-                                <FileText className="h-3.5 w-3.5" />
+                                <DocsIcon className="h-3.5 w-3.5" />
                                 <span>
                                     {t('docs.issuePanel.title')} ({linkedDocs.length})
                                 </span>
@@ -841,7 +842,9 @@ export function IssueSlideOver({
                                             href={doc.url}
                                             className="flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                                         >
-                                            <span className="w-4 text-center">{doc.icon_emoji ?? '📄'}</span>
+                                            <span className="w-4 text-center">
+                                                {doc.icon_emoji ?? <DocPageIcon className="size-4" />}
+                                            </span>
                                             <span className="min-w-0 flex-1 truncate font-medium">
                                                 {isUntitled(doc.title) ? t('docs.untitled') : doc.title}
                                             </span>

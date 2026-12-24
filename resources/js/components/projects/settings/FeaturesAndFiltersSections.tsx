@@ -6,7 +6,6 @@ import {
     ClipboardList,
     Clock,
     DollarSign,
-    FileText,
     Filter,
     GitBranch,
     Inbox,
@@ -49,6 +48,7 @@ import { type TranslationKey, useTranslation } from '@/i18n';
 import { isModuleEnabled } from '@/lib/modules';
 import type { SharedPageProps } from '@/types/auth';
 import type { Project, ProjectCustomFilterDto, ProjectFeatureFlags } from '@/types/org';
+import { DocsLineIcon } from '@/components/icons/DocsIcons';
 
 interface FeatureViewOption {
     key: string;
@@ -112,7 +112,7 @@ const FEATURE_VIEW_OPTIONS: FeatureViewOption[] = [
         key: 'docs',
         titleKey: 'projects.views.docs',
         descKey: 'projects.features.docsDesc',
-        icon: FileText,
+        icon: DocsLineIcon,
         group: 'delivery',
     },
     {

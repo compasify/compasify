@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { Check, CheckCircle2, ExternalLink, FileText, Plus, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, ExternalLink, Plus, XCircle } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,6 +19,7 @@ import {
     type CrmStage,
     fmtMoney,
 } from './crmTypes';
+import { DocsLineIcon } from '@/components/icons/DocsIcons';
 
 export function CrmDealDetailDialog({
     deal,
@@ -187,7 +188,7 @@ export function CrmDealDetailDialog({
                                         )
                                     }
                                 >
-                                    <FileText className="h-3.5 w-3.5" />
+                                    <DocsLineIcon className="h-3.5 w-3.5" />
                                     <span>{t('crmHub.generateProposal')}</span>
                                 </Button>
                             </div>

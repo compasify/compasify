@@ -287,8 +287,8 @@ export const DEFAULT_SIDEBAR_CARD_ORDER: readonly SidebarCardId[] = [
     'development',
     'automation',
     'time_tracking',
-    'confluence',
     'linked_docs',
+    'confluence',
 ];
 
 const SIDEBAR_CARD_SET = new Set<string>(DEFAULT_SIDEBAR_CARD_ORDER);

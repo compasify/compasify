@@ -1,6 +1,6 @@
 import { isUntitled } from '@/lib/docsApi';
 import { Link } from '@inertiajs/react';
-import { AlertTriangle, BadgeCheck, FileText, Lock } from 'lucide-react';
+import { AlertTriangle, BadgeCheck, Lock } from 'lucide-react';
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -15,6 +15,7 @@ import {
     parseInternalDocPageId,
 } from '@/lib/docsPreviewCache';
 import { getInitials } from '@/lib/utils';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 const HOVER_INTENT_DELAY_MS = 250;
 const HOVER_CLOSE_DELAY_MS = 160;
@@ -87,7 +88,7 @@ export function PagePreviewCardContent({
                 {page.icon_emoji ? (
                     <span className="mt-0.5 text-base leading-none">{page.icon_emoji}</span>
                 ) : (
-                    <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-fg)]" />
+                    <DocPageIcon className="mt-0.5 h-4 w-4 shrink-0" />
                 )}
                 <Link
                     href={page.url}

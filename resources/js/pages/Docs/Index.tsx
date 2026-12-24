@@ -2,13 +2,11 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     PenTool,
     Database,
-    FileText,
     Folder,
     type LucideIcon,
     PenLine,
     Users,
     BadgeCheck,
-    BookOpen,
     Clock,
     ExternalLink,
     EyeOff,
@@ -60,6 +58,7 @@ import {
     type DocsIndexPayload,
     type PageTreeItem,
 } from '@/types/docs';
+import { DocPageIcon, DocsIcon, DocsLineIcon } from '@/components/icons/DocsIcons';
 
 function PageCard({ page }: { page: PageTreeItem }) {
     const { t, locale } = useTranslation();
@@ -242,7 +241,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-52">
                         <DropdownMenuItem onSelect={() => void createPage()} data-testid="docs-create-blank">
-                            <FileText className="h-3.5 w-3.5" />
+                            <DocsLineIcon className="h-3.5 w-3.5" />
                             {t('docs.createTypes.page')}
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => void createPage({ contentType: 'blog_post' })}>
@@ -359,7 +358,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                         <div className="flex flex-wrap items-center justify-between gap-3">
                             <div className="flex min-w-0 items-center gap-3">
                                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-subtle)] text-xl">
-                                    {space.icon_emoji ?? <BookOpen className="h-5 w-5 text-[var(--accent-fg)]" />}
+                                    {space.icon_emoji ?? <DocsIcon className="size-6" />}
                                 </span>
                                 <div className="min-w-0">
                                     <div className="flex flex-wrap items-center gap-2">
@@ -404,7 +403,9 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                                                 href={item.url}
                                                 className="flex items-center gap-2 rounded-lg border border-[var(--warning-fg)]/35 bg-[var(--warning-bg)] px-3 py-2 text-sm"
                                             >
-                                                <span aria-hidden="true">{item.icon_emoji ?? '📄'}</span>
+                                                <span aria-hidden="true">
+                                                    {item.icon_emoji ?? <DocPageIcon className="size-4" />}
+                                                </span>
                                                 <span className="min-w-0 flex-1 truncate font-medium">
                                                     {isUntitled(item.title) ? t('docs.untitled') : item.title}
                                                 </span>

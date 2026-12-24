@@ -14,6 +14,7 @@ import { useTranslation } from '@/i18n';
 import type { UserSummary } from '@/types/auth';
 import type { DocIssuePreview, DocStats, LinkedPage, PageDto, PageLabelDto, PageProperties } from '@/types/docs';
 import { getInitials } from '@/lib/utils';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 type CustomEntry = { id: string; key: string; value: string };
 
@@ -76,7 +77,7 @@ function LinkedPageList({ pages, emptyText }: { pages: LinkedPage[]; emptyText: 
                         href={p.url}
                         className="flex items-center gap-2 rounded-md px-1.5 py-1 text-[13px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                     >
-                        <span className="w-4 text-center">{p.icon_emoji ?? '📄'}</span>
+                        <span className="w-4 text-center">{p.icon_emoji ?? <DocPageIcon className="size-4" />}</span>
                         <span className="min-w-0 flex-1 truncate">
                             {isUntitled(p.title) ? t('docs.untitled') : p.title}
                         </span>

@@ -5951,7 +5951,7 @@ export const vi: TranslationDict = {
                 'Kiểm tra nội dung trước khi tạo trang. Trang sẽ ở chế độ riêng tư vì issue này bị giới hạn người xem.',
             pageTitle: 'Tiêu đề trang',
             create: 'Tạo trang',
-            title: 'Được nhắc đến trong tài liệu',
+            title: 'Compasify Docs',
             empty: 'Chưa có tài liệu nào nhắc đến issue này.',
         },
         confluence: {

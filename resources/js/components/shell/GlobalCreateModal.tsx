@@ -1,5 +1,5 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { FileText, FolderPlus, Layers } from 'lucide-react';
+import { FolderPlus, Layers } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TipTapEditor } from '@/components/editor/TipTapEditor';
 import { DurationHint } from '@/components/issues/DurationHint';
@@ -30,6 +30,7 @@ import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { IssueTemplateDto, IssueTypeDto, PriorityDto } from '@/types/issue';
 import type { CustomFieldDto, IssueSecurityLevelDto } from '@/types/search';
 import type { Project, TeamDto } from '@/types/org';
+import { DocsLineIcon } from '@/components/icons/DocsIcons';
 
 interface CreateMetaResponse {
     projects: Project[];
@@ -466,7 +467,7 @@ export function GlobalCreateModal({
                         </TabsTrigger>
                         {!lockProject && (
                             <TabsTrigger value="doc" className="flex-1 gap-1.5" data-testid="global-create-doc-tab">
-                                <FileText className="h-3.5 w-3.5" />
+                                <DocsLineIcon className="h-3.5 w-3.5" />
                                 <span>{t('globalCreate.docTab')}</span>
                             </TabsTrigger>
                         )}

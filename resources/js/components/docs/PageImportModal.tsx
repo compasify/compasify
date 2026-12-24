@@ -1,6 +1,6 @@
 import { router } from '@inertiajs/react';
 import { echo, echoIsConfigured } from '@laravel/echo-react';
-import { AlertTriangle, CheckCircle2, FileArchive, FileText, FolderTree, Loader2, Upload, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, FileArchive, FolderTree, Loader2, Upload, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -24,6 +24,7 @@ import type {
     ImportWarning,
     PageTreeItem,
 } from '@/types/docs';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 const ROOT_PARENT_VALUE = '__root__';
 const DOCS_ACCEPTED_EXTENSIONS = new Set(['md', 'markdown', 'html', 'htm', 'docx', 'zip']);
@@ -81,7 +82,7 @@ function PreviewTreeRow({ node, depth }: { node: PreviewTreeNode; depth: number 
                 style={{ paddingLeft: `${depth * 16 + 8}px` }}
             >
                 <div className="flex min-w-0 items-center gap-1.5">
-                    <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                    <DocPageIcon className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate font-medium text-[var(--text-primary)]">{node.title}</span>
                     {node.source_path && (
                         <span className="hidden truncate font-mono text-[11px] text-[var(--text-muted)] sm:inline">

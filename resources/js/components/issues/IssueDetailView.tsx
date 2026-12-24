@@ -33,7 +33,6 @@ import {
     Eye,
     EyeOff,
     FileSpreadsheet,
-    FileText,
     Flag,
     FlagOff,
     GitBranch,
@@ -58,6 +57,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { TransitionScreenModal, type TransitionSubmitPayload } from '@/components/boards/TransitionScreenModal';
 import { TipTapEditor, TipTapRenderer } from '@/components/editor/TipTapEditor';
+import { DocPageIcon, DocsIcon } from '@/components/icons/DocsIcons';
 import { IssueTypeIcon } from '@/components/icons/JiraIcons';
 import { CommandWindowModal } from '@/components/issues/CommandWindowModal';
 import { PluginIssueActionItems, PluginIssueDetailPanels } from '@/components/integrations/PluginUiSlotRenderer';
@@ -2921,13 +2921,15 @@ export function IssueDetailView({
                                                                             {permissions.canWork && (
                                                                                 <Button
                                                                                     type="button"
-                                                                                    size="sm"
+                                                                                    size="icon"
                                                                                     variant="ghost"
                                                                                     onClick={() => setWorklogOpen(true)}
                                                                                     data-testid="open-worklog-btn"
-                                                                                    className="h-6 px-2 text-[11px] text-[var(--accent-fg)]"
+                                                                                    title={t('issues.logWork')}
+                                                                                    aria-label={t('issues.logWork')}
+                                                                                    className="size-6 text-[var(--accent-fg)] pointer-coarse:size-8"
                                                                                 >
-                                                                                    {t('issues.logWork')}
+                                                                                    <Plus className="size-3.5" />
                                                                                 </Button>
                                                                             )}
                                                                             {dragHandle}
@@ -3016,7 +3018,7 @@ export function IssueDetailView({
                                                                             }
                                                                             className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
                                                                         >
-                                                                            <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                                                            <DocsIcon className="size-4 shrink-0" />
                                                                             <span className="truncate">
                                                                                 {t('docs.issuePanel.title')} (
                                                                                 {linkedDocs.length})
@@ -3048,8 +3050,10 @@ export function IssueDetailView({
                                                                                             data-testid={`issue-linked-doc-${doc.id}`}
                                                                                             className="flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                                                                                         >
-                                                                                            <span className="w-4 text-center">
-                                                                                                {doc.icon_emoji ?? '📄'}
+                                                                                            <span className="flex w-4 shrink-0 justify-center">
+                                                                                                {doc.icon_emoji ?? (
+                                                                                                    <DocPageIcon className="size-4" />
+                                                                                                )}
                                                                                             </span>
                                                                                             <span className="min-w-0 flex-1 truncate font-medium">
                                                                                                 {doc.title ||

@@ -22,7 +22,6 @@ import {
     Database,
     ExternalLink,
     EyeOff,
-    FileText,
     Folder,
     FolderInput,
     Home,
@@ -75,6 +74,7 @@ import { useTranslation } from '@/i18n';
 import { docsAnalyticsUrl, docsIndexUrl, docsRequest, docsSpaceUrl, isGuestUser, isUntitled } from '@/lib/docsApi';
 import type { SharedPageProps } from '@/types/auth';
 import type { DocsIndexPayload, DocsSpace, PageContentType, PageDto, PageSpaceDto, PageTreeItem } from '@/types/docs';
+import { DocsLineIcon } from '@/components/icons/DocsIcons';
 
 export type SidebarCreateOptions = {
     contentType?: PageContentType;
@@ -303,7 +303,7 @@ function TreeRow({
                                 </Tooltip>
                                 <DropdownMenuContent align="start" className="w-48">
                                     <DropdownMenuItem onSelect={() => onCreateChild(node.id, { contentType: 'page' })}>
-                                        <FileText className="h-3.5 w-3.5" />
+                                        <DocsLineIcon className="h-3.5 w-3.5" />
                                         {t('docs.createTypes.page')}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
@@ -1035,7 +1035,7 @@ export function PageTreeSidebar({
                                         onSelect={() => onCreatePage(null, { contentType: 'page' })}
                                         data-testid="page-tree-create-page"
                                     >
-                                        <FileText className="h-3.5 w-3.5" />
+                                        <DocsLineIcon className="h-3.5 w-3.5" />
                                         {t('docs.createTypes.page')}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
@@ -1254,7 +1254,7 @@ export function PageTreeSidebar({
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="start" className="w-52">
                                 <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'page' })}>
-                                    <FileText className="h-3.5 w-3.5" />
+                                    <DocsLineIcon className="h-3.5 w-3.5" />
                                     {t('docs.createTypes.page')}
                                 </DropdownMenuItem>
                                 <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'database' })}>
@@ -1448,7 +1448,10 @@ export function PageTreeSidebar({
                                         )
                                         .map((p) => ({
                                             value: String(p.id),
-                                            label: `${p.icon_emoji ?? '📄'} ${isUntitled(p.title) ? t('docs.untitled') : p.title}`,
+                                            label: isUntitled(p.title) ? t('docs.untitled') : p.title,
+                                            icon: (
+                                                <PageTypeIcon iconEmoji={p.icon_emoji} contentType={p.content_type} />
+                                            ),
                                         })),
                                 ]}
                                 value={bulkMoveParent}

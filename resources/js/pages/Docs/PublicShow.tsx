@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { BookOpen, ChevronRight, Clock, FileText, Globe, Lock, Menu, Moon, Sun, X } from 'lucide-react';
+import { ChevronRight, Clock, Globe, Lock, Menu, Moon, Sun, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { PublicDocRenderer } from '@/components/docs/PublicDocRenderer';
 import { Badge } from '@/components/ui/badge';
@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { useTranslation } from '@/i18n';
 import { docsRequest } from '@/lib/docsApi';
 import type { PublicDocsShowPayload, PublicSubpageTreeItem } from '@/types/docs';
+import { DocPageIcon, DocsIcon } from '@/components/icons/DocsIcons';
 
 type PublicTreeNode = PublicSubpageTreeItem & { children: PublicTreeNode[] };
 
@@ -54,7 +55,7 @@ function PublicTreeBranch({
                             {node.icon_emoji ? (
                                 <span className="w-4 shrink-0 text-center text-sm leading-none">{node.icon_emoji}</span>
                             ) : (
-                                <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                <DocPageIcon className="h-3.5 w-3.5 shrink-0" />
                             )}
                             <span className="truncate">{node.title || t('docs.untitled')}</span>
                         </Link>
@@ -145,7 +146,7 @@ export default function PublicDocsShow({ publicDoc }: { publicDoc: PublicDocsSho
                             className="flex min-w-0 items-center gap-2 text-sm font-semibold text-[var(--text-primary)]"
                         >
                             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--accent-subtle)] text-[var(--accent-fg)]">
-                                {page?.icon_emoji ?? <BookOpen className="h-4 w-4" />}
+                                {page?.icon_emoji ?? <DocsIcon className="size-4" />}
                             </span>
                             <span className="truncate">{page?.space_name || pageTitle}</span>
                         </Link>

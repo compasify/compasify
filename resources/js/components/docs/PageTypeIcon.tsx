@@ -1,5 +1,6 @@
-import { Database, FileText, Folder, FolderOpen, Link2, Newspaper, PenTool } from 'lucide-react';
+import { Database, Folder, FolderOpen, Link2, Newspaper, PenTool } from 'lucide-react';
 import type { PageContentType } from '@/types/docs';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 export function PageTypeIcon({
     iconEmoji,
@@ -33,6 +34,6 @@ export function PageTypeIcon({
         case 'blog_post':
             return <Newspaper className={`${className} shrink-0 text-[var(--text-muted)]`} />;
         default:
-            return <FileText className={`${className} shrink-0 text-[var(--text-muted)]`} />;
+            return <DocPageIcon className={`${className} shrink-0`} />;
     }
 }

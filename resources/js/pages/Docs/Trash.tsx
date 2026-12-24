@@ -21,6 +21,7 @@ import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { docsRequest } from '@/lib/docsApi';
 import type { WorkspaceTrashDocItem } from '@/types/docs';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 type WorkspaceTrashRow = WorkspaceTrashDocItem & {
     parent_title?: string | null;
@@ -205,7 +206,7 @@ export default function WorkspaceDocsTrash({
                                                 <td className="px-4 py-3">
                                                     <div className="flex flex-wrap items-center gap-2">
                                                         <span className="text-base leading-none">
-                                                            {doc.icon_emoji || '📄'}
+                                                            {doc.icon_emoji || <DocPageIcon className="size-4" />}
                                                         </span>
                                                         <span className="font-medium text-[var(--text-primary)]">
                                                             {displayTitle}

@@ -6,7 +6,6 @@ import {
     CalendarRange,
     CheckCircle2,
     Cloud,
-    FileText,
     GanttChart,
     GitBranch,
     KanbanSquare,
@@ -30,6 +29,7 @@ import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps } from '@/types/auth';
 import { shortcutLabel } from '@/lib/utils';
+import { DocsLineIcon } from '@/components/icons/DocsIcons';
 
 type ShowcaseTab = 'board' | 'timeline' | 'docs' | 'agents';
 
@@ -52,7 +52,7 @@ export default function HomeIndex() {
     const showcaseTabs: { id: ShowcaseTab; label: string; icon: typeof KanbanSquare }[] = [
         { id: 'board', label: t('home.showcase.tabBoard'), icon: KanbanSquare },
         { id: 'timeline', label: t('home.showcase.tabTimeline'), icon: GanttChart },
-        { id: 'docs', label: t('home.showcase.tabDocs'), icon: FileText },
+        { id: 'docs', label: t('home.showcase.tabDocs'), icon: DocsLineIcon },
         { id: 'agents', label: t('home.showcase.tabAgents'), icon: Bot },
     ];
 
@@ -76,7 +76,7 @@ export default function HomeIndex() {
             guideSlug: 'planning-and-views/timeline-gantt/',
         },
         {
-            icon: FileText,
+            icon: DocsLineIcon,
             title: t('home.pillars.docsTitle'),
             description: t('home.pillars.docsDesc'),
             guideSlug: 'native-docs/knowledge-base/',

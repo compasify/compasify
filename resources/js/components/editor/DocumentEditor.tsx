@@ -127,6 +127,7 @@ import {
     type SlashItem,
     SmartLinkNode,
 } from './TipTapEditor';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 const MAX_ASSET_BYTES = 16 * 1024 * 1024;
 const PLAIN_LANGUAGE = 'plaintext';
@@ -2025,7 +2026,9 @@ export function DocumentEditor({
                                                     .run();
                                             }}
                                         >
-                                            <span className="w-4 text-center">{p.icon_emoji ?? '📄'}</span>
+                                            <span className="w-4 text-center">
+                                                {p.icon_emoji ?? <DocPageIcon className="size-4" />}
+                                            </span>
                                             <span className="truncate">{p.title || t('docs.untitled')}</span>
                                         </CommandItem>
                                     ))}

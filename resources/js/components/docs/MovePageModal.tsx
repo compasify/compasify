@@ -10,6 +10,7 @@ import { useTranslation } from '@/i18n';
 import { docsIndexUrl, docsRequest, docsSpaceUrl, isUntitled } from '@/lib/docsApi';
 import type { SharedPageProps } from '@/types/auth';
 import type { DocsIndexPayload, PageDto, PageSpaceDto, PageTreeItem } from '@/types/docs';
+import { PageTypeIcon } from './PageTypeIcon';
 
 const WORKSPACE = 'workspace';
 const ROOT = 'root';
@@ -170,7 +171,8 @@ export function MovePageModal({
                                     )
                                     .map((p) => ({
                                         value: String(p.id),
-                                        label: `${p.icon_emoji ?? '📄'} ${isUntitled(p.title) ? t('docs.untitled') : p.title}`,
+                                        label: isUntitled(p.title) ? t('docs.untitled') : p.title,
+                                        icon: <PageTypeIcon iconEmoji={p.icon_emoji} contentType={p.content_type} />,
                                     })),
                             ]}
                             value={parentId}

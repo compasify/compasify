@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { ArrowLeft, BadgeCheck, FileText, Search, Tag } from 'lucide-react';
+import { ArrowLeft, BadgeCheck, Search, Tag } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { Badge } from '@/components/ui/badge';
@@ -10,6 +10,7 @@ import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { docsRequest } from '@/lib/docsApi';
 import type { CqlSearchHit, DocsLabelDirectoryItem, DocsLabelsPayload, PageLabelDto } from '@/types/docs';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 const ALL_SPACES = '__all__';
 
@@ -209,9 +210,7 @@ export default function DocsLabels(props: { docs?: DocsLabelsPayload } & Partial
                                                     >
                                                         <div className="flex min-w-0 items-center gap-2.5">
                                                             <span className="text-lg leading-none">
-                                                                {p.icon_emoji ?? (
-                                                                    <FileText className="h-4 w-4 text-[var(--text-muted)]" />
-                                                                )}
+                                                                {p.icon_emoji ?? <DocPageIcon className="h-4 w-4" />}
                                                             </span>
                                                             <div className="min-w-0">
                                                                 <div className="flex flex-wrap items-center gap-1.5">

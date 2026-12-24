@@ -1,11 +1,12 @@
 import { PluginKey } from '@tiptap/pm/state';
 import { Extension } from '@tiptap/react';
 import Suggestion, { type SuggestionMatch, type SuggestionProps } from '@tiptap/suggestion';
-import { FileText, Lock } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import React, { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import type { PageSearchItem, PageTreeItem } from '@/types/docs';
 import { createSuggestionRenderer, type PopupRef } from '../TipTapEditor';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 const wikiLinkSuggestionKey = new PluginKey('docWikiLinkSuggestion');
 
@@ -101,8 +102,8 @@ const WikiLinkSuggestionList = forwardRef<PopupRef, SuggestionProps<PageSearchIt
                                 { className: 'w-4 shrink-0 text-center text-sm leading-none' },
                                 item.icon_emoji,
                             )
-                          : React.createElement(FileText, {
-                                className: 'h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]',
+                          : React.createElement(DocPageIcon, {
+                                className: 'h-3.5 w-3.5 shrink-0',
                             }),
                       React.createElement(
                           'span',

@@ -1,6 +1,6 @@
 import { isUntitled } from '@/lib/docsApi';
 import { Link } from '@inertiajs/react';
-import { Clock, Database, ExternalLink, FileText, Folder, Link2, Plus, PenTool } from 'lucide-react';
+import { Clock, Database, ExternalLink, Folder, Link2, Plus, PenTool } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { PageTypeIcon } from '@/components/docs/PageTypeIcon';
@@ -15,6 +15,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import type { PageContentType, PageTreeItem } from '@/types/docs';
+import { DocsLineIcon } from '@/components/icons/DocsIcons';
 
 export function FolderView({
     folderId,
@@ -40,7 +41,7 @@ export function FolderView({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48">
                 <DropdownMenuItem onSelect={() => onCreateChild(folderId, { contentType: 'page' })}>
-                    <FileText className="h-3.5 w-3.5" />
+                    <DocsLineIcon className="h-3.5 w-3.5" />
                     {t('docs.createTypes.page')}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => onCreateChild(folderId, { contentType: 'database' })}>

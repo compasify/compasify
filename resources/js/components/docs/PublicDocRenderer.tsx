@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { headingSlug } from '@/lib/docsApi';
 import type { TipTapDoc } from '@/types/docs';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 type DocNode = {
     type?: string;
@@ -400,7 +401,7 @@ export function PublicDocRenderer({
                 }
                 return (
                     <Link key={key} href={publicUrl} className="doc-page-embed">
-                        <FileText className="h-4 w-4 shrink-0 text-[var(--accent-fg)]" />
+                        <DocPageIcon className="h-4 w-4 shrink-0" />
                         <span className="truncate font-medium">{attrStr(node.attrs?.title, t('docs.untitled'))}</span>
                     </Link>
                 );

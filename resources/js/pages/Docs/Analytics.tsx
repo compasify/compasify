@@ -26,6 +26,7 @@ import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { docsRequest, docsSpaceUrl } from '@/lib/docsApi';
 import type { DocsAnalyticsPayload } from '@/types/docs';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 const LazyAnalyticsCharts = lazy(() => import('@/components/docs/LazyAnalyticsCharts'));
 const ALL_SPACES = '__all__';
@@ -316,7 +317,9 @@ export default function DocsAnalytics(props: { docs?: DocsAnalyticsPayload } & P
                                                                 href={p.url}
                                                                 className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)] hover:text-[var(--accent-fg)]"
                                                             >
-                                                                <span>{p.icon_emoji ?? '📄'}</span>
+                                                                <span>
+                                                                    {p.icon_emoji ?? <DocPageIcon className="size-4" />}
+                                                                </span>
                                                                 <span>{p.title || t('docs.untitled')}</span>
                                                                 {p.space_key && (
                                                                     <Badge
@@ -435,7 +438,9 @@ export default function DocsAnalytics(props: { docs?: DocsAnalyticsPayload } & P
                                                 className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs"
                                             >
                                                 <div className="flex min-w-0 items-center gap-2.5">
-                                                    <span className="text-lg leading-none">{p.icon_emoji ?? '📄'}</span>
+                                                    <span className="text-lg leading-none">
+                                                        {p.icon_emoji ?? <DocPageIcon className="size-4" />}
+                                                    </span>
                                                     <div className="min-w-0 space-y-0.5">
                                                         <div className="flex flex-wrap items-center gap-1.5">
                                                             <Link

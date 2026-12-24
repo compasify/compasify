@@ -7,7 +7,7 @@ import {
     NodeViewWrapper,
     ReactNodeViewRenderer,
 } from '@tiptap/react';
-import { BookOpenCheck, Eye, EyeOff, FileText, Lock, RefreshCw, Settings2, Trash2 } from 'lucide-react';
+import { BookOpenCheck, Eye, EyeOff, Lock, RefreshCw, Settings2, Trash2 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -26,6 +26,7 @@ import { MathBlockCard, MathInlinePill } from './MathNodes';
 import { MediaEmbedBlock } from './MediaEmbedNode';
 import { MermaidDiagramView } from './MermaidBlockNode';
 import { normalizeBadgeColor, StatusBadgePill } from './StatusBadgeNode';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 function ExcerptTabsCard({
     panels,
@@ -485,7 +486,7 @@ export function ExcerptIncludeCard({
                 className="my-3 flex items-center justify-between gap-2 rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs text-[var(--text-muted)]"
             >
                 <span className="inline-flex items-center gap-1.5">
-                    <FileText className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
+                    <DocPageIcon className="h-3.5 w-3.5" />
                     <span>{t('docs.editor.selectSourcePage')}</span>
                 </span>
                 {headerActions}
@@ -530,7 +531,7 @@ export function ExcerptIncludeCard({
             {(showPanel || headerActions) && (
                 <div className="mb-2 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1.5 text-xs">
                     <div className="flex min-w-0 items-center gap-1.5">
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                        <DocPageIcon className="h-3.5 w-3.5 shrink-0" />
                         {payload?.page_url ? (
                             <Link
                                 href={payload.page_url}
@@ -665,7 +666,9 @@ function ExcerptIncludeView({ node, updateAttributes, editor, deleteNode }: Node
                                                 : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                                         }`}
                                     >
-                                        <span className="w-4 shrink-0 text-center">{p.icon_emoji ?? '📄'}</span>
+                                        <span className="w-4 shrink-0 text-center">
+                                            {p.icon_emoji ?? <DocPageIcon className="size-4" />}
+                                        </span>
                                         <span className="min-w-0 flex-1 truncate">{p.title || t('docs.untitled')}</span>
                                     </button>
                                 ))

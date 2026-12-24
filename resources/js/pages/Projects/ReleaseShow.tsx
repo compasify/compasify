@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { ArrowLeft, BookOpen, Check, Copy, FileText, Pencil, Save, Sparkles } from 'lucide-react';
+import { ArrowLeft, BookOpen, Check, Copy, Pencil, Save, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { IssueTypeIcon, StatusBadge } from '@/components/icons/JiraIcons';
@@ -18,6 +18,7 @@ import type { UserSummary } from '@/types/auth';
 import type { IssueTypeDto, MergeRequestSummary, StatusCategory, VersionDto } from '@/types/issue';
 import type { ConfluenceInstanceDto, ConfluenceSpaceMappingDto } from '@/types/enterprise-integrations';
 import type { Project } from '@/types/org';
+import { DocsLineIcon } from '@/components/icons/DocsIcons';
 
 interface ReleaseIssueItem {
     id: number;
@@ -292,7 +293,7 @@ export default function ReleaseShow({
                                         onClick={createNativeDoc}
                                         className="gap-1.5"
                                     >
-                                        <FileText className="h-3.5 w-3.5" />
+                                        <DocsLineIcon className="h-3.5 w-3.5" />
                                         <span>{t('agile.releases.createDoc')}</span>
                                     </Button>
                                     <Button

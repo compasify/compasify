@@ -9,7 +9,6 @@ import {
     Compass,
     DollarSign,
     FileCheck2,
-    Files,
     Filter,
     FolderKanban,
     GitFork,
@@ -40,6 +39,7 @@ import { useTranslation } from '@/i18n';
 import { isModuleEnabled } from '@/lib/modules';
 import type { SharedPageProps } from '@/types/auth';
 import type { Project } from '@/types/org';
+import { DocsLineIcon } from '@/components/icons/DocsIcons';
 
 const linkClass =
     'flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] aria-[current=page]:bg-[var(--accent-subtle)] aria-[current=page]:text-[var(--accent-fg)] aria-[current=page]:font-medium';
@@ -65,7 +65,7 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
         { href: '/filters', icon: Filter, label: t('nav.filters') },
         { href: '/dashboards', icon: LayoutDashboard, label: t('nav.dashboards') },
         { href: '/goals', icon: Target, label: t('nav.goals') },
-        { href: '/docs', icon: Files, label: t('docs.nav') },
+        { href: '/docs', icon: DocsLineIcon, label: t('docs.nav') },
         { href: '/teams', icon: Users, label: t('nav.teams') },
     ];
     const workspaceOpsLinks = [

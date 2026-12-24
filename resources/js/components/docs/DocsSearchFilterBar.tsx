@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { BadgeCheck, Code2, FileText, Search, SlidersHorizontal, User, X } from 'lucide-react';
+import { BadgeCheck, Code2, Search, SlidersHorizontal, User, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useTranslation } from '@/i18n';
 import { docsRequest, isUntitled } from '@/lib/docsApi';
 import type { CqlSearchHit, PageLabelDto, PageSearchResponse, PageSpaceDto } from '@/types/docs';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 const ANY = '__any__';
 
@@ -414,9 +415,7 @@ export function DocsSearchFilterBar({
                                         >
                                             <div className="flex flex-wrap items-center gap-2">
                                                 <span className="text-base leading-none">
-                                                    {hit.icon_emoji ?? (
-                                                        <FileText className="h-4 w-4 text-[var(--text-muted)]" />
-                                                    )}
+                                                    {hit.icon_emoji ?? <DocPageIcon className="h-4 w-4" />}
                                                 </span>
                                                 <span className="font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-fg)]">
                                                     {isUntitled(hit.title) ? t('docs.untitled') : hit.title}

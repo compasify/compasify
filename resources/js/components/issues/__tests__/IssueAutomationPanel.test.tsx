@@ -143,8 +143,8 @@ describe('IssueAutomationPanel, automationTemplates, and sidebar card order', ()
             'details',
             'development',
             'time_tracking',
-            'confluence',
             'linked_docs',
+            'confluence',
         ]);
         expect(normalizeSidebarCardOrder(null)).toEqual([...DEFAULT_SIDEBAR_CARD_ORDER]);
     });

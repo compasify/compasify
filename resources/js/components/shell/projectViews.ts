@@ -7,7 +7,6 @@ import {
     ClipboardList,
     Columns3,
     DollarSign,
-    FileText,
     GitBranch,
     Inbox,
     LayoutDashboard,
@@ -27,6 +26,7 @@ import {
 import type { CSSProperties } from 'react';
 import type { TranslationKey } from '@/i18n';
 import type { Project, ProjectViewConfig } from '@/types/org';
+import { DocsLineIcon } from '@/components/icons/DocsIcons';
 
 export type ProjectViewKey =
     | 'summary'
@@ -164,7 +164,7 @@ export const ALL_PROJECT_VIEWS: readonly ProjectViewDefinition[] = [
         icon: BarChart3,
         href: (id) => `/projects/${id}/reports`,
     },
-    { key: 'docs', defaultLabelKey: 'projects.views.docs', icon: FileText, href: (id) => `/projects/${id}/docs` },
+    { key: 'docs', defaultLabelKey: 'projects.views.docs', icon: DocsLineIcon, href: (id) => `/projects/${id}/docs` },
     {
         key: 'memory',
         defaultLabelKey: 'projects.views.memory',

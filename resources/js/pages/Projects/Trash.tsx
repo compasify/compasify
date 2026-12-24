@@ -1,5 +1,5 @@
 import { Head, router } from '@inertiajs/react';
-import { FileText, Layers, Paperclip, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { Layers, Paperclip, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { EmptyState } from '@/components/empty/EmptyState';
@@ -24,6 +24,7 @@ import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { buildJsonHeaders } from '@/lib/http';
 import type { TrashAttachmentDto, TrashDocDto, TrashIssueDto } from '@/types/issue';
 import type { Project } from '@/types/org';
+import { DocPageIcon, DocsLineIcon } from '@/components/icons/DocsIcons';
 
 type TrashTab = 'all' | 'issues' | 'docs' | 'attachments';
 type TrashKind = 'issue' | 'doc' | 'attachment';
@@ -258,7 +259,7 @@ export default function ProjectTrash({
     const tabs: { key: TrashTab; label: string; count: number; icon: typeof Trash2 }[] = [
         { key: 'all', label: t('trash.tabs.all'), count: tabCounts.all, icon: Trash2 },
         { key: 'issues', label: t('trash.tabs.issues'), count: tabCounts.issues, icon: Layers },
-        { key: 'docs', label: t('trash.tabs.docs'), count: tabCounts.docs, icon: FileText },
+        { key: 'docs', label: t('trash.tabs.docs'), count: tabCounts.docs, icon: DocsLineIcon },
         { key: 'attachments', label: t('trash.tabs.attachments'), count: tabCounts.attachments, icon: Paperclip },
     ];
 
@@ -396,7 +397,9 @@ export default function ProjectTrash({
                                                     ) : row.doc ? (
                                                         <div className="flex items-center gap-2">
                                                             <span className="text-base leading-none">
-                                                                {row.doc.icon_emoji || '📄'}
+                                                                {row.doc.icon_emoji || (
+                                                                    <DocPageIcon className="size-4" />
+                                                                )}
                                                             </span>
                                                             <span className="font-medium text-[var(--text-primary)]">
                                                                 {row.doc.title}

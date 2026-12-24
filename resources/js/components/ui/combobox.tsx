@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 export interface ComboboxOption {
     value: string;
     label: string;
+    icon?: React.ReactNode;
     keywords?: string;
 }
 
@@ -58,7 +59,12 @@ export function Combobox({
                         className,
                     )}
                 >
-                    <span className="truncate">{selected?.label ?? placeholder ?? t('common.selectPlaceholder')}</span>
+                    <span className="flex min-w-0 items-center gap-2">
+                        {selected?.icon}
+                        <span className="truncate">
+                            {selected?.label ?? placeholder ?? t('common.selectPlaceholder')}
+                        </span>
+                    </span>
                     <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 text-[var(--text-muted)] opacity-70" />
                 </Button>
             </PopoverTrigger>
@@ -83,6 +89,7 @@ export function Combobox({
                                             value === opt.value ? 'opacity-100' : 'opacity-0',
                                         )}
                                     />
+                                    {opt.icon}
                                     <span className="truncate">{opt.label}</span>
                                 </CommandItem>
                             ))}

@@ -1,5 +1,5 @@
 import { router, usePage } from '@inertiajs/react';
-import { Database, FileText, Folder, Newspaper, PenTool } from 'lucide-react';
+import { Database, Folder, Newspaper, PenTool } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,11 +9,12 @@ import { useTranslation } from '@/i18n';
 import { docsRequest, extractTemplateInputVariables } from '@/lib/docsApi';
 import type { SharedPageProps } from '@/types/auth';
 import type { CreatedPageResponse, PageContentType, PageSpaceDto, PageTemplateDto } from '@/types/docs';
+import { DocsLineIcon } from '@/components/icons/DocsIcons';
 
 const NO_TEMPLATE = 'none';
 
 const PAGE_KINDS = [
-    { value: 'page', icon: FileText, label: 'globalCreate.doc.page' },
+    { value: 'page', icon: DocsLineIcon, label: 'globalCreate.doc.page' },
     { value: 'blog_post', icon: Newspaper, label: 'globalCreate.doc.blog' },
     { value: 'database', icon: Database, label: 'globalCreate.doc.database' },
     { value: 'folder', icon: Folder, label: 'globalCreate.doc.folder' },

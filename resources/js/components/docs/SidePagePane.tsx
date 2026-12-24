@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { docsRequest, isUntitled } from '@/lib/docsApi';
 import type { PageTreeItem, TipTapDoc } from '@/types/docs';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 const DocumentEditor = lazy(() =>
     import('@/components/editor/DocumentEditor').then((m) => ({ default: m.DocumentEditor })),
@@ -125,7 +126,9 @@ export function SidePagePane({
                                         className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-[var(--bg-hover)]"
                                         onClick={() => onSelect(item.id)}
                                     >
-                                        <span aria-hidden="true">{item.icon_emoji ?? '📄'}</span>
+                                        <span aria-hidden="true">
+                                            {item.icon_emoji ?? <DocPageIcon className="size-4" />}
+                                        </span>
                                         <span className="truncate">{name(item.title)}</span>
                                     </button>
                                 </li>

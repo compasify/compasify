@@ -50,6 +50,7 @@ import type {
     SpaceSidebarLink,
 } from '@/types/docs';
 import type { MentionSearchResponse, MentionUserItem } from '@/types/issue';
+import { PageTypeIcon } from './PageTypeIcon';
 
 const SPACE_EMOJI_CHOICES = ['📚', '📘', '🛠️', '🚀', '🛡️', '🧭', '🏢', '🎨', '🧪', '⚙️', '📣', '👥'];
 const NO_HOME_PAGE = '__none__';
@@ -800,11 +801,13 @@ export function SpaceSettingsModal({
                                                         </SelectItem>
                                                         {eligiblePages.map((p) => (
                                                             <SelectItem key={p.id} value={String(p.id)}>
-                                                                {(p.icon_emoji ?? '📄') +
-                                                                    ' ' +
-                                                                    (isUntitled(p.title)
-                                                                        ? t('docs.untitled')
-                                                                        : p.title)}
+                                                                <span className="flex items-center gap-2">
+                                                                    <PageTypeIcon
+                                                                        iconEmoji={p.icon_emoji}
+                                                                        contentType={p.content_type}
+                                                                    />
+                                                                    {isUntitled(p.title) ? t('docs.untitled') : p.title}
+                                                                </span>
                                                             </SelectItem>
                                                         ))}
                                                     </SelectContent>
@@ -1224,9 +1227,13 @@ export function SpaceSettingsModal({
                                                     </SelectItem>
                                                     {eligiblePages.map((p) => (
                                                         <SelectItem key={p.id} value={String(p.id)}>
-                                                            {(p.icon_emoji ?? '📄') +
-                                                                ' ' +
-                                                                (isUntitled(p.title) ? t('docs.untitled') : p.title)}
+                                                            <span className="flex items-center gap-2">
+                                                                <PageTypeIcon
+                                                                    iconEmoji={p.icon_emoji}
+                                                                    contentType={p.content_type}
+                                                                />
+                                                                {isUntitled(p.title) ? t('docs.untitled') : p.title}
+                                                            </span>
                                                         </SelectItem>
                                                     ))}
                                                 </SelectContent>

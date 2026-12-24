@@ -206,36 +206,37 @@ export function ConfluencePagesPanel({
                     data-testid="confluence-pages-toggle-btn"
                     aria-expanded={expanded}
                     onClick={() => setExpanded((prev) => !prev)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:text-[var(--accent-fg)]"
+                    className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:text-[var(--accent-fg)]"
                 >
-                    <BookOpen className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
-                    <span>{t('enterpriseIntegrations.confluence.linkedPagesTitle')}</span>
+                    <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                    <span className="truncate">{t('enterpriseIntegrations.sidebar.confluence')}</span>
                     {expanded ? (
-                        <ChevronDown className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                        <ChevronDown className="size-3.5 shrink-0 text-[var(--text-muted)] print:hidden" />
                     ) : (
-                        <ChevronRight className="size-3.5 text-[var(--text-muted)] print:hidden" />
+                        <ChevronRight className="size-3.5 shrink-0 text-[var(--text-muted)] print:hidden" />
                     )}
                 </button>
-                <div className="flex items-center gap-1">
+                <div className="flex shrink-0 items-center gap-1">
                     {canEdit && instances.length > 0 && (
                         <>
                             <Button
                                 type="button"
-                                size="sm"
+                                size="icon"
                                 variant="ghost"
                                 onClick={() => {
                                     setLinkError(null);
                                     setLinkModalOpen(true);
                                 }}
                                 data-testid="link-confluence-page-btn"
-                                className="h-6 px-1.5 text-[11px] text-[var(--accent-fg)]"
+                                title={t('enterpriseIntegrations.confluence.linkPage')}
+                                aria-label={t('enterpriseIntegrations.confluence.linkPage')}
+                                className="size-6 text-[var(--accent-fg)] pointer-coarse:size-8"
                             >
-                                <Link2 className="mr-1 h-3 w-3" />
-                                {t('enterpriseIntegrations.confluence.linkPage')}
+                                <Link2 className="size-3.5" />
                             </Button>
                             <Button
                                 type="button"
-                                size="sm"
+                                size="icon"
                                 variant="ghost"
                                 onClick={() => {
                                     setPageTitle(`${issueKey}: ${issueSummary}`);
@@ -243,10 +244,11 @@ export function ConfluencePagesPanel({
                                     setCreateModalOpen(true);
                                 }}
                                 data-testid="create-confluence-page-btn"
-                                className="h-6 px-1.5 text-[11px] text-[var(--accent-fg)]"
+                                title={t('common.create')}
+                                aria-label={t('common.create')}
+                                className="size-6 text-[var(--accent-fg)] pointer-coarse:size-8"
                             >
-                                <Plus className="mr-0.5 h-3 w-3" />
-                                {t('common.create')}
+                                <Plus className="size-3.5" />
                             </Button>
                         </>
                     )}

@@ -8,7 +8,6 @@ import {
     Eye,
     FileCheck2,
     FilePlus2,
-    FileText,
     Filter,
     Focus,
     FolderKanban,
@@ -54,6 +53,7 @@ import { stripDiacritics, shortcutLabel } from '@/lib/utils';
 import type { SharedPageProps } from '@/types/auth';
 import type { Locale } from '@/types/auth';
 import { DOCS_COMMAND_ACTIONS_EVENT, type DocsCommandAction, type DocsCommandIconKey } from '@/types/docs';
+import { DocPageIcon, DocsLineIcon } from '@/components/icons/DocsIcons';
 
 interface QuickSearchProject {
     id: number;
@@ -103,7 +103,7 @@ interface QuickSearchPage {
     url: string;
 }
 
-const DOCS_ICON_MAP: Record<DocsCommandIconKey, typeof FileText> = {
+const DOCS_ICON_MAP: Record<DocsCommandIconKey, typeof DocsLineIcon> = {
     'file-plus': FilePlus2,
     eye: Eye,
     code: Code2,
@@ -509,7 +509,7 @@ export function QuickSearchModal({
                                                 {pg.icon_emoji}
                                             </span>
                                         ) : (
-                                            <FileText className="h-4 w-4 text-[var(--text-muted)]" />
+                                            <DocPageIcon className="h-4 w-4" />
                                         )}
                                         <div className="min-w-0 flex-1">
                                             <p className="truncate font-medium text-[var(--text-primary)]">
@@ -646,7 +646,7 @@ export function QuickSearchModal({
                                 data-testid="quick-search-docs-actions"
                             >
                                 {visibleDocsActions.map((item) => {
-                                    const Icon = item.icon ? DOCS_ICON_MAP[item.icon] : FileText;
+                                    const Icon = item.icon ? DOCS_ICON_MAP[item.icon] : DocsLineIcon;
                                     return (
                                         <CommandItem
                                             key={item.id}

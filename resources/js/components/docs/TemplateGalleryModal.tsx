@@ -19,6 +19,7 @@ import { Label } from '@/components/ui/label';
 import { type TranslationKey, useTranslation } from '@/i18n';
 import { docsRequest, extractTemplateInputVariables } from '@/lib/docsApi';
 import type { PageTemplateDto, TemplateVariableDescriptor } from '@/types/docs';
+import { DocPageIcon } from '@/components/icons/DocsIcons';
 
 export function TemplateVariablesDialog({
     template,
@@ -131,7 +132,9 @@ export function TemplateCard({
                     className="flex h-14 items-end px-3 pb-1"
                     style={{ backgroundColor: template.cover_color ?? 'var(--bg-subtle)' }}
                 >
-                    <span className="translate-y-3 text-2xl drop-shadow-sm">{template.icon_emoji ?? '📄'}</span>
+                    <span className="translate-y-3 text-2xl drop-shadow-sm">
+                        {template.icon_emoji ?? <DocPageIcon className="size-8" />}
+                    </span>
                 </div>
                 <div className="flex flex-1 flex-col gap-1 px-3 pb-3 pt-4">
                     <div className="flex items-center gap-1.5">
