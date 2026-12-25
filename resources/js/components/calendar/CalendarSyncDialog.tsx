@@ -1,346 +1,269 @@
-import { Calendar, Check, Copy, Link2, RefreshCw, Trash2 } from 'lucide-react';
+import { CircleUser, ExternalLink, Eye, FolderKanban, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { Badge } from '@/components/ui/badge';
+import { toast } from 'sonner';
+import { SettingsOptions } from '@/components/admin/SettingsParts';
+import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
 import { Button } from '@/components/ui/button';
+import { CopyableText } from '@/components/ui/copyable-text';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 
-interface CalendarFeedItem {
+type FeedScope = 'project' | 'my_tasks' | 'assigned_and_watching';
+
+interface CalendarFeed {
     id: number;
     name: string;
-    scope: 'my_tasks' | 'project' | 'assigned_and_watching';
-    project_id: number | null;
-    token_prefix: string;
+    scope: FeedScope;
     last_accessed_at: string | null;
-    created_at: string;
 }
 
-interface CalendarConnectionItem {
-    id: number;
-    provider: 'google' | 'outlook' | 'caldav';
-    account_email: string;
-    calendar_id: string;
-    sync_direction: 'outbound' | 'inbound' | 'two_way';
-    last_synced_at: string | null;
-}
+const SCOPE_TITLE = {
+    project: 'calendarSync.scopeProject',
+    my_tasks: 'calendarSync.scopeMyTasks',
+    assigned_and_watching: 'calendarSync.scopeWatching',
+} as const;
 
+/** Hands out a private link that other calendar apps read, and lists the links already in use. */
 export function CalendarSyncDialog({
     open,
     onOpenChange,
-    projectId,
+    project,
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
-    projectId?: number;
+    project: { id: number; name: string };
 }) {
-    const { t } = useTranslation();
-    const [feeds, setFeeds] = useState<CalendarFeedItem[]>([]);
-    const [connections, setConnections] = useState<CalendarConnectionItem[]>([]);
-    const [feedName, setFeedName] = useState('');
-    const [feedScope, setFeedScope] = useState<'my_tasks' | 'project' | 'assigned_and_watching'>(
-        projectId ? 'project' : 'my_tasks',
-    );
-    const [createdFeedUrl, setCreatedFeedUrl] = useState<string | null>(null);
-    const [copied, setCopied] = useState(false);
-
-    const [provider, setProvider] = useState<'google' | 'outlook' | 'caldav'>('google');
-    const [accountEmail, setAccountEmail] = useState('');
-    const [syncDirection, setSyncDirection] = useState<'outbound' | 'inbound' | 'two_way'>('two_way');
+    const { t, locale } = useTranslation();
+    const [feeds, setFeeds] = useState<CalendarFeed[]>([]);
+    const [scope, setScope] = useState<FeedScope>('project');
+    const [createdUrl, setCreatedUrl] = useState<string | null>(null);
+    const [revoking, setRevoking] = useState<CalendarFeed | null>(null);
     const [busy, setBusy] = useState(false);
 
-    const loadAll = useCallback(async () => {
+    const loadFeeds = useCallback(async () => {
         try {
-            const [fRes, cRes] = await Promise.all([
-                fetch('/calendar/feeds', { headers: { Accept: 'application/json' } }),
-                fetch('/calendar/connections', { headers: { Accept: 'application/json' } }),
-            ]);
-            if (fRes.ok) {
-                const fData = (await fRes.json()) as { feeds?: CalendarFeedItem[] };
-                setFeeds(fData.feeds ?? []);
-            }
-            if (cRes.ok) {
-                const cData = (await cRes.json()) as { connections?: CalendarConnectionItem[] };
-                setConnections(cData.connections ?? []);
-            }
+            const res = await fetch('/calendar/feeds', { headers: { Accept: 'application/json' } });
+            if (!res.ok) throw new Error();
+            setFeeds(((await res.json()) as { feeds: CalendarFeed[] }).feeds);
         } catch {
-            // Keep dialog usable offline
+            toast.error(t('calendarSync.loadFailed'));
         }
-    }, []);
+    }, [t]);
 
     useEffect(() => {
-        if (open) void loadAll();
-    }, [open, loadAll]);
+        if (!open) return;
+        setCreatedUrl(null);
+        void loadFeeds();
+    }, [open, loadFeeds]);
 
-    const handleCreateFeed = async () => {
-        if (!feedName.trim() || busy) return;
+    const createFeed = async () => {
         setBusy(true);
         try {
             const res = await fetch('/calendar/feeds', {
                 method: 'POST',
                 headers: buildJsonHeaders(),
                 body: JSON.stringify({
-                    name: feedName.trim(),
-                    scope: feedScope,
-                    project_id: feedScope === 'project' ? projectId : null,
+                    // Calendar apps show this as the calendar's name.
+                    name: scope === 'project' ? project.name : t(SCOPE_TITLE[scope]),
+                    scope,
+                    project_id: scope === 'project' ? project.id : null,
                 }),
             });
-            if (res.ok) {
-                const data = (await res.json()) as { feed_url?: string };
-                if (data.feed_url) {
-                    setCreatedFeedUrl(`${window.location.origin}${data.feed_url}`);
-                }
-                setFeedName('');
-                await loadAll();
-            }
+            if (!res.ok) throw new Error();
+            const { feed_url } = (await res.json()) as { feed_url: string };
+            setCreatedUrl(`${window.location.origin}${feed_url}`);
+            void loadFeeds();
+        } catch {
+            toast.error(t('calendarSync.createFailed'));
         } finally {
             setBusy(false);
         }
     };
 
-    const handleRevokeFeed = async (id: number) => {
-        await fetch(`/calendar/feeds/${id}`, {
-            method: 'DELETE',
-            headers: buildJsonHeaders(),
-        });
-        await loadAll();
-    };
-
-    const handleCreateConnection = async () => {
-        if (!accountEmail.trim() || busy) return;
-        setBusy(true);
+    const revokeFeed = async (feed: CalendarFeed) => {
         try {
-            const res = await fetch('/calendar/connections', {
-                method: 'POST',
-                headers: buildJsonHeaders(),
-                body: JSON.stringify({
-                    provider,
-                    account_email: accountEmail.trim(),
-                    sync_direction: syncDirection,
-                }),
-            });
-            if (res.ok) {
-                setAccountEmail('');
-                await loadAll();
-            }
-        } finally {
-            setBusy(false);
+            const res = await fetch(`/calendar/feeds/${feed.id}`, { method: 'DELETE', headers: buildJsonHeaders() });
+            if (!res.ok) throw new Error();
+            setFeeds((current) => current.filter((item) => item.id !== feed.id));
+            // The link on screen may be the one just turned off.
+            setCreatedUrl(null);
+            toast.success(t('calendarSync.revoked'));
+        } catch {
+            toast.error(t('calendarSync.revokeFailed'));
         }
     };
 
-    const handleSyncConnection = async (id: number) => {
-        await fetch(`/calendar/connections/${id}/sync`, {
-            method: 'POST',
-            headers: buildJsonHeaders(),
-        });
-        await loadAll();
-    };
-
-    const handleDeleteConnection = async (id: number) => {
-        await fetch(`/calendar/connections/${id}`, {
-            method: 'DELETE',
-            headers: buildJsonHeaders(),
-        });
-        await loadAll();
-    };
+    const apps = createdUrl
+        ? [
+              {
+                  name: 'Google Calendar',
+                  hint: t('calendarSync.googleHint'),
+                  href: 'https://calendar.google.com/calendar/u/0/r/settings/addbyurl',
+              },
+              {
+                  name: 'Outlook',
+                  hint: t('calendarSync.outlookHint'),
+                  href: 'https://outlook.office.com/calendar/addcalendar',
+              },
+              {
+                  name: 'Apple Calendar',
+                  hint: t('calendarSync.appleHint'),
+                  href: createdUrl.replace(/^https?:/, 'webcal:'),
+              },
+          ]
+        : [];
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-xl" data-testid="calendar-sync-dialog">
-                <DialogHeader>
-                    <DialogTitle className="flex items-center gap-2 text-base">
-                        <Calendar className="h-4 w-4 text-[var(--accent-primary)]" />
-                        <span>{t('calendarSync.title')}</span>
-                    </DialogTitle>
-                    <DialogDescription>{t('calendarSync.description')}</DialogDescription>
-                </DialogHeader>
+        <>
+            <Dialog open={open} onOpenChange={onOpenChange}>
+                <DialogContent className="max-w-lg" data-testid="calendar-sync-dialog">
+                    <DialogHeader>
+                        <DialogTitle>{t(createdUrl ? 'calendarSync.readyTitle' : 'calendarSync.title')}</DialogTitle>
+                        <DialogDescription>
+                            {t(createdUrl ? 'calendarSync.readyDescription' : 'calendarSync.description')}
+                        </DialogDescription>
+                    </DialogHeader>
 
-                <div className="space-y-5 max-h-[70vh] overflow-y-auto pr-1">
-                    <section className="space-y-2.5">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                            {t('calendarSync.icalFeedsTitle')}
-                        </h3>
-                        <div className="grid gap-2 sm:grid-cols-3">
-                            <Input
-                                value={feedName}
-                                onChange={(e) => setFeedName(e.target.value)}
-                                placeholder={t('calendarSync.feedNamePlaceholder')}
-                                className="h-8 text-xs"
-                            />
-                            <Select
-                                value={feedScope}
-                                onValueChange={(v) =>
-                                    setFeedScope(v as 'my_tasks' | 'project' | 'assigned_and_watching')
-                                }
-                            >
-                                <SelectTrigger className="h-8 text-xs">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="my_tasks">{t('calendarSync.scopeMyTasks')}</SelectItem>
-                                    <SelectItem value="assigned_and_watching">
-                                        {t('calendarSync.scopeWatching')}
-                                    </SelectItem>
-                                    {projectId && (
-                                        <SelectItem value="project">{t('calendarSync.scopeProject')}</SelectItem>
-                                    )}
-                                </SelectContent>
-                            </Select>
+                    <div className="scrollbar-thin max-h-[65vh] space-y-5 overflow-y-auto">
+                        {createdUrl ? (
+                            <>
+                                <div className="space-y-1.5">
+                                    <CopyableText
+                                        text={createdUrl}
+                                        label={t('calendarSync.readyTitle')}
+                                        data-testid="calendar-feed-url"
+                                    />
+                                    <p className="text-xs text-[var(--text-muted)]">{t('calendarSync.keepPrivate')}</p>
+                                </div>
+                                <div className="space-y-1.5">
+                                    <ul className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-default)]">
+                                        {apps.map((app) => (
+                                            <li key={app.name} className="flex items-center gap-3 px-4 py-3">
+                                                <div className="min-w-0 flex-1">
+                                                    <p className="text-sm font-medium">{app.name}</p>
+                                                    <p className="text-xs text-[var(--text-muted)]">{app.hint}</p>
+                                                </div>
+                                                <Button asChild variant="outline" size="sm">
+                                                    <a href={app.href} target="_blank" rel="noreferrer">
+                                                        {t('calendarSync.openApp')}
+                                                        <ExternalLink className="size-3.5" />
+                                                    </a>
+                                                </Button>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                    <p className="text-xs text-[var(--text-muted)]">{t('calendarSync.reachable')}</p>
+                                </div>
+                            </>
+                        ) : (
+                            <>
+                                <div className="space-y-2">
+                                    <p className="text-sm font-medium">{t('calendarSync.scopeLabel')}</p>
+                                    <SettingsOptions<FeedScope>
+                                        label={t('calendarSync.scopeLabel')}
+                                        className="overflow-hidden rounded-lg border border-[var(--border-default)]"
+                                        value={scope}
+                                        onChange={setScope}
+                                        options={[
+                                            {
+                                                value: 'project',
+                                                icon: FolderKanban,
+                                                title: t(SCOPE_TITLE.project),
+                                                description: t('calendarSync.scopeProjectHint', {
+                                                    project: project.name,
+                                                }),
+                                                testId: 'calendar-feed-scope-project',
+                                            },
+                                            {
+                                                value: 'my_tasks',
+                                                icon: CircleUser,
+                                                title: t(SCOPE_TITLE.my_tasks),
+                                                description: t('calendarSync.scopeMyTasksHint'),
+                                                testId: 'calendar-feed-scope-my-tasks',
+                                            },
+                                            {
+                                                value: 'assigned_and_watching',
+                                                icon: Eye,
+                                                title: t(SCOPE_TITLE.assigned_and_watching),
+                                                description: t('calendarSync.scopeWatchingHint'),
+                                                testId: 'calendar-feed-scope-watching',
+                                            },
+                                        ]}
+                                    />
+                                </div>
+                                {feeds.length > 0 && (
+                                    <div className="space-y-2">
+                                        <p className="text-sm font-medium">
+                                            {t('calendarSync.activeLinks', { count: feeds.length })}
+                                        </p>
+                                        <ul className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-default)]">
+                                            {feeds.map((feed) => (
+                                                <li key={feed.id} className="flex items-center gap-3 py-2 pr-2 pl-4">
+                                                    <div className="min-w-0 flex-1">
+                                                        <p className="truncate text-sm">{feed.name}</p>
+                                                        <p className="text-xs text-[var(--text-muted)]">
+                                                            {feed.last_accessed_at
+                                                                ? t('calendarSync.lastRead', {
+                                                                      date: new Date(
+                                                                          feed.last_accessed_at,
+                                                                      ).toLocaleString(
+                                                                          locale === 'vi' ? 'vi-VN' : 'en-US',
+                                                                          { dateStyle: 'medium', timeStyle: 'short' },
+                                                                      ),
+                                                                  })
+                                                                : t('calendarSync.neverRead')}
+                                                        </p>
+                                                    </div>
+                                                    <Button
+                                                        type="button"
+                                                        size="icon"
+                                                        variant="ghost"
+                                                        className="size-8 text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                                                        title={t('calendarSync.revoke')}
+                                                        aria-label={`${t('calendarSync.revoke')}: ${feed.name}`}
+                                                        data-testid={`calendar-feed-revoke-${feed.id}`}
+                                                        onClick={() => setRevoking(feed)}
+                                                    >
+                                                        <Trash2 className="size-4" />
+                                                    </Button>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                )}
+                            </>
+                        )}
+                    </div>
+
+                    <div className="flex justify-end pt-5">
+                        {createdUrl ? (
+                            <Button type="button" onClick={() => onOpenChange(false)}>
+                                {t('calendarSync.done')}
+                            </Button>
+                        ) : (
                             <Button
                                 type="button"
-                                size="sm"
-                                className="h-8 text-xs"
-                                disabled={busy || !feedName.trim()}
-                                onClick={() => void handleCreateFeed()}
+                                disabled={busy}
+                                data-testid="calendar-feed-create"
+                                onClick={() => void createFeed()}
                             >
-                                <Link2 className="mr-1.5 h-3.5 w-3.5" />
                                 {t('calendarSync.generateFeed')}
                             </Button>
-                        </div>
-
-                        {createdFeedUrl && (
-                            <div className="flex items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 p-2 text-xs">
-                                <code className="flex-1 truncate font-mono text-[11px]">{createdFeedUrl}</code>
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    className="h-7 px-2 text-[11px]"
-                                    onClick={() => {
-                                        void navigator.clipboard?.writeText(createdFeedUrl);
-                                        setCopied(true);
-                                        setTimeout(() => setCopied(false), 1800);
-                                    }}
-                                >
-                                    {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                                </Button>
-                            </div>
                         )}
-
-                        <div className="space-y-1.5">
-                            {feeds.map((feed) => (
-                                <div
-                                    key={feed.id}
-                                    className="flex items-center justify-between rounded border border-[var(--border-subtle)] px-2.5 py-1.5 text-xs"
-                                >
-                                    <div className="min-w-0">
-                                        <p className="font-medium truncate">{feed.name}</p>
-                                        <p className="text-[11px] text-[var(--text-muted)]">
-                                            {feed.scope} · {feed.token_prefix}…
-                                        </p>
-                                    </div>
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="ghost"
-                                        className="h-7 px-2 text-[var(--danger-fg)]"
-                                        onClick={() => void handleRevokeFeed(feed.id)}
-                                    >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                    </Button>
-                                </div>
-                            ))}
-                        </div>
-                    </section>
-
-                    <section className="space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                            {t('calendarSync.externalConnectionsTitle')}
-                        </h3>
-                        <div className="grid gap-2 sm:grid-cols-4">
-                            <Select
-                                value={provider}
-                                onValueChange={(v) => setProvider(v as 'google' | 'outlook' | 'caldav')}
-                            >
-                                <SelectTrigger className="h-8 text-xs">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="google">Google Calendar</SelectItem>
-                                    <SelectItem value="outlook">Outlook / M365</SelectItem>
-                                    <SelectItem value="caldav">CalDAV</SelectItem>
-                                </SelectContent>
-                            </Select>
-                            <Input
-                                value={accountEmail}
-                                onChange={(e) => setAccountEmail(e.target.value)}
-                                placeholder="name@company.com"
-                                className="h-8 text-xs sm:col-span-2"
-                            />
-                            <Select
-                                value={syncDirection}
-                                onValueChange={(v) => setSyncDirection(v as 'outbound' | 'inbound' | 'two_way')}
-                            >
-                                <SelectTrigger className="h-8 text-xs">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="two_way">{t('calendarSync.twoWay')}</SelectItem>
-                                    <SelectItem value="outbound">{t('calendarSync.outbound')}</SelectItem>
-                                    <SelectItem value="inbound">{t('calendarSync.inbound')}</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        <div className="flex justify-end">
-                            <Button
-                                type="button"
-                                size="sm"
-                                className="h-8 text-xs"
-                                disabled={busy || !accountEmail.trim()}
-                                onClick={() => void handleCreateConnection()}
-                            >
-                                {t('calendarSync.connectAccount')}
-                            </Button>
-                        </div>
-
-                        <div className="space-y-1.5">
-                            {connections.map((conn) => (
-                                <div
-                                    key={conn.id}
-                                    className="flex items-center justify-between rounded border border-[var(--border-subtle)] px-2.5 py-1.5 text-xs"
-                                >
-                                    <div className="min-w-0">
-                                        <div className="flex items-center gap-1.5">
-                                            <Badge variant="outline" className="text-[10px] uppercase">
-                                                {conn.provider}
-                                            </Badge>
-                                            <Label className="text-xs font-medium truncate">{conn.account_email}</Label>
-                                        </div>
-                                        <p className="text-[11px] text-[var(--text-muted)]">
-                                            {conn.sync_direction}
-                                            {conn.last_synced_at ? ` · ${t('calendarSync.synced')}` : ''}
-                                        </p>
-                                    </div>
-                                    <div className="flex items-center gap-1">
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            className="h-7 px-2 text-[11px]"
-                                            onClick={() => void handleSyncConnection(conn.id)}
-                                        >
-                                            <RefreshCw className="h-3 w-3 mr-1" />
-                                            {t('calendarSync.syncNow')}
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="ghost"
-                                            className="h-7 px-2 text-[var(--danger-fg)]"
-                                            onClick={() => void handleDeleteConnection(conn.id)}
-                                        >
-                                            <Trash2 className="h-3.5 w-3.5" />
-                                        </Button>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </section>
-                </div>
-            </DialogContent>
-        </Dialog>
+                    </div>
+                </DialogContent>
+            </Dialog>
+            <ConfirmDialog
+                open={revoking !== null}
+                onOpenChange={(next) => !next && setRevoking(null)}
+                title={t('calendarSync.revokeTitle', { name: revoking?.name ?? '' })}
+                description={t('calendarSync.revokeDescription')}
+                confirmLabel={t('calendarSync.revoke')}
+                cancelLabel={t('common.cancel')}
+                destructive
+                onConfirm={() => revoking && void revokeFeed(revoking)}
+            />
+        </>
     );
 }

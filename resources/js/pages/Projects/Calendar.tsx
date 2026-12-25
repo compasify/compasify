@@ -1439,7 +1439,7 @@ function CalendarView({
                     </form>
                 </DialogContent>
             </Dialog>
-            <CalendarSyncDialog open={syncDialogOpen} onOpenChange={setSyncDialogOpen} projectId={project.id} />
+            <CalendarSyncDialog open={syncDialogOpen} onOpenChange={setSyncDialogOpen} project={project} />
         </ProjectLayout>
     );
 }

@@ -228,6 +228,11 @@ async fn private_revocable_ical_feeds_and_external_calendar_connections_work(app
     assert!(ics_body.contains("BEGIN:VEVENT"));
     assert!(ics_body.contains("VEL-1 Ship Q3 milestone"));
     assert!(ics_body.contains("DTSTART;VALUE=DATE:20260815"));
+    // Calendar apps need a full address to open the issue, and a timestamp on every event.
+    let app_url = laravel::config().app.url.trim_end_matches('/').to_owned();
+    assert!(ics_body.contains(&format!("URL:{app_url}/browse/VEL-1\r\n")));
+    let stamp = ics_body.lines().find_map(|line| line.strip_prefix("DTSTAMP:")).unwrap();
+    assert!(stamp.len() == 16 && stamp.ends_with('Z'), "{stamp}");
 
     // 3. Revoke token -> feed immediately returns 404
     app.delete(format!("/calendar/feeds/{feed_id}"))

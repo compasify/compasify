@@ -257,6 +257,8 @@ pub async fn serve_ical(Params(raw_param): Params<String>) -> laravel::Result<Re
     );
     ics.push_str(&format!("X-WR-CALNAME:{}\r\n", escape_ical(&feed.name)));
 
+    let cfg = laravel::config();
+    let app_url = cfg.app.url.trim_end_matches('/');
     for issue in visible {
         let Some(anchor) = issue.due_date.or(issue.start_date) else {
             continue;
@@ -266,6 +268,8 @@ pub async fn serve_ical(Params(raw_param): Params<String>) -> laravel::Result<Re
 
         ics.push_str("BEGIN:VEVENT\r\n");
         ics.push_str(&format!("UID:issue-{}@compasify.local\r\n", issue.id));
+        // RFC 5545 requires it on every event, and strict apps reject the feed without it.
+        ics.push_str(&format!("DTSTAMP:{}\r\n", issue.updated_at.strftime("%Y%m%dT%H%M%SZ")));
         ics.push_str(&format!("DTSTART;VALUE=DATE:{}\r\n", format_ical_date(start)));
         ics.push_str(&format!("DTEND;VALUE=DATE:{}\r\n", format_ical_date(end_exclusive)));
         ics.push_str(&format!(
@@ -273,7 +277,7 @@ pub async fn serve_ical(Params(raw_param): Params<String>) -> laravel::Result<Re
             escape_ical(&issue.key),
             escape_ical(&issue.summary)
         ));
-        ics.push_str(&format!("URL:/browse/{}\r\n", issue.key));
+        ics.push_str(&format!("URL:{app_url}/browse/{}\r\n", issue.key));
         ics.push_str("END:VEVENT\r\n");
     }
 
