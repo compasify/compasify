@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type { BoardColumnAxis, BoardIssueDto, BoardMetadata } from '@/types/board';
+import { BatchedCards } from './cardBatches';
 
 interface ActionBucket {
     id: number | null;
@@ -118,32 +119,33 @@ export function ActionBoardView({ boardId, axis, issues, metadata, canEdit }: Ac
                             </Badge>
                         </div>
                         <div className="min-h-16 space-y-2">
-                            {bucket.issues.map((iss) => (
-                                <div
-                                    key={iss.id}
-                                    draggable={canEdit}
-                                    onDragStart={(e) => {
-                                        setDraggingId(iss.id);
-                                        e.dataTransfer.setData('text/plain', String(iss.id));
-                                    }}
-                                    className={`rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-xs ${
-                                        canEdit ? 'cursor-grab' : ''
-                                    } ${movingId === iss.id ? 'opacity-50' : ''}`}
-                                >
-                                    <div className="flex items-center justify-between gap-1.5">
-                                        <Link
-                                            href={`/browse/${iss.key}`}
-                                            className="font-mono font-semibold text-[var(--accent-fg)] hover:underline"
-                                        >
-                                            {iss.key}
-                                        </Link>
-                                        <Badge variant="outline" className="text-[10px]">
-                                            {iss.status.name}
-                                        </Badge>
+                            <BatchedCards issues={bucket.issues}>
+                                {(iss) => (
+                                    <div
+                                        draggable={canEdit}
+                                        onDragStart={(e) => {
+                                            setDraggingId(iss.id);
+                                            e.dataTransfer.setData('text/plain', String(iss.id));
+                                        }}
+                                        className={`rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-xs ${
+                                            canEdit ? 'cursor-grab' : ''
+                                        } ${movingId === iss.id ? 'opacity-50' : ''}`}
+                                    >
+                                        <div className="flex items-center justify-between gap-1.5">
+                                            <Link
+                                                href={`/browse/${iss.key}`}
+                                                className="font-mono font-semibold text-[var(--accent-fg)] hover:underline"
+                                            >
+                                                {iss.key}
+                                            </Link>
+                                            <Badge variant="outline" className="text-[10px]">
+                                                {iss.status.name}
+                                            </Badge>
+                                        </div>
+                                        <p className="mt-1 line-clamp-2 text-[var(--text-primary)]">{iss.summary}</p>
                                     </div>
-                                    <p className="mt-1 line-clamp-2 text-[var(--text-primary)]">{iss.summary}</p>
-                                </div>
-                            ))}
+                                )}
+                            </BatchedCards>
                         </div>
                     </div>
                 ))}

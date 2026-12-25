@@ -37,6 +37,7 @@ import { useTranslation } from '@/i18n';
 import type { BoardColumnDto, BoardIssueDto, ExtendedBoardCardLayout } from '@/types/board';
 import type { IssueTypeDto } from '@/types/issue';
 import type { BoardScrollMode } from './boardView';
+import { COLUMN_CARD_BATCH, LANE_CARD_BATCH, NextCardBatch, useCardBatches } from './cardBatches';
 import { IssueCard, type IssueCardActions } from './IssueCard';
 
 export type ColumnMenuAction = 'setLimit' | 'moveLeft' | 'moveRight' | 'delete';
@@ -324,6 +325,9 @@ export function BoardColumn({
     const [onHoldExpanded, setOnHoldExpanded] = useState(true);
     const activeIssues = issues.filter((i) => !i.is_on_hold);
     const onHoldIssues = issues.filter((i) => i.is_on_hold);
+    const batch = detached ? LANE_CARD_BATCH : COLUMN_CARD_BATCH;
+    const activeCards = useCardBatches(activeIssues, batch);
+    const onHoldCards = useCardBatches(onHoldIssues, batch);
 
     const { setNodeRef, isOver } = useDroppable({
         id: droppableId,
@@ -349,7 +353,10 @@ export function BoardColumn({
                 scrollMode === 'column' ? 'min-h-0 max-h-full overflow-hidden' : ''
             } ${tone}`}
         >
-            <SortableContext items={issues.map(sortableIdFor)} strategy={verticalListSortingStrategy}>
+            <SortableContext
+                items={[...activeCards.shown, ...onHoldCards.shown].map(sortableIdFor)}
+                strategy={verticalListSortingStrategy}
+            >
                 <div
                     ref={setNodeRef}
                     className={`flex flex-1 flex-col ${collapsed ? 'min-h-24 items-center' : 'min-h-16'} ${
@@ -367,7 +374,7 @@ export function BoardColumn({
                         </span>
                     )}
                     {!collapsed &&
-                        activeIssues.map((issue) => (
+                        activeCards.shown.map((issue) => (
                             <IssueCard
                                 key={sortableIdFor(issue)}
                                 sortableId={sortableIdFor(issue)}
@@ -378,6 +385,9 @@ export function BoardColumn({
                                 actions={cardActions}
                             />
                         ))}
+                    {!collapsed && activeCards.hasMore && (
+                        <NextCardBatch limit={activeCards.limit} onReach={activeCards.showMore} />
+                    )}
                     {!collapsed && onHoldIssues.length > 0 && (
                         <div
                             data-testid={`board-column-on-hold-${column.id}`}
@@ -400,7 +410,7 @@ export function BoardColumn({
                             </button>
                             {onHoldExpanded && (
                                 <div className="flex flex-col gap-1.5">
-                                    {onHoldIssues.map((issue) => (
+                                    {onHoldCards.shown.map((issue) => (
                                         <IssueCard
                                             key={sortableIdFor(issue)}
                                             sortableId={sortableIdFor(issue)}
@@ -411,6 +421,9 @@ export function BoardColumn({
                                             actions={cardActions}
                                         />
                                     ))}
+                                    {onHoldCards.hasMore && (
+                                        <NextCardBatch limit={onHoldCards.limit} onReach={onHoldCards.showMore} />
+                                    )}
                                 </div>
                             )}
                         </div>
