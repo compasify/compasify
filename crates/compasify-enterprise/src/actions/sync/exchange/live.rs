@@ -560,17 +560,21 @@ pub async fn cycle(actor: Actor, id: i64, generation: i64) -> laravel::Result<Va
                 pulled_comments += 1;
             }
 
-            // 4. Identify new local Compasify comments to push outbound
+            // 4. Identify new local Compasify comments to push outbound. Notes sent to Redmine are public there,
+            // so internal comments stay here.
             let issue_id_i64 = baseline.issue_id;
             #[derive(db::FromRow)]
             struct LocalCommentRow {
                 id: i64,
                 body_text: String,
             }
-            let local_comments =
-                db::query!("SELECT id, body_text FROM comments WHERE issue_id = {issue_id_i64} ORDER BY id ASC")
-                    .select_as::<LocalCommentRow>()
-                    .await?;
+            let local_comments = db::query!(
+                "SELECT id, body_text FROM comments
+                     WHERE issue_id = {issue_id_i64} AND NOT is_internal
+                     ORDER BY id ASC"
+            )
+            .select_as::<LocalCommentRow>()
+            .await?;
             let mut new_comments = Vec::new();
             for c in local_comments {
                 if !synced_comments.contains(&c.id) && !c.body_text.trim().is_empty() {

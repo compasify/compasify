@@ -516,6 +516,14 @@ async fn live_redmine_deep_import_extras_and_bidirectional_sync() -> laravel::Re
             body_text: "Outbound note from Compasify",
         })
         .await?;
+        create!(Comment {
+            issue_id: issue.id,
+            author_id: owner.id,
+            body_json: json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Internal only"}]}]}),
+            body_text: "Internal only",
+            is_internal: true,
+        })
+        .await?;
 
         app.post(format!("/admin/sync/redmine/{conn_id}/cycle"))
             .acting_as(&owner)
@@ -527,6 +535,9 @@ async fn live_redmine_deep_import_extras_and_bidirectional_sync() -> laravel::Re
             let st = mock.state.lock().unwrap();
             assert_eq!(st.subject, "Updated From Compasify");
             assert!(st.puts.len() >= 2);
+            let sent = json!(st.puts).to_string();
+            assert!(sent.contains("Outbound note from Compasify"));
+            assert!(!sent.contains("Internal only"), "internal comments must stay in Compasify");
         }
 
         // Second cycle must NOT echo back our outbound comment
