@@ -1,7 +1,23 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
+import { EmptyState } from '@/components/empty/EmptyState';
+import type { IssueMenuOptions, IssueMenuPermissions } from '@/components/issues/IssueActionMenu';
+import { openIssuePreview } from '@/components/issues/ProjectIssuePreview';
+import { useIssueActionMenu } from '@/components/issues/useIssueActionMenu';
+import {
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuSub,
+    DropdownMenuSubContent,
+    DropdownMenuSubTrigger,
+} from '@/components/ui/dropdown-menu';
+import { childIssueTypeId } from '@/lib/project-issue-types';
+import type { SharedPageProps } from '@/types/auth';
+import type { BoardMetadata } from '@/types/board';
+import type { TableIssueRowDto } from '@/types/views';
 import { TableCreateRow } from '@/components/issues/TableCreateRow';
 import type { IssueTypeDto } from '@/types/issue';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { toast } from 'sonner';
 import {
     Gantt,
@@ -41,6 +57,7 @@ import { buildJsonHeaders } from '@/lib/http';
 import { calculate } from '@/lib/views/planningEngine';
 import { timelineDaysOff } from '@/lib/views/portfolio';
 import {
+    clickedDateRange,
     dateChanges,
     day,
     formatDependencyLabel,
@@ -51,6 +68,8 @@ import {
     type AutoShiftMode,
     type BaselineRow,
     type DateAction,
+    type Dependency,
+    type OutlineTask,
     type Explanation,
     type JournalSnapshotRow,
     type PlanningData,
@@ -83,14 +102,32 @@ interface Props {
     project: Project;
     schedule: TimelineData;
     creationTypes?: IssueTypeDto[];
+    menu?: {
+        permissions: IssueMenuPermissions;
+        options: Omit<IssueMenuOptions, 'epics'> &
+            Pick<BoardMetadata, 'resolutions' | 'teams'> & { issueTypes: IssueTypeDto[] };
+    } | null;
 }
+
+const NO_PERMISSIONS: IssueMenuPermissions = {
+    canCreate: false,
+    canEdit: false,
+    canTransition: false,
+    canAssign: false,
+    canDelete: false,
+    canLink: false,
+    canComment: false,
+    canWork: false,
+    canManageSprints: false,
+};
 
 export default function Timeline(props: Props) {
     const { scope } = useProjectViewPreferences(props.project.id, 'timeline');
     return <TimelineView key={`${props.project.id}:${props.schedule.plan?.id ?? scope}`} {...props} />;
 }
 
-function TimelineView({ project, schedule, creationTypes = [] }: Props) {
+function TimelineView({ project, schedule, creationTypes = [], menu }: Props) {
+    const currentUserId = usePage<SharedPageProps>().props.auth?.user?.id ?? null;
     const { t } = useTranslation();
     const search = useProjectSearch();
     const { plan, tasks, links, today } = schedule;
@@ -144,6 +181,12 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
     const [settings, setSettings] = useState(false);
     const [exchange, setExchange] = useState(false);
     const filter = useProjectIssueFilter(project.id, !plan);
+    const { byId: loadedIssues, ready: issuesReady, refresh: refreshIssues } = filter;
+    useEffect(() => {
+        if (issuesReady && tasks.some((task) => !loadedIssues.has(task.id))) refreshIssues();
+        // Only a new task list can bring issues that are not loaded yet.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tasks]);
     const matching = useMemo(() => new Set(filter.matches.map((row) => row.id)), [filter.matches]);
     const [slot, setSlot] = useState(0);
     const [filters, setFilters] = useState<Filters>({ teams: [], releases: [], epics: [], ...plan?.filters });
@@ -174,6 +217,7 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
         schedule.schedulingConfig?.autoShiftMode ?? 'manual_warning',
     );
     const [pending, setPending] = useState(false);
+    const [removing, setRemoving] = useState<Dependency | null>(null);
     const original = useMemo(() => outline(tasks), [tasks]);
     const rows = useMemo(() => original.map((r) => ({ ...r, ...scenario?.[r.id] })), [original, scenario]);
     const activeRows = useMemo(() => rows.filter((r) => !r.isInactive), [rows]);
@@ -309,7 +353,7 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
         return [...byIssue.values()];
     }, [commitSourceKind, autoShiftProposed, changes, rowsByUid, scenario, original]);
     async function mutate(path: string, method: string, body: object) {
-        if (pending || scenario || (plan && !plan.owner)) return;
+        if (pending || scenario || (plan && !plan.owner)) return false;
         setPending(true);
         try {
             const response = await fetch(path, { method, headers: buildJsonHeaders(), body: JSON.stringify(body) });
@@ -319,9 +363,11 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                 toast.error(message);
             }
             router.reload({ only: ['schedule'], onFinish: () => setPending(false) });
+            return response.ok;
         } catch (e) {
             setPending(false);
             toast.error(String(e));
+            return false;
         }
     }
     function change(id: number, dates: TaskDates, action: DateAction) {
@@ -379,7 +425,17 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                 }
             }
         }
-        void mutate(`/issues/${id}`, 'PATCH', patch);
+        void mutate(`/issues/${id}`, 'PATCH', patch).then((saved) => {
+            if (!saved) return;
+            toast.success(t('planning.datesChanged', { key: task.key }), {
+                duration: 8000,
+                action: {
+                    label: t('planning.undo'),
+                    onClick: () =>
+                        void mutate(`/issues/${id}`, 'PATCH', { start_date: task.start, due_date: task.end }),
+                },
+            });
+        });
     }
     async function connect(from: number, to: number) {
         try {
@@ -394,6 +450,83 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
         } catch (e) {
             toast.error(String(e));
         }
+    }
+    const { openMenu, menu: issueMenu } = useIssueActionMenu<TableIssueRowDto>({
+        projectId: project.id,
+        permissions: menu?.permissions ?? NO_PERMISSIONS,
+        options: {
+            users: menu?.options.users ?? [],
+            priorities: menu?.options.priorities ?? [],
+            labels: menu?.options.labels ?? [],
+            sprints: menu?.options.sprints ?? [],
+            epics: original.filter((row) => row.epic),
+        },
+        screenFields: { resolutions: menu?.options.resolutions ?? [], teams: menu?.options.teams ?? [] },
+        currentUserId,
+        childTypeFor: (issue) => childIssueTypeId(menu?.options.issueTypes ?? [], issue.issue_type),
+        onChanged: () => {
+            filter.refresh();
+            router.reload({ only: ['schedule'] });
+        },
+        onAction: (issue, action) => {
+            if (action.type !== 'open' && action.type !== 'detail') return false;
+            const fullUrl = `/browse/${issue.key}`;
+            if (action.type === 'open' && preferences.issueMode === 'page') router.visit(fullUrl);
+            else openIssuePreview({ id: issue.id, fullUrl, action: action.type === 'detail' ? action.action : null });
+            return true;
+        },
+    });
+    function openRowMenu(event: MouseEvent<HTMLElement>, row: OutlineTask) {
+        const issue = filter.byId.get(row.id);
+        if (!issue) return;
+        const from = row.start ?? row.end;
+        const length = from ? day(row.end ?? from) - day(from) : 0;
+        const moveTo = (first: number) =>
+            change(
+                row.id,
+                from ? { start: iso(first), end: iso(first + length) } : clickedDateRange(first, scale),
+                'move',
+            );
+        openMenu(event, issue, {
+            boardHref: `${base}/board?q=${encodeURIComponent(row.key)}`,
+            extra: (
+                <>
+                    {row.edit && !pending && (
+                        <DropdownMenuSub>
+                            <DropdownMenuSubTrigger data-testid="timeline-menu-dates">
+                                {t(from ? 'views.calendar.reschedule' : 'planning.setDates')}
+                            </DropdownMenuSubTrigger>
+                            <DropdownMenuSubContent>
+                                <DropdownMenuItem onSelect={() => moveTo(day(today))}>
+                                    {t('views.calendar.moveToToday')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => moveTo(day(today) + 1)}>
+                                    {t('views.calendar.moveToTomorrow')}
+                                </DropdownMenuItem>
+                                {from && (
+                                    <>
+                                        <DropdownMenuItem onSelect={() => moveTo(day(from) + 7)}>
+                                            {t('views.calendar.moveOneWeek')}
+                                        </DropdownMenuItem>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                            onSelect={() => change(row.id, { start: null, end: null }, 'move')}
+                                        >
+                                            {t('planning.clearDates')}
+                                        </DropdownMenuItem>
+                                    </>
+                                )}
+                            </DropdownMenuSubContent>
+                        </DropdownMenuSub>
+                    )}
+                    {result && index.has(row.id) && (
+                        <DropdownMenuItem onSelect={() => void explain(row.id)}>
+                            {t('planning.explain')}
+                        </DropdownMenuItem>
+                    )}
+                </>
+            ),
+        });
     }
     const baseline = new Map(schedule.baselines.filter((b) => b.slot === slot).map((b) => [b.id, b]));
     const path = new Set<number>();
@@ -481,9 +614,9 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
         URL.revokeObjectURL(url);
     }
     return (
-        <ProjectLayout project={project} wide tabs activeTab={plan ? 'plan' : 'timeline'}>
+        <ProjectLayout project={project} wide fitViewport tabs activeTab={plan ? 'plan' : 'timeline'}>
             <Head title={plan?.name ?? t('projects.views.timeline')} />
-            <section className="min-w-0 space-y-3 text-sm">
+            <section className="scrollbar-thin -mx-1 -mt-1 flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-1 pt-1 text-sm">
                 <div className="flex flex-wrap items-center gap-1.5">
                     {plan && <h2 className="text-lg font-semibold">{plan.name}</h2>}
                     {plan || filter.failed ? (
@@ -498,6 +631,30 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                         </span>
                     )}
                     <div className="ml-auto flex items-center gap-1.5">
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            data-testid="timeline-today-btn"
+                            onClick={() => setTodayRequest((n) => n + 1)}
+                        >
+                            {t('views.calendar.today')}
+                        </Button>
+                        <Select value={scale} onValueChange={(next) => changeScale(next as Scale)}>
+                            <SelectTrigger
+                                className="h-8 w-24 text-xs"
+                                aria-label={t('planning.scale')}
+                                data-testid="timeline-scale-select"
+                            >
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {(['day', 'week', 'month', 'quarter'] as const).map((s) => (
+                                    <SelectItem key={s} value={s}>
+                                        {t(`planning.${s}`)}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
                         <ViewSettingsPanel
                             testId="timeline-view-settings-btn"
                             onReset={
@@ -744,65 +901,65 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                                 )}
                             </div>
                         </ViewSettingsPanel>
-                    </div>
-                    <Popover>
-                        <Tooltip delayDuration={200}>
-                            <TooltipTrigger asChild>
-                                <PopoverTrigger asChild>
-                                    <Button
-                                        className="size-8"
-                                        size="icon"
-                                        variant="outline"
-                                        aria-label={t('projectUi.actions')}
-                                        data-testid="timeline-more-btn"
-                                    >
-                                        <Ellipsis />
-                                    </Button>
-                                </PopoverTrigger>
-                            </TooltipTrigger>
-                            <TooltipContent>{t('projectUi.actions')}</TooltipContent>
-                        </Tooltip>
-                        <PopoverContent align="end" className="grid w-56 gap-0.5 p-1.5">
-                            <Button variant="ghost" size="sm" className="h-8 justify-start gap-2 text-xs" asChild>
-                                <Link href={`${base}/plans`}>
-                                    <FolderKanban className="size-3.5 text-[var(--text-muted)]" />
-                                    {t('planning.portfolio')}
-                                </Link>
-                            </Button>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-8 justify-start gap-2 text-xs"
-                                data-testid="timeline-export-csv"
-                                onClick={downloadCsv}
-                            >
-                                <FileSpreadsheet className="size-3.5 text-[var(--text-muted)]" />
-                                {t('planning.exportCsv')}
-                            </Button>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-8 justify-start gap-2 text-xs"
-                                data-testid="timeline-export-json"
-                                onClick={download}
-                            >
-                                <Download className="size-3.5 text-[var(--text-muted)]" />
-                                {t('planning.export')}
-                            </Button>
-                            {!plan && (
+                        <Popover>
+                            <Tooltip delayDuration={200}>
+                                <TooltipTrigger asChild>
+                                    <PopoverTrigger asChild>
+                                        <Button
+                                            className="size-8"
+                                            size="icon"
+                                            variant="outline"
+                                            aria-label={t('projectUi.actions')}
+                                            data-testid="timeline-more-btn"
+                                        >
+                                            <Ellipsis />
+                                        </Button>
+                                    </PopoverTrigger>
+                                </TooltipTrigger>
+                                <TooltipContent>{t('projectUi.actions')}</TooltipContent>
+                            </Tooltip>
+                            <PopoverContent align="end" className="grid w-56 gap-0.5 p-1.5">
+                                <Button variant="ghost" size="sm" className="h-8 justify-start gap-2 text-xs" asChild>
+                                    <Link href={`${base}/plans`}>
+                                        <FolderKanban className="size-3.5 text-[var(--text-muted)]" />
+                                        {t('planning.portfolio')}
+                                    </Link>
+                                </Button>
                                 <Button
                                     variant="ghost"
                                     size="sm"
                                     className="h-8 justify-start gap-2 text-xs"
-                                    aria-pressed={exchange}
-                                    onClick={() => setExchange(!exchange)}
+                                    data-testid="timeline-export-csv"
+                                    onClick={downloadCsv}
                                 >
-                                    <ArrowLeftRight className="size-3.5 text-[var(--text-muted)]" />
-                                    {t('projectUi.exchange')}
+                                    <FileSpreadsheet className="size-3.5 text-[var(--text-muted)]" />
+                                    {t('planning.exportCsv')}
                                 </Button>
-                            )}
-                        </PopoverContent>
-                    </Popover>
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-8 justify-start gap-2 text-xs"
+                                    data-testid="timeline-export-json"
+                                    onClick={download}
+                                >
+                                    <Download className="size-3.5 text-[var(--text-muted)]" />
+                                    {t('planning.export')}
+                                </Button>
+                                {!plan && (
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-8 justify-start gap-2 text-xs"
+                                        aria-pressed={exchange}
+                                        onClick={() => setExchange(!exchange)}
+                                    >
+                                        <ArrowLeftRight className="size-3.5 text-[var(--text-muted)]" />
+                                        {t('projectUi.exchange')}
+                                    </Button>
+                                )}
+                            </PopoverContent>
+                        </Popover>
+                    </div>
                 </div>
                 {filter.failed && <p role="alert">{t('projectUi.filterError')}</p>}
                 {!plan && exchange && (
@@ -974,69 +1131,75 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                         />
                     </>
                 )}
-                <div className="relative">
-                    <Gantt
-                        items={filter.byId}
-                        todayRequest={todayRequest}
-                        rows={visible}
-                        today={today}
-                        scale={scale}
-                        columns={columns}
-                        daysOff={daysOff}
-                        showWeekends={timelineWeekends}
-                        colorBy={timelineColor}
-                        critical={path}
-                        baseline={baseline}
-                        journalSnapshot={journalMap}
-                        links={dependencies ? edges : []}
-                        onRemoveLink={
-                            !plan
-                                ? (edge) =>
-                                      router.delete(`/issues/${edge.from}/links/${edge.id}`, { preserveScroll: true })
-                                : undefined
-                        }
-                        canExplain={!!result}
-                        saving={pending}
-                        explaining={tip?.loading ? tip.id : undefined}
-                        onChange={change}
-                        onLink={connect}
-                        onExplain={explain}
-                    />
-                    <div
-                        role="group"
-                        aria-label={t('planning.scale')}
-                        className="mt-2 ml-auto flex w-fit max-w-full flex-wrap justify-end rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] p-1 shadow-md md:absolute md:right-3 md:bottom-5 md:z-20"
-                    >
-                        <Button variant="ghost" size="sm" onClick={() => setTodayRequest((n) => n + 1)}>
-                            {t('views.calendar.today')}
-                        </Button>
-                        {(['day', 'week', 'month', 'quarter'] as const).map((s) => (
-                            <Button
-                                key={s}
-                                variant="ghost"
-                                size="sm"
-                                aria-pressed={s === scale}
-                                className="aria-pressed:bg-[var(--accent-subtle)] aria-pressed:text-[var(--accent-fg)]"
-                                onClick={() => changeScale(s)}
-                            >
-                                {t(`planning.${s}`)}
-                            </Button>
+                <div className="flex min-h-72 flex-1 flex-col overflow-hidden rounded-md border border-[var(--border-default)]">
+                    {visible.length > 0 ? (
+                        <Gantt
+                            items={filter.byId}
+                            todayRequest={todayRequest}
+                            rows={visible}
+                            today={today}
+                            scale={scale}
+                            columns={columns}
+                            daysOff={daysOff}
+                            showWeekends={timelineWeekends}
+                            colorBy={timelineColor}
+                            critical={path}
+                            baseline={baseline}
+                            journalSnapshot={journalMap}
+                            links={dependencies ? edges : []}
+                            onRemoveLink={
+                                !scenario && (!plan || plan.owner) && rows.some((row) => row.link)
+                                    ? setRemoving
+                                    : undefined
+                            }
+                            canExplain={!!result}
+                            saving={pending}
+                            explaining={tip?.loading ? tip.id : undefined}
+                            onChange={change}
+                            onLink={connect}
+                            onExplain={explain}
+                            onOpenMenu={menu && filter.ready && !filter.failed ? openRowMenu : undefined}
+                        />
+                    ) : (
+                        <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto">
+                            <EmptyState
+                                variant={rows.length ? 'filters' : 'generic'}
+                                title={t(rows.length ? 'common.noResults' : 'planning.empty')}
+                                description={t(rows.length ? 'planning.noMatchesDesc' : 'planning.emptyDesc')}
+                            />
+                        </div>
+                    )}
+                    {!plan && !scenario && creationTypes.length > 0 && (
+                        <TableCreateRow projectId={project.id} issueTypes={creationTypes} disabled={pending} />
+                    )}
+                </div>
+                {issueMenu}
+                <ConfirmDialog
+                    open={!!removing}
+                    onOpenChange={(open) => !open && setRemoving(null)}
+                    title={t('planning.removeLinkTitle')}
+                    description={t('planning.removeLinkDesc', {
+                        from: rowsById.get(removing?.from ?? 0)?.key ?? '',
+                        to: rowsById.get(removing?.to ?? 0)?.key ?? '',
+                    })}
+                    confirmLabel={t('common.remove')}
+                    cancelLabel={t('common.cancel')}
+                    destructive
+                    onConfirm={() => {
+                        if (removing) void mutate(`/issues/${removing.from}/links`, 'DELETE', { link_id: removing.id });
+                        setRemoving(null);
+                    }}
+                />
+                {changes.length > 0 && (
+                    <div className="scrollbar-thin max-h-28 shrink-0 overflow-y-auto">
+                        {changes.map((c) => (
+                            <p key={c.task} className="text-xs">
+                                {rowsByUid.get(c.task)?.key}: {c.before?.start} – {c.before?.finish} → {c.after?.start}{' '}
+                                – {c.after?.finish}
+                            </p>
                         ))}
                     </div>
-                </div>
-                {visible.some((row) => row.edit) && (
-                    <p className="text-xs text-[var(--text-muted)]">{t('projectScheduling.timelineSelectRange')}</p>
                 )}
-                {!visible.length && <p>{t(rows.length ? 'common.noResults' : 'planning.empty')}</p>}
-                {!plan && !scenario && creationTypes.length > 0 && (
-                    <TableCreateRow projectId={project.id} issueTypes={creationTypes} disabled={pending} />
-                )}
-                {changes.map((c) => (
-                    <p key={c.task} className="text-xs">
-                        {rowsByUid.get(c.task)?.key}: {c.before?.start} – {c.before?.finish} → {c.after?.start} –{' '}
-                        {c.after?.finish}
-                    </p>
-                ))}
                 {!plan && (
                     <ScheduleCommitDialog
                         open={commitDialogOpen}
@@ -1053,31 +1216,34 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                         }}
                     />
                 )}
-                {settings &&
-                    edges.map((e) => {
-                        const from = rowsById.get(e.from),
-                            to = rowsById.get(e.to);
-                        if (!from || !to) return null;
-                        return (
-                            <div key={e.id} className="flex items-center gap-2 text-xs">
-                                <span>
-                                    {from.key} → {to.key} {formatDependencyLabel(e)}
-                                </span>
-                                {ignored.has(e) && <span className="text-rose-600">{t('planning.cycle')}</span>}
-                                {from.link && !scenario && (!plan || plan.owner) && (
-                                    <Button
-                                        size="sm"
-                                        variant="ghost"
-                                        onClick={() =>
-                                            void mutate(`/issues/${from.id}/links`, 'DELETE', { link_id: e.id })
-                                        }
-                                    >
-                                        {t('common.remove')}
-                                    </Button>
-                                )}
-                            </div>
-                        );
-                    })}
+                {settings && (
+                    <div className="scrollbar-thin max-h-40 shrink-0 overflow-y-auto">
+                        {edges.map((e) => {
+                            const from = rowsById.get(e.from),
+                                to = rowsById.get(e.to);
+                            if (!from || !to) return null;
+                            return (
+                                <div key={e.id} className="flex items-center gap-2 text-xs">
+                                    <span>
+                                        {from.key} → {to.key} {formatDependencyLabel(e)}
+                                    </span>
+                                    {ignored.has(e) && <span className="text-rose-600">{t('planning.cycle')}</span>}
+                                    {from.link && !scenario && (!plan || plan.owner) && (
+                                        <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            onClick={() =>
+                                                void mutate(`/issues/${from.id}/links`, 'DELETE', { link_id: e.id })
+                                            }
+                                        >
+                                            {t('common.remove')}
+                                        </Button>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
             </section>
         </ProjectLayout>
     );

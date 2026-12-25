@@ -4,9 +4,11 @@ use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use crate::http::handlers::issue_menu;
 use crate::models::{
-    DependencyKind, Issue, IssueLink, IssueLinkType, LagUnit, PortfolioPlan, Project, ProjectPolicy, ScheduleBaseline,
-    ScheduleCommitBatch, ScheduleImportRun, TimeBasis, User, Version, VersionStatus,
+    DependencyKind, Issue, IssueLink, IssueLinkType, IssueType, LagUnit, PortfolioPlan, Project, ProjectPolicy,
+    ScheduleBaseline, ScheduleCommitBatch, ScheduleImportRun, Sprint, SprintState, TimeBasis, User, Version,
+    VersionStatus,
 };
 use crate::services::issue_security::IssueSecurityService;
 
@@ -162,20 +164,37 @@ async fn timeline(
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(data).into_response());
     }
-    let creation_types =
-        if plan.is_none() && !project.is_archived() && user.can(ProjectPolicy::create_issues, project).await? {
-            use crate::models::IssueType;
-            IssueType::for_project(project, &[])
-                .await?
-                .into_iter()
-                .filter(|issue_type| !issue_type.is_subtask)
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
+    let open = plan.is_none() && !project.is_archived();
+    let issue_types = if open {
+        IssueType::for_project(project, &[]).await?
+    } else {
+        Vec::new()
+    };
+    let menu = if open {
+        let sprints = Sprint::query()
+            .filter(Sprint::project_id.eq(project.id) & Sprint::state.ne(SprintState::Closed))
+            .order_by(Sprint::position.asc())
+            .order_by(Sprint::id.asc())
+            .get()
+            .await?;
+        let mut options = issue_menu::options(project).await?;
+        options["sprints"] = json!(sprints);
+        options["issueTypes"] = json!(issue_types);
+        Some(json!({"permissions": issue_menu::permissions(user, project).await?, "options": options}))
+    } else {
+        None
+    };
+    let creation_types = if open && user.can(ProjectPolicy::create_issues, project).await? {
+        issue_types
+            .into_iter()
+            .filter(|issue_type| !issue_type.is_subtask)
+            .collect()
+    } else {
+        Vec::new()
+    };
     Ok(inertia::render(
         "Projects/Timeline",
-        props! {"project" => project.clone(), "schedule" => data, "creationTypes" => creation_types},
+        props! {"project" => project.clone(), "schedule" => data, "creationTypes" => creation_types, "menu" => menu},
     )
     .into_response())
 }

@@ -4,6 +4,7 @@ import {
     Archive,
     BarChart3,
     CalendarDays,
+    ChartGantt,
     ClipboardList,
     Columns3,
     DollarSign,
@@ -100,7 +101,7 @@ export const ALL_PROJECT_VIEWS: readonly ProjectViewDefinition[] = [
     {
         key: 'timeline',
         defaultLabelKey: 'projects.views.timeline',
-        icon: GitBranch,
+        icon: ChartGantt,
         href: (id) => `/projects/${id}/timeline`,
     },
     {

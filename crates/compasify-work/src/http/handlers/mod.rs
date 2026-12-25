@@ -31,6 +31,7 @@ pub mod issue_comments;
 pub mod issue_descriptions;
 pub mod issue_flags;
 pub mod issue_links;
+pub mod issue_menu;
 pub mod issue_moves;
 pub mod issue_navigator;
 pub mod issue_placements;

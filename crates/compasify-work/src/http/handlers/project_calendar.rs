@@ -7,9 +7,10 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::actions::organizations::bootstrap::ensure_organization_metadata_defaults;
+use crate::http::handlers::issue_menu;
 use crate::models::{
-    Issue, IssueType, Label, OrganizationMember, Priority, Project, ProjectPolicy, Resolution, Sprint, SprintState,
-    Status, Team, User, UserSummary, Version, VersionStatus,
+    Issue, IssueType, Label, Priority, Project, ProjectPolicy, Sprint, SprintState, Status, User, UserSummary, Version,
+    VersionStatus,
 };
 use crate::services::issue_security::IssueSecurityService;
 
@@ -340,64 +341,15 @@ pub async fn show(
         .order_by(Status::id)
         .get()
         .await?;
-    let priorities = Priority::query()
-        .filter(Priority::organization_id.eq(project.organization_id))
-        .order_by(Priority::rank)
-        .get()
-        .await?;
-    let resolutions = Resolution::query()
-        .filter(Resolution::organization_id.eq(project.organization_id))
-        .order_by(Resolution::id)
-        .get()
-        .await?;
-    let teams = Team::query()
-        .filter(Team::organization_id.eq(project.organization_id))
-        .order_by(Team::name)
-        .get()
-        .await?;
-    let labels = Label::query()
-        .filter(Label::organization_id.eq(project.organization_id))
-        .order_by(Label::name)
-        .get()
-        .await?;
-
-    let org_members = OrganizationMember::query()
-        .filter(OrganizationMember::organization_id.eq(project.organization_id))
-        .with(OrganizationMember::user)
-        .get()
-        .await?;
-    let mut users: Vec<UserSummary> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
-    let mut seen_users = HashSet::new();
-    users.retain(|u| seen_users.insert(u.id));
-    users.sort_by(|a, b| a.name.cmp(&b.name));
-
     let metadata_sprints: Vec<&CalendarSprintDto> = sprints.iter().collect();
 
-    let permissions = json!({
-        "canCreate": user.can(ProjectPolicy::create_issues, &project).await?,
-        "canEdit": user.can(ProjectPolicy::edit_issues, &project).await?,
-        "canTransition": user.can(ProjectPolicy::transition_issues, &project).await?,
-        "canAssign": user.can(ProjectPolicy::assign_issues, &project).await?,
-        "canDelete": user.can(ProjectPolicy::delete_issues, &project).await?,
-        "canLink": user.can(ProjectPolicy::link_issues, &project).await?,
-        "canComment": user.can(ProjectPolicy::add_comments, &project).await?,
-        "canWork": user.can(ProjectPolicy::work_on_issues, &project).await?,
-        "canManageSprints": user.can(ProjectPolicy::manage_sprints, &project).await?,
-        "canAdminister": user.can(ProjectPolicy::administer, &project).await?,
-    });
-
-    let metadata = json!({
-        "issueTypes": issue_types,
-        "subtaskTypes": subtask_types,
-        "resolutions": resolutions,
-        "teams": teams,
-        "statuses": statuses,
-        "priorities": priorities,
-        "users": users,
-        "labels": labels,
-        "epics": epics,
-        "sprints": metadata_sprints,
-    });
+    let permissions = issue_menu::permissions(&user, &project).await?;
+    let mut metadata = issue_menu::options(&project).await?;
+    metadata["issueTypes"] = json!(issue_types);
+    metadata["subtaskTypes"] = json!(subtask_types);
+    metadata["statuses"] = json!(statuses);
+    metadata["epics"] = json!(epics);
+    metadata["sprints"] = json!(metadata_sprints);
 
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(json!({

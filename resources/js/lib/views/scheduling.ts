@@ -239,6 +239,36 @@ export function draggedDateRange(start: number, end: number, distance: number): 
     return { start: iso(Math.min(start, end)), end: iso(Math.max(start, end)) };
 }
 
+const CLICK_DAYS = { day: 3, week: 7, month: 14, quarter: 30 };
+
+/** The dates an undated task gets from one click, long enough to grab at that scale. */
+export function clickedDateRange(first: number, scale: keyof typeof CLICK_DAYS): TaskDates {
+    return { start: iso(first), end: iso(first + CLICK_DAYS[scale] - 1) };
+}
+
+/** The span of each undated row's descendants, for rows in outline order. */
+export function rollupDates(rows: (TaskDates & { id: number; depth: number })[]): Map<number, TaskDates> {
+    const spans = new Map<number, TaskDates>();
+    const open: { id: number; depth: number; dated: boolean }[] = [];
+    for (const row of rows) {
+        while (open.length && open[open.length - 1].depth >= row.depth) open.pop();
+        const start = row.start ?? row.end;
+        const end = row.end ?? row.start;
+        if (start && end) {
+            for (const parent of open) {
+                if (parent.dated) continue;
+                const span = spans.get(parent.id);
+                spans.set(parent.id, {
+                    start: span?.start && span.start < start ? span.start : start,
+                    end: span?.end && span.end > end ? span.end : end,
+                });
+            }
+        }
+        open.push({ id: row.id, depth: row.depth, dated: !!start });
+    }
+    return spans;
+}
+
 export function moveDates(t: TaskDates, delta: number, handle: DateAction, today: string) {
     const first = day(t.start ?? t.end ?? today);
     const last = Math.max(first, day(t.end ?? t.start ?? today));

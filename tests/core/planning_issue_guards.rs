@@ -53,7 +53,10 @@ async fn timeline_creation_types_follow_the_project_scope(app: Application) -> l
         .assert_inertia()
         .component("Projects/Timeline")
         .has_count("creationTypes", 1)
-        .equals("creationTypes.0.id", task.id);
+        .equals("creationTypes.0.id", task.id)
+        .equals("menu.permissions.canEdit", true)
+        .has_count("menu.options.issueTypes", 2)
+        .has_count("menu.options.users", 1);
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePage } from '@inertiajs/react';
 import type { SharedPageProps } from '@/types/auth';
 import { EMPTY_FILTERS, hasAnyFilter, matchesFilters } from '@/components/boards/boardView';
@@ -16,6 +16,8 @@ export function useProjectIssueFilter(projectId: number, enabled = true) {
     const { projectContext } = usePage<SharedPageProps>().props;
     const [filters, setFilters] = useState({ ...EMPTY_FILTERS, ...shared });
     const [loaded, setLoaded] = useState<{ projectId: number; rows: TableIssueRowDto[]; failed: boolean }>();
+    const [revision, setRevision] = useState(0);
+    const refresh = useCallback(() => setRevision((n) => n + 1), []);
     useEffect(() => {
         if (!enabled) return;
         const controller = new AbortController();
@@ -38,7 +40,7 @@ export function useProjectIssueFilter(projectId: number, enabled = true) {
             if (!controller.signal.aborted) setLoaded({ projectId, rows: [], failed: true });
         });
         return () => controller.abort();
-    }, [projectId, enabled, projectContext]);
+    }, [projectId, enabled, projectContext, revision]);
     const data = enabled && loaded?.projectId === projectId ? loaded : null;
     const catalog = useMemo(() => {
         const issues = data?.rows ?? [];
@@ -80,6 +82,8 @@ export function useProjectIssueFilter(projectId: number, enabled = true) {
         matches,
         ready: !!data,
         failed: data?.failed,
+        /** Load the rows again after an issue changed, keeping the current ones until then. */
+        refresh,
         toolbar: {
             projectId,
             issues: catalog.issues,

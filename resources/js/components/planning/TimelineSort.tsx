@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { useState } from 'react';
+import { ToolbarToggle } from '@/components/boards/ToolbarToggle';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -107,10 +108,12 @@ export function TimelineSort({
             }}
         >
             <PopoverTrigger asChild>
-                <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs">
-                    {order.field === 'rank' ? <ArrowUpDown /> : order.descending ? <ArrowDown /> : <ArrowUp />}
-                    {t('projectUi.sort')}: {t(fields[order.field])}
-                </Button>
+                <ToolbarToggle
+                    icon={order.field === 'rank' ? ArrowUpDown : order.descending ? ArrowDown : ArrowUp}
+                    label={t('projectUi.sort')}
+                    value={order.field === 'rank' ? undefined : t(fields[order.field])}
+                    data-testid="timeline-sort-btn"
+                />
             </PopoverTrigger>
             <PopoverContent align="start" className="w-72 space-y-1 p-2">
                 <Input
