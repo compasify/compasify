@@ -324,6 +324,7 @@ pub(super) async fn move_with_status(
     })
     .to_others()
     .await;
+    crate::listeners::project_issues::announce_project_issues(old_project_id).await;
 
     let rollup = db::transaction(async |_| {
         crate::host::current()

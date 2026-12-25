@@ -1743,6 +1743,8 @@ pub async fn destroy(
     crate::actions::goals::rollup::recalculate_goal_ids(&affected_goal_ids).await?;
     crate::actions::goals::rollup::recalculate_for_issue_ids_and_projects(&parent_targets, &[project_id]).await?;
 
+    compasify_work_core::listeners::project_issues::announce_project_issues(project_id).await;
+
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(json!({ "deleted": true, "trashed": true, "id": issue_id, "key": key })).into_response());
     }

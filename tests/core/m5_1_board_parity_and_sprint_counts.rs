@@ -978,3 +978,51 @@ async fn board_jql_filter_insights_status_time_flagged_and_swimlane_settings_wor
 
     Ok(())
 }
+
+#[laravel::test]
+async fn open_project_pages_hear_about_every_listed_issue_change(app: Application) -> laravel::Result<()> {
+    let f = setup_board_fixture(&app, "LIV").await?;
+    let heard = |broadcasts: &laravel::broadcast::BroadcastFake| {
+        let events = broadcasts.broadcast_named("ProjectIssuesChanged");
+        for event in &events {
+            assert_eq!(event.channels, [format!("private-projects.{}.board", f.project.id)]);
+            assert_eq!(event.payload, json!({ "project_id": f.project.id }), "names no issue");
+        }
+        events.len()
+    };
+
+    let broadcasts = laravel::broadcast::fake();
+    let created = app
+        .post(format!("/projects/{}/issues", f.project.id))
+        .acting_as(&f.owner)
+        .json(json!({ "issue_type_id": f.task_type.id, "summary": "New work" }))
+        .await
+        .assert_created()
+        .json();
+    let id = created["id"].as_u64().unwrap();
+    assert_eq!(heard(&broadcasts), 1, "created");
+
+    for (sent, change) in [
+        json!({ "summary": "Renamed work" }),
+        json!({ "assignee_id": f.user_a.id }),
+        json!({ "priority_id": f.high_prio.id }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        app.patch(format!("/issues/{id}"))
+            .acting_as(&f.owner)
+            .json(change)
+            .await
+            .assert_ok();
+        assert_eq!(heard(&broadcasts), sent + 2, "edited");
+    }
+
+    app.delete(format!("/issues/{id}"))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok();
+    assert_eq!(heard(&broadcasts), 5, "removed");
+    Ok(())
+}

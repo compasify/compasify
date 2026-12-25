@@ -11,20 +11,20 @@ import {
 } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { Link, router } from '@inertiajs/react';
-import { useEcho } from '@laravel/echo-react';
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Plus } from 'lucide-react';
 import { type CSSProperties, Fragment, useCallback, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
 import type { IssueMove } from '@/components/issues/IssueActionMenu';
 import type { IssueDetailAction } from '@/components/issues/IssueDetailView';
 import { useIssueActionMenu } from '@/components/issues/useIssueActionMenu';
-import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useProjectIssuesChange } from '@/hooks/useProjectIssuesChange';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type {
@@ -145,7 +145,7 @@ export function KanbanBoard({
     const [transitionErr, setTransitionErr] = useState<string | null>(null);
     const [submittingTransition, setSubmittingTransition] = useState(false);
 
-    useEcho(`projects.${projectId}.board`, ['BoardCardMoved', 'SprintUpdated'], () => {
+    useProjectIssuesChange(projectId, () => {
         router.reload({
             only: ['issues', 'activeSprint', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats', 'statusTotals'],
         });

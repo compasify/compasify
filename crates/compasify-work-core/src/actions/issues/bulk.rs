@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::actions::issues::move_issue::move_with_status;
 use crate::actions::issues::update::{UpdateIssueParams, update_bulk_issue};
+use crate::listeners::project_issues::announce_project_issues;
 use crate::models::{
     DependencyKind, Issue, IssueLink, IssueLinkType, IssuePolicy, IssueWatcher, Project, ProjectPermission,
     ProjectPolicy, Status, User,
@@ -563,6 +564,10 @@ pub async fn run_bulk_delete(actor: &User, issues: Vec<Issue>) -> Result<(Vec<u6
     })
     .await
     .map_err(bulk_write_error)?;
+
+    for project_id in &affected_project_ids {
+        announce_project_issues(*project_id).await;
+    }
 
     if let Err(error) = crate::host::current().recalculate_goal_ids(&affected_goal_ids).await {
         tracing::warn!(?affected_goal_ids, %error, "Could not recalculate linked goals after bulk issue deletion");

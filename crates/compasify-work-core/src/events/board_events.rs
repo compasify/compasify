@@ -22,6 +22,14 @@ pub struct BoardCardMoved {
     pub actor_id: u64,
 }
 
+/// Issues of a project were created, edited or removed. It names no issue, because people who can open the
+/// project may not be allowed to see the issue that changed.
+#[derive(Clone, Debug, Event, Queueable)]
+#[event(broadcast(private = "projects.{project_id}.board"))]
+pub struct ProjectIssuesChanged {
+    pub project_id: u64,
+}
+
 #[derive(Clone, Debug, Event, Queueable)]
 #[event(broadcast(private = "projects.{project_id}.board"))]
 pub struct SprintUpdated {

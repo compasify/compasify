@@ -500,6 +500,7 @@ pub async fn destroy(
         deleted_by: Some(user.id),
     })
     .await?;
+    compasify_work_core::listeners::project_issues::announce_project_issues(issue.project_id).await;
     Ok(Json(json!({ "deleted": true, "trashed": true, "id": id, "key": ikey })))
 }
 

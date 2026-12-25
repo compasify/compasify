@@ -24,7 +24,6 @@ import type { SharedPageProps } from '@/types/auth';
 import { BoardToolbar } from '@/components/boards/BoardToolbar';
 import { useInitialSharedFilters } from '@/hooks/useSharedFilters';
 import { EMPTY_FILTERS, canQuickCreateInBucket, matchesFilters, hasAnyFilter } from '@/components/boards/boardView';
-import { useEcho } from '@laravel/echo-react';
 import {
     ArrowDown,
     ArrowUp,
@@ -47,10 +46,10 @@ import { type MouseEvent, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { matchesVersion, VersionFilter, useVersionSelection } from '@/components/boards/VersionFilter';
 import { EmptyState } from '@/components/empty/EmptyState';
-import { IssueMenuButton, type IssueMove } from '@/components/issues/IssueActionMenu';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
-import { useIssueActionMenu } from '@/components/issues/useIssueActionMenu';
+import { IssueMenuButton, type IssueMove } from '@/components/issues/IssueActionMenu';
 import { IssuePreview, useIssueSelection } from '@/components/issues/ProjectIssuePreview';
+import { useIssueActionMenu } from '@/components/issues/useIssueActionMenu';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -67,6 +66,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
+import { useProjectIssuesChange } from '@/hooks/useProjectIssuesChange';
 import { useProjectPreferences } from '@/hooks/useProjectPreferences';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { openIssueCreate } from '@/layouts/AppShell';
@@ -738,7 +738,7 @@ function BacklogView({
         setIssues(initialIssues);
     }, [initialIssues]);
 
-    useEcho(`projects.${project.id}.board`, ['BoardCardMoved', 'SprintUpdated'], () => {
+    useProjectIssuesChange(project.id, () => {
         router.reload({ only: ['sprints', 'sprintCounts', 'epics', 'issues'] });
     });
 
