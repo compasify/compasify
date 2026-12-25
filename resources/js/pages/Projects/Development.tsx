@@ -143,7 +143,7 @@ export default function ProjectDevelopment({
     return (
         <ProjectLayout project={project} activeTab="development" tabs>
             <Head title={`${project.key} · ${t('projects.developmentPage.title')}`} />
-            <div className="mx-auto max-w-6xl space-y-4" data-testid="project-development-page">
+            <div className="w-full space-y-4" data-testid="project-development-page">
                 {issueKey && (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-secondary)]">
                         <div className="flex flex-wrap items-center gap-2">
@@ -307,7 +307,7 @@ export default function ProjectDevelopment({
                                                         <KindIcon kind={link.kind} />
                                                     </span>
                                                     <div className="min-w-0 space-y-1">
-                                                        <p className="truncate font-medium text-[var(--text-primary)] max-w-md">
+                                                        <p className="truncate font-medium text-[var(--text-primary)] max-w-md 2xl:max-w-3xl">
                                                             {link.title}
                                                         </p>
                                                         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
@@ -322,7 +322,9 @@ export default function ProjectDevelopment({
                                                 </div>
                                             </td>
                                             <td className="px-4 py-2.5 font-mono text-xs text-[var(--text-secondary)]">
-                                                <span className="block max-w-[200px] truncate">{link.repo_name}</span>
+                                                <span className="block max-w-[200px] 2xl:max-w-[320px] truncate">
+                                                    {link.repo_name}
+                                                </span>
                                             </td>
                                             <td className="px-4 py-2.5">
                                                 <Badge variant={statusVariant(link.status)} className="text-[11px]">
@@ -338,7 +340,7 @@ export default function ProjectDevelopment({
                                                         {link.issue_key}
                                                     </span>
                                                     {link.issue_summary && (
-                                                        <span className="max-w-[200px] truncate text-[var(--text-secondary)]">
+                                                        <span className="max-w-[200px] 2xl:max-w-[420px] truncate text-[var(--text-secondary)]">
                                                             {link.issue_summary}
                                                         </span>
                                                     )}

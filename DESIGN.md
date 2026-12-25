@@ -89,6 +89,7 @@ Always choose the matching layout shell instead of rebuilding navigation chrome:
   - Default content container: `max-w-6xl mx-auto min-w-0 w-full flex-1 px-4 py-6 sm:px-6`.
   - Use `fullBleed` for wide workspace views (boards, timelines, docs) and `fullBleed="viewport"` (`h-dvh overflow-hidden`) for canvas/editor surfaces that own their own scroll regions.
 - **`ProjectLayout`**: Wraps project views with shared filter context, optional `ProjectTabs`, `ProjectIssuePreview`, backdrop styling, and fullscreen mode (`useProjectFullscreen()`).
+  - Project tabs built around a wide data table (such as Development) use the full width (`w-full`), not a centered `max-w-*` container. Relax cell truncation at `2xl` so the extra room shows more text.
 - **`ProjectSettingsLayout`**: Dedicated project settings sidebar + section routing.
 - **`OrgAdminLayout`** & **`SystemSettingsLayout`**: Dedicated admin sidebars using `AdminSidebarMenu` (GitLab-style grouped submenus, default `max-w-6xl`).
 - **`AuthLayout`**: Minimal centered shell for sign-in, setup, and auth flows.
