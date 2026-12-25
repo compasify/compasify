@@ -7,8 +7,8 @@ pub mod issue_security;
 pub mod jql_executor;
 pub mod project_hierarchy;
 pub mod quick_actions;
-pub mod work_hours;
 pub mod work_analysis;
+pub mod work_hours;
 pub mod work_insights;
 pub mod workflow_engine;
 
