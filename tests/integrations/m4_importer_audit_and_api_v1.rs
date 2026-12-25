@@ -1,14 +1,14 @@
 use app::actions::issues::create::{CreateIssueParams, create_issue};
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
-    Attachment, AuditLog, Comment, ImportJob, ImportJobStatus, Issue, IssueLink, IssueType, OrgRole,
-    OrganizationMember, PersonalApiToken, Project, ProjectRole, ProjectRoleAssignment, SubjectType, User, Webhook,
-    WebhookDelivery,
+    Attachment, AuditLog, Comment, ImportJob, ImportJobStatus, Issue, IssueLink, IssueSecurityLevel,
+    IssueSecurityLevelMember, IssueSecurityScheme, IssueType, OrgRole, OrganizationMember, PersonalApiToken, Project,
+    ProjectRole, ProjectRoleAssignment, SecurityMemberType, SubjectType, User, Webhook, WebhookDelivery,
 };
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::http::Method;
 use laravel::http::client;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -696,5 +696,116 @@ async fn openapi_spec_docs_and_rest_api_v1_end_to_end(app: Application) -> larav
         .await
         .assert_ok();
 
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn webhooks_receive_restricted_issues_only_when_their_creator_may_view_them(
+    app: Application,
+) -> laravel::Result<()> {
+    let _http = client::fake().with("receiver.example.test/*", json!({ "accepted": true }));
+
+    let owner = User::factory().create().await?;
+    let member = User::factory().create().await?;
+    let org = create_organization_with_defaults(&owner, "Restricted Webhook Org", None).await?;
+    create!(OrganizationMember {
+        organization_id: org.id,
+        user_id: member.id,
+        role: OrgRole::Admin,
+        joined_at: laravel::now(),
+    })
+    .await?;
+    app.post("/projects")
+        .acting_as(&owner)
+        .json(json!({ "key": "RST", "name": "Restricted Project", "template": "scrum" }))
+        .await
+        .assert_redirect();
+    let mut project = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("RST"))
+        .await?
+        .unwrap();
+    let task_type = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::name.eq("Task"))
+        .await?
+        .unwrap();
+
+    let mut hooks = Vec::new();
+    for creator in [&owner, &member] {
+        hooks.push(
+            create!(Webhook {
+                organization_id: org.id,
+                project_id: None,
+                name: format!("Hook of {}", creator.id),
+                url: "https://receiver.example.test/events",
+                secret: "wh-restricted",
+                events: json!(["issue.created", "issue.updated", "issue.commented"]),
+                is_active: true,
+                created_by: creator.id,
+            })
+            .await?,
+        );
+    }
+    let new_issue = async |project: &Project, summary: &str| {
+        app.post(format!("/projects/{}/issues", project.id))
+            .acting_as(&owner)
+            .header("accept", "application/json")
+            .json(json!({ "summary": summary, "issue_type_id": task_type.id }))
+            .await;
+        Issue::first_where(Issue::project_id.eq(project.id) & Issue::summary.eq(summary)).await
+    };
+    let received = async |hook: &Webhook| {
+        WebhookDelivery::query()
+            .filter(WebhookDelivery::webhook_id.eq(hook.id))
+            .count()
+            .await
+    };
+
+    new_issue(&project, "Open issue").await?.unwrap();
+    assert_eq!(received(&hooks[0]).await?, 1);
+    assert_eq!(
+        received(&hooks[1]).await?,
+        1,
+        "issues without a level reach every webhook"
+    );
+
+    let scheme = create!(IssueSecurityScheme {
+        organization_id: org.id,
+        name: "Owner only",
+        description: None,
+    })
+    .await?;
+    let level = create!(IssueSecurityLevel {
+        issue_security_scheme_id: scheme.id,
+        name: "Owner only",
+        description: None,
+        is_default: true,
+    })
+    .await?;
+    create!(IssueSecurityLevelMember {
+        issue_security_level_id: level.id,
+        member_type: SecurityMemberType::User,
+        member_id: Some(owner.id),
+    })
+    .await?;
+    update!(project {
+        issue_security_scheme_id: Some(scheme.id)
+    })
+    .await?;
+
+    let secret = new_issue(&project, "Secret issue").await?.unwrap();
+    assert_eq!(secret.security_level_id, Some(level.id));
+    app.patch(format!("/issues/{}", secret.id))
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .json(json!({ "summary": "Secret issue, renamed" }))
+        .await
+        .assert_ok();
+    app.post(format!("/issues/{}/comments", secret.id))
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .json(json!({ "body_text": "Secret comment" }))
+        .await
+        .assert_successful();
+
+    assert_eq!(received(&hooks[0]).await?, 4, "created, updated and commented");
+    assert_eq!(received(&hooks[1]).await?, 1, "nothing about the restricted issue");
     Ok(())
 }

@@ -8,7 +8,7 @@ use crate::events::{
     IssueCommented, IssueCreated, IssueUpdated, PageApprovalRequested, PageApproved, PageCommented, PageCreated,
     PagePublished, PageStaleDetected, PageUpdated, PageVerifiedExpired, SprintUpdated,
 };
-use crate::jobs::deliver_webhook::{DeliverWebhook, dispatch_webhooks_for_event};
+use crate::jobs::deliver_webhook::{DeliverWebhook, dispatch_webhooks_for_event, dispatch_webhooks_for_issue_event};
 use crate::models::{
     AutomationRule, AutomationRuleRun, AutomationRunStatus, Issue, Page, PagePolicy, Project, Sprint, User, Webhook,
 };
@@ -50,8 +50,14 @@ pub async fn handle_automation_issue_created(event: Event<IssueCreated>) -> lara
     .await?;
 
     if should_dispatch_outbound_webhook(event.automation_depth, actor_type) {
-        let _ =
-            dispatch_webhooks_for_event(event.organization_id, Some(event.project_id), "issue.created", payload).await;
+        let _ = dispatch_webhooks_for_issue_event(
+            event.organization_id,
+            event.project_id,
+            event.issue_id,
+            "issue.created",
+            payload,
+        )
+        .await;
     }
 
     Ok(())
@@ -110,8 +116,14 @@ pub async fn handle_automation_issue_updated(event: Event<IssueUpdated>) -> lara
     }
 
     if should_dispatch_outbound_webhook(event.automation_depth, actor_type) {
-        let _ =
-            dispatch_webhooks_for_event(event.organization_id, Some(event.project_id), "issue.updated", payload).await;
+        let _ = dispatch_webhooks_for_issue_event(
+            event.organization_id,
+            event.project_id,
+            event.issue_id,
+            "issue.updated",
+            payload,
+        )
+        .await;
     }
 
     Ok(())
@@ -145,9 +157,10 @@ pub async fn handle_automation_issue_commented(event: Event<IssueCommented>) -> 
     .await?;
 
     if should_dispatch_outbound_webhook(event.automation_depth, actor_type) {
-        let _ = dispatch_webhooks_for_event(
+        let _ = dispatch_webhooks_for_issue_event(
             event.organization_id,
-            Some(event.project_id),
+            event.project_id,
+            event.issue_id,
             "issue.commented",
             payload,
         )

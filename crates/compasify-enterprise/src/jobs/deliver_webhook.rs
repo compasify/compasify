@@ -1,4 +1,5 @@
 use hmac::{Hmac, KeyInit, Mac};
+use laravel::auth::Access;
 use laravel::http::client;
 use laravel::model::create;
 use laravel::prelude::*;
@@ -6,7 +7,7 @@ use laravel::queue::{Attempt, Queueable, job};
 use serde_json::{Value, json};
 use sha2::Sha256;
 
-use crate::models::{Webhook, WebhookDelivery};
+use crate::models::{Issue, IssuePolicy, User, Webhook, WebhookDelivery};
 use crate::services::url_safety::validate_outbound_url_for_delivery;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -109,9 +110,35 @@ pub fn sign_webhook_payload(secret: &str, body: &[u8]) -> String {
     format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
 }
 
+/// Sends an event about one issue. When the issue has a security level, only webhooks whose creator may
+/// view it receive the event.
+pub async fn dispatch_webhooks_for_issue_event(
+    organization_id: u64,
+    project_id: u64,
+    issue_id: u64,
+    event_name: &str,
+    payload: Value,
+) -> laravel::Result<usize> {
+    let Some(issue) = Issue::find(issue_id).await? else {
+        return Ok(0);
+    };
+    let restricted = issue.security_level_id.is_some().then_some(&issue);
+    dispatch_webhooks(organization_id, Some(project_id), restricted, event_name, payload).await
+}
+
 pub async fn dispatch_webhooks_for_event(
     organization_id: u64,
     project_id: Option<u64>,
+    event_name: &str,
+    payload: Value,
+) -> laravel::Result<usize> {
+    dispatch_webhooks(organization_id, project_id, None, event_name, payload).await
+}
+
+async fn dispatch_webhooks(
+    organization_id: u64,
+    project_id: Option<u64>,
+    restricted_issue: Option<&Issue>,
     event_name: &str,
     payload: Value,
 ) -> laravel::Result<usize> {
@@ -144,6 +171,14 @@ pub async fn dispatch_webhooks_for_event(
         });
         if !subscribed {
             continue;
+        }
+        if let Some(issue) = restricted_issue {
+            let Some(creator) = User::find(hook.created_by).await? else {
+                continue;
+            };
+            if IssuePolicy::view(&creator, issue).await? != Access::allow() {
+                continue;
+            }
         }
 
         let delivery_uuid = format!("del-{}-{}", hook.id, laravel::now().timestamp().as_millisecond());
