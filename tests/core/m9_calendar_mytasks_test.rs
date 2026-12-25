@@ -532,6 +532,22 @@ async fn project_calendar_renders_issues_sprints_releases_filters_and_updates_da
     let cal_issues = month_json["issues"].as_array().unwrap();
     assert!(cal_issues.iter().any(|i| i["id"] == task_id));
     assert!(cal_issues.iter().any(|i| i["id"] == bug_id));
+    // The issue menu needs these to offer only what the person may do.
+    let task_row = cal_issues.iter().find(|i| i["id"] == task_id).unwrap();
+    assert_eq!(task_row["is_flagged"], false);
+    assert!(task_row.get("sprint_id").is_some());
+    for permission in [
+        "canTransition",
+        "canAssign",
+        "canDelete",
+        "canLink",
+        "canComment",
+        "canWork",
+    ] {
+        assert!(month_json["permissions"][permission].is_boolean(), "{permission}");
+    }
+    assert!(month_json["metadata"]["resolutions"].is_array());
+    assert!(month_json["metadata"]["teams"].is_array());
     assert!(!cal_issues.iter().any(|i| i["id"] == secret_id));
     assert!(!cal_issues.iter().any(|i| i["id"] == archived_id));
     assert!(

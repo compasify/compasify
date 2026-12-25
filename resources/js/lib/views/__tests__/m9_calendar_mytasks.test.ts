@@ -4,6 +4,9 @@ import { EMPTY_FILTERS } from '../../../components/boards/boardView';
 import type { ProjectPreferences } from '../../../hooks/useProjectPreferences';
 import type { CalendarIssueDto, CalendarReleaseDto, CalendarSprintDto } from '../../../types/views';
 import {
+    fitWeekLanes,
+    isWeekendOnly,
+    packWeekLanes,
     buildCalendarGrid,
     captureCalendarPinSettings,
     clipRangeToWeek,
@@ -58,6 +61,8 @@ function makeCalendarIssue(overrides: Partial<CalendarIssueDto> = {}): CalendarI
         status_id: overrides.status_id ?? 1,
         priority_id: overrides.priority_id ?? 2,
         assignee_id: overrides.assignee_id ?? null,
+        sprint_id: overrides.sprint_id ?? null,
+        is_flagged: overrides.is_flagged ?? false,
         epic_id: overrides.epic_id ?? null,
         start_date: overrides.start_date !== undefined ? overrides.start_date : null,
         due_date: overrides.due_date !== undefined ? overrides.due_date : null,
@@ -175,6 +180,32 @@ describe('calendarUtils spans, clipping, sprints, releases & drag-drop', () => {
         expect(segC.lane).toBe(0);
 
         expect(clipRangeToWeek('2026-12-01', '2026-12-02', grid.weeks[2])).toBeNull();
+    });
+
+    it('shares lanes between kinds and folds the ones that do not fit into a count per day', () => {
+        const grid = buildCalendarGrid('week', '2026-12-14');
+        const week = (start: string, end: string) =>
+            layoutWeekSegments([{ start, end }], (range) => range, grid.weeks)[0];
+        const lanes = packWeekLanes([
+            ...week('2026-12-16', '2026-12-16'),
+            ...week('2026-12-14', '2026-12-15'),
+            ...week('2026-12-15', '2026-12-17'),
+            ...week('2026-12-16', '2026-12-18'),
+        ]);
+        expect(lanes.map((lane) => lane.length)).toEqual([2, 1, 1]);
+        expect(fitWeekLanes(lanes, 3, 7)).toEqual({ visible: lanes, hiddenByDay: [0, 0, 0, 0, 0, 0, 0] });
+        expect(fitWeekLanes(lanes, 2, 7)).toEqual({ visible: [lanes[0], []], hiddenByDay: [0, 1, 2, 2, 1, 0, 0] });
+
+        const alone = [...lanes, week('2026-12-17', '2026-12-17')];
+        alone[1] = [...alone[1], ...week('2026-12-20', '2026-12-20')];
+        expect(fitWeekLanes(alone, 2, 7).visible[1]).toEqual(week('2026-12-20', '2026-12-20'));
+    });
+
+    it('finds issues that a calendar without weekends never shows', () => {
+        expect(isWeekendOnly({ start: '2026-12-19', end: '2026-12-20' })).toBe(true);
+        expect(isWeekendOnly({ start: '2026-12-20', end: '2026-12-20' })).toBe(true);
+        expect(isWeekendOnly({ start: '2026-12-20', end: '2026-12-21' })).toBe(false);
+        expect(isWeekendOnly({ start: '2026-12-18', end: '2026-12-19' })).toBe(false);
     });
 
     it('maps Sprint and Release date ranges cleanly', () => {

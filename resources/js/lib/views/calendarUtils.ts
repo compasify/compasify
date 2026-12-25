@@ -430,3 +430,54 @@ export function computeDueBucket(dueDate: string | null, today: string): DueDate
     if (delta <= 7) return 'this_week';
     return 'later';
 }
+
+/**
+ * Puts segments of different kinds into shared lanes, first come first served, so a lane left
+ * free by one kind is used by the next.
+ */
+export function packWeekLanes<T>(segments: WeekSpanSegment<T>[]): WeekSpanSegment<T>[][] {
+    const lanes: WeekSpanSegment<T>[][] = [];
+    for (const segment of segments) {
+        const end = segment.startCol + segment.spanCols;
+        let lane = lanes.findIndex((placed) =>
+            placed.every((other) => other.startCol + other.spanCols <= segment.startCol || other.startCol >= end),
+        );
+        if (lane === -1) lane = lanes.push([]) - 1;
+        lanes[lane].push({ ...segment, lane });
+    }
+    return lanes;
+}
+
+/**
+ * Keeps the lanes that fit. In the last one, a day with more bars below shows a "+N more" line
+ * instead of its bar; other days keep theirs.
+ */
+export function fitWeekLanes<T>(
+    lanes: WeekSpanSegment<T>[][],
+    capacity: number,
+    dayCount: number,
+): { visible: WeekSpanSegment<T>[][]; hiddenByDay: number[] } {
+    const hiddenByDay = Array.from({ length: dayCount }, () => 0);
+    if (lanes.length <= capacity) return { visible: lanes, hiddenByDay };
+    const daysOf = (segment: WeekSpanSegment<T>) =>
+        Array.from({ length: segment.spanCols }, (_, offset) => segment.startCol + offset);
+    const hide = (segment: WeekSpanSegment<T>) => {
+        for (const day of daysOf(segment)) hiddenByDay[day] += 1;
+    };
+    const last = Math.max(0, capacity - 1);
+    lanes
+        .slice(last + 1)
+        .flat()
+        .forEach(hide);
+    const crowded = hiddenByDay.map((count) => count > 0);
+    const [kept, folded] = [true, false].map((keep) =>
+        lanes[last].filter((segment) => !daysOf(segment).some((day) => crowded[day]) === keep),
+    );
+    folded.forEach(hide);
+    return { visible: [...lanes.slice(0, last), kept], hiddenByDay };
+}
+
+/** Whether every day of the range is a Saturday or Sunday, so a five-day calendar never shows it. */
+export function isWeekendOnly(range: DateRange): boolean {
+    return getMondayOffset(range.start) >= 5 && diffDays(range.start, range.end) <= 6 - getMondayOffset(range.start);
+}

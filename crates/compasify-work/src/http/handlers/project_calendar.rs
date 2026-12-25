@@ -8,8 +8,8 @@ use serde_json::json;
 
 use crate::actions::organizations::bootstrap::ensure_organization_metadata_defaults;
 use crate::models::{
-    Issue, IssueType, Label, OrganizationMember, Priority, Project, ProjectPolicy, Sprint, SprintState, Status, User,
-    UserSummary, Version, VersionStatus,
+    Issue, IssueType, Label, OrganizationMember, Priority, Project, ProjectPolicy, Resolution, Sprint, SprintState,
+    Status, Team, User, UserSummary, Version, VersionStatus,
 };
 use crate::services::issue_security::IssueSecurityService;
 
@@ -39,6 +39,8 @@ pub struct CalendarIssueDto {
     pub priority_id: u64,
     pub assignee_id: Option<u64>,
     pub epic_id: Option<u64>,
+    pub sprint_id: Option<u64>,
+    pub is_flagged: bool,
     pub start_date: Option<Date>,
     pub due_date: Option<Date>,
     pub story_points: Option<f64>,
@@ -189,7 +191,8 @@ pub async fn show(
         .filter(|t| t.hierarchy_level >= 2)
         .map(|t| t.id)
         .collect();
-    let issue_types: Vec<IssueType> = all_project_issue_types.into_iter().filter(|t| !t.is_subtask).collect();
+    let (subtask_types, issue_types): (Vec<IssueType>, Vec<IssueType>) =
+        all_project_issue_types.into_iter().partition(|t| t.is_subtask);
 
     let raw_issues = Issue::query()
         .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
@@ -276,6 +279,8 @@ pub async fn show(
             priority_id: iss.priority_id,
             assignee_id: iss.assignee_id,
             epic_id: iss.epic_id,
+            sprint_id: iss.sprint_id,
+            is_flagged: iss.is_flagged,
             start_date: iss.start_date,
             due_date: iss.due_date,
             story_points: iss.story_points,
@@ -340,6 +345,16 @@ pub async fn show(
         .order_by(Priority::rank)
         .get()
         .await?;
+    let resolutions = Resolution::query()
+        .filter(Resolution::organization_id.eq(project.organization_id))
+        .order_by(Resolution::id)
+        .get()
+        .await?;
+    let teams = Team::query()
+        .filter(Team::organization_id.eq(project.organization_id))
+        .order_by(Team::name)
+        .get()
+        .await?;
     let labels = Label::query()
         .filter(Label::organization_id.eq(project.organization_id))
         .order_by(Label::name)
@@ -361,12 +376,21 @@ pub async fn show(
     let permissions = json!({
         "canCreate": user.can(ProjectPolicy::create_issues, &project).await?,
         "canEdit": user.can(ProjectPolicy::edit_issues, &project).await?,
+        "canTransition": user.can(ProjectPolicy::transition_issues, &project).await?,
+        "canAssign": user.can(ProjectPolicy::assign_issues, &project).await?,
+        "canDelete": user.can(ProjectPolicy::delete_issues, &project).await?,
+        "canLink": user.can(ProjectPolicy::link_issues, &project).await?,
+        "canComment": user.can(ProjectPolicy::add_comments, &project).await?,
+        "canWork": user.can(ProjectPolicy::work_on_issues, &project).await?,
         "canManageSprints": user.can(ProjectPolicy::manage_sprints, &project).await?,
         "canAdminister": user.can(ProjectPolicy::administer, &project).await?,
     });
 
     let metadata = json!({
         "issueTypes": issue_types,
+        "subtaskTypes": subtask_types,
+        "resolutions": resolutions,
+        "teams": teams,
         "statuses": statuses,
         "priorities": priorities,
         "users": users,

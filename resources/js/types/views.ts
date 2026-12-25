@@ -1,6 +1,6 @@
 import type { SharedPageProps } from './auth';
 import type { UserSummary } from './auth';
-import type { AvailableTransitionDto, SprintDto } from './board';
+import type { AvailableTransitionDto, BoardMetadata, BoardPermissions, SprintDto } from './board';
 import type {
     ComponentDto,
     IssueTypeDto,
@@ -200,6 +200,8 @@ export interface CalendarIssueDto {
     priority_id: number;
     assignee_id: number | null;
     epic_id: number | null;
+    sprint_id: number | null;
+    is_flagged: boolean;
     start_date: string | null;
     due_date: string | null;
     story_points: number | null;
@@ -213,21 +215,15 @@ export interface CalendarIssueDto {
 export type CalendarSprintDto = SprintDto;
 export type CalendarReleaseDto = VersionDto;
 
-export interface CalendarMetadata {
+export interface CalendarMetadata extends Pick<BoardMetadata, 'resolutions' | 'teams'> {
     issueTypes: IssueTypeDto[];
+    subtaskTypes: IssueTypeDto[];
     statuses: StatusDto[];
     priorities: PriorityDto[];
     users: UserSummary[];
     labels: LabelDto[];
     epics: { id: number; key: string; summary: string }[];
     sprints: SprintDto[];
-}
-
-export interface CalendarPermissions {
-    canCreate: boolean;
-    canEdit: boolean;
-    canManageSprints: boolean;
-    canAdminister: boolean;
 }
 
 export interface ProjectCalendarPageProps extends SharedPageProps {
@@ -240,7 +236,7 @@ export interface ProjectCalendarPageProps extends SharedPageProps {
     sprints: CalendarSprintDto[];
     releases: CalendarReleaseDto[];
     metadata: CalendarMetadata;
-    permissions: CalendarPermissions;
+    permissions: BoardPermissions;
 }
 
 export type MyTasksGroupBy = 'due_date' | 'status';
