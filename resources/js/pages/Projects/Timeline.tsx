@@ -5,11 +5,14 @@ import type { IssueMenuOptions, IssueMenuPermissions } from '@/components/issues
 import { openIssuePreview } from '@/components/issues/ProjectIssuePreview';
 import { useIssueActionMenu } from '@/components/issues/useIssueActionMenu';
 import {
+    DropdownMenu,
+    DropdownMenuContent,
     DropdownMenuItem,
     DropdownMenuSeparator,
     DropdownMenuSub,
     DropdownMenuSubContent,
     DropdownMenuSubTrigger,
+    DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { childIssueTypeId } from '@/lib/project-issue-types';
 import type { SharedPageProps } from '@/types/auth';
@@ -29,19 +32,35 @@ import {
 import { TimelineSort, sortTimeline, type TimelineOrder } from '@/components/planning/TimelineSort';
 import { PortfolioInsights } from '@/components/planning/PortfolioInsights';
 import { BoardToolbar } from '@/components/boards/BoardToolbar';
-import { ViewSettingsPanel } from '@/components/projects/ViewSettingsPanel';
+import { ToolbarToggle } from '@/components/boards/ToolbarToggle';
+import { PlanFilterMenus, PlanShare, type PlanFilters } from '@/components/planning/PlanControls';
+import {
+    SettingsChips,
+    SettingsGroup,
+    SettingsRow,
+    SettingsSwitch,
+    ViewSettingsPanel,
+} from '@/components/projects/ViewSettingsPanel';
+import { Badge } from '@/components/ui/badge';
 import { useProjectIssueFilter } from '@/hooks/useProjectIssueFilter';
 import {
     useProjectPreferences,
     useProjectViewPreferences,
     type ProjectViewSettings,
 } from '@/hooks/useProjectPreferences';
-import { ArrowLeftRight, Download, Ellipsis, FileSpreadsheet, FolderKanban } from 'lucide-react';
+import {
+    ArrowLeft,
+    ArrowLeftRight,
+    Download,
+    Ellipsis,
+    FileSpreadsheet,
+    FlaskConical,
+    FolderKanban,
+    Waypoints,
+    X,
+} from 'lucide-react';
 import { Input } from '@/components/ui/input';
-import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ScheduleExchange } from '@/components/planning/ScheduleExchange';
 import {
     ScheduleCommitDialog,
@@ -80,11 +99,12 @@ import {
 } from '@/lib/views/scheduling';
 import type { Project } from '@/types/org';
 
-interface Filters {
-    teams: number[];
-    releases: number[];
-    epics: number[];
-}
+const varianceNames = {
+    startVar: 'planning.startVarName',
+    finishVar: 'planning.finishVarName',
+    durationVar: 'planning.durationVarName',
+} as const;
+
 interface TimelineData extends PlanningData {
     baselines: BaselineRow[];
     capture: boolean;
@@ -96,7 +116,7 @@ interface TimelineData extends PlanningData {
         name: string;
         projects: string[];
         shared: boolean;
-        filters: Partial<Filters>;
+        filters: Partial<PlanFilters>;
     };
 }
 interface Props {
@@ -133,7 +153,7 @@ function TimelineView({ project, schedule: serverSchedule, creationTypes = [], m
     useEffect(() => setToday(localToday()), []);
     const schedule = useMemo(() => ({ ...serverSchedule, today }), [serverSchedule, today]);
     const currentUserId = usePage<SharedPageProps>().props.auth?.user?.id ?? null;
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const search = useProjectSearch();
     const { plan, tasks, links } = schedule;
     const base = `/projects/${project.id}`;
@@ -178,6 +198,20 @@ function TimelineView({ project, schedule: serverSchedule, creationTypes = [], m
         ? ['start', 'end', 'startVar', 'finishVar', 'durationVar']
         : ['status', 'assignee', 'start', 'end', 'startVar', 'finishVar', 'durationVar'];
     const columns = selectedColumns.filter((column) => availableColumns.includes(column));
+    const columnOptions = (variance: boolean) =>
+        availableColumns
+            .filter((column) => column in varianceNames === variance)
+            .map((key) => ({
+                key,
+                label: t(
+                    key in varianceNames ? varianceNames[key as keyof typeof varianceNames] : timelineColumns[key],
+                ),
+            }));
+    const toggleColumn = (column: TimelineColumn, on: boolean) =>
+        void changeDisplay(
+            'timelineColumns',
+            availableColumns.filter((key) => (key === column ? on : selectedColumns.includes(key))),
+        );
     const changeScale = (next: Scale) => void changeDisplay('scale', next);
     const setOrder = (next: TimelineOrder) => void changeDisplay('order', next);
     const setCritical = (next: boolean) => void changeDisplay('critical', next);
@@ -194,8 +228,9 @@ function TimelineView({ project, schedule: serverSchedule, creationTypes = [], m
     }, [tasks]);
     const matching = useMemo(() => new Set(filter.matches.map((row) => row.id)), [filter.matches]);
     const [slot, setSlot] = useState(0);
-    const [filters, setFilters] = useState<Filters>({ teams: [], releases: [], epics: [], ...plan?.filters });
-    const [shared, setShared] = useState(plan?.shared ?? false);
+    const savedFilters: PlanFilters = { teams: [], releases: [], epics: [], ...plan?.filters };
+    const [filters, setFilters] = useState<PlanFilters>(savedFilters);
+    const [replacingBaseline, setReplacingBaseline] = useState(false);
     const [scenario, setScenario] = useState<Record<number, TaskDates> | null>(null);
     const [result, setResult] = useState<ScheduleResult>();
     const [changes, setChanges] = useState<Preview['changes']>([]);
@@ -575,6 +610,9 @@ function TimelineView({ project, schedule: serverSchedule, creationTypes = [], m
         filter.byId,
     );
     const edges = links.filter((e) => included.has(e.from) && included.has(e.to));
+    function captureBaseline() {
+        router.post(`${base}/baselines`, { slot }, { preserveScroll: true });
+    }
     function download() {
         const blob = new Blob(
             [JSON.stringify({ name: plan?.name ?? project.name, tasks: visible, links: edges, filters }, null, 2)],
@@ -622,18 +660,39 @@ function TimelineView({ project, schedule: serverSchedule, creationTypes = [], m
         <ProjectLayout project={project} wide fitViewport tabs activeTab={plan ? 'plan' : 'timeline'}>
             <Head title={plan?.name ?? t('projects.views.timeline')} />
             <section className="scrollbar-thin -mx-1 -mt-1 flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-1 pt-1 text-sm">
+                {plan && (
+                    <div className="flex min-w-0 items-center gap-2">
+                        <Button variant="ghost" size="icon" className="size-8 shrink-0" asChild>
+                            <Link href={`${base}/plans`} aria-label={t('planning.portfolio')}>
+                                <ArrowLeft className="size-4" />
+                            </Link>
+                        </Button>
+                        <h2 className="truncate text-base font-semibold">{plan.name}</h2>
+                        {!plan.owner && <Badge variant="outline">{t('planning.readOnly')}</Badge>}
+                        <span className="min-w-0 flex-1 truncate text-xs text-[var(--text-muted)]">
+                            {plan.projects.join(' · ')}
+                        </span>
+                    </div>
+                )}
                 <div className="flex flex-wrap items-center gap-1.5">
-                    {plan && <h2 className="text-lg font-semibold">{plan.name}</h2>}
                     {plan || filter.failed ? (
-                        <ProjectSearch {...search.controls} empty={!visible.length} />
+                        <div>
+                            <ProjectSearch {...search.controls} empty={!visible.length} />
+                        </div>
                     ) : (
                         <BoardToolbar {...filter.toolbar} scope="timeline" />
                     )}
                     <TimelineSort order={order} onChange={setOrder} details={filter.ready && !filter.failed} />
                     {plan && (
-                        <span>
-                            {plan.projects.join(' · ')} {!plan.owner && `· ${t('planning.readOnly')}`}
-                        </span>
+                        <PlanFilterMenus
+                            url={`${base}/plans/${plan.id}`}
+                            owner={plan.owner}
+                            shared={plan.shared}
+                            saved={savedFilters}
+                            filters={filters}
+                            options={options}
+                            onChange={setFilters}
+                        />
                     )}
                     <div className="ml-auto flex items-center gap-1.5">
                         <Button
@@ -660,54 +719,31 @@ function TimelineView({ project, schedule: serverSchedule, creationTypes = [], m
                                 ))}
                             </SelectContent>
                         </Select>
+                        {plan && (
+                            <PlanShare
+                                url={`${base}/plans/${plan.id}`}
+                                owner={plan.owner}
+                                shared={plan.shared}
+                                saved={savedFilters}
+                            />
+                        )}
                         <ViewSettingsPanel
+                            widthClass="w-80"
                             testId="timeline-view-settings-btn"
-                            onReset={
-                                !plan
-                                    ? () => {
-                                          setDisplay({});
-                                          void save({});
-                                      }
-                                    : undefined
-                            }
+                            onReset={() => {
+                                setDisplay({});
+                                if (!plan) void save({});
+                            }}
                         >
-                            <div className="space-y-1.5">
-                                <p className="font-semibold text-[var(--text-secondary)]">
-                                    {t('projectScheduling.columns')}
-                                </p>
-                                {availableColumns.map((column) => (
-                                    <label
-                                        key={column}
-                                        className="flex cursor-pointer items-center justify-between py-0.5"
-                                    >
-                                        <span>{t(timelineColumns[column])}</span>
-                                        <Switch
-                                            checked={columns.includes(column)}
-                                            onCheckedChange={(checked) => {
-                                                const selected = new Set(selectedColumns);
-                                                if (checked) selected.add(column);
-                                                else selected.delete(column);
-                                                void changeDisplay(
-                                                    'timelineColumns',
-                                                    availableColumns.filter((key) => selected.has(key)),
-                                                );
-                                            }}
-                                        />
-                                    </label>
-                                ))}
-                            </div>
-                            <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
-                                <label className="grid gap-1">
-                                    <span className="font-semibold text-[var(--text-secondary)]">
-                                        {t('projectScheduling.colorBy')}
-                                    </span>
+                            <SettingsGroup title={t('planning.settingsDisplay')}>
+                                <SettingsRow label={t('projectScheduling.colorBy')}>
                                     <Select
                                         value={timelineColor}
                                         onValueChange={(value) =>
                                             void changeDisplay('timelineColor', value as TimelineColorBy)
                                         }
                                     >
-                                        <SelectTrigger className="h-8 text-xs">
+                                        <SelectTrigger className="h-7 w-36 shrink-0 text-xs">
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -717,253 +753,217 @@ function TimelineView({ project, schedule: serverSchedule, creationTypes = [], m
                                             <SelectItem value="type">{t('views.table.columnsType')}</SelectItem>
                                         </SelectContent>
                                     </Select>
-                                </label>
-                                <label className="flex cursor-pointer items-center justify-between py-0.5">
-                                    <span>{t('projectScheduling.dependencies')}</span>
-                                    <Switch
-                                        checked={dependencies}
-                                        onCheckedChange={(checked) =>
-                                            void changeDisplay('timelineDependencies', checked)
-                                        }
-                                    />
-                                </label>
-                                <label className="flex cursor-pointer items-center justify-between py-0.5">
-                                    <span>{t('projectUi.weekends')}</span>
-                                    <Switch
-                                        checked={timelineWeekends}
-                                        onCheckedChange={(checked) => void changeDisplay('timelineWeekends', checked)}
-                                    />
-                                </label>
-                                <label className="flex cursor-pointer items-center justify-between py-0.5">
-                                    <span>{t('planning.critical')}</span>
-                                    <Switch checked={critical} onCheckedChange={setCritical} />
-                                </label>
-                                <label className="flex cursor-pointer items-center justify-between py-0.5">
-                                    <span>{t('planning.computed')}</span>
-                                    <Switch checked={computed} disabled={!!scenario} onCheckedChange={setComputed} />
-                                </label>
-                            </div>
-                            {!plan && (
-                                <fieldset
-                                    className="grid gap-1.5 border-t border-[var(--border-subtle)] pt-2"
-                                    disabled={savingDaysOff}
-                                >
-                                    <legend className="font-semibold text-[var(--text-secondary)]">
-                                        {t('projectScheduling.daysOff')}
-                                    </legend>
-                                    <div className="flex items-center gap-1">
-                                        <Input
-                                            type="date"
-                                            className="h-7 min-w-0 text-xs"
-                                            aria-label={t('projectScheduling.daysOff')}
-                                            value={dayOffDate}
-                                            onChange={(event) => setDayOffDate(event.target.value)}
-                                        />
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            className="h-7 px-2 text-xs"
-                                            disabled={
-                                                !dayOffDate || daysOff.length >= 100 || daysOff.includes(dayOffDate)
-                                            }
-                                            onClick={() => void saveDaysOff([...daysOff, dayOffDate].sort())}
-                                        >
-                                            +
-                                        </Button>
-                                    </div>
-                                    {daysOff.length > 0 && (
-                                        <ul className="max-h-24 space-y-0.5 overflow-y-auto">
-                                            {daysOff.map((date) => (
-                                                <li
-                                                    key={date}
-                                                    className="flex items-center justify-between text-[11px]"
-                                                >
-                                                    <time dateTime={date}>{date}</time>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                            void saveDaysOff(daysOff.filter((d) => d !== date))
-                                                        }
-                                                        className="text-[var(--text-muted)] hover:text-[var(--danger-fg)] cursor-pointer"
-                                                        aria-label={t('projectScheduling.removeDayOff', { date })}
-                                                    >
-                                                        ×
-                                                    </button>
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    )}
-                                </fieldset>
-                            )}
-                            <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
-                                <label className="grid gap-1">
-                                    <span className="font-semibold text-[var(--text-secondary)]">
-                                        {t('planning.baseline')}
-                                    </span>
+                                </SettingsRow>
+                                <SettingsSwitch
+                                    label={t('projectScheduling.dependencies')}
+                                    checked={dependencies}
+                                    onChange={(on) => void changeDisplay('timelineDependencies', on)}
+                                />
+                                <SettingsSwitch
+                                    label={t('planning.critical')}
+                                    checked={critical}
+                                    onChange={setCritical}
+                                />
+                                <SettingsSwitch
+                                    label={t('planning.computed')}
+                                    checked={computed}
+                                    disabled={!!scenario}
+                                    onChange={setComputed}
+                                />
+                                <SettingsSwitch
+                                    label={t('projectUi.weekends')}
+                                    checked={timelineWeekends}
+                                    onChange={(on) => void changeDisplay('timelineWeekends', on)}
+                                />
+                            </SettingsGroup>
+                            <SettingsGroup title={t('projectScheduling.columns')}>
+                                <SettingsChips
+                                    options={columnOptions(false)}
+                                    selected={columns}
+                                    onToggle={toggleColumn}
+                                />
+                            </SettingsGroup>
+                            <SettingsGroup title={t('planning.settingsCompare')}>
+                                <SettingsRow label={t('planning.baseline')}>
                                     <Select value={String(slot)} onValueChange={(v) => setSlot(Number(v))}>
-                                        <SelectTrigger className="h-8 text-xs">
+                                        <SelectTrigger className="h-7 w-36 shrink-0 text-xs">
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
                                             {Array.from({ length: 11 }, (_, i) => (
                                                 <SelectItem key={i} value={String(i)}>
-                                                    {t('planning.baseline')} {i}{' '}
+                                                    {t('planning.baselineSlot', { n: i })}{' '}
                                                     {schedule.baselines.some((b) => b.slot === i) ? '✓' : ''}
                                                 </SelectItem>
                                             ))}
                                         </SelectContent>
                                     </Select>
-                                </label>
-                                <div className="flex flex-wrap gap-1.5 pt-1">
-                                    {schedule.capture && !scenario && (
-                                        <Button
-                                            variant="outline"
-                                            size="sm"
-                                            className="h-7 text-xs"
-                                            onClick={() =>
-                                                router.post(`${base}/baselines`, { slot }, { preserveScroll: true })
-                                            }
-                                        >
-                                            {t('planning.capture')}
-                                        </Button>
-                                    )}
+                                </SettingsRow>
+                                {schedule.capture && !scenario && (
                                     <Button
+                                        variant="outline"
                                         size="sm"
-                                        variant={scenario ? 'destructive' : 'outline'}
-                                        className="h-7 text-xs"
-                                        onClick={() => {
-                                            setComputed(false);
-                                            setScenario(scenario ? null : {});
-                                        }}
+                                        className="h-7 w-full text-xs"
+                                        onClick={() => (baseline.size ? setReplacingBaseline(true) : captureBaseline())}
                                     >
-                                        {scenario ? t('planning.discard') : t('planning.scenario')}
+                                        {t('planning.capture')}
                                     </Button>
+                                )}
+                                {!plan && (
+                                    <SettingsRow label={t('planning.journalCompare')}>
+                                        <Input
+                                            type="date"
+                                            className="h-7 w-36 shrink-0 text-xs"
+                                            value={journalDate}
+                                            disabled={loadingJournal}
+                                            onChange={(e) => void loadJournalSnapshot(e.target.value)}
+                                        />
+                                    </SettingsRow>
+                                )}
+                                {journalDate && (
                                     <Button
                                         type="button"
                                         size="sm"
                                         variant="ghost"
-                                        className="h-7 text-xs"
-                                        onClick={() => setSettings((s) => !s)}
+                                        className="h-7 w-full text-xs"
+                                        onClick={() => void loadJournalSnapshot('')}
                                     >
-                                        {t('projectScheduling.dependencies')} ({links.length})
+                                        {t('planning.journalClear')}
                                     </Button>
-                                </div>
-                                {!plan && (
-                                    <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
+                                )}
+                                <p className="text-[var(--text-muted)]">{t('planning.varianceHint')}</p>
+                                <SettingsChips
+                                    options={columnOptions(true)}
+                                    selected={columns}
+                                    onToggle={toggleColumn}
+                                />
+                            </SettingsGroup>
+                            {!plan && (
+                                <SettingsGroup title={t('planning.settingsSchedule')}>
+                                    {schedule.capture && (
                                         <label className="grid gap-1">
-                                            <span className="font-semibold text-[var(--text-secondary)]">
-                                                {t('planning.journalCompare')}
-                                            </span>
-                                            <div className="flex items-center gap-1.5">
-                                                <Input
-                                                    type="date"
-                                                    className="h-7 text-xs"
-                                                    value={journalDate}
-                                                    disabled={loadingJournal}
-                                                    onChange={(e) => void loadJournalSnapshot(e.target.value)}
-                                                />
-                                                {journalDate && (
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        variant="ghost"
-                                                        className="h-7 px-2 text-xs"
-                                                        onClick={() => void loadJournalSnapshot('')}
-                                                    >
-                                                        {t('planning.journalClear')}
-                                                    </Button>
-                                                )}
-                                            </div>
+                                            <span>{t('planning.autoShiftMode')}</span>
+                                            <Select
+                                                value={autoShiftMode}
+                                                onValueChange={(v) => void saveAutoShiftMode(v as AutoShiftMode)}
+                                            >
+                                                <SelectTrigger className="h-7 text-xs">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="manual_warning">
+                                                        {t('planning.autoShiftManual')}
+                                                    </SelectItem>
+                                                    <SelectItem value="shift_on_overlap">
+                                                        {t('planning.autoShiftOverlap')}
+                                                    </SelectItem>
+                                                    <SelectItem value="strict">
+                                                        {t('planning.autoShiftStrict')}
+                                                    </SelectItem>
+                                                </SelectContent>
+                                            </Select>
                                         </label>
-                                        {schedule.capture && (
-                                            <label className="grid gap-1">
-                                                <span className="font-semibold text-[var(--text-secondary)]">
-                                                    {t('planning.autoShiftMode')}
-                                                </span>
-                                                <Select
-                                                    value={autoShiftMode}
-                                                    onValueChange={(v) => void saveAutoShiftMode(v as AutoShiftMode)}
-                                                >
-                                                    <SelectTrigger className="h-7 text-xs">
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value="manual_warning">
-                                                            {t('planning.autoShiftManual')}
-                                                        </SelectItem>
-                                                        <SelectItem value="shift_on_overlap">
-                                                            {t('planning.autoShiftOverlap')}
-                                                        </SelectItem>
-                                                        <SelectItem value="strict">
-                                                            {t('planning.autoShiftStrict')}
-                                                        </SelectItem>
-                                                    </SelectContent>
-                                                </Select>
-                                            </label>
+                                    )}
+                                    <fieldset className="grid gap-1" disabled={savingDaysOff}>
+                                        <span>{t('projectScheduling.daysOff')}</span>
+                                        <div className="flex items-center gap-1.5">
+                                            <Input
+                                                type="date"
+                                                className="h-7 min-w-0 flex-1 text-xs"
+                                                aria-label={t('projectScheduling.daysOff')}
+                                                value={dayOffDate}
+                                                onChange={(event) => setDayOffDate(event.target.value)}
+                                            />
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                className="h-7 text-xs"
+                                                disabled={
+                                                    !dayOffDate || daysOff.length >= 100 || daysOff.includes(dayOffDate)
+                                                }
+                                                onClick={() => void saveDaysOff([...daysOff, dayOffDate].sort())}
+                                            >
+                                                {t('common.add')}
+                                            </Button>
+                                        </div>
+                                        {daysOff.length > 0 && (
+                                            <ul className="flex flex-wrap gap-1.5 pt-1">
+                                                {daysOff.map((date) => (
+                                                    <li
+                                                        key={date}
+                                                        className="flex items-center gap-1 rounded-md bg-[var(--bg-subtle)] px-2 py-1"
+                                                    >
+                                                        <time dateTime={date}>
+                                                            {new Date(`${date}T00:00:00Z`).toLocaleDateString(locale, {
+                                                                timeZone: 'UTC',
+                                                            })}
+                                                        </time>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                void saveDaysOff(daysOff.filter((d) => d !== date))
+                                                            }
+                                                            className="cursor-pointer text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                                                            aria-label={t('projectScheduling.removeDayOff', { date })}
+                                                        >
+                                                            <X className="size-3" />
+                                                        </button>
+                                                    </li>
+                                                ))}
+                                            </ul>
                                         )}
-                                    </div>
-                                )}
-                            </div>
+                                    </fieldset>
+                                </SettingsGroup>
+                            )}
                         </ViewSettingsPanel>
-                        <Popover>
-                            <Tooltip delayDuration={200}>
-                                <TooltipTrigger asChild>
-                                    <PopoverTrigger asChild>
-                                        <Button
-                                            className="size-8"
-                                            size="icon"
-                                            variant="outline"
-                                            aria-label={t('projectUi.actions')}
-                                            data-testid="timeline-more-btn"
-                                        >
-                                            <Ellipsis />
-                                        </Button>
-                                    </PopoverTrigger>
-                                </TooltipTrigger>
-                                <TooltipContent>{t('projectUi.actions')}</TooltipContent>
-                            </Tooltip>
-                            <PopoverContent align="end" className="grid w-56 gap-0.5 p-1.5">
-                                <Button variant="ghost" size="sm" className="h-8 justify-start gap-2 text-xs" asChild>
-                                    <Link href={`${base}/plans`}>
-                                        <FolderKanban className="size-3.5 text-[var(--text-muted)]" />
-                                        {t('planning.portfolio')}
-                                    </Link>
-                                </Button>
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-8 justify-start gap-2 text-xs"
-                                    data-testid="timeline-export-csv"
-                                    onClick={downloadCsv}
+                        <DropdownMenu modal={false}>
+                            <DropdownMenuTrigger asChild>
+                                <ToolbarToggle
+                                    icon={Ellipsis}
+                                    label={t('projectUi.actions')}
+                                    data-testid="timeline-more-btn"
+                                />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-60">
+                                <DropdownMenuItem
+                                    onSelect={() => {
+                                        setComputed(false);
+                                        setScenario(scenario ? null : {});
+                                    }}
                                 >
-                                    <FileSpreadsheet className="size-3.5 text-[var(--text-muted)]" />
-                                    {t('planning.exportCsv')}
-                                </Button>
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-8 justify-start gap-2 text-xs"
-                                    data-testid="timeline-export-json"
-                                    onClick={download}
-                                >
-                                    <Download className="size-3.5 text-[var(--text-muted)]" />
-                                    {t('planning.export')}
-                                </Button>
+                                    <FlaskConical className="size-3.5" />
+                                    {scenario ? t('planning.discard') : t('planning.scenario')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem disabled={!edges.length} onSelect={() => setSettings((s) => !s)}>
+                                    <Waypoints className="size-3.5" />
+                                    {t(settings ? 'planning.hideLinks' : 'planning.showLinks')} ({edges.length})
+                                </DropdownMenuItem>
                                 {!plan && (
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        className="h-8 justify-start gap-2 text-xs"
-                                        aria-pressed={exchange}
-                                        onClick={() => setExchange(!exchange)}
-                                    >
-                                        <ArrowLeftRight className="size-3.5 text-[var(--text-muted)]" />
-                                        {t('projectUi.exchange')}
-                                    </Button>
+                                    <DropdownMenuItem asChild>
+                                        <Link href={`${base}/plans`}>
+                                            <FolderKanban className="size-3.5" />
+                                            {t('planning.portfolio')}
+                                        </Link>
+                                    </DropdownMenuItem>
                                 )}
-                            </PopoverContent>
-                        </Popover>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem data-testid="timeline-export-csv" onSelect={downloadCsv}>
+                                    <FileSpreadsheet className="size-3.5" />
+                                    {t('planning.exportCsv')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem data-testid="timeline-export-json" onSelect={download}>
+                                    <Download className="size-3.5" />
+                                    {t('planning.export')}
+                                </DropdownMenuItem>
+                                {!plan && (
+                                    <DropdownMenuItem onSelect={() => setExchange(!exchange)}>
+                                        <ArrowLeftRight className="size-3.5" />
+                                        {t('projectUi.exchange')}
+                                    </DropdownMenuItem>
+                                )}
+                            </DropdownMenuContent>
+                        </DropdownMenu>
                     </div>
                 </div>
                 {filter.failed && <p role="alert">{t('projectUi.filterError')}</p>}
@@ -976,80 +976,6 @@ function TimelineView({ project, schedule: serverSchedule, creationTypes = [], m
                         canAnalyzeCosts={schedule.canAnalyzeCosts ?? schedule.capture}
                         baselineSlots={[...new Set(schedule.baselines.map((b) => b.slot))].sort((a, b) => a - b)}
                     />
-                )}
-                {plan && (
-                    <div className="flex flex-wrap items-center gap-3">
-                        {(['teams', 'releases', 'epics'] as const).map((key) => (
-                            <details key={key} className="relative">
-                                <summary className="cursor-pointer">
-                                    {t(`planning.${key}`)} ({filters[key].length})
-                                </summary>
-                                <div className="absolute z-30 max-h-64 w-72 overflow-auto rounded border bg-[var(--bg-canvas)] p-3 shadow">
-                                    <Button
-                                        size="sm"
-                                        variant="ghost"
-                                        onClick={() => setFilters({ ...filters, [key]: [] })}
-                                    >
-                                        {t('planning.all')}
-                                    </Button>
-                                    {[...options[key]].map(([id, name]) => (
-                                        <label key={id} className="block py-1">
-                                            <input
-                                                type="checkbox"
-                                                checked={filters[key].includes(id)}
-                                                onChange={(e) =>
-                                                    setFilters({
-                                                        ...filters,
-                                                        [key]: e.target.checked
-                                                            ? [...filters[key], id]
-                                                            : filters[key].filter((x) => x !== id),
-                                                    })
-                                                }
-                                            />{' '}
-                                            {name}
-                                        </label>
-                                    ))}
-                                </div>
-                            </details>
-                        ))}
-                        {plan.owner && (
-                            <>
-                                <label>
-                                    <input
-                                        type="checkbox"
-                                        checked={shared}
-                                        onChange={(e) => setShared(e.target.checked)}
-                                    />{' '}
-                                    {t('planning.share')}
-                                </label>
-                                <Button
-                                    size="sm"
-                                    onClick={() =>
-                                        router.patch(
-                                            `${base}/plans/${plan.id}`,
-                                            { ...filters, shared },
-                                            { onError: (e) => toast.error(Object.values(e).join(' ')) },
-                                        )
-                                    }
-                                >
-                                    {t('common.save')}
-                                </Button>
-                            </>
-                        )}
-                        {plan.shared && (
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() =>
-                                    void navigator.clipboard
-                                        .writeText(location.href)
-                                        .then(() => toast.success(t('planning.copied')))
-                                }
-                            >
-                                {t('planning.copy')}
-                            </Button>
-                        )}
-                    </div>
                 )}
                 {scenario && (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--warning-border)] bg-[var(--warning-bg)]/50 px-3 py-2 text-xs">
@@ -1193,6 +1119,18 @@ function TimelineView({ project, schedule: serverSchedule, creationTypes = [], m
                     onConfirm={() => {
                         if (removing) void mutate(`/issues/${removing.from}/links`, 'DELETE', { link_id: removing.id });
                         setRemoving(null);
+                    }}
+                />
+                <ConfirmDialog
+                    open={replacingBaseline}
+                    onOpenChange={setReplacingBaseline}
+                    title={t('planning.capture')}
+                    description={t('planning.overwrite')}
+                    confirmLabel={t('planning.capture')}
+                    cancelLabel={t('common.cancel')}
+                    onConfirm={() => {
+                        setReplacingBaseline(false);
+                        captureBaseline();
                     }}
                 />
                 {changes.length > 0 && (

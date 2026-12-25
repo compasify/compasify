@@ -8,6 +8,7 @@ import {
     ArrowLeft,
     ArrowRight,
     BookmarkPlus,
+    FolderKanban,
     Check,
     Ellipsis,
     EyeOff,
@@ -1046,8 +1047,8 @@ export function ProjectTabs({
 
                             <DropdownMenuItem asChild data-testid="project-menu-plan">
                                 <Link href={`${base}/plans`}>
-                                    <BookmarkPlus className="h-3.5 w-3.5" />
-                                    <span>{t('projects.views.plan')}</span>
+                                    <FolderKanban className="h-3.5 w-3.5" />
+                                    <span>{t('planning.portfolio')}</span>
                                 </Link>
                             </DropdownMenuItem>
                             <DropdownMenuItem asChild data-testid="project-menu-settings">
