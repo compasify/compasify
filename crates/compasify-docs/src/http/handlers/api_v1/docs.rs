@@ -859,7 +859,8 @@ pub async fn update_page(
         .await?;
     }
 
-    if let Some(properties) = explicit_properties.or(frontmatter_properties) {
+    if let Some(mut properties) = explicit_properties.or(frontmatter_properties) {
+        docs::keep_page_type_properties(&page, &mut properties);
         let changes_content = docs_approval_content::keeps_content_elsewhere(page.content_type);
         update!(page {
             properties,

@@ -797,10 +797,10 @@ async fn legacy_page(app: &Application, f: &Fixture, status: &str) -> laravel::R
 }
 
 async fn write_notes(app: &Application, user: &User, page_id: u64, note: &str) {
-    app.patch(format!("/docs/{page_id}"))
+    app.patch(format!("/docs/{page_id}/whiteboard"))
         .acting_as(user)
         .header("accept", "application/json")
-        .json(json!({ "whiteboard": [{ "id": "a", "text": note, "color": "yellow", "x": 10, "y": 20 }] }))
+        .json(json!({ "elements_json": [{ "id": "a", "text": note, "color": "yellow", "x": 10, "y": 20 }] }))
         .await
         .assert_ok();
 }

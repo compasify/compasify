@@ -9,7 +9,7 @@ use crate::http::handlers::{
     invitation_accepts, invitations, issue_attachments, issue_drafts, issue_previews, issues, itsm_portal, mentions,
     onboarding_checklists, organization_logos, organization_switches, organizations, page_issue_links, pages,
     permission_schemes, profile, profile_locales, project_templates, project_views, projects, quick_search, releases,
-    setup, sprints, system_branding_assets, system_settings, system_test_mail, teams, trash, welcome,
+    setup, sprints, system_branding_assets, system_settings, system_test_mail, teams, trash, welcome, whiteboards,
 };
 use crate::http::middleware::block_guest_workspace_routes;
 
@@ -390,12 +390,14 @@ pub fn routes(route: &mut Router) {
                 "/projects/{project}/agentic-workflows",
                 ai_ubiquity::store_agentic_workflow,
             );
-            route.get("/projects/{project}/whiteboards", ai_ubiquity::project_whiteboards);
-            route.post("/projects/{project}/whiteboards", ai_ubiquity::store_whiteboard);
-            route.patch("/whiteboards/{whiteboard}", ai_ubiquity::update_whiteboard);
+            route.get("/projects/{project}/whiteboards", whiteboards::index);
+            route.post("/projects/{project}/whiteboards", whiteboards::store);
+            route.get("/whiteboards/{whiteboard}", whiteboards::show);
+            route.patch("/whiteboards/{whiteboard}", whiteboards::update);
+            route.delete("/whiteboards/{whiteboard}", whiteboards::destroy);
             route.post(
                 "/whiteboards/{whiteboard}/sticky-to-issue",
-                ai_ubiquity::sticky_to_issue,
+                whiteboards::sticky_to_issue,
             );
             route.post("/offline/sync", ai_ubiquity::replay_offline_sync);
 
@@ -437,6 +439,12 @@ pub fn routes(route: &mut Router) {
                 Timeout::after(90.seconds()),
             ));
         route.post("/docs/{page}/convert-to-issue", page_issue_links::convert_to_issue);
+        route.get("/docs/{page}/whiteboard", whiteboards::show_page);
+        route.patch("/docs/{page}/whiteboard", whiteboards::update_page);
+        route.post(
+            "/docs/{page}/whiteboard/sticky-to-issue",
+            whiteboards::page_sticky_to_issue,
+        );
         route.post("/approvals/preview", approval_previews::store);
         route.get("/docs/{page}/preview", page_issue_links::page_preview);
 

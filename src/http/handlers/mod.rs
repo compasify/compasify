@@ -81,3 +81,4 @@ pub mod welcome;
 
 #[cfg(feature = "agent-runtime")]
 pub(crate) mod mcp;
+pub mod whiteboards;

@@ -58,7 +58,8 @@ pub async fn search_issues(
         return Ok(Json(json!({ "issues": [] })));
     }
 
-    let mut candidates = Issue::query().filter(Issue::project_id.is_in(&project_ids));
+    let mut candidates = Issue::query()
+        .filter(Issue::project_id.is_in(&project_ids) & Issue::deleted_at.is_null() & Issue::archived_at.is_null());
     if !term.is_empty() {
         candidates = candidates.filter(Issue::key.contains(&term) | Issue::summary.contains(&term));
     }
@@ -77,6 +78,7 @@ pub async fn search_issues(
             json!({
                 "id": issue.id,
                 "key": issue.key,
+                "project_id": issue.project_id,
                 "summary": issue.summary,
                 "status": *issue.status,
                 "issue_type": *issue.issue_type,
@@ -85,6 +87,28 @@ pub async fn search_issues(
         })
         .collect();
     Ok(Json(json!({ "issues": issues })))
+}
+
+/// Lists the issue among those the page mentions.
+pub async fn log_page_issue(page: &Page, issue: &Issue, user: &User) -> laravel::Result<()> {
+    let already_logged = PageLog::query()
+        .filter(PageLog::page_id.eq(page.id) & PageLog::target_issue_id.eq(issue.id))
+        .exists()
+        .await?;
+    if !already_logged {
+        create!(PageLog {
+            organization_id: page.organization_id,
+            page_id: page.id,
+            entity_type: PageLogEntityType::Issue,
+            entity_identifier: Some(issue.key.as_str()),
+            entity_id: Some(issue.id),
+            target_issue_id: Some(issue.id),
+            created_by_id: Some(user.id),
+            created_at: laravel::now(),
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 pub async fn convert_to_issue(
@@ -139,23 +163,7 @@ pub async fn convert_to_issue(
     })
     .await?;
 
-    let already_logged = PageLog::query()
-        .filter(PageLog::page_id.eq(page.id) & PageLog::target_issue_id.eq(issue.id))
-        .exists()
-        .await?;
-    if !already_logged {
-        create!(PageLog {
-            organization_id: page.organization_id,
-            page_id: page.id,
-            entity_type: PageLogEntityType::Issue,
-            entity_identifier: Some(issue.key.as_str()),
-            entity_id: Some(issue.id),
-            target_issue_id: Some(issue.id),
-            created_by_id: Some(user.id),
-            created_at: laravel::now(),
-        })
-        .await?;
-    }
+    log_page_issue(&page, &issue, &user).await?;
 
     let key = issue.key.clone();
     let issue_id = issue.id;

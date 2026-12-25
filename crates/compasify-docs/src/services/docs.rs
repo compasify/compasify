@@ -851,6 +851,15 @@ pub async fn dispatch_page_published_event(page: &Page, actor_id: u64, version_n
     }
 }
 
+/// These belong to the page type, so replacing the other properties must not drop them.
+pub fn keep_page_type_properties(page: &Page, properties: &mut Value) {
+    for key in ["database_id", "external_url", "whiteboard", "whiteboard_version"] {
+        if let Some(kept) = page.properties.get(key) {
+            properties[key] = kept.clone();
+        }
+    }
+}
+
 pub async fn on_page_content_or_title_changed(page: &mut Page, actor_id: u64) -> laravel::Result<()> {
     if let Err(err) = (crate::jobs::IndexPageEmbeddingsJob { page_id: page.id })
         .dispatch()

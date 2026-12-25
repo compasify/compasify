@@ -969,10 +969,10 @@ async fn whiteboards_databases_and_links_follow_what_was_approved(app: Applicati
     }))
     .await;
     let write_note = async |text: &str| {
-        app.patch(format!("/docs/{board}"))
+        app.patch(format!("/docs/{board}/whiteboard"))
             .acting_as(&f.author)
             .header("accept", "application/json")
-            .json(json!({ "whiteboard": [{ "id": "a", "text": text, "color": "yellow", "x": 1, "y": 2 }] }))
+            .json(json!({ "elements_json": [{ "id": "a", "text": text, "color": "yellow", "x": 1, "y": 2 }] }))
             .await
             .assert_ok();
     };

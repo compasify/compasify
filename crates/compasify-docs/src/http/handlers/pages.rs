@@ -99,7 +99,6 @@ pub struct UpdatePageMetaInput {
     pub cover_color: Sometimes<Option<String>>,
     pub view_props: Sometimes<Value>,
     pub properties: Sometimes<Value>,
-    pub whiteboard: Sometimes<Value>,
     pub label_ids: Sometimes<Vec<u64>>,
 }
 
@@ -1198,16 +1197,11 @@ pub async fn update_meta(
         update!(page { view_props: merged }).await?;
     }
     if let Sometimes::Present(properties) = form.properties {
-        let mut sanitized = match tiptap::sanitize_page_properties(&properties) {
+        let sanitized = match tiptap::sanitize_page_properties(&properties) {
             Ok(val) => val,
             Err(msg) => invalid!(properties => msg),
         };
-        // These belong to the page type, so editing the other properties must not drop them.
-        for key in ["database_id", "external_url", "whiteboard"] {
-            if let Some(kept) = page.properties.get(key) {
-                sanitized[key] = kept.clone();
-            }
-        }
+        let mut next_url = None;
         if page.content_type == PageContentType::SmartLink
             && let Some(url) = properties.get("external_url").and_then(Value::as_str).map(str::trim)
         {
@@ -1215,43 +1209,27 @@ pub async fn update_meta(
             if !lower.starts_with("http://") && !lower.starts_with("https://") {
                 invalid!(properties => "A valid http(s) URL is required for a Smart Link.");
             }
-            sanitized["external_url"] = json!(url);
+            next_url = Some(json!(url));
         }
-        let link_changed = page.content_type == PageContentType::SmartLink
-            && page.properties.get("external_url") != sanitized.get("external_url");
-        update!(page { properties: sanitized }).await?;
-        if link_changed {
-            docs::on_page_content_or_title_changed(&mut page, user.id).await?;
-        }
-    }
-    if let Sometimes::Present(notes) = form.whiteboard {
-        if page.content_type != PageContentType::Whiteboard {
-            invalid!(whiteboard => "This page is not a whiteboard.");
-        }
-        let notes = match tiptap::sanitize_whiteboard_notes(&notes) {
-            Ok(val) => val,
-            Err(msg) => invalid!(whiteboard => msg),
-        };
-        // Kept as page text so search and Ask AI find what the board says.
-        let text = notes
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|note| note.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut props = page.properties.clone();
-        if !props.is_object() {
-            props = json!({});
-        }
-        let changed = page.properties.get("whiteboard") != Some(&notes);
-        props["whiteboard"] = notes;
-        update!(page {
-            properties: props,
-            content_stripped: Some(text),
+        let link_changed = next_url.is_some() && page.properties.get("external_url") != next_url.as_ref();
+        // Read again under a lock: a whiteboard saves itself while someone edits the other properties.
+        page = db::transaction(async |_| {
+            let mut current = Page::query()
+                .filter(Page::id.eq(page.id))
+                .lock_for_update()
+                .first()
+                .await?
+                .or_abort(404)?;
+            let mut next = sanitized.clone();
+            docs::keep_page_type_properties(&current, &mut next);
+            if let Some(url) = &next_url {
+                next["external_url"] = url.clone();
+            }
+            update!(current { properties: next }).await?;
+            Ok(current)
         })
         .await?;
-        if changed {
+        if link_changed {
             docs::on_page_content_or_title_changed(&mut page, user.id).await?;
         }
     }

@@ -95,6 +95,8 @@ mod itsm_guests_and_compliance;
 mod pmo_approvals;
 #[path = "core/power_ux_bulk_and_calendar.rs"]
 mod power_ux_bulk_and_calendar;
+#[path = "core/project_whiteboards.rs"]
+mod project_whiteboards;
 #[path = "core/proofing_approvals_and_governance.rs"]
 mod proofing_approvals_and_governance;
 #[path = "core/redmine_parity_and_field_rules.rs"]

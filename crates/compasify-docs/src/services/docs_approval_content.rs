@@ -78,27 +78,42 @@ fn paragraph(value: &str) -> Value {
     json!({ "type": "paragraph", "content": content })
 }
 
-/// One paragraph per note, read top to bottom. Where a note sits and its colour are part of what
-/// the board says.
+/// One paragraph per item, read top to bottom. Everything about an item is part of what
+/// the board says: where it is, how it looks and what it connects.
 fn whiteboard(page: &Page) -> Value {
-    let mut notes: Vec<&Value> = page
+    let mut items: Vec<&Value> = page
         .properties
         .get("whiteboard")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .collect();
-    notes.sort_by_key(|note| (note["y"].as_i64(), note["x"].as_i64(), note["id"].as_str()));
+    let at = |item: &Value, key: &str| item[key].as_f64().unwrap_or(0.0);
+    items.sort_by(|a, b| {
+        at(a, "y")
+            .total_cmp(&at(b, "y"))
+            .then(at(a, "x").total_cmp(&at(b, "x")))
+            .then(a["id"].as_str().cmp(&b["id"].as_str()))
+    });
 
-    let content = notes
+    let content = items
         .into_iter()
-        .map(|note| {
-            let mut body = note["text"].as_str().unwrap_or_default().to_owned();
-            if let Some(key) = note["issue_key"].as_str() {
+        .map(|item| {
+            let mut body = item["text"].as_str().unwrap_or_default().to_owned();
+            if let Some(key) = item["issue_key"].as_str() {
                 body = format!("{body}\n{key}");
             }
+            let mut attrs = item.as_object().cloned().unwrap_or_default();
+            // The text is in the paragraph; the linked issue is named there by its key.
+            for key in ["text", "issue_key", "linked_issue_id"] {
+                attrs.remove(key);
+            }
+            // Connectors name the items they join, so only those need theirs.
+            if item["type"].is_null() {
+                attrs.remove("id");
+            }
             let mut block = paragraph(&body);
-            block["attrs"] = json!({ "color": note["color"], "x": note["x"], "y": note["y"] });
+            block["attrs"] = Value::Object(attrs);
             block
         })
         .collect();

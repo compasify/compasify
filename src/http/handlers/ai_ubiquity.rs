@@ -8,12 +8,11 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
-use crate::actions::issues::create::{CreateIssueParams, create_issue};
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{
     AgentAccount, AgentSession, AgenticMarkdownWorkflow, AiAutofillResult, ApprovalRequest, Comment, ExternalMcpServer,
-    Issue, IssuePolicy, IssueType, OfflineSyncReceipt, OrganizationMember, Project, ProjectAiBudget, ProjectPolicy,
-    User, Whiteboard, WorkspaceSemanticIndex, compute_local_embedding, cosine_similarity,
+    Issue, IssuePolicy, OfflineSyncReceipt, OrganizationMember, Project, ProjectAiBudget, ProjectPolicy, User,
+    WorkspaceSemanticIndex, compute_local_embedding, cosine_similarity,
 };
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::permissions::PermissionService;
@@ -142,33 +141,6 @@ pub struct StoreAgenticWorkflowInput {
     pub read_only_default: bool,
     #[serde(default = "default_true")]
     pub require_approval_for_writes: bool,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct StoreWhiteboardInput {
-    #[validate(required, max_length(160))]
-    pub title: String,
-    #[serde(default)]
-    pub elements_json: Value,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct UpdateWhiteboardInput {
-    #[serde(default)]
-    pub elements_json: Value,
-    #[serde(default)]
-    pub viewport_json: Value,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct StickyToIssueInput {
-    #[validate(required, max_length(80))]
-    pub sticky_id: String,
-    #[validate(required, max_length(255))]
-    pub text: String,
 }
 
 #[laravel::input]
@@ -850,150 +822,6 @@ pub async fn store_agentic_workflow(
     })
     .await?;
     Ok(Created(json!({ "agentic_workflow": wf })))
-}
-
-/// Visual Whiteboard Workspace (lazy-loaded canvas + live Issue cards + 1-click Sticky → Issue).
-pub async fn project_whiteboards(
-    Authenticated(user): Authenticated<User>,
-    project: Project,
-    request: Request,
-) -> laravel::Result<Response> {
-    user.authorize(ProjectPolicy::browse, &project).await?;
-    let boards = Whiteboard::query()
-        .filter(Whiteboard::project_id.eq(project.id))
-        .order_by(Whiteboard::id.desc())
-        .get()
-        .await?;
-
-    let can_edit = user.can(ProjectPolicy::edit_issues, &project).await?;
-
-    let payload = json!({ "whiteboards": boards });
-    if request.wants_json() && request.header("x-inertia").is_none() {
-        return Ok(Json(payload).into_response());
-    }
-
-    Ok(inertia::render(
-        "Projects/Whiteboard",
-        props! {
-            "project" => project,
-            "whiteboards" => boards,
-            "canEdit" => can_edit,
-        },
-    )
-    .into_response())
-}
-
-pub async fn store_whiteboard(
-    Authenticated(user): Authenticated<User>,
-    project: Project,
-    Valid(input): Valid<StoreWhiteboardInput>,
-) -> laravel::Result<Created<Value>> {
-    user.authorize(ProjectPolicy::edit_issues, &project).await?;
-    let wb = create!(Whiteboard {
-        organization_id: project.organization_id,
-        project_id: project.id,
-        title: input.title.trim(),
-        elements_json: if input.elements_json.is_array() {
-            input.elements_json
-        } else {
-            json!([])
-        },
-        viewport_json: json!({ "x": 0, "y": 0, "zoom": 1 }),
-        version: 1,
-        created_by: Some(user.id),
-    })
-    .await?;
-    Ok(Created(json!({ "whiteboard": wb })))
-}
-
-pub async fn update_whiteboard(
-    Authenticated(user): Authenticated<User>,
-    mut whiteboard: Whiteboard,
-    Valid(input): Valid<UpdateWhiteboardInput>,
-) -> laravel::Result<Json<Value>> {
-    let project = Project::find_or_fail(whiteboard.project_id).await?;
-    user.authorize(ProjectPolicy::edit_issues, &project).await?;
-    let next_ver = whiteboard.version + 1;
-    update!(whiteboard {
-        elements_json: if input.elements_json.is_array() {
-            input.elements_json
-        } else {
-            whiteboard.elements_json.clone()
-        },
-        viewport_json: if input.viewport_json.is_object() {
-            input.viewport_json
-        } else {
-            whiteboard.viewport_json.clone()
-        },
-        version: next_ver,
-    })
-    .await?;
-    Ok(Json(json!({ "whiteboard": whiteboard })))
-}
-
-/// 1-click Sticky Note -> Issue conversion on Visual Whiteboard!
-pub async fn sticky_to_issue(
-    Authenticated(user): Authenticated<User>,
-    mut whiteboard: Whiteboard,
-    Valid(input): Valid<StickyToIssueInput>,
-) -> laravel::Result<Created<Value>> {
-    let project = Project::find_or_fail(whiteboard.project_id).await?;
-    user.authorize(ProjectPolicy::create_issues, &project).await?;
-
-    let issue_type = IssueType::query()
-        .filter(IssueType::organization_id.eq(project.organization_id) & IssueType::is_subtask.eq(false))
-        .order_by(IssueType::id.asc())
-        .first()
-        .await?
-        .or_abort(422)?;
-
-    let issue = create_issue(CreateIssueParams {
-        project,
-        reporter: user,
-        issue_type_id: issue_type.id,
-        status_id: None,
-        priority_id: None,
-        summary: input.text.trim().to_owned(),
-        description_json: Some(tiptap::plain_text_to_doc(&format!(
-            "Created from Whiteboard '{}' sticky '{}'",
-            whiteboard.title, input.sticky_id
-        ))),
-        assignee_id: None,
-        team_id: None,
-        parent_id: None,
-        epic_id: None,
-        story_points: None,
-        original_estimate_minutes: None,
-        start_date: None,
-        due_date: None,
-        labels: Vec::new(),
-        component_ids: Vec::new(),
-        fix_version_ids: Vec::new(),
-        affects_version_ids: Vec::new(),
-        automation_depth: 0,
-    })
-    .await?;
-
-    let mut elements = whiteboard.elements_json.as_array().cloned().unwrap_or_default();
-    for el in &mut elements {
-        if el.get("id").and_then(|v| v.as_str()) == Some(input.sticky_id.as_str())
-            && let Some(obj) = el.as_object_mut()
-        {
-            obj.insert("linked_issue_id".to_owned(), json!(issue.id));
-            obj.insert("issue_key".to_owned(), json!(issue.key));
-        }
-    }
-    let next_ver = whiteboard.version + 1;
-    update!(whiteboard {
-        elements_json: json!(elements),
-        version: next_ver,
-    })
-    .await?;
-
-    Ok(Created(json!({
-        "issue": issue,
-        "whiteboard": whiteboard,
-    })))
 }
 
 /// PWA Offline-First Sync Queue replay with exact `Idempotency-Key` deduplication!

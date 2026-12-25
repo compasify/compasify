@@ -53,7 +53,7 @@ import { applyAiRewrite } from '@/components/editor/EditorAssistControls';
 import { FreshnessBanner } from '@/components/docs/FreshnessBanner';
 import { MeetingNotesDialog } from '@/components/docs/MeetingNotesDialog';
 import { PageIssueDraftsDialog } from '@/components/docs/PageIssueDraftsDialog';
-import { DocsWhiteboard, type StickyNote } from '@/components/docs/DocsWhiteboard';
+import { DocsWhiteboard } from '@/components/docs/DocsWhiteboard';
 import { SidePagePane } from '@/components/docs/SidePagePane';
 import { DocumentEditor, type DocumentEditorSelection } from '@/components/editor/DocumentEditor';
 import { DocEditorContext } from '@/components/editor/extensions/DocEditorContext';
@@ -139,8 +139,6 @@ function writePaneTab(tab: PaneTab | null) {
     else url.searchParams.delete('paneTab');
     window.history.replaceState(window.history.state, '', url.toString());
 }
-
-const NO_NOTES: StickyNote[] = [];
 
 export default function DocsShow({ docs }: { docs: DocsShowPayload }) {
     return <DocsShowPage key={docs.page.id} docs={docs} />;
@@ -1420,7 +1418,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const watchIncludeSubpages = Boolean(currentWatcher?.include_subpages);
 
     const openComments = comments.filter((c) => !c.parent_comment_id && !c.resolved_at).length;
-    const isWide = pageWidth === 'max' || viewMode === 'split' || focusMode;
+    const isWide = contentType === 'whiteboard' || pageWidth === 'max' || viewMode === 'split' || focusMode;
     const contentWidth = isWide
         ? 'max-w-none px-4 sm:px-8'
         : pageWidth === 'wide'
@@ -1702,9 +1700,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     // Sending a corrected version again keeps what the sender asked for the first time.
     const pendingPublish = approval?.publish && !approval.publish.published_at ? approval.publish : null;
     const databaseId = typeof page.properties?.database_id === 'number' ? page.properties.database_id : null;
-    const whiteboardNotes = Array.isArray(page.properties?.whiteboard)
-        ? (page.properties.whiteboard as StickyNote[])
-        : NO_NOTES;
+    const isWhiteboard = contentType === 'whiteboard';
     const smartLinkUrl = typeof page.properties?.external_url === 'string' ? page.properties.external_url : '';
 
     return (
@@ -1829,7 +1825,9 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             />
                         )}
 
-                        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin max-sm:has-[[data-testid=doc-editor-toolbar]]:pb-14">
+                        <div
+                            className={`min-h-0 flex-1 overflow-y-auto scrollbar-thin max-sm:has-[[data-testid=doc-editor-toolbar]]:pb-14 ${isWhiteboard ? 'flex flex-col' : ''}`}
+                        >
                             <div className={`${contentWidth} space-y-2 pt-2`} data-print-hidden>
                                 {conflict && (
                                     <div
@@ -2216,7 +2214,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             />
 
                             <div
-                                className={`${contentWidth} pb-24 ${
+                                className={`${contentWidth} ${isWhiteboard ? `flex min-h-[420px] w-full flex-1 flex-col pb-4 ${focusMode ? '' : 'sm:pr-18'}` : 'pb-24'} ${
                                     compactDensity
                                         ? 'text-[13.5px] leading-snug [&_.doc-prose]:text-[13.5px] [&_.doc-prose]:leading-relaxed'
                                         : ''
@@ -2287,17 +2285,14 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                             </p>
                                         )}
                                     </div>
-                                ) : contentType === 'whiteboard' ? (
-                                    <div className="mt-4">
-                                        <DocsWhiteboard
-                                            key={page.id}
-                                            pageId={page.id}
-                                            notes={whiteboardNotes}
-                                            editable={effectiveCanEdit}
-                                            defaultProjectId={page.project_id ?? docs.project?.id ?? null}
-                                            onSave={(notes) => void patchMetaRef.current({ whiteboard: notes })}
-                                        />
-                                    </div>
+                                ) : isWhiteboard ? (
+                                    <DocsWhiteboard
+                                        key={page.id}
+                                        pageId={page.id}
+                                        editable={effectiveCanEdit}
+                                        project={docs.project ?? null}
+                                        onSaved={(saved) => setPage((prev) => ({ ...prev, ...saved.page }))}
+                                    />
                                 ) : contentType === 'smart_link' ? (
                                     <SmartLinkView
                                         externalUrl={smartLinkUrl}

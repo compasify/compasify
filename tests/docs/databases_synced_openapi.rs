@@ -1488,7 +1488,7 @@ async fn synced_block_export_zip_headings_stats_redaction_and_openapi_depth_bomb
 }
 
 #[laravel::test]
-async fn whiteboards_keep_bounded_notes_and_other_property_edits_leave_them_alone(
+async fn docs_whiteboards_save_by_version_and_other_property_edits_leave_them_alone(
     app: Application,
 ) -> laravel::Result<()> {
     let f = fixture(&app).await?;
@@ -1499,27 +1499,71 @@ async fn whiteboards_keep_bounded_notes_and_other_property_edits_leave_them_alon
     )
     .await;
     let board_id = board["id"].as_u64().unwrap();
+    let url = format!("/docs/{board_id}/whiteboard");
+    let save = |version: i32, text: &str| {
+        app.patch(url.clone())
+            .acting_as(&f.owner)
+            .header("accept", "application/json")
+            .json(json!({ "version": version, "elements_json": [
+                { "id": "a", "type": "sticky", "x": -5, "y": 9, "text": text },
+                { "id": "b", "type": "connector", "from": "a", "to": "a" }
+            ] }))
+    };
+    save(1, "Launch checklist\nInvite the testers").await.assert_ok();
+    let stale = save(1, "Lost").await;
+    stale.assert_status(409);
+    assert_eq!(
+        stale.json()["whiteboard"]["elements_json"][0]["text"],
+        "Launch checklist\nInvite the testers"
+    );
+
+    // Neither the page's own form nor the API drops the board with the other properties.
     app.patch(format!("/docs/{board_id}"))
         .acting_as(&f.owner)
         .header("accept", "application/json")
-        .json(
-            json!({ "whiteboard": [{ "id": "a", "text": "Launch checklist", "color": "plaid", "x": -5, "y": 9999 }] }),
-        )
+        .json(json!({ "properties": { "summary": "Draft" } }))
         .await
         .assert_ok();
-    app.patch(format!("/docs/{board_id}"))
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
+    app.patch(format!("/api/v1/docs/{board_id}"))
+        .header("authorization", format!("Bearer {}", f.owner_token))
         .json(json!({ "properties": { "summary": "Brainstorm" } }))
         .await
         .assert_ok();
-
     let saved = Page::find_or_fail(board_id).await?;
     assert_eq!(saved.properties["summary"], "Brainstorm");
-    assert_eq!(saved.properties["whiteboard"][0]["color"], "yellow");
-    assert_eq!(saved.properties["whiteboard"][0]["x"], 0);
-    assert_eq!(saved.properties["whiteboard"][0]["y"], 4000);
-    assert_eq!(saved.content_stripped.as_deref(), Some("Launch checklist"));
+    assert_eq!(saved.properties["whiteboard"][1]["from"], "a");
+    assert_eq!(saved.properties["whiteboard_version"], 2);
+    assert_eq!(
+        saved.content_stripped.as_deref(),
+        Some("Launch checklist\nInvite the testers")
+    );
+
+    let convert = |body: Value| {
+        app.post(format!("{url}/sticky-to-issue"))
+            .acting_as(&f.owner)
+            .header("accept", "application/json")
+            .json(body)
+    };
+    let note = json!({ "sticky_id": "a", "text": "Launch checklist" });
+    convert(note.clone()).await.assert_status(422);
+    let mut in_project = note;
+    in_project["project_id"] = json!(f.pub_project.id);
+    let made = convert(in_project.clone()).await;
+    made.assert_status(201);
+    let made: Value = made.json();
+    assert_eq!(made["issues"][0]["key"], made["issue"]["key"]);
+    assert_eq!(
+        made["whiteboard"]["elements_json"][0]["issue_key"],
+        made["issue"]["key"]
+    );
+    convert(in_project).await.assert_status(409);
+
+    let refused = app
+        .get(url.clone())
+        .acting_as(&f.stranger)
+        .header("accept", "application/json")
+        .await;
+    assert!([403, 404].contains(&refused.status().as_u16()));
 
     let link = create_page(
         &app,
@@ -1538,10 +1582,10 @@ async fn whiteboards_keep_bounded_notes_and_other_property_edits_leave_them_alon
         Page::find_or_fail(link_id).await?.properties["external_url"],
         "https://example.test/b"
     );
-    app.patch(format!("/docs/{link_id}"))
+    app.patch(format!("/docs/{link_id}/whiteboard"))
         .acting_as(&f.owner)
         .header("accept", "application/json")
-        .json(json!({ "whiteboard": [] }))
+        .json(json!({ "elements_json": [] }))
         .await
         .assert_status(422);
     Ok(())

@@ -17,7 +17,6 @@ const MAX_MERMAID_CODE_LEN: usize = 32_768;
 const MAX_TABLE_SPAN: u64 = 32;
 const MAX_PROP_SUMMARY_LEN: usize = 1_000;
 const MAX_PROP_OWNER_LEN: usize = 160;
-const MAX_WHITEBOARD_NOTES: usize = 200;
 const MAX_PROP_CUSTOM_ENTRIES: usize = 20;
 const MAX_PROP_CUSTOM_KEY_LEN: usize = 64;
 const MAX_PROP_CUSTOM_VAL_LEN: usize = 500;
@@ -148,49 +147,6 @@ pub fn sanitize_page_properties(raw: &Value) -> Result<Value, String> {
         }
     }
     Ok(Value::Object(out))
-}
-
-/// Notes of a docs whiteboard: bounded in number, size and position.
-pub fn sanitize_whiteboard_notes(raw: &Value) -> Result<Value, String> {
-    let notes = raw.as_array().ok_or("A whiteboard must be a list of notes.")?;
-    if notes.len() > MAX_WHITEBOARD_NOTES {
-        return Err(format!("A whiteboard holds at most {MAX_WHITEBOARD_NOTES} notes."));
-    }
-    let text = |note: &Value, key: &str, limit: usize| -> String {
-        note.get(key)
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .chars()
-            .take(limit)
-            .collect()
-    };
-    let position = |note: &Value, key: &str| -> i64 {
-        note.get(key).and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 4000.0) as i64
-    };
-    let mut out = Vec::with_capacity(notes.len());
-    for note in notes {
-        let id = text(note, "id", 64);
-        if id.is_empty() {
-            return Err("Each note needs an id.".to_owned());
-        }
-        let color = match note.get("color").and_then(Value::as_str) {
-            Some(color @ ("blue" | "green" | "pink")) => color,
-            _ => "yellow",
-        };
-        let mut clean = json!({
-            "id": id,
-            "text": text(note, "text", 500),
-            "color": color,
-            "x": position(note, "x"),
-            "y": position(note, "y"),
-        });
-        let issue_key = text(note, "issue_key", 32);
-        if !issue_key.is_empty() && issue_key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-            clean["issue_key"] = Value::String(issue_key);
-        }
-        out.push(clean);
-    }
-    Ok(Value::Array(out))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
