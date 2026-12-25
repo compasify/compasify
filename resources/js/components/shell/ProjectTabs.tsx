@@ -71,6 +71,7 @@ import { BLUEPRINT_CATEGORIES, type Project, type ProjectShareData, type Project
 import { LinkTeamsDialog } from './LinkTeamsDialog';
 import { ProjectHeaderActions } from './ProjectHeaderActions';
 import { SetBackgroundDialog } from './SpaceBackgroundDialog';
+import { TabScroller } from './TabScroller';
 import {
     ALL_PROJECT_VIEWS,
     buildMaterializedViewsPayload,
@@ -608,6 +609,13 @@ export function ProjectTabs({
         }
     }, [editingName]);
 
+    const tabListRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        tabListRef.current
+            ?.querySelector('[role="tab"][aria-selected="true"]')
+            ?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    }, [activeTab]);
+
     const startEditingName = () => {
         if (!canAdminister || savingName) return;
         setNameDraft(project.name);
@@ -1076,145 +1084,97 @@ export function ProjectTabs({
             </div>
 
             {/* Row 2: Project Tabs + More Actions + View Picker */}
-            <div
-                role="tablist"
-                aria-label={t('projects.tabs.nav')}
-                className="-mx-4 mt-3 flex items-center gap-0.5 overflow-x-auto overflow-y-hidden border-b border-[var(--border-default)] px-4 sm:-mx-6 sm:px-6"
-            >
-                {visibleTabs.map((tab, index) => {
-                    const Icon = tab.icon;
-                    const active = !activeList && !activePin && !unavailablePin && isActive(tab.key, tab.href);
-                    return (
-                        <div
-                            key={tab.key}
-                            className={`group relative -mb-px flex shrink-0 items-center border-b-2 transition-colors ${
-                                active
-                                    ? 'border-[var(--accent-primary)] text-[var(--accent-fg)]'
-                                    : 'border-transparent text-[var(--text-secondary)] hover:border-[var(--border-strong,var(--border-default))] hover:text-[var(--text-primary)]'
-                            }`}
-                        >
-                            {canAdminister && (
-                                <DropdownMenu modal={false}>
-                                    <DropdownMenuTrigger asChild>
-                                        <button
-                                            type="button"
-                                            aria-label={`${t('projects.tabActions.more')}: ${tab.label}`}
-                                            data-testid={`project-tab-more-${tab.key}`}
-                                            className="group/menu ml-0.5 mb-1 grid size-6 cursor-pointer place-items-center rounded hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-inset"
-                                        >
-                                            <Icon className="size-3.5 group-hover:hidden group-focus-visible/menu:hidden group-aria-expanded/menu:hidden" />
-                                            <MoreVertical className="hidden size-3.5 group-hover:block group-focus-visible/menu:block group-aria-expanded/menu:block" />
-                                        </button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent align="start" className="w-44">
-                                        <DropdownMenuItem
-                                            onSelect={() => {
-                                                setRenameInput(tab.label);
-                                                setRenameTarget({ key: tab.key, label: tab.label });
-                                            }}
-                                            data-testid={`project-tab-rename-${tab.key}`}
-                                        >
-                                            <Pencil className="h-3.5 w-3.5" />
-                                            <span>{t('projects.tabActions.rename')}</span>
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                            disabled={index === 0}
-                                            onSelect={() => moveTab(index, -1)}
-                                            data-testid={`project-tab-move-left-${tab.key}`}
-                                        >
-                                            <ArrowLeft className="h-3.5 w-3.5" />
-                                            <span>{t('projects.tabActions.moveLeft')}</span>
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                            disabled={index === visibleTabs.length - 1}
-                                            onSelect={() => moveTab(index, 1)}
-                                            data-testid={`project-tab-move-right-${tab.key}`}
-                                        >
-                                            <ArrowRight className="h-3.5 w-3.5" />
-                                            <span>{t('projects.tabActions.moveRight')}</span>
-                                        </DropdownMenuItem>
-                                        <DropdownMenuSeparator />
-                                        <DropdownMenuItem
-                                            disabled={visibleTabs.length <= 1}
-                                            onSelect={() => hideTab(tab.key)}
-                                            data-testid={`project-tab-hide-${tab.key}`}
-                                        >
-                                            <EyeOff className="h-3.5 w-3.5" />
-                                            <span>{t('projects.tabActions.hide')}</span>
-                                        </DropdownMenuItem>
-                                    </DropdownMenuContent>
-                                </DropdownMenu>
-                            )}
-                            <Link
-                                href={
-                                    tabQuery &&
-                                    ['summary', 'board', 'issues', 'backlog', 'calendar', 'timeline'].includes(tab.key)
-                                        ? `${tab.href}?${tabQuery}`
-                                        : tab.href
-                                }
-                                role="tab"
-                                aria-selected={active}
-                                data-testid={`project-tab-${tab.key}`}
-                                className={`flex items-center gap-1.5 pt-1 pr-2 pb-2 text-[13px] font-medium whitespace-nowrap ${canAdminister ? 'pl-0.5' : 'pl-2'}`}
+            <div className="-mx-4 mt-3 flex items-center gap-0.5 border-b border-[var(--border-default)] px-4 sm:-mx-6 sm:px-6">
+                <TabScroller label={t('projects.tabs.nav')} scrollRef={tabListRef}>
+                    {visibleTabs.map((tab, index) => {
+                        const Icon = tab.icon;
+                        const active = !activeList && !activePin && !unavailablePin && isActive(tab.key, tab.href);
+                        return (
+                            <div
+                                key={tab.key}
+                                className={`group relative -mb-px flex shrink-0 items-center border-b-2 transition-colors ${
+                                    active
+                                        ? 'border-[var(--accent-primary)] text-[var(--accent-fg)]'
+                                        : 'border-transparent text-[var(--text-secondary)] hover:border-[var(--border-strong,var(--border-default))] hover:text-[var(--text-primary)]'
+                                }`}
                             >
-                                {!canAdminister && <Icon className="size-3.5" />}
-                                <span>{tab.label}</span>
-                            </Link>
-                        </div>
-                    );
-                })}
+                                {canAdminister && (
+                                    <DropdownMenu modal={false}>
+                                        <DropdownMenuTrigger asChild>
+                                            <button
+                                                type="button"
+                                                aria-label={`${t('projects.tabActions.more')}: ${tab.label}`}
+                                                data-testid={`project-tab-more-${tab.key}`}
+                                                className="group/menu ml-0.5 mb-1 grid size-6 cursor-pointer place-items-center rounded hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-inset"
+                                            >
+                                                <Icon className="size-3.5 group-hover:hidden group-focus-visible/menu:hidden group-aria-expanded/menu:hidden" />
+                                                <MoreVertical className="hidden size-3.5 group-hover:block group-focus-visible/menu:block group-aria-expanded/menu:block" />
+                                            </button>
+                                        </DropdownMenuTrigger>
+                                        <DropdownMenuContent align="start" className="w-44">
+                                            <DropdownMenuItem
+                                                onSelect={() => {
+                                                    setRenameInput(tab.label);
+                                                    setRenameTarget({ key: tab.key, label: tab.label });
+                                                }}
+                                                data-testid={`project-tab-rename-${tab.key}`}
+                                            >
+                                                <Pencil className="h-3.5 w-3.5" />
+                                                <span>{t('projects.tabActions.rename')}</span>
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem
+                                                disabled={index === 0}
+                                                onSelect={() => moveTab(index, -1)}
+                                                data-testid={`project-tab-move-left-${tab.key}`}
+                                            >
+                                                <ArrowLeft className="h-3.5 w-3.5" />
+                                                <span>{t('projects.tabActions.moveLeft')}</span>
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem
+                                                disabled={index === visibleTabs.length - 1}
+                                                onSelect={() => moveTab(index, 1)}
+                                                data-testid={`project-tab-move-right-${tab.key}`}
+                                            >
+                                                <ArrowRight className="h-3.5 w-3.5" />
+                                                <span>{t('projects.tabActions.moveRight')}</span>
+                                            </DropdownMenuItem>
+                                            <DropdownMenuSeparator />
+                                            <DropdownMenuItem
+                                                disabled={visibleTabs.length <= 1}
+                                                onSelect={() => hideTab(tab.key)}
+                                                data-testid={`project-tab-hide-${tab.key}`}
+                                            >
+                                                <EyeOff className="h-3.5 w-3.5" />
+                                                <span>{t('projects.tabActions.hide')}</span>
+                                            </DropdownMenuItem>
+                                        </DropdownMenuContent>
+                                    </DropdownMenu>
+                                )}
+                                <Link
+                                    href={
+                                        tabQuery &&
+                                        ['summary', 'board', 'issues', 'backlog', 'calendar', 'timeline'].includes(
+                                            tab.key,
+                                        )
+                                            ? `${tab.href}?${tabQuery}`
+                                            : tab.href
+                                    }
+                                    role="tab"
+                                    aria-selected={active}
+                                    data-testid={`project-tab-${tab.key}`}
+                                    className={`flex items-center gap-1.5 pt-1 pr-2 pb-2 text-[13px] font-medium whitespace-nowrap ${canAdminister ? 'pl-0.5' : 'pl-2'}`}
+                                >
+                                    {!canAdminister && <Icon className="size-3.5" />}
+                                    <span>{tab.label}</span>
+                                </Link>
+                            </div>
+                        );
+                    })}
 
-                {pinnedLists.map((view, index) => (
-                    <div
-                        key={`list-${view.id}`}
-                        className={`group flex shrink-0 items-center border-b-2 ${activeList?.id === view.id ? 'border-[var(--accent-primary)] text-[var(--accent-fg)]' : 'border-transparent text-[var(--text-secondary)]'}`}
-                    >
-                        <DropdownMenu modal={false}>
-                            <DropdownMenuTrigger asChild>
-                                <button
-                                    type="button"
-                                    aria-label={`${t('projects.tabActions.more')}: ${view.name}`}
-                                    className="mb-1 grid size-6 cursor-pointer place-items-center rounded hover:bg-[var(--bg-hover)]"
-                                >
-                                    <ListIcon className="size-3.5 group-hover:hidden" />
-                                    <MoreVertical className="hidden size-3.5 group-hover:block" />
-                                </button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="start">
-                                <DropdownMenuItem disabled={!index} onSelect={() => void changePins(index, -1)}>
-                                    <ArrowLeft />
-                                    {t('projects.tabActions.moveLeft')}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    disabled={index === pinnedLists.length - 1}
-                                    onSelect={() => void changePins(index, 1)}
-                                >
-                                    <ArrowRight />
-                                    {t('projects.tabActions.moveRight')}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onSelect={() => void changePins(index, 0)}>
-                                    <EyeOff />
-                                    {t('projectUi.remove')}
-                                </DropdownMenuItem>
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-                        <Link
-                            href={`${base}/issues?list=${view.id}`}
-                            role="tab"
-                            aria-selected={activeList?.id === view.id}
-                            className="max-w-48 truncate py-2 pr-2 text-[13px] font-medium"
-                        >
-                            {view.name}
-                        </Link>
-                    </div>
-                ))}
-                {pinnedViews.map((view, index) => {
-                    const Icon = ALL_PROJECT_VIEWS.find((definition) => definition.key === view.kind)!.icon;
-                    const active = activePin?.id === view.id;
-                    return (
+                    {pinnedLists.map((view, index) => (
                         <div
-                            key={view.id}
-                            className={`group flex shrink-0 items-center border-b-2 ${active ? 'border-[var(--accent-primary)] text-[var(--accent-fg)]' : 'border-transparent text-[var(--text-secondary)]'}`}
+                            key={`list-${view.id}`}
+                            className={`group flex shrink-0 items-center border-b-2 ${activeList?.id === view.id ? 'border-[var(--accent-primary)] text-[var(--accent-fg)]' : 'border-transparent text-[var(--text-secondary)]'}`}
                         >
                             <DropdownMenu modal={false}>
                                 <DropdownMenuTrigger asChild>
@@ -1223,55 +1183,103 @@ export function ProjectTabs({
                                         aria-label={`${t('projects.tabActions.more')}: ${view.name}`}
                                         className="mb-1 grid size-6 cursor-pointer place-items-center rounded hover:bg-[var(--bg-hover)]"
                                     >
-                                        <Icon className="size-3.5 group-hover:hidden" />
+                                        <ListIcon className="size-3.5 group-hover:hidden" />
                                         <MoreVertical className="hidden size-3.5 group-hover:block" />
                                     </button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="start">
-                                    <DropdownMenuItem
-                                        disabled={savingPins}
-                                        onSelect={() => {
-                                            setPinName(view.name);
-                                            setPinDialog({ kind: view.kind, id: view.id });
-                                        }}
-                                    >
-                                        <Pencil />
-                                        {t('projects.tabActions.rename')}
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem
-                                        disabled={savingPins || !index}
-                                        onSelect={() => void changePinnedView(index, -1)}
-                                    >
+                                    <DropdownMenuItem disabled={!index} onSelect={() => void changePins(index, -1)}>
                                         <ArrowLeft />
                                         {t('projects.tabActions.moveLeft')}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
-                                        disabled={savingPins || index === pinnedViews.length - 1}
-                                        onSelect={() => void changePinnedView(index, 1)}
+                                        disabled={index === pinnedLists.length - 1}
+                                        onSelect={() => void changePins(index, 1)}
                                     >
                                         <ArrowRight />
                                         {t('projects.tabActions.moveRight')}
                                     </DropdownMenuItem>
-                                    <DropdownMenuItem
-                                        disabled={savingPins}
-                                        onSelect={() => void changePinnedView(index, 0)}
-                                    >
+                                    <DropdownMenuItem onSelect={() => void changePins(index, 0)}>
                                         <EyeOff />
                                         {t('projectUi.remove')}
                                     </DropdownMenuItem>
                                 </DropdownMenuContent>
                             </DropdownMenu>
                             <Link
-                                href={pinnedHref(view)}
+                                href={`${base}/issues?list=${view.id}`}
                                 role="tab"
-                                aria-selected={active}
+                                aria-selected={activeList?.id === view.id}
                                 className="max-w-48 truncate py-2 pr-2 text-[13px] font-medium"
                             >
                                 {view.name}
                             </Link>
                         </div>
-                    );
-                })}
+                    ))}
+                    {pinnedViews.map((view, index) => {
+                        const Icon = ALL_PROJECT_VIEWS.find((definition) => definition.key === view.kind)!.icon;
+                        const active = activePin?.id === view.id;
+                        return (
+                            <div
+                                key={view.id}
+                                className={`group flex shrink-0 items-center border-b-2 ${active ? 'border-[var(--accent-primary)] text-[var(--accent-fg)]' : 'border-transparent text-[var(--text-secondary)]'}`}
+                            >
+                                <DropdownMenu modal={false}>
+                                    <DropdownMenuTrigger asChild>
+                                        <button
+                                            type="button"
+                                            aria-label={`${t('projects.tabActions.more')}: ${view.name}`}
+                                            className="mb-1 grid size-6 cursor-pointer place-items-center rounded hover:bg-[var(--bg-hover)]"
+                                        >
+                                            <Icon className="size-3.5 group-hover:hidden" />
+                                            <MoreVertical className="hidden size-3.5 group-hover:block" />
+                                        </button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="start">
+                                        <DropdownMenuItem
+                                            disabled={savingPins}
+                                            onSelect={() => {
+                                                setPinName(view.name);
+                                                setPinDialog({ kind: view.kind, id: view.id });
+                                            }}
+                                        >
+                                            <Pencil />
+                                            {t('projects.tabActions.rename')}
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            disabled={savingPins || !index}
+                                            onSelect={() => void changePinnedView(index, -1)}
+                                        >
+                                            <ArrowLeft />
+                                            {t('projects.tabActions.moveLeft')}
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            disabled={savingPins || index === pinnedViews.length - 1}
+                                            onSelect={() => void changePinnedView(index, 1)}
+                                        >
+                                            <ArrowRight />
+                                            {t('projects.tabActions.moveRight')}
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            disabled={savingPins}
+                                            onSelect={() => void changePinnedView(index, 0)}
+                                        >
+                                            <EyeOff />
+                                            {t('projectUi.remove')}
+                                        </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
+                                <Link
+                                    href={pinnedHref(view)}
+                                    role="tab"
+                                    aria-selected={active}
+                                    className="max-w-48 truncate py-2 pr-2 text-[13px] font-medium"
+                                >
+                                    {view.name}
+                                </Link>
+                            </div>
+                        );
+                    })}
+                </TabScroller>
                 {currentView && !unavailablePin && (
                     <Button
                         type="button"

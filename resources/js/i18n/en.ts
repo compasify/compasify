@@ -1839,6 +1839,8 @@ export const en = {
         },
         tabs: {
             nav: 'Project views',
+            scrollLeft: 'Show previous tabs',
+            scrollRight: 'Show more tabs',
             breadcrumb: 'Projects',
             list: 'List',
         },

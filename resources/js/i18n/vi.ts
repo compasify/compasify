@@ -1843,6 +1843,8 @@ export const vi: TranslationDict = {
         },
         tabs: {
             nav: 'Các chế độ xem dự án',
+            scrollLeft: 'Xem các tab phía trước',
+            scrollRight: 'Xem thêm tab',
             breadcrumb: 'Dự án',
             list: 'Danh sách',
         },
