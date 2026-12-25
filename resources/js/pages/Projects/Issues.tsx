@@ -1,4 +1,6 @@
-import { Head, Link, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import { useEcho } from '@laravel/echo-react';
+import { useEffect, useRef } from 'react';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { DynamicTableLens } from '@/components/issues/DynamicTableLens';
 import { Button } from '@/components/ui/button';
@@ -43,6 +45,16 @@ export default function ProjectIssues({
     }
     const hasLinkedFilter = tableQuery.has('component_id') || tableQuery.has('fix_version_id');
     const handleOpenCreate = () => openIssueCreate({ projectId: project.id, redirect_back: true });
+
+    // A bulk change sends one event per issue; reload once for the whole burst.
+    const reloadTimer = useRef<number | undefined>(undefined);
+    useEcho(`projects.${project.id}.board`, ['BoardCardMoved', 'SprintUpdated'], () => {
+        window.clearTimeout(reloadTimer.current);
+        reloadTimer.current = window.setTimeout(() => {
+            router.reload({ only: ['issues', 'totalCount', 'hasMore', 'sprints'] });
+        }, 300);
+    });
+    useEffect(() => () => window.clearTimeout(reloadTimer.current), []);
 
     const hasRows = totalCount > 0 || issues.length > 0;
 

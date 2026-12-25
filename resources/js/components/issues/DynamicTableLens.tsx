@@ -105,6 +105,7 @@ import {
 } from './listCells';
 import { buildTableHierarchy } from './tableHierarchy';
 import { readColumnLayout, swapColumns } from './tableColumns';
+import { keepListedRows, mergeTableRows } from './tableRows';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -273,6 +274,7 @@ export function DynamicTableLens({
     const [fillColumnValues, setFillColumnValues] = useState<Partial<Record<ListColumn, string>>>({});
     const inlinePending = useRef(new Set<number>());
     const batchPending = useRef(false);
+    const loadedListKey = useRef<string | null>(null);
     const [cellRange, setCellRange] = useState<CellRange | null>(null);
     const [cellMenu, setCellMenu] = useState<{
         row: TableIssueRowDto;
@@ -434,10 +436,26 @@ export function DynamicTableLens({
     useEffect(() => {
         if (typeof window === 'undefined') return;
         // A fresh first page invalidates the old fetch even when counts match.
-        setRows(initialIssues);
-        setSelectedIds(new Set());
-        setLoadedCount(initialIssues.length);
+        const listKey = `${project.id}?${tableQuery}`;
+        const isRefresh = loadedListKey.current === listKey;
+        loadedListKey.current = listKey;
+        const freshIds = new Set(initialIssues.map((row) => row.id));
+        const finishRefresh = () => {
+            setRows((prev) => keepListedRows(prev, freshIds));
+            setSelectedIds((prev) => new Set([...prev].filter((id) => freshIds.has(id))));
+        };
+        if (isRefresh) {
+            // Someone may be working in the list, so keep its rows and selection until the new data is in.
+            const beingEdited = new Set(inlinePending.current);
+            setRows((prev) => mergeTableRows(prev, initialIssues, beingEdited));
+        } else {
+            setRows(initialIssues);
+            setSelectedIds(new Set());
+            setLoadedCount(initialIssues.length);
+        }
         if (!initialHasMore || initialIssues.length >= totalCount) {
+            if (isRefresh) finishRefresh();
+            setLoadedCount(initialIssues.length);
             setIsLoadingMore(false);
             return;
         }
@@ -446,7 +464,7 @@ export function DynamicTableLens({
         let cancelled = false;
 
         const fetchRemaining = async () => {
-            setIsLoadingMore(true);
+            if (!isRefresh) setIsLoadingMore(true);
             let offset = initialIssues.length;
             const limit = 15_000;
 
@@ -463,20 +481,16 @@ export function DynamicTableLens({
                     const data = (await res.json()) as TableDataResponse;
                     if (cancelled || !Array.isArray(data.rows) || data.rows.length === 0) break;
 
-                    setRows((prev) => {
-                        const existingIds = new Set(prev.map((r) => r.id));
-                        const nextRows = [...prev];
-                        for (const item of data.rows) {
-                            if (!existingIds.has(item.id)) {
-                                existingIds.add(item.id);
-                                nextRows.push(item);
-                            }
-                        }
-                        return nextRows;
-                    });
+                    const newRows = data.rows.filter((row) => !freshIds.has(row.id));
+                    for (const row of newRows) freshIds.add(row.id);
+                    const beingEdited = new Set(inlinePending.current);
+                    setRows((prev) => mergeTableRows(prev, newRows, beingEdited));
                     offset += data.rows.length;
-                    setLoadedCount(offset);
-                    if (!data.has_more) break;
+                    if (!isRefresh || !data.has_more) setLoadedCount(offset);
+                    if (!data.has_more) {
+                        if (isRefresh) finishRefresh();
+                        break;
+                    }
                 }
             } catch (err) {
                 if (!cancelled && !(err instanceof DOMException && err.name === 'AbortError')) {
