@@ -14,6 +14,7 @@ import {
 import { basename, dirname, join, resolve } from 'node:path';
 import { sync } from './native-apps-sync.mjs';
 import { pruneTargetTests } from './prune-target-tests.mjs';
+import { buildInSharedCache } from './shared-cache-build.mjs';
 
 const mode = process.argv[2];
 const commands = { server: [], queue: ['queue:work'], reverb: ['reverb:start'], scheduler: ['schedule:work'] };
@@ -182,8 +183,19 @@ function pruneTarget(cargoStdout) {
     }
 }
 
-function build() {
+async function build() {
     sync(process.cwd(), process.env.NATIVE_APPS);
+    // Tests compile the same crates, so reuse their cache. When another session is compiling there,
+    // build in `target/` instead: the dev backend must never queue behind tests.
+    if (await buildInSharedCache('target-tests', ['--bin', 'compasify'])) {
+        // Replace rather than overwrite: Cargo hard-links this file into its own cache.
+        mkdirSync(dirname(binary), { recursive: true });
+        rmSync(binary, { force: true });
+        copyFileSync(resolve(`target-tests/debug/compasify${suffix}`), binary);
+        pruneTargetTests(process.cwd());
+        return;
+    }
+    console.log('Another session is compiling in target-tests/. Building in target/ instead.');
     const stdout = execFileSync(
         'cargo',
         ['build', '--target-dir', 'target', '--bin', 'compasify', '--message-format=json-render-diagnostics'],
@@ -196,7 +208,7 @@ function build() {
 async function serve() {
     if (!Object.hasOwn(commands, roles[0])) throw new Error(`Unknown backend mode: ${mode}`);
     // Cargo is incremental; an earlier failed refresh must never restart a stale registry.
-    build();
+    await build();
     let children = [];
     let stopping = false;
     let slot = 0;
@@ -271,12 +283,12 @@ function runMigrate(args) {
 
 mkdirSync(runtime, { recursive: true });
 if (mode === 'refresh') {
-    build();
+    await build();
     writeFileSync(marker, String(Date.now()));
     console.log('Build succeeded. Notified local backend sessions.');
 } else if (mode === 'migrate') {
     const extraArgs = process.argv.slice(3);
-    build();
+    await build();
     runMigrate(extraArgs);
     writeFileSync(marker, String(Date.now()));
     console.log('Build and migrations succeeded. Notified local backend sessions.');

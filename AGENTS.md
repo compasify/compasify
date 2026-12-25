@@ -48,7 +48,7 @@ Project memory holds this project's basic principles in short form. It supplemen
 
 ### Cargo preflight for concurrent agents
 
-Reserve `target/` for local dev. `npm run dev` (server + queue + Vite) and `npm run dev:full` (also Reverb + scheduler) run a snapshot of the last debug executable, building only if missing. Rust saves do not restart the backend. Only on user request run `npm run dev:refresh` to build once and restart the backend after success. Never restart the user's dev session for verification.
+Reserve `target/` for local dev. `npm run dev` (server + queue + Vite) and `npm run dev:full` (also Reverb + scheduler) run a snapshot of the last debug executable, building only if missing. Rust saves do not restart the backend. Only on user request run `npm run dev:refresh` to build once and restart the backend after success. Never restart the user's dev session for verification. A refresh reuses the `target-tests/` cache when no session is compiling there and falls back to `target/` otherwise, so it never waits for tests.
 
 Skip Cargo entirely for frontend-only, docs-only and JS tooling changes. Batch Rust edits before verification. Choose one focused check OR the relevant test; do not routinely chain check, build, clippy and test. Broaden only when required by affected targets or explicit request. These rules apply to skill examples too.
 
