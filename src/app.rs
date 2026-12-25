@@ -92,7 +92,6 @@ pub fn configure() -> ApplicationBuilder {
                 .api_prefix("/api/v1")
                 .routes(routes::webhooks::routes)
                 .routes(crate::http::handlers::wasm_apps::assets)
-                .routes(routes::oauth::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
 

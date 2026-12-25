@@ -5,10 +5,11 @@ use laravel::http::middleware::{LimitBody, Timeout};
 use laravel::prelude::*;
 use laravel::time::ToSpan;
 
+use crate::bridges::docs_confluence;
 use crate::http::handlers::{
     admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_org_domains, collaboration_sync,
-    dev_integrations, enterprise_integrations, importer, jira_sync, oauth_server, project_apps, redmine_sync,
-    sync_wizard, webhooks,
+    dev_integrations, dev_webhooks, enterprise_integrations, enterprise_webhooks, importer, jira_sync, oauth_server,
+    project_apps, redmine_sync, sync_wizard, webhooks,
 };
 
 /// Integrations, directories, sign-in providers, imports, sync and webhooks. Mount inside the group that blocks guests.
@@ -434,4 +435,46 @@ pub fn workspace(route: &mut Router) {
         "/profile/chat-link/{id}",
         enterprise_integrations::profile_chat_link_destroy,
     );
+
+    // Bookmarks to the old Confluence keep working once its address points here.
+    route.get(
+        "/display/{space_key}/{title}",
+        docs_confluence::redirect_confluence_display,
+    );
+    route.get("/pages/viewpage.action", docs_confluence::redirect_confluence_view_page);
+}
+
+/// Incoming calls from connected services. Every handler verifies its own signature or token.
+pub fn webhooks(route: &mut Router) {
+    route.post("/webhooks/github/{dev_integration}", dev_webhooks::github);
+    route.post("/webhooks/gitlab/{dev_integration}", dev_webhooks::gitlab);
+
+    // Fail-closed Enterprise Integration Webhooks (CSRF-exempt)
+    route.post(
+        "/webhooks/gitlab/instance/{gitlab_instance}",
+        enterprise_webhooks::gitlab_instance_webhook,
+    );
+    route.post("/webhooks/ci/{provider}/{token}", enterprise_webhooks::ci_webhook);
+    route.post(
+        "/webhooks/alerts/{provider}/{token}",
+        enterprise_webhooks::alert_webhook,
+    );
+    route.post(
+        "/webhooks/chat/{provider}/{connection_id}/commands",
+        enterprise_webhooks::chat_commands,
+    );
+    route.post(
+        "/webhooks/chat/{provider}/{connection_id}/interactions",
+        enterprise_webhooks::chat_interactions,
+    );
+    route.post(
+        "/webhooks/chat/{provider}/{connection_id}/events",
+        enterprise_webhooks::chat_events,
+    );
+    route.post("/webhooks/mail/{token}", enterprise_webhooks::mail_webhook);
+}
+
+/// The OAuth token endpoint, called by other applications without a session.
+pub fn oauth_token(route: &mut Router) {
+    route.post("/oauth/token", oauth_server::token);
 }

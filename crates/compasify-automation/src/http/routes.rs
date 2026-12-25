@@ -64,3 +64,13 @@ pub fn manual_triggers(route: &mut Router) {
     );
     route.get("/issues/{issue}/automation-runs", automation_rules::issue_runs);
 }
+
+/// Dry runs of an automation rule. Mount inside the group that blocks guests.
+pub fn rule_previews(route: &mut Router) {
+    route.post(
+        "/projects/{project}/automation/preview",
+        automation_rules::preview::project_store,
+    );
+
+    route.post("/admin/automation/preview", automation_rules::preview::admin_store);
+}

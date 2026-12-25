@@ -4,13 +4,12 @@ use laravel::prelude::*;
 use laravel::time::ToSpan;
 
 use crate::http::handlers::{
-    admin_overview, admin_user_suspensions, agent_accounts, agent_runtime_settings, ai_ubiquity, api_token_suspensions,
-    api_tokens, app_extensions, approval_inbox, approval_previews, audit_logs, auth, automation_rules, backlog, boards,
-    enterprise_compliance, groups, guest_sandbox, invitation_accepts, invitations, issue_attachments, issue_drafts,
-    issue_previews, issues, itsm_portal, managed_apps, mentions, onboarding_checklists, organization_logos,
-    organization_switches, organizations, page_issue_links, pages, permission_schemes, planning, profile,
-    profile_locales, project_memories, project_templates, project_views, projects, quick_search, releases, setup,
-    sprints, system_branding_assets, system_settings, system_test_mail, teams, trash, welcome,
+    admin_overview, admin_user_suspensions, ai_ubiquity, api_token_suspensions, api_tokens, approval_inbox,
+    approval_previews, audit_logs, auth, backlog, boards, enterprise_compliance, groups, guest_sandbox,
+    invitation_accepts, invitations, issue_attachments, issue_drafts, issue_previews, issues, itsm_portal, mentions,
+    onboarding_checklists, organization_logos, organization_switches, organizations, page_issue_links, pages,
+    permission_schemes, profile, profile_locales, project_templates, project_views, projects, quick_search, releases,
+    setup, sprints, system_branding_assets, system_settings, system_test_mail, teams, trash, welcome,
 };
 use crate::http::middleware::block_guest_workspace_routes;
 
@@ -95,23 +94,7 @@ pub fn routes(route: &mut Router) {
 
     route.middleware(Authenticate).group(|route| {
         route.post("/logout", auth::login::destroy);
-        {
-            use crate::http::handlers::wasm_apps;
-            use laravel::http::middleware::LimitBody;
-            route.post("/apps/http-probe/invoke", wasm_apps::probe).middleware((
-                LimitBody::bytes(1024),
-                Throttle::per_minute(10).bucket("app-http-probe"),
-            ));
-            route
-                .post("/apps/test-cases/session", wasm_apps::open)
-                .middleware((LimitBody::bytes(1024), Throttle::per_minute(30).bucket("app-frame")));
-            route
-                .post("/apps/test-cases/invoke", wasm_apps::invoke)
-                .middleware((LimitBody::bytes(8192), Throttle::per_minute(60).bucket("app-call")));
-            route
-                .post("/apps/test-cases/retention", wasm_apps::retention)
-                .middleware((LimitBody::bytes(1024), Throttle::per_minute(10).bucket("app-retention")));
-        }
+        compasify_apps::http::routes::panels(route);
 
         route.get("/verify-email", auth::verification::notice);
         route
@@ -126,27 +109,7 @@ pub fn routes(route: &mut Router) {
             route.get("/admin/system/overview", admin_overview::system_index);
             route.get("/admin/overview", admin_overview::org_index);
             route.get("/admin/system-settings", system_settings::show);
-            route.get("/admin/system-apps", managed_apps::system);
-            route.post("/admin/system-apps", managed_apps::publish);
-            route
-                .post(
-                    "/admin/system-apps/packages",
-                    crate::http::handlers::system_apps::review,
-                )
-                .middleware(laravel::http::middleware::LimitBody::bytes(
-                    integration_sdk::app_package::MAX_BYTES.div_ceil(3) * 4 + 1024,
-                ));
-            route
-                .post("/admin/development-apps", managed_apps::development)
-                .middleware(laravel::http::middleware::LimitBody::bytes(1024));
-            route
-                .post("/admin/development-apps/preview", managed_apps::preview)
-                .middleware((
-                    laravel::http::middleware::LimitBody::bytes(1024),
-                    Throttle::per_minute(20).bucket("dev-preview"),
-                ));
-            route.get("/admin/managed-apps", managed_apps::index);
-            route.post("/admin/managed-apps", managed_apps::change);
+            compasify_apps::http::routes::workspace(route);
             route.patch("/admin/system-settings", system_settings::update);
             route.post(
                 "/admin/system-settings/branding-assets/{slot}",
@@ -172,7 +135,7 @@ pub fn routes(route: &mut Router) {
 
         route.get("/profile", profile::show);
         route.patch("/profile", profile::update);
-        route.patch("/profile/agent-runtime", agent_runtime_settings::update_user);
+        compasify_agents::http::routes::profile_settings(route);
         route.put("/profile/password", profile::update_password);
         route.post("/profile/avatar", profile::upload_avatar);
         route.get("/profile/avatar/{user}", profile::avatar);
@@ -265,17 +228,9 @@ pub fn routes(route: &mut Router) {
             route.get("/projects/{project}/avatar", projects::avatar);
             route.post("/projects/{project}/background", projects::upload_background);
             route.get("/projects/{project}/background", projects::background);
-            route.patch(
-                "/projects/{project}/settings/agent-runtime",
-                agent_runtime_settings::update_project,
-            );
+            compasify_agents::http::routes::workspace(route);
             #[cfg(feature = "agent-runtime")]
-            route
-                .patch(
-                    "/projects/{project}/settings/agent-runtime/runner",
-                    agent_runtime_settings::update_runner,
-                )
-                .middleware(laravel::http::middleware::LimitBody::bytes(8192));
+            compasify_agents::http::routes::runner_settings(route);
 
             route.post("/projects/{project}/templates", project_templates::store);
 
@@ -447,47 +402,14 @@ pub fn routes(route: &mut Router) {
             route.put("/profile/availability", profile::update_availability);
 
             compasify_automation::http::routes::workspace(route);
-            route.post(
-                "/projects/{project}/automation/preview",
-                automation_rules::preview::project_store,
-            );
-
-            route.post("/admin/automation/preview", automation_rules::preview::admin_store);
+            compasify_automation::http::routes::rule_previews(route);
 
             compasify_enterprise::http::routes::workspace(route);
-
-            route.get("/admin/companion-apps", app_extensions::list_companions);
-            route.post("/admin/companion-apps", app_extensions::register_companion);
-            route.patch(
-                "/admin/companion-apps/{app_id}/status",
-                app_extensions::transition_companion,
-            );
-            route.delete("/admin/companion-apps/{app_id}", app_extensions::destroy_companion);
-            route.get("/admin/managed-apps/policy", app_extensions::get_org_policy);
-            route.put("/admin/managed-apps/policy", app_extensions::update_org_policy);
-            route.get("/admin/managed-apps/observability", app_extensions::observability);
 
             route.post("/admin/users/{user}/suspend", admin_user_suspensions::store);
             route.delete("/admin/users/{user}/suspend", admin_user_suspensions::destroy);
 
-            route
-                .post(
-                    "/projects/{project}/apps/tools/invoke",
-                    app_extensions::invoke_project_tool,
-                )
-                .middleware(Throttle::per_minute(60).bucket("app-tool-invoke"));
-
             route.get("/admin/audit-log", audit_logs::index);
-
-            // Bookmarks to the old Confluence keep working once its address points here.
-            route.get(
-                "/display/{space_key}/{title}",
-                compasify_enterprise::bridges::docs_confluence::redirect_confluence_display,
-            );
-            route.get(
-                "/pages/viewpage.action",
-                compasify_enterprise::bridges::docs_confluence::redirect_confluence_view_page,
-            );
 
             route.post(
                 "/sprints/{sprint}/confluence/retro-page",
@@ -499,15 +421,12 @@ pub fn routes(route: &mut Router) {
             );
         });
 
-        route.get("/docs", pages::workspace_index);
-        route.post("/docs", pages::store_workspace);
+        compasify_docs::http::routes::pages(route);
         compasify_docs::http::routes::authenticated(route);
-        route.get("/docs/page-search", pages::search_pages);
         route.get("/docs/macros/jql-issues", page_issue_links::jql_issues);
         route.get("/docs/macros/saved-filters", page_issue_links::saved_filters);
         route.middleware(block_guest_workspace_routes).group(|route| {
-            route.get("/docs/templates", pages::templates_index);
-            route.delete("/docs/templates/{page_template}", pages::destroy_template);
+            compasify_docs::http::routes::workspace_pages(route);
             route.get("/docs/issue-search", page_issue_links::search_issues);
             compasify_docs::http::routes::workspace(route);
         });
@@ -517,73 +436,12 @@ pub fn routes(route: &mut Router) {
                 Throttle::per_minute(10).bucket("ai-issue-draft"),
                 Timeout::after(90.seconds()),
             ));
-        route.get("/docs/{page}", pages::show);
-        route.patch("/docs/{page}", pages::update_meta);
-        route.delete("/docs/{page}", pages::destroy);
-        route.patch("/docs/{page}/content", pages::save_content);
-        route.post("/docs/{page}/lock", pages::lock);
-        route.delete("/docs/{page}/lock", pages::unlock);
-        route.post("/docs/{page}/archive", pages::archive);
-        route.delete("/docs/{page}/archive", pages::restore);
-        route.post("/docs/{page}/favorite", pages::favorite);
-        route.delete("/docs/{page}/favorite", pages::unfavorite);
-        route.patch("/docs/{page}/move", pages::move_page);
-        route.post("/docs/{page}/redirect", pages::redirect_page);
-        route.patch("/docs/{page}/access", pages::update_access);
-        route.post("/docs/{page}/shares", pages::store_share);
-        route.delete("/docs/{page}/shares/{page_share}", pages::destroy_share);
-        route.post("/docs/{page}/labels", pages::attach_label);
-        route.delete("/docs/{page}/labels/{page_label}", pages::detach_label);
-        route.post("/docs/{page}/save-as-template", pages::save_as_template);
         route.post("/docs/{page}/convert-to-issue", page_issue_links::convert_to_issue);
         route.post("/approvals/preview", approval_previews::store);
         route.get("/docs/{page}/preview", page_issue_links::page_preview);
 
         route.middleware(block_guest_workspace_routes).group(|route| {
-            route.get("/projects/{project}/docs", pages::project_index);
-            route.get("/projects/{project}/memory", project_memories::index);
-            route.get(
-                "/projects/{project}/memory/issues/{issue}",
-                project_memories::show_source_issue,
-            );
-            route.post("/projects/{project}/memory", project_memories::store_decision);
-            route.get(
-                "/projects/{project}/memory/sprints/{sprint}",
-                project_memories::assistant::sprint_summary,
-            );
-            #[cfg(feature = "agent-runtime")]
-            {
-                use crate::http::handlers::agent_approvals;
-                route.get("/projects/{project}/agent-runs", agent_approvals::index);
-                route.post(
-                    "/projects/{project}/agent-runs/dead-letters/{delivery_id}/redrive",
-                    agent_approvals::redrive,
-                );
-                route.patch("/projects/{project}/agent-runs/policy", agent_approvals::policy);
-                route.post(
-                    "/projects/{project}/agent-runs/approvals/{approval_id}",
-                    agent_approvals::decide,
-                );
-                route.post(
-                    "/projects/{project}/agent-runs/{run_id}/control",
-                    agent_approvals::control,
-                );
-                route.post(
-                    "/projects/{project}/agent-runs/{run_id}/rollback-summary",
-                    agent_approvals::rollback,
-                );
-                route.post(
-                    "/projects/{project}/agent-runs/suggestions/{delivery_id}/dismiss",
-                    agent_approvals::dismiss_suggestion,
-                );
-            }
-            route.get("/projects/{project}/agents", agent_accounts::index);
-            route.post("/projects/{project}/agents", agent_accounts::store);
-            route.delete("/projects/{project}/agents/{agent_account}", agent_accounts::destroy);
-            route.patch("/projects/{project}/memory", project_memories::update);
-            route.post("/projects/{project}/docs", pages::store_project);
-            compasify_docs::http::routes::project_imports(route);
-            route.get("/projects/{project}/docs/{page}", pages::project_show);
+            compasify_docs::http::routes::project_pages(route);
             route.post(
                 "/projects/{project}/confluence/drafts/{imported_doc_draft}/promote",
                 pages::promote_confluence_draft,
@@ -592,42 +450,15 @@ pub fn routes(route: &mut Router) {
                 "/projects/{project}/confluence/batches/{confluence_import_batch}/promote",
                 pages::promote_confluence_batch,
             );
+            #[cfg(feature = "agent-runtime")]
+            compasify_agents::http::routes::agent_runs(route);
+            compasify_docs::http::routes::project_imports(route);
 
             // M9: Dynamic Table Lens, Calendar, My Tasks, Goals / OKRs & Project Forms
             route.get("/projects/{project}/issues/table-data", issues::table_data);
             compasify_work::http::routes::planning_and_goals(route);
 
-            route.get(
-                "/projects/{project}/timeline/journal-snapshot",
-                planning::commits::journal_snapshot,
-            );
-            route.patch("/projects/{project}/scheduling-config", planning::config::update);
-            route.post("/projects/{project}/schedule-commits", planning::commits::store);
-            route.post(
-                "/projects/{project}/schedule-commits/{undo_token}/undo",
-                planning::commits::undo,
-            );
-            route
-                .post("/projects/{project}/schedule-imports", planning::imports::store)
-                .middleware(Throttle::per_minute(10).bucket("schedule-imports"));
-            route
-                .post("/projects/{project}/schedule-preview", planning::preview::store)
-                .middleware(Throttle::per_minute(90).bucket("schedule-preview"));
-            route
-                .post("/projects/{project}/schedule-exchange", planning::exchange::store)
-                .middleware(Throttle::per_minute(15).bucket("schedule-exchange"));
-            route.post("/projects/{project}/baselines", planning::baselines::store);
-            route.get("/projects/{project}/capacity", planning::capacity::show);
-            route.post("/projects/{project}/capacity/rates", planning::capacity::store);
-            route.get("/projects/{project}/plans", planning::plans::index);
-            route.post("/projects/{project}/plans", planning::plans::store);
-            route.get("/projects/{project}/plans/{portfolio_plan}", planning::plans::show);
-            route.patch("/projects/{project}/plans/{portfolio_plan}", planning::plans::update);
-            route.delete("/projects/{project}/plans/{portfolio_plan}", planning::plans::destroy);
-            route.delete(
-                "/projects/{project}/plans/{portfolio_plan}/unavailable-sources",
-                planning::plans::unavailable_sources::destroy,
-            );
+            compasify_work::http::routes::scheduling(route);
 
             compasify_automation::http::routes::manual_triggers(route);
         });

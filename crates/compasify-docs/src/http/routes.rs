@@ -9,7 +9,7 @@ use crate::http::handlers::{
     page_ai, page_analytics, page_approval_reviewers, page_approvals, page_assets, page_change_requests, page_collab,
     page_comments, page_databases, page_exports, page_freshness, page_imports, page_labels, page_macros, page_openapi,
     page_public_links, page_spaces, page_synced_blocks, page_template_content, page_tree, page_versions, page_watchers,
-    space_approval_flow, space_git_sync, space_guests, workspace_trash,
+    pages, space_approval_flow, space_git_sync, space_guests, workspace_trash,
 };
 
 /// Shared pages that anyone with the link can open.
@@ -233,4 +233,51 @@ pub fn project_imports(route: &mut Router) {
     route
         .post("/projects/{project}/docs/import", page_imports::store_project)
         .middleware(LimitBody::bytes(105 * 1024 * 1024));
+}
+
+/// Reading, writing and organizing pages, guests included.
+pub fn pages(route: &mut Router) {
+    route.get("/docs", pages::workspace_index);
+    route.post("/docs", pages::store_workspace);
+    route.get("/docs/page-search", pages::search_pages);
+    route.get("/docs/{page}", pages::show);
+    route.patch("/docs/{page}", pages::update_meta);
+    route.delete("/docs/{page}", pages::destroy);
+    route.patch("/docs/{page}/content", pages::save_content);
+    route.post("/docs/{page}/lock", pages::lock);
+    route.delete("/docs/{page}/lock", pages::unlock);
+    route.post("/docs/{page}/archive", pages::archive);
+    route.delete("/docs/{page}/archive", pages::restore);
+    route.post("/docs/{page}/favorite", pages::favorite);
+    route.delete("/docs/{page}/favorite", pages::unfavorite);
+    route.patch("/docs/{page}/move", pages::move_page);
+    route.post("/docs/{page}/redirect", pages::redirect_page);
+    route.patch("/docs/{page}/access", pages::update_access);
+    route.post("/docs/{page}/shares", pages::store_share);
+    route.delete("/docs/{page}/shares/{page_share}", pages::destroy_share);
+    route.post("/docs/{page}/labels", pages::attach_label);
+    route.delete("/docs/{page}/labels/{page_label}", pages::detach_label);
+    route.post("/docs/{page}/save-as-template", pages::save_as_template);
+}
+
+/// Page templates, home and archive. Mount inside the group that blocks guests.
+pub fn workspace_pages(route: &mut Router) {
+    route.get("/docs/templates", pages::templates_index);
+    route.delete("/docs/templates/{page_template}", pages::destroy_template);
+}
+
+/// Pages of a project. Mount inside the group that blocks guests.
+pub fn project_pages(route: &mut Router) {
+    route.get("/projects/{project}/docs", pages::project_index);
+    route.post("/projects/{project}/docs", pages::store_project);
+    route.get("/projects/{project}/docs/{page}", pages::project_show);
+}
+
+/// Incoming pushes from the Git repositories that spaces sync with.
+pub fn webhooks(route: &mut Router) {
+    route.post("/webhooks/docs-git/{space_git_sync_config}", space_git_sync::webhook);
+    route.post(
+        "/webhooks/docs-git-sync/{space_git_sync_config}",
+        space_git_sync::webhook,
+    );
 }

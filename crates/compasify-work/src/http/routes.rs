@@ -671,3 +671,38 @@ pub fn planning_and_goals(route: &mut Router) {
         public_boards::approve_comment,
     );
 }
+
+/// Scheduling, baselines, capacity and portfolio plans. Mount inside the group that blocks guests.
+pub fn scheduling(route: &mut Router) {
+    route.get(
+        "/projects/{project}/timeline/journal-snapshot",
+        planning::commits::journal_snapshot,
+    );
+    route.patch("/projects/{project}/scheduling-config", planning::config::update);
+    route.post("/projects/{project}/schedule-commits", planning::commits::store);
+    route.post(
+        "/projects/{project}/schedule-commits/{undo_token}/undo",
+        planning::commits::undo,
+    );
+    route
+        .post("/projects/{project}/schedule-imports", planning::imports::store)
+        .middleware(Throttle::per_minute(10).bucket("schedule-imports"));
+    route
+        .post("/projects/{project}/schedule-preview", planning::preview::store)
+        .middleware(Throttle::per_minute(90).bucket("schedule-preview"));
+    route
+        .post("/projects/{project}/schedule-exchange", planning::exchange::store)
+        .middleware(Throttle::per_minute(15).bucket("schedule-exchange"));
+    route.post("/projects/{project}/baselines", planning::baselines::store);
+    route.get("/projects/{project}/capacity", planning::capacity::show);
+    route.post("/projects/{project}/capacity/rates", planning::capacity::store);
+    route.get("/projects/{project}/plans", planning::plans::index);
+    route.post("/projects/{project}/plans", planning::plans::store);
+    route.get("/projects/{project}/plans/{portfolio_plan}", planning::plans::show);
+    route.patch("/projects/{project}/plans/{portfolio_plan}", planning::plans::update);
+    route.delete("/projects/{project}/plans/{portfolio_plan}", planning::plans::destroy);
+    route.delete(
+        "/projects/{project}/plans/{portfolio_plan}/unavailable-sources",
+        planning::plans::unavailable_sources::destroy,
+    );
+}
