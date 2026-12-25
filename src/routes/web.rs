@@ -5,31 +5,31 @@ use laravel::time::ToSpan;
 
 use crate::http::handlers::{
     admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_org_domains, admin_overview,
-    admin_user_suspensions, agent_accounts, agent_runtime_settings, ai_ubiquity, api_tokens, app_extensions,
-    approval_inbox, approval_previews, approval_reviewers, approvals, audit_logs, auth, automation_rules, backlog,
-    board_columns, board_settings, boards, bulk_issues, calendar_sync, checklist_templates, collaboration_sync,
-    comment_reactions, components, crm, custom_fields, cycle_cadences, dashboard_gadgets, dashboards, dev_integrations,
-    discovery, editor_uploads, enterprise_compliance, enterprise_integrations, field_screens, filter_subscriptions,
-    financials, goal_key_results, goal_links, goals, governance_bundles, groups, guest_sandbox, health_pulse,
-    hierarchy_levels, importer, invitation_accepts, invitations, issue_archives, issue_attachments, issue_checklists,
-    issue_clones, issue_commands, issue_comments, issue_descriptions, issue_drafts, issue_flags, issue_links,
-    issue_moves, issue_navigator, issue_placements, issue_previews, issue_security_schemes, issue_templates,
-    issue_transitions, issue_votes, issue_watchers, issue_web_links, issue_worklogs, issues, itsm_portal, jira_sync,
-    jql_autocomplete, managed_apps, mentions, my_tasks, notification_preferences, notification_schemes, notifications,
-    oauth_server, onboarding_checklists, option_bundles, organization_logos, organization_switches, organizations,
-    page_ai, page_analytics, page_approval_reviewers, page_approvals, page_assets, page_change_requests, page_collab,
-    page_comments, page_databases, page_exports, page_freshness, page_imports, page_issue_links, page_labels,
-    page_macros, page_openapi, page_public_links, page_spaces, page_synced_blocks, page_template_content, page_tree,
-    page_versions, page_watchers, pages, permission_schemes, planning, pmo_governance, profile, profile_locales,
-    project_access_requests, project_approval_flow, project_apps, project_archived_issues, project_archives,
-    project_blueprints, project_boards, project_calendar, project_custom_filters, project_favorites, project_feedback,
-    project_fields, project_forms, project_inbox, project_memories, project_roles, project_settings, project_shares,
-    project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects,
-    proofing_approvals, public_boards, public_forms, quick_search, recurring_tasks, redmine_sync, releases, reports,
-    resource_planner, saved_filters, setup, space_approval_flow, space_git_sync, space_guests, sprint_completions,
-    sprint_starts, sprints, sync_wizard, system_branding_assets, system_settings, system_test_mail, table_views, teams,
-    timesheets, trash, webhooks, welcome, workflow_field_rules, workflow_schemes, workflows, workspace_trash,
-    your_work,
+    admin_user_suspensions, agent_accounts, agent_runtime_settings, ai_ubiquity, api_token_suspensions, api_tokens,
+    app_extensions, approval_inbox, approval_previews, approval_reviewers, approvals, audit_logs, auth,
+    automation_rules, backlog, board_columns, board_settings, boards, bulk_issues, calendar_sync, checklist_templates,
+    collaboration_sync, comment_reactions, components, crm, custom_fields, cycle_cadences, dashboard_gadgets,
+    dashboards, dev_integrations, discovery, editor_uploads, enterprise_compliance, enterprise_integrations,
+    field_screens, filter_subscriptions, financials, goal_key_results, goal_links, goals, governance_bundles, groups,
+    guest_sandbox, health_pulse, hierarchy_levels, importer, invitation_accepts, invitations, issue_archives,
+    issue_attachments, issue_checklists, issue_clones, issue_commands, issue_comments, issue_descriptions,
+    issue_drafts, issue_flags, issue_links, issue_moves, issue_navigator, issue_placements, issue_previews,
+    issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_web_links,
+    issue_worklogs, issues, itsm_portal, jira_sync, jql_autocomplete, managed_apps, mentions, my_tasks,
+    notification_preferences, notification_schemes, notifications, oauth_server, onboarding_checklists, option_bundles,
+    organization_logos, organization_switches, organizations, page_ai, page_analytics, page_approval_reviewers,
+    page_approvals, page_assets, page_change_requests, page_collab, page_comments, page_databases, page_exports,
+    page_freshness, page_imports, page_issue_links, page_labels, page_macros, page_openapi, page_public_links,
+    page_spaces, page_synced_blocks, page_template_content, page_tree, page_versions, page_watchers, pages,
+    permission_schemes, planning, pmo_governance, profile, profile_locales, project_access_requests,
+    project_approval_flow, project_apps, project_archived_issues, project_archives, project_blueprints, project_boards,
+    project_calendar, project_custom_filters, project_favorites, project_feedback, project_fields, project_forms,
+    project_inbox, project_memories, project_roles, project_settings, project_shares, project_shortcuts, project_teams,
+    project_templates, project_view_configs, project_views, projects, proofing_approvals, public_boards, public_forms,
+    quick_search, recurring_tasks, redmine_sync, releases, reports, resource_planner, saved_filters, setup,
+    space_approval_flow, space_git_sync, space_guests, sprint_completions, sprint_starts, sprints, sync_wizard,
+    system_branding_assets, system_settings, system_test_mail, table_views, teams, timesheets, trash, webhooks,
+    welcome, workflow_field_rules, workflow_schemes, workflows, workspace_trash, your_work,
 };
 use crate::http::middleware::block_guest_workspace_routes;
 
@@ -245,6 +245,8 @@ pub fn routes(route: &mut Router) {
         route.post("/profile/api-tokens", api_tokens::store);
         route.patch("/profile/api-tokens/{token}", api_tokens::update);
         route.delete("/profile/api-tokens/{token}", api_tokens::destroy);
+        route.post("/profile/api-tokens/{token}/suspend", api_token_suspensions::store);
+        route.delete("/profile/api-tokens/{token}/suspend", api_token_suspensions::destroy);
 
         route.get("/organizations", organizations::index);
         route.post("/organizations", organizations::store);

@@ -531,6 +531,35 @@ async fn org_switching_invitations_groups_teams_and_api_tokens(app: Application)
     let token_record = PersonalApiToken::first_where(PersonalApiToken::user_id.eq(owner.id))
         .await?
         .expect("token record");
+
+    let suspension = format!("/profile/api-tokens/{}/suspend", token_record.id);
+    app.post(&suspension)
+        .acting_as(&invitee)
+        .json(json!({}))
+        .await
+        .assert_not_found();
+    app.get("/api/v1/me").token(&plaintext).await.assert_ok();
+
+    app.post(&suspension)
+        .acting_as(&owner)
+        .json(json!({}))
+        .await
+        .assert_ok();
+    app.get("/api/v1/me").token(&plaintext).await.assert_unauthorized();
+    app.delete(&suspension)
+        .acting_as(&invitee)
+        .json(json!({}))
+        .await
+        .assert_not_found();
+    app.get("/api/v1/me").token(&plaintext).await.assert_unauthorized();
+
+    app.delete(&suspension)
+        .acting_as(&owner)
+        .json(json!({}))
+        .await
+        .assert_ok();
+    app.get("/api/v1/me").token(&plaintext).await.assert_ok();
+
     app.delete(format!("/profile/api-tokens/{}", token_record.id))
         .acting_as(&owner)
         .json(json!({}))

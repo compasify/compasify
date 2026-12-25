@@ -421,9 +421,7 @@ pub async fn require_oauth_scope(mut request: Request, next: Next, scope: &'stat
             let Some(record) = PersonalApiToken::first_where(PersonalApiToken::token_hash.eq(hash)).await? else {
                 return Err(laravel::abort(401));
             };
-            if let Some(expires_at) = record.expires_at
-                && expires_at.is_past()
-            {
+            if !record.is_usable() {
                 return Err(laravel::abort(401));
             }
 
@@ -634,9 +632,7 @@ impl RequestGuard for ApiTokens {
             return Ok(None);
         };
 
-        if let Some(expires_at) = record.expires_at
-            && expires_at.is_past()
-        {
+        if !record.is_usable() {
             return Ok(None);
         }
 

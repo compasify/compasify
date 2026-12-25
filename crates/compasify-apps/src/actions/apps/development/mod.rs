@@ -53,7 +53,7 @@ pub(super) async fn credential(user: &User, hash: &str) -> laravel::Result<i64> 
     let actor = admin(user).await?;
     db::query!(
         "SELECT id FROM personal_api_tokens
-        WHERE user_id={actor} AND token_hash={hash} AND (expires_at IS NULL OR expires_at>clock_timestamp())
+        WHERE user_id={actor} AND token_hash={hash} AND disabled_at IS NULL AND (expires_at IS NULL OR expires_at>clock_timestamp())
         AND project_ids IS NULL AND scopes @> '[\"system:apps\"]'::jsonb FOR SHARE"
     )
     .scalar::<i64>()

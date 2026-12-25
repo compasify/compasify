@@ -88,7 +88,7 @@ pub async fn authorize_call(
         let token = PersonalApiToken::find_or_fail(id).await?;
         abort_unless(
             token.user_id == user.id
-                && token.expires_at.is_none_or(|t| t > laravel::now().timestamp())
+                && token.is_usable()
                 && scope.project_id.map_or_else(
                     || token.restricted_project_ids().is_none(),
                     |id| token.allows_project(id),

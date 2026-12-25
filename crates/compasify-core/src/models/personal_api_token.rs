@@ -1,5 +1,6 @@
 use laravel::db::Json;
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
+use laravel::prelude::Dates;
 use laravel::time::Timestamp;
 
 use crate::models::User;
@@ -19,6 +20,8 @@ pub struct PersonalApiToken {
     pub mcp_tools: Option<Json<Vec<String>>>,
     pub last_used_at: Option<Timestamp>,
     pub expires_at: Option<Timestamp>,
+    /// Set while the owner keeps the key locked. The key stays listed and can be unlocked.
+    pub disabled_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -27,6 +30,10 @@ pub struct PersonalApiToken {
 }
 
 impl PersonalApiToken {
+    pub fn is_usable(&self) -> bool {
+        self.disabled_at.is_none() && self.expires_at.is_none_or(|expiry| !expiry.is_past())
+    }
+
     pub fn restricted_project_ids(&self) -> Option<&[u64]> {
         self.project_ids
             .as_ref()

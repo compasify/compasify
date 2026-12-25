@@ -1,5 +1,5 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
-import { Clock, FolderLock, Key, Link2, ShieldCheck, Trash2, Unlink, Upload } from 'lucide-react';
+import { Clock, FolderLock, Key, Link2, Lock, LockOpen, ShieldCheck, Trash2, Unlink, Upload } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { SocialProviderIcon } from '@/components/auth/SocialLoginButtons';
@@ -34,7 +34,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
-import { getInitials } from '@/lib/utils';
+import { cn, getInitials } from '@/lib/utils';
 import type {
     ConnectedSocialAccountDto,
     Locale,
@@ -61,6 +61,10 @@ const DEFAULT_TWO_FACTOR: TwoFactorStatusDto = {
 
 const PROFILE_TABS = ['profile', 'security', 'ai'] as const;
 type ProfileTab = (typeof PROFILE_TABS)[number];
+
+const TOKEN_LIFETIME_DAYS = ['7', '30', '90', '180', '365'];
+const DEFAULT_TOKEN_LIFETIME = '90';
+const NO_EXPIRY = 'never';
 
 function tabFromUrl(): ProfileTab {
     if (typeof window === 'undefined') return 'profile';
@@ -185,7 +189,7 @@ export default function ProfileSettings({
         name: '',
         scopes: [],
         project_ids: [],
-        expires_in_days: '',
+        expires_in_days: DEFAULT_TOKEN_LIFETIME,
     });
 
     const submitProfile = (e: React.FormEvent) => {
@@ -224,16 +228,22 @@ export default function ProfileSettings({
         );
     };
 
+    const toggleTokenLock = (token: PersonalApiToken) => {
+        const url = `/profile/api-tokens/${token.id}/suspend`;
+        if (token.disabled_at) {
+            router.delete(url, { preserveScroll: true });
+        } else {
+            router.post(url, {}, { preserveScroll: true });
+        }
+    };
+
     const submitToken = (e: React.FormEvent) => {
         e.preventDefault();
-        const parsedDays = tokenForm.data.expires_in_days.trim()
-            ? Number.parseInt(tokenForm.data.expires_in_days.trim(), 10)
-            : null;
         tokenForm.transform((data) => ({
             name: data.name,
             scopes: data.scopes,
             project_ids: projectScopeMode === 'specific' && data.project_ids.length > 0 ? data.project_ids : null,
-            expires_in_days: parsedDays && Number.isFinite(parsedDays) ? parsedDays : null,
+            expires_in_days: data.expires_in_days === NO_EXPIRY ? null : Number(data.expires_in_days),
         }));
         tokenForm.post('/profile/api-tokens', {
             preserveScroll: true,
@@ -729,15 +739,24 @@ export default function ProfileSettings({
                                             <Label htmlFor="token-expires" className="text-xs">
                                                 {t('profile.tokenExpiresLabel')}
                                             </Label>
-                                            <Input
-                                                id="token-expires"
-                                                type="number"
-                                                min={1}
-                                                max={3650}
+                                            <Select
                                                 value={tokenForm.data.expires_in_days}
-                                                onChange={(e) => tokenForm.setData('expires_in_days', e.target.value)}
-                                                placeholder={t('profile.tokenExpiresPlaceholder')}
-                                            />
+                                                onValueChange={(next) => tokenForm.setData('expires_in_days', next)}
+                                            >
+                                                <SelectTrigger id="token-expires">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    {TOKEN_LIFETIME_DAYS.map((days) => (
+                                                        <SelectItem key={days} value={days}>
+                                                            {t('profile.tokenExpiresDays', { days })}
+                                                        </SelectItem>
+                                                    ))}
+                                                    <SelectItem value={NO_EXPIRY}>
+                                                        {t('profile.tokenExpiresNever')}
+                                                    </SelectItem>
+                                                </SelectContent>
+                                            </Select>
                                         </div>
                                     </div>
 
@@ -831,14 +850,24 @@ export default function ProfileSettings({
                                 <div className="divide-y divide-[var(--border-subtle)]">
                                     {apiTokens.map((tok) => {
                                         const scopedIds = tok.project_ids ?? [];
+                                        const lockLabel = t(
+                                            tok.disabled_at ? 'profile.unlockToken' : 'profile.lockToken',
+                                        );
                                         return (
                                             <div
                                                 key={tok.id}
                                                 className="flex items-start justify-between gap-2 py-2.5 text-xs"
                                             >
-                                                <div className="min-w-0 space-y-1">
+                                                <div
+                                                    className={cn('min-w-0 space-y-1', tok.disabled_at && 'opacity-60')}
+                                                >
                                                     <div className="flex flex-wrap items-center gap-1.5">
                                                         <p className="font-semibold">{tok.name}</p>
+                                                        {tok.disabled_at && (
+                                                            <Badge variant="warning" className="text-[10px]">
+                                                                {t('profile.tokenLocked')}
+                                                            </Badge>
+                                                        )}
                                                         {scopedIds.length > 0 ? (
                                                             <Badge variant="outline" className="gap-1 text-[10px]">
                                                                 <FolderLock className="h-3 w-3" />
@@ -876,44 +905,62 @@ export default function ProfileSettings({
                                                         </div>
                                                     )}
                                                 </div>
-                                                {mcpUrl !== null && (
-                                                    <AssistantKeyTools token={tok} tools={assistantTools} />
-                                                )}
-                                                <AlertDialog>
-                                                    <AlertDialogTrigger asChild>
-                                                        <Button
-                                                            type="button"
-                                                            size="icon"
-                                                            variant="ghost"
-                                                            aria-label={`${t('common.delete')}: ${tok.name}`}
-                                                        >
-                                                            <Trash2 className="h-4 w-4 text-[var(--danger-fg)]" />
-                                                        </Button>
-                                                    </AlertDialogTrigger>
-                                                    <AlertDialogContent>
-                                                        <AlertDialogHeader>
-                                                            <AlertDialogTitle>
-                                                                {t('profile.deleteTokenTitle', { name: tok.name })}
-                                                            </AlertDialogTitle>
-                                                            <AlertDialogDescription>
-                                                                {t('profile.deleteTokenDescription')}
-                                                            </AlertDialogDescription>
-                                                        </AlertDialogHeader>
-                                                        <AlertDialogFooter>
-                                                            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-                                                            <AlertDialogAction
-                                                                variant="destructive"
-                                                                onClick={() =>
-                                                                    router.delete(`/profile/api-tokens/${tok.id}`, {
-                                                                        preserveScroll: true,
-                                                                    })
-                                                                }
+                                                <div className="flex shrink-0 items-center">
+                                                    {mcpUrl !== null && (
+                                                        <AssistantKeyTools token={tok} tools={assistantTools} />
+                                                    )}
+                                                    <Button
+                                                        type="button"
+                                                        size="icon"
+                                                        variant="ghost"
+                                                        aria-label={`${lockLabel}: ${tok.name}`}
+                                                        title={lockLabel}
+                                                        onClick={() => toggleTokenLock(tok)}
+                                                    >
+                                                        {tok.disabled_at ? (
+                                                            <LockOpen className="h-4 w-4" />
+                                                        ) : (
+                                                            <Lock className="h-4 w-4" />
+                                                        )}
+                                                    </Button>
+                                                    <AlertDialog>
+                                                        <AlertDialogTrigger asChild>
+                                                            <Button
+                                                                type="button"
+                                                                size="icon"
+                                                                variant="ghost"
+                                                                aria-label={`${t('common.delete')}: ${tok.name}`}
                                                             >
-                                                                {t('common.delete')}
-                                                            </AlertDialogAction>
-                                                        </AlertDialogFooter>
-                                                    </AlertDialogContent>
-                                                </AlertDialog>
+                                                                <Trash2 className="h-4 w-4 text-[var(--danger-fg)]" />
+                                                            </Button>
+                                                        </AlertDialogTrigger>
+                                                        <AlertDialogContent>
+                                                            <AlertDialogHeader>
+                                                                <AlertDialogTitle>
+                                                                    {t('profile.deleteTokenTitle', { name: tok.name })}
+                                                                </AlertDialogTitle>
+                                                                <AlertDialogDescription>
+                                                                    {t('profile.deleteTokenDescription')}
+                                                                </AlertDialogDescription>
+                                                            </AlertDialogHeader>
+                                                            <AlertDialogFooter>
+                                                                <AlertDialogCancel>
+                                                                    {t('common.cancel')}
+                                                                </AlertDialogCancel>
+                                                                <AlertDialogAction
+                                                                    variant="destructive"
+                                                                    onClick={() =>
+                                                                        router.delete(`/profile/api-tokens/${tok.id}`, {
+                                                                            preserveScroll: true,
+                                                                        })
+                                                                    }
+                                                                >
+                                                                    {t('common.delete')}
+                                                                </AlertDialogAction>
+                                                            </AlertDialogFooter>
+                                                        </AlertDialogContent>
+                                                    </AlertDialog>
+                                                </div>
                                             </div>
                                         );
                                     })}
