@@ -29,7 +29,7 @@ const EMPTY_LABELS: Partial<Record<Dimension, TranslationKey>> = {
 
 export function useGroupLabel() {
     const { t } = useTranslation();
-    return (dimension: Dimension, group: BreakdownGroup) =>
+    return (dimension: Dimension, group: Pick<BreakdownGroup, 'id' | 'name'>) =>
         group.name ?? t(group.id === null ? (EMPTY_LABELS[dimension] ?? 'common.none') : 'agile.reports.hiddenValue');
 }
 

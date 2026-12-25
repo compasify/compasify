@@ -1235,16 +1235,29 @@ async fn probe_3b_sprint_burndown_gadget_and_reports_must_not_leak_security_leve
         .assert_ok()
         .json();
     assert_eq!(breakdown["total"], 1, "breakdown counted a restricted issue");
-    let aging = app
-        .get(format!("/projects/{}/reports/aging", project.id))
+    for report in ["aging", "explore?measure=age"] {
+        let body = app
+            .get(format!("/projects/{}/reports/{report}", project.id))
+            .acting_as(&dev)
+            .header("Accept", "application/json")
+            .await
+            .assert_ok()
+            .json();
+        assert!(
+            !body.to_string().contains(&secret_issue.key),
+            "{report} listed a restricted issue"
+        );
+    }
+    let workload = app
+        .get(format!("/projects/{}/reports/workload", project.id))
         .acting_as(&dev)
         .header("Accept", "application/json")
         .await
         .assert_ok()
         .json();
-    assert!(
-        !aging.to_string().contains(&secret_issue.key),
-        "aging listed a restricted issue"
+    assert_eq!(
+        workload["people"][0]["points"], 3.0,
+        "workload counted a restricted issue"
     );
 
     Ok(())

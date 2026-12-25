@@ -190,7 +190,7 @@ fn date_range(start: Date, end: Date) -> Vec<Date> {
     dates
 }
 
-fn end_of_utc_day(d: Date) -> Timestamp {
+pub(crate) fn end_of_utc_day(d: Date) -> Timestamp {
     d.at(23, 59, 59, 999_000_000)
         .in_tz("UTC")
         .map(|z| z.timestamp())
@@ -228,7 +228,7 @@ pub(crate) async fn histories_by_issue(issue_ids: &[u64]) -> laravel::Result<Has
     Ok(by_issue)
 }
 
-fn lead_days(issue: &Issue, resolved_at: Timestamp) -> f64 {
+pub(crate) fn lead_days(issue: &Issue, resolved_at: Timestamp) -> f64 {
     round2((resolved_at.as_second() - issue.created_at.as_second()).max(0) as f64 / 86400.0)
 }
 

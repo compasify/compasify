@@ -12,6 +12,8 @@ const LIGHT = {
     grid: '#EBECF0',
     border: '#DFE1E6',
     surface: '#FFFFFF',
+    /** For groups without a meaning of their own, always taken in this order. */
+    series: ['#0C66E4', '#E56910', '#22A06B', '#8F5FD6', '#B08F00'],
 };
 
 export type ChartPalette = typeof LIGHT;
@@ -26,6 +28,7 @@ const DARK: ChartPalette = {
     grid: '#38414A',
     border: '#38414A',
     surface: '#282E33',
+    series: ['#388BFF', '#D9630C', '#2A9D6A', '#9F73E0', '#B08F00'],
 };
 
 function subscribe(onChange: () => void) {

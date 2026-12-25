@@ -718,6 +718,167 @@ async fn all_five_agile_reports_compute_accurate_metrics(app: Application) -> la
 }
 
 #[laravel::test]
+async fn time_workload_and_explore_reports_measure_how_work_moves(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let org = create_organization_with_defaults(&owner, "Flow Org", Some("flow-org")).await?;
+    app.post("/projects")
+        .acting_as(&owner)
+        .json(json!({ "key": "FLOW", "name": "Flow Project", "template": "scrum" }))
+        .await
+        .assert_redirect();
+    let project = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("FLOW"))
+        .await?
+        .unwrap();
+    let story = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::slug.eq("story"))
+        .await?
+        .unwrap();
+    let status = async |slug: &str| -> laravel::Result<Status> {
+        Ok(
+            Status::first_where(Status::organization_id.eq(org.id) & Status::slug.eq(slug))
+                .await?
+                .unwrap(),
+        )
+    };
+    let todo = status("to-do").await?;
+    let in_progress = status("in-progress").await?;
+    let done = status("done").await?;
+    let now: Timestamp = laravel::now().into();
+    let ago = |days: i64| -> Timestamp { now.minus((days * 24).hours()) };
+
+    let mut issues = Vec::new();
+    for summary in ["Finished", "Finished before the import", "Running"] {
+        let created = app
+            .post(format!("/projects/{}/issues", project.id))
+            .acting_as(&owner)
+            .json(json!({ "issue_type_id": story.id, "summary": summary, "story_points": 5.0 }))
+            .await
+            .assert_created()
+            .json();
+        let issue = Issue::find_or_fail(created["id"].as_u64().unwrap()).await?;
+        IssueStatusHistory::query()
+            .filter(IssueStatusHistory::issue_id.eq(issue.id))
+            .delete()
+            .await?;
+        issues.push(issue);
+    }
+    let [mut finished, mut undated, mut running] = <[Issue; 3]>::try_from(issues).unwrap();
+
+    // Waits 4 days and then takes 4 days.
+    update!(finished {
+        status_id: done.id,
+        created_at: ago(10),
+        resolved_at: Some(ago(2)),
+    })
+    .await?;
+    for (from, to, entered, exited) in [
+        (Some(todo.id), in_progress.id, 6, Some(2)),
+        (Some(in_progress.id), done.id, 2, None),
+    ] {
+        create!(IssueStatusHistory {
+            issue_id: finished.id,
+            from_status_id: from,
+            to_status_id: to,
+            entered_at: ago(entered),
+            exited_at: exited.map(ago),
+        })
+        .await?;
+    }
+    update!(undated {
+        status_id: done.id,
+        created_at: ago(9),
+        resolved_at: None::<Timestamp>,
+    })
+    .await?;
+    update!(running {
+        status_id: in_progress.id,
+        created_at: ago(20),
+        assignee_id: Some(owner.id),
+        due_date: Some(ago(3).in_tz("UTC").unwrap().date()),
+        original_estimate_minutes: Some(600),
+        remaining_estimate_minutes: Some(90),
+    })
+    .await?;
+    create!(IssueStatusHistory {
+        issue_id: running.id,
+        from_status_id: Some(todo.id),
+        to_status_id: in_progress.id,
+        entered_at: ago(16),
+    })
+    .await?;
+
+    let report = async |path: &str| {
+        app.get(format!("/projects/{}/reports/{path}", project.id))
+            .acting_as(&owner)
+            .header("accept", "application/json")
+            .await
+            .assert_ok()
+            .json()
+    };
+
+    let stages = report("stages?days=30").await;
+    assert_eq!(stages["completed"], 1);
+    assert_eq!(stages["median_lead_days"], 8.0);
+    assert_eq!(stages["flow_efficiency"], 50.0);
+    let rows = stages["stages"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "time after completion is not a stage");
+    assert_eq!(rows[0]["name"], todo.name);
+    assert_eq!(rows[0]["median_days"], 4.0);
+    assert_eq!(rows[0]["now"], 0);
+    assert_eq!(rows[1]["name"], in_progress.name);
+    assert_eq!(rows[1]["median_days"], 4.0);
+    assert_eq!(rows[1]["now"], 1);
+
+    let trends = report("time-trends?days=30").await;
+    assert_eq!(trends["current"]["completed"], 1);
+    assert_eq!(trends["current"]["median_lead_days"], 8.0);
+    assert_eq!(trends["current"]["median_cycle_days"], 4.0);
+    assert_eq!(
+        trends["current"]["average_age_days"], 20.0,
+        "only the running item is open"
+    );
+    assert!(trends["previous"]["median_lead_days"].is_null());
+    let points = trends["points"].as_array().unwrap();
+    assert_eq!(points.len(), 5);
+    assert_eq!(
+        points
+            .iter()
+            .map(|point| point["completed"].as_u64().unwrap())
+            .sum::<u64>(),
+        1
+    );
+    assert_eq!(points[4]["open"], 1);
+
+    let workload = report("workload").await;
+    let people = workload["people"].as_array().unwrap();
+    assert_eq!(people.len(), 1);
+    assert_eq!(people[0]["id"], owner.id);
+    assert_eq!(people[0]["in_progress"], 1);
+    assert_eq!(people[0]["points"], 5.0);
+    assert_eq!(people[0]["remaining_minutes"], 90);
+    assert_eq!(people[0]["overdue"], 1);
+    assert_eq!(people[0]["stuck"], 1);
+
+    let points = report("explore?measure=points&scope=all&by=type&split=status").await;
+    assert_eq!(points["items"], 3);
+    assert_eq!(points["value"], 15.0);
+    assert_eq!(points["groups"][0]["name"], story.name);
+    assert_eq!(points["groups"][0]["parts"], json!([5.0, 10.0]));
+    assert_eq!(points["segments"][1]["name"], done.name);
+
+    let wait = report("explore?measure=wait&by=assignee").await;
+    assert_eq!(wait["scope"], "completed");
+    assert_eq!(wait["value"], 4.0);
+    assert!(wait["groups"][0]["id"].is_null());
+    assert_eq!(wait["points"][0]["key"], finished.key);
+    assert_eq!(report("explore?measure=cycle").await["value"], 4.0);
+    assert_eq!(report("explore?measure=age").await["value"], 20.0);
+    assert_eq!(report("explore?assignee=none&scope=all").await["items"], 2);
+    assert_eq!(report("explore?by=nonsense").await["by"], "assignee");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn closed_sprint_burndown_retains_rolled_over_remaining_and_filters_security_levels(
     app: Application,
 ) -> laravel::Result<()> {

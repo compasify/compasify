@@ -4,6 +4,7 @@ import { type ReactNode, useState } from 'react';
 import { StatTile } from '@/components/admin/StatTile';
 import { ProjectWidgets, type ProjectWidget } from '@/components/projects/ProjectWidgets';
 import { BreakdownBars, DIMENSION_LABELS, StatusBar, StatusLegend } from '@/components/reports/BreakdownBars';
+import { Delta } from '@/components/reports/Delta';
 import type { ReportNeeds } from '@/components/reports/reportCatalog';
 import {
     type AgingItem,
@@ -15,8 +16,9 @@ import {
     type TrendPoint,
 } from '@/components/reports/reportData';
 import { ReportList } from '@/components/reports/ReportList';
-import { IssueLink, OptionSelect, PeriodSelect, ReportCard, SegmentedControl } from '@/components/reports/ReportPage';
+import { IssueLink, ReportCard, SegmentedControl } from '@/components/reports/ReportPage';
 import { TrendCharts, UndatedNote } from '@/components/reports/TrendCharts';
+import { filterParams, listFilters, WorkFilters, type WorkFilterValues } from '@/components/reports/WorkFilters';
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { Project } from '@/types/org';
@@ -59,45 +61,6 @@ interface Overview {
     assignees: { id: number; name: string }[];
 }
 
-interface Filters {
-    days: number;
-    issue_type_id: number | null;
-    assignee: string | null;
-}
-
-/** Change against the previous period. `better` says which direction is good news. */
-function Delta({
-    current,
-    previous,
-    better,
-    unit = '',
-}: {
-    current: number | null;
-    previous: number | null;
-    better?: 'up' | 'down';
-    unit?: string;
-}) {
-    const { t, locale } = useTranslation();
-    if (current === null || previous === null) return <>{t('agile.reports.noComparison')}</>;
-    const change = current - previous;
-    if (Math.abs(change) < 0.05) return <>{t('agile.reports.sameAsBefore')}</>;
-    const good = better && change > 0 === (better === 'up');
-    const tone = !better
-        ? 'text-[var(--text-secondary)]'
-        : good
-          ? 'text-[var(--success-fg)]'
-          : 'text-[var(--danger-fg)]';
-    return (
-        <>
-            <span className={`font-semibold ${tone}`}>
-                {change > 0 ? '▲' : '▼'} {formatNumber(Math.abs(change), locale)}
-                {unit}
-            </span>{' '}
-            {t('agile.reports.vsPrevious')}
-        </>
-    );
-}
-
 export default function ReportsIndex({
     project,
     overview,
@@ -105,30 +68,21 @@ export default function ReportsIndex({
 }: {
     project: Project;
     overview: Overview;
-    filters: Filters;
+    filters: WorkFilterValues;
 }) {
     const { t, locale } = useTranslation();
     const { current, previous, attention } = overview;
 
-    const applyFilters = (change: Partial<Filters>) => {
-        const next = { ...filters, ...change };
-        router.get(
-            `/projects/${project.id}/reports`,
-            {
-                days: next.days,
-                ...(next.issue_type_id ? { issue_type_id: next.issue_type_id } : {}),
-                ...(next.assignee ? { assignee: next.assignee } : {}),
-            },
-            { preserveState: true, preserveScroll: true, replace: true },
-        );
+    const applyFilters = (change: Partial<WorkFilterValues>) => {
+        router.get(`/projects/${project.id}/reports`, filterParams({ ...filters, ...change }), {
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
+        });
     };
     /** The list opened from a number keeps the filters chosen here. */
     const filteredList = (extra: Parameters<typeof listUrl>[1]) =>
-        listUrl(project.id, {
-            typeIds: filters.issue_type_id ? [filters.issue_type_id] : [],
-            assigneeIds: filters.assignee ? [filters.assignee === 'none' ? 'none' : Number(filters.assignee)] : [],
-            ...extra,
-        });
+        listUrl(project.id, { ...listFilters(filters), ...extra });
     const days = (value: number | null) =>
         value === null ? '—' : t('agile.reports.daysValue', { count: formatNumber(value, locale) });
 
@@ -289,36 +243,11 @@ export default function ReportsIndex({
                     preference="reportWidgets"
                     headerLeft={
                         <div className="flex flex-wrap items-center gap-2">
-                            <PeriodSelect days={overview.days} onChange={(value) => applyFilters({ days: value })} />
-                            <OptionSelect
-                                label={t('agile.reports.filterType')}
-                                value={filters.issue_type_id ? String(filters.issue_type_id) : 'all'}
-                                onChange={(value) =>
-                                    applyFilters({ issue_type_id: value === 'all' ? null : Number(value) })
-                                }
-                                options={[
-                                    { value: 'all', label: t('agile.reports.allTypes') },
-                                    ...overview.issue_types.map((type) => ({
-                                        value: String(type.id),
-                                        label: type.name,
-                                    })),
-                                ]}
-                                testId="report-filter-type"
-                            />
-                            <OptionSelect
-                                label={t('agile.reports.filterAssignee')}
-                                value={filters.assignee || 'all'}
-                                onChange={(value) => applyFilters({ assignee: value === 'all' ? null : value })}
-                                options={[
-                                    { value: 'all', label: t('agile.reports.allAssignees') },
-                                    { value: 'none', label: t('agile.reports.noAssignee') },
-                                    ...overview.assignees.map((person) => ({
-                                        value: String(person.id),
-                                        label: person.name,
-                                    })),
-                                ]}
-                                className="w-48"
-                                testId="report-filter-assignee"
+                            <WorkFilters
+                                filters={filters}
+                                issueTypes={overview.issue_types}
+                                assignees={overview.assignees}
+                                onChange={applyFilters}
                             />
                             <span className="text-xs text-[var(--text-muted)] tabular-nums">
                                 {shortDate(overview.from, locale)} – {shortDate(overview.to, locale)}

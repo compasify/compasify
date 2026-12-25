@@ -100,13 +100,19 @@ export function listUrl(projectId: number, filters: Partial<BoardFilters>): stri
     return `/projects/${projectId}/issues?summaryFilters=${encodeURIComponent(JSON.stringify({ ...EMPTY_FILTERS, ...filters }))}`;
 }
 
+/** The list filter that shows one group, or null when the list cannot filter by it. */
+export function groupFilters(dimension: Dimension, id: number | null): Partial<BoardFilters> | null {
+    if (dimension === 'assignee') return { assigneeIds: [id ?? 'none'] };
+    if (dimension === 'epic') return { epicIds: [id ?? 'none'] };
+    if (id === null) return null;
+    if (dimension === 'status') return { statusIds: [id] };
+    if (dimension === 'type') return { typeIds: [id] };
+    if (dimension === 'priority') return { priorityIds: [id] };
+    return null;
+}
+
 /** Where a group's items are listed, or null when the list has no such filter. */
 export function groupUrl(projectId: number, dimension: Dimension, id: number | null): string | null {
-    if (dimension === 'assignee') return listUrl(projectId, { assigneeIds: [id ?? 'none'] });
-    if (dimension === 'epic') return listUrl(projectId, { epicIds: [id ?? 'none'] });
-    if (id === null) return null;
-    if (dimension === 'status') return listUrl(projectId, { statusIds: [id] });
-    if (dimension === 'type') return listUrl(projectId, { typeIds: [id] });
-    if (dimension === 'priority') return listUrl(projectId, { priorityIds: [id] });
-    return null;
+    const filters = groupFilters(dimension, id);
+    return filters && listUrl(projectId, filters);
 }

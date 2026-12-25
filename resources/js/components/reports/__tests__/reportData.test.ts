@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { en } from '@/i18n/en';
 import { vi } from '@/i18n/vi';
 import { toCsv } from '@/lib/csv';
+import { REPORTS } from '../reportCatalog';
 import { bucketTrend, groupUrl, percentile, rollingAverage, type TrendPoint } from '../reportData';
+import { filterParams, listFilters } from '../WorkFilters';
 
 function days(count: number): TrendPoint[] {
     return Array.from({ length: count }, (_, index) => ({
@@ -33,6 +35,20 @@ describe('report data', () => {
         const filters = JSON.parse(new URLSearchParams(url!.split('?')[1]).get('summaryFilters')!);
         expect(filters.assigneeIds).toEqual(['none']);
         expect(groupUrl(4, 'sprint', 3)).toBeNull();
+    });
+
+    it('carries the filters in use into the address and the list', () => {
+        const nobody = { days: 30, issue_type_id: 2, assignee: 'none' };
+        expect(filterParams(nobody)).toEqual({ days: 30, issue_type_id: 2, assignee: 'none' });
+        expect(listFilters(nobody)).toEqual({ typeIds: [2], assigneeIds: ['none'] });
+        const everyone = { days: 90, issue_type_id: null, assignee: null };
+        expect(filterParams(everyone)).toEqual({ days: 90 });
+        expect(listFilters(everyone)).toEqual({ typeIds: [], assigneeIds: [] });
+    });
+
+    it('gives every report its own title', () => {
+        const titles = Object.values(REPORTS).map((report) => report.title);
+        expect(new Set(titles).size).toBe(titles.length);
     });
 
     it('quotes CSV cells and never lets text run as a formula', () => {

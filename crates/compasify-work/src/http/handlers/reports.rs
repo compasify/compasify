@@ -4,6 +4,7 @@ use serde_json::json;
 
 use crate::models::{Project, ProjectPolicy, User};
 use crate::services::agile_reports::AgileReportService;
+use crate::services::work_analysis::{ExploreQuery, WorkAnalysisService};
 use crate::services::work_insights::{InsightFilter, WorkInsightService};
 
 #[laravel::query]
@@ -14,6 +15,22 @@ pub struct ReportQuery {
     #[default = "points".to_owned()]
     pub metric: String,
     pub days: Option<i64>,
+    pub issue_type_id: Option<u64>,
+    pub assignee: Option<String>,
+    pub measure: Option<String>,
+    pub scope: Option<String>,
+    pub by: Option<String>,
+    pub split: Option<String>,
+}
+
+impl ReportQuery {
+    fn insight_filter(&self, default_days: i64) -> InsightFilter {
+        InsightFilter {
+            days: self.days.unwrap_or(default_days),
+            issue_type_id: self.issue_type_id,
+            assignee: self.assignee.clone(),
+        }
+    }
 }
 
 #[laravel::query]
@@ -200,6 +217,70 @@ pub async fn show(
             }
             Ok(inertia::render(
                 "Projects/Reports/Aging",
+                props! {
+                    "project" => project,
+                    "report" => report,
+                },
+            )
+            .into_response())
+        }
+        "stages" => {
+            let report = WorkAnalysisService::stages(&user, &project, query.insight_filter(90)).await?;
+            if wants_json {
+                return Ok(Json(report).into_response());
+            }
+            Ok(inertia::render(
+                "Projects/Reports/Stages",
+                props! {
+                    "project" => project,
+                    "report" => report,
+                },
+            )
+            .into_response())
+        }
+        "time-trends" => {
+            let report = WorkAnalysisService::time_trends(&user, &project, query.insight_filter(90)).await?;
+            if wants_json {
+                return Ok(Json(report).into_response());
+            }
+            Ok(inertia::render(
+                "Projects/Reports/TimeTrends",
+                props! {
+                    "project" => project,
+                    "report" => report,
+                },
+            )
+            .into_response())
+        }
+        "workload" => {
+            let report = WorkAnalysisService::workload(&user, &project, query.insight_filter(30)).await?;
+            if wants_json {
+                return Ok(Json(report).into_response());
+            }
+            Ok(inertia::render(
+                "Projects/Reports/Workload",
+                props! {
+                    "project" => project,
+                    "report" => report,
+                },
+            )
+            .into_response())
+        }
+        "explore" => {
+            let report = {
+                let explore = ExploreQuery::parse(
+                    query.measure.as_deref(),
+                    query.scope.as_deref(),
+                    query.by.as_deref(),
+                    query.split.as_deref(),
+                );
+                WorkAnalysisService::explore(&user, &project, query.insight_filter(90), explore).await?
+            };
+            if wants_json {
+                return Ok(Json(report).into_response());
+            }
+            Ok(inertia::render(
+                "Projects/Reports/Explore",
                 props! {
                     "project" => project,
                     "report" => report,

@@ -24,7 +24,7 @@ pub struct InsightFilter {
 }
 
 impl InsightFilter {
-    fn matches(&self, issue: &Issue) -> bool {
+    pub(crate) fn matches(&self, issue: &Issue) -> bool {
         self.issue_type_id.is_none_or(|id| issue.issue_type_id == id)
             && match self.assignee.as_deref() {
                 None | Some("") => true,
@@ -168,10 +168,13 @@ pub struct AgingReport {
     pub items: Vec<AgingItem>,
 }
 
-struct Workspace {
-    issues: Vec<Issue>,
-    done_ids: HashSet<u64>,
-    in_progress_ids: HashSet<u64>,
+pub(crate) struct Workspace {
+    pub issues: Vec<Issue>,
+    pub done_ids: HashSet<u64>,
+    pub in_progress_ids: HashSet<u64>,
+    pub statuses: HashMap<u64, Status>,
+    /// Names of the epics the viewer may see, taken before any filter.
+    pub epic_names: HashMap<u64, String>,
 }
 
 pub struct WorkInsightService;
@@ -181,7 +184,6 @@ impl WorkInsightService {
         let days = filter.days.clamp(7, 180);
         let mut work = Self::load(user, project).await?;
         let (issue_types, assignees) = filter_options(&work.issues);
-        let epic_names = epic_names(&work.issues);
         let has_epics = work.issues.iter().any(|issue| issue.issue_type.hierarchy_level >= 2);
         work.issues.retain(|issue| filter.matches(issue));
 
@@ -262,7 +264,7 @@ impl WorkInsightService {
             previous: period_stats(&work, &histories, previous_from, previous_to),
             attention,
             trend: AgileReportService::created_vs_resolved_from_issues(&work.issues, &work.done_ids, days).series,
-            breakdowns: breakdowns(&work.issues, &epic_names, &sprints),
+            breakdowns: breakdowns(&work.issues, &work.epic_names, &sprints),
             oldest,
             active_sprint,
             available: ReportAvailability {
@@ -284,7 +286,7 @@ impl WorkInsightService {
             .await?;
         Ok(BreakdownReport {
             total: work.issues.len(),
-            breakdowns: breakdowns(&work.issues, &epic_names(&work.issues), &sprints),
+            breakdowns: breakdowns(&work.issues, &work.epic_names, &sprints),
         })
     }
 
@@ -321,7 +323,7 @@ impl WorkInsightService {
         })
     }
 
-    async fn load(user: &User, project: &Project) -> laravel::Result<Workspace> {
+    pub(crate) async fn load(user: &User, project: &Project) -> laravel::Result<Workspace> {
         let candidates: Vec<Issue> = Issue::query()
             .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
             .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
@@ -333,6 +335,7 @@ impl WorkInsightService {
         let issues = IssueSecurityService::filter_visible_issues(user, project.organization_id, candidates).await?;
         let mut done_ids = HashSet::new();
         let mut in_progress_ids = HashSet::new();
+        let mut statuses = HashMap::new();
         for status in Status::query()
             .filter(Status::organization_id.eq(project.organization_id))
             .get()
@@ -343,8 +346,11 @@ impl WorkInsightService {
                 StatusCategory::InProgress => in_progress_ids.insert(status.id),
                 StatusCategory::ToDo => false,
             };
+            statuses.insert(status.id, status);
         }
         Ok(Workspace {
+            epic_names: epic_names(&issues),
+            statuses,
             issues,
             done_ids,
             in_progress_ids,
@@ -352,7 +358,7 @@ impl WorkInsightService {
     }
 }
 
-fn filter_options(issues: &[Issue]) -> (Vec<InsightOption>, Vec<InsightOption>) {
+pub(crate) fn filter_options(issues: &[Issue]) -> (Vec<InsightOption>, Vec<InsightOption>) {
     let mut types: HashMap<u64, String> = HashMap::new();
     let mut people: HashMap<u64, String> = HashMap::new();
     for issue in issues {
@@ -380,7 +386,7 @@ fn epic_names(issues: &[Issue]) -> HashMap<u64, String> {
         .collect()
 }
 
-fn is_overdue(issue: &Issue, today: Date) -> bool {
+pub(crate) fn is_overdue(issue: &Issue, today: Date) -> bool {
     issue.status.category != StatusCategory::Done && issue.due_date.is_some_and(|date| date < today)
 }
 
@@ -430,18 +436,25 @@ fn period_stats(
 }
 
 /// Nearest-rank percentile of values sorted in ascending order.
-fn percentile(sorted: &[f64], rank: usize) -> Option<f64> {
+pub(crate) fn percentile(sorted: &[f64], rank: usize) -> Option<f64> {
     let position = (sorted.len() * rank).div_ceil(100).max(1);
     sorted.get(position - 1).copied()
 }
 
-fn aging_item(issue: &Issue, history: Option<&Vec<IssueStatusHistory>>, today: Date) -> AgingItem {
+fn days_since(at: Timestamp) -> f64 {
     let now: Timestamp = laravel::now().into();
-    let days_since = |at: Timestamp| round2((now.as_second() - at.as_second()).max(0) as f64 / 86_400.0);
+    round2((now.as_second() - at.as_second()).max(0) as f64 / 86_400.0)
+}
+
+pub(crate) fn days_in_status(issue: &Issue, history: Option<&Vec<IssueStatusHistory>>) -> f64 {
     let entered_at = history
         .and_then(|rows| rows.last())
         .filter(|row| row.to_status_id == issue.status_id)
         .map_or(issue.created_at, |row| row.entered_at);
+    days_since(entered_at)
+}
+
+fn aging_item(issue: &Issue, history: Option<&Vec<IssueStatusHistory>>, today: Date) -> AgingItem {
     AgingItem {
         issue_id: issue.id,
         key: issue.key.clone(),
@@ -453,7 +466,7 @@ fn aging_item(issue: &Issue, history: Option<&Vec<IssueStatusHistory>>, today: D
         due_date: issue.due_date,
         overdue: is_overdue(issue, today),
         age_days: days_since(issue.created_at),
-        days_in_status: days_since(entered_at),
+        days_in_status: days_in_status(issue, history),
     }
 }
 
@@ -485,20 +498,34 @@ fn sprint_progress(sprint: &Sprint, issues: &[Issue]) -> SprintProgress {
     progress
 }
 
-struct GroupKey {
-    id: Option<u64>,
-    name: Option<String>,
-    avatar_url: Option<String>,
+pub(crate) struct GroupKey {
+    pub id: Option<u64>,
+    pub name: Option<String>,
+    pub avatar_url: Option<String>,
     /// Groups sort by this first, then by size.
-    order: i64,
+    pub order: i64,
 }
 
-fn breakdowns(issues: &[Issue], epics: &HashMap<u64, String>, sprints: &[Sprint]) -> Vec<Breakdown> {
-    let sprint_names: HashMap<u64, (usize, &str)> = sprints
-        .iter()
-        .enumerate()
-        .map(|(index, sprint)| (sprint.id, (index, sprint.name.as_str())))
-        .collect();
+pub(crate) struct GroupNames<'a> {
+    epics: &'a HashMap<u64, String>,
+    sprints: HashMap<u64, (usize, &'a str)>,
+}
+
+impl<'a> GroupNames<'a> {
+    pub fn new(epics: &'a HashMap<u64, String>, sprints: &'a [Sprint]) -> Self {
+        Self {
+            epics,
+            sprints: sprints
+                .iter()
+                .enumerate()
+                .map(|(index, sprint)| (sprint.id, (index, sprint.name.as_str())))
+                .collect(),
+        }
+    }
+}
+
+/// The group an item belongs to when work is divided by `dimension`.
+pub(crate) fn group_key(dimension: &str, issue: &Issue, names: &GroupNames) -> GroupKey {
     let named = |id: u64, name: &str, order: i64| GroupKey {
         id: Some(id),
         name: Some(name.to_owned()),
@@ -511,46 +538,45 @@ fn breakdowns(issues: &[Issue], epics: &HashMap<u64, String>, sprints: &[Sprint]
         avatar_url: None,
         order: i64::MAX,
     };
-    vec![
-        breakdown("status", issues, |issue| {
+    match dimension {
+        "assignee" => issue.assignee.as_ref().map_or_else(none, |user| GroupKey {
+            avatar_url: user.avatar_url(),
+            ..named(user.id, &user.name, 0)
+        }),
+        "type" => named(issue.issue_type_id, &issue.issue_type.name, 0),
+        "priority" => named(issue.priority_id, &issue.priority.name, i64::from(issue.priority.rank)),
+        "epic" => issue.epic_id.map_or_else(none, |id| GroupKey {
+            id: Some(id),
+            name: names.epics.get(&id).cloned(),
+            avatar_url: None,
+            order: 0,
+        }),
+        "sprint" => issue
+            .sprint_id
+            .and_then(|id| {
+                names
+                    .sprints
+                    .get(&id)
+                    .map(|(index, name)| named(id, name, *index as i64))
+            })
+            .unwrap_or_else(none),
+        _ => {
             let order = match issue.status.category {
                 StatusCategory::ToDo => 0,
                 StatusCategory::InProgress => 1,
                 StatusCategory::Done => 2,
             };
             named(issue.status_id, &issue.status.name, order)
-        }),
-        breakdown("assignee", issues, |issue| {
-            issue.assignee.as_ref().map_or_else(none, |user| GroupKey {
-                avatar_url: user.avatar_url(),
-                ..named(user.id, &user.name, 0)
-            })
-        }),
-        breakdown("type", issues, |issue| {
-            named(issue.issue_type_id, &issue.issue_type.name, 0)
-        }),
-        breakdown("priority", issues, |issue| {
-            named(issue.priority_id, &issue.priority.name, i64::from(issue.priority.rank))
-        }),
-        breakdown("epic", issues, |issue| {
-            issue.epic_id.map_or_else(none, |id| GroupKey {
-                id: Some(id),
-                name: epics.get(&id).cloned(),
-                avatar_url: None,
-                order: 0,
-            })
-        }),
-        breakdown("sprint", issues, |issue| {
-            issue
-                .sprint_id
-                .and_then(|id| {
-                    sprint_names
-                        .get(&id)
-                        .map(|(index, name)| named(id, name, *index as i64))
-                })
-                .unwrap_or_else(none)
-        }),
-    ]
+        }
+    }
+}
+
+fn breakdowns(issues: &[Issue], epics: &HashMap<u64, String>, sprints: &[Sprint]) -> Vec<Breakdown> {
+    let names = GroupNames::new(epics, sprints);
+    ["status", "assignee", "type", "priority", "epic", "sprint"]
+        .into_iter()
+        .map(|dimension| breakdown(dimension, issues, |issue| group_key(dimension, issue, &names)))
+        .collect()
 }
 
 fn breakdown(dimension: &'static str, issues: &[Issue], key: impl Fn(&Issue) -> GroupKey) -> Breakdown {

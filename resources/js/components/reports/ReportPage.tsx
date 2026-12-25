@@ -37,8 +37,10 @@ export function ReportPage({
     slug,
     titleTestId,
     controls,
+    toolbar,
     stats,
     csv,
+    image = true,
     empty,
     children,
 }: {
@@ -46,8 +48,12 @@ export function ReportPage({
     slug: ReportSlug;
     titleTestId: string;
     controls?: ReactNode;
+    /** Choices that need a row of their own above the numbers. */
+    toolbar?: ReactNode;
     stats?: ReactNode;
     csv?: () => CsvCell[][];
+    /** False when the bars are plain HTML, which cannot be saved as a picture. */
+    image?: boolean;
     /** Why there is nothing to draw. Replaces the numbers and the chart. */
     empty?: { title: string; action?: { label: string; href: string } };
     children: ReactNode;
@@ -97,14 +103,16 @@ export function ReportPage({
                                             {t('agile.reports.exportCsv')}
                                         </DropdownMenuItem>
                                     )}
-                                    <DropdownMenuItem
-                                        onSelect={() =>
-                                            contentRef.current && downloadChartImages(contentRef.current, filename)
-                                        }
-                                    >
-                                        <ImageDown className="size-4" />
-                                        {t('agile.reports.exportImage')}
-                                    </DropdownMenuItem>
+                                    {image && (
+                                        <DropdownMenuItem
+                                            onSelect={() =>
+                                                contentRef.current && downloadChartImages(contentRef.current, filename)
+                                            }
+                                        >
+                                            <ImageDown className="size-4" />
+                                            {t('agile.reports.exportImage')}
+                                        </DropdownMenuItem>
+                                    )}
                                 </DropdownMenuContent>
                             </DropdownMenu>
                         )}
@@ -121,6 +129,7 @@ export function ReportPage({
                     />
                 ) : (
                     <>
+                        {toolbar}
                         {stats && <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{stats}</div>}
                         <div ref={contentRef} className="space-y-4">
                             {children}

@@ -38,6 +38,7 @@ export default function BreakdownReportPage({
             project={project}
             slug="breakdown"
             titleTestId="breakdown-title"
+            image={false}
             controls={<MeasureSelect value={measure} onChange={(value) => setMeasure(value as Measure)} />}
             empty={report.total ? undefined : { title: t('agile.reports.noData') }}
             csv={() => [
