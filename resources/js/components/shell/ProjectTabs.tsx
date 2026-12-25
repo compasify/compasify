@@ -611,9 +611,14 @@ export function ProjectTabs({
 
     const tabListRef = useRef<HTMLDivElement>(null);
     useEffect(() => {
-        tabListRef.current
-            ?.querySelector('[role="tab"][aria-selected="true"]')
-            ?.scrollIntoView({ block: 'nearest', inline: 'center' });
+        const list = tabListRef.current;
+        const tab = list?.querySelector('[role="tab"][aria-selected="true"]');
+        if (!list || !tab) return;
+        // Fonts and badges change the widths after the first paint, which would leave the tab cut off.
+        const observer = new ResizeObserver(() => tab.scrollIntoView({ block: 'nearest', inline: 'center' }));
+        observer.observe(list);
+        for (const child of list.children) observer.observe(child);
+        return () => observer.disconnect();
     }, [activeTab]);
 
     const startEditingName = () => {
@@ -735,6 +740,7 @@ export function ProjectTabs({
             onSuccess: () => {
                 toast.success(t('projects.viewPicker.saved'));
                 if (nextHrefIfNav) {
+                    setViewPickerOpen(false);
                     router.visit(nextHrefIfNav);
                 }
             },
@@ -763,9 +769,13 @@ export function ProjectTabs({
         }
 
         const wasActive = !enabled && visibleTabs.some((vt) => vt.key === key && isActive(vt.key, vt.href));
-        const fallbackHref = wasActive ? visibleTabs.find((vt) => vt.key === nextVisibleKeys[0])?.href : undefined;
+        const nextHref = enabled
+            ? ALL_PROJECT_VIEWS.find((view) => view.key === key)?.href(project.id)
+            : wasActive
+              ? visibleTabs.find((vt) => vt.key === nextVisibleKeys[0])?.href
+              : undefined;
 
-        persistViews(buildMaterializedViewsPayload(nextVisibleKeys, project.view_config), fallbackHref);
+        persistViews(buildMaterializedViewsPayload(nextVisibleKeys, project.view_config), nextHref);
     };
 
     const moveTab = (index: number, delta: -1 | 1) => {
@@ -1432,7 +1442,7 @@ export function ProjectTabs({
                                 <Button
                                     type="button"
                                     size="sm"
-                                    className="h-auto max-w-full whitespace-normal"
+                                    className="h-auto min-h-8 max-w-full py-1.5 whitespace-normal"
                                     variant={previewEnabled ? 'outline' : 'default'}
                                     disabled={previewEnabled && visibleTabs.length <= 1}
                                     data-testid={`project-view-toggle-${preview.key}`}
