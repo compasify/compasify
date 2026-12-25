@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { ProjectSearch, useProjectSearch } from '@/components/shell/ProjectSearch';
+import { resolveProjectTabs } from '@/components/shell/projectViews';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -38,6 +39,7 @@ interface Props {
 
 export default function Plans({ project, plans, canEdit, recovery }: Props) {
     const { t } = useTranslation();
+    const isTab = resolveProjectTabs(project, t).some((tab) => tab.key === 'plans');
     const search = useProjectSearch();
     const visible = plans.filter((p) => search.matches(p.name, ...p.projects));
     const form = useForm({ name: '' });
@@ -56,11 +58,11 @@ export default function Plans({ project, plans, canEdit, recovery }: Props) {
     );
     const row = 'flex items-center gap-3 px-4 py-3';
     return (
-        <ProjectLayout project={project} wide tabs>
+        <ProjectLayout project={project} wide tabs activeTab="plans">
             <Head title={t('planning.portfolio')} />
             <section className="space-y-4">
                 <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="mr-2 text-base font-semibold">{t('planning.portfolio')}</h2>
+                    {!isTab && <h2 className="mr-2 text-base font-semibold">{t('planning.portfolio')}</h2>}
                     {plans.length > 0 && <ProjectSearch {...search.controls} />}
                     {plans.length > 0 && <div className="ml-auto">{createButton}</div>}
                 </div>

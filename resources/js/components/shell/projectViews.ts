@@ -23,6 +23,7 @@ import {
     Tag,
     Target,
     UsersRound,
+    FolderKanban,
 } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import type { TranslationKey } from '@/i18n';
@@ -37,6 +38,7 @@ export type ProjectViewKey =
     | 'issues'
     | 'calendar'
     | 'timeline'
+    | 'plans'
     | 'capacity'
     | 'discovery'
     | 'health'
@@ -103,6 +105,12 @@ export const ALL_PROJECT_VIEWS: readonly ProjectViewDefinition[] = [
         defaultLabelKey: 'projects.views.timeline',
         icon: ChartGantt,
         href: (id) => `/projects/${id}/timeline`,
+    },
+    {
+        key: 'plans',
+        defaultLabelKey: 'planning.portfolio',
+        icon: FolderKanban,
+        href: (id) => `/projects/${id}/plans`,
     },
     {
         key: 'capacity',

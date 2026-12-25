@@ -828,6 +828,7 @@ export const en = {
             backlog: 'Prioritize work and plan sprints.',
             calendar: 'Schedule work on a monthly or weekly calendar.',
             timeline: 'Explore dates, dependencies and the critical path.',
+            plans: 'See the dates and dependencies of several projects on one timeline.',
             capacity: 'Compare team workload against available capacity.',
             forms: 'Collect requests and turn them into work items.',
             goals: 'Track objectives and key results.',

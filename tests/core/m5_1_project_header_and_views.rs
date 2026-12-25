@@ -473,11 +473,10 @@ async fn project_views_config_and_r2_guard_work(app: Application) -> laravel::Re
         .await
         .assert_forbidden();
 
-    // Plan belongs to the header menu, not the configurable tab list.
-    for deferred in ["plan", "unsupported-view"] {
+    for unknown in ["plan", "unsupported-view"] {
         app.patch(format!("/projects/{}/views", f.project.id))
             .acting_as(&f.owner)
-            .json(json!({ "enabled_views": ["board", deferred] }))
+            .json(json!({ "enabled_views": ["board", unknown] }))
             .await
             .assert_unprocessable();
     }
@@ -488,6 +487,7 @@ async fn project_views_config_and_r2_guard_work(app: Application) -> laravel::Re
         "calendar",
         "goals",
         "timeline",
+        "plans",
         "capacity",
         "financials",
         "governance",

@@ -830,6 +830,7 @@ export const vi: TranslationDict = {
             backlog: 'Xếp ưu tiên và lập kế hoạch sprint.',
             calendar: 'Lên lịch công việc theo tháng hoặc tuần.',
             timeline: 'Xem lịch trình, quan hệ phụ thuộc và đường găng.',
+            plans: 'Xem ngày và phụ thuộc của nhiều dự án trên cùng một dòng thời gian.',
             capacity: 'So sánh khối lượng công việc và năng lực của nhóm.',
             forms: 'Tiếp nhận yêu cầu và chuyển thành công việc.',
             goals: 'Theo dõi mục tiêu và kết quả then chốt.',

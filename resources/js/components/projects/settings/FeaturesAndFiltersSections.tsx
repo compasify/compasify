@@ -7,6 +7,7 @@ import {
     Clock,
     DollarSign,
     Filter,
+    FolderKanban,
     GitBranch,
     Inbox,
     LayoutDashboard,
@@ -78,6 +79,13 @@ const FEATURE_VIEW_OPTIONS: FeatureViewOption[] = [
         titleKey: 'projects.views.calendar',
         descKey: 'projects.features.calendarDesc',
         icon: CalendarDays,
+        group: 'planning',
+    },
+    {
+        key: 'plans',
+        titleKey: 'planning.portfolio',
+        descKey: 'projectUi.descriptions.plans',
+        icon: FolderKanban,
         group: 'planning',
     },
     {

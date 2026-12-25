@@ -17,6 +17,7 @@ pub const VALID_PROJECT_VIEWS: &[&str] = &[
     "issues",
     "calendar",
     "timeline",
+    "plans",
     "capacity",
     "discovery",
     "health",

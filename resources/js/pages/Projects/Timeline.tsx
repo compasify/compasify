@@ -657,7 +657,7 @@ function TimelineView({ project, schedule: serverSchedule, creationTypes = [], m
         URL.revokeObjectURL(url);
     }
     return (
-        <ProjectLayout project={project} wide fitViewport tabs activeTab={plan ? 'plan' : 'timeline'}>
+        <ProjectLayout project={project} wide fitViewport tabs activeTab={plan ? 'plans' : 'timeline'}>
             <Head title={plan?.name ?? t('projects.views.timeline')} />
             <section className="scrollbar-thin -mx-1 -mt-1 flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-1 pt-1 text-sm">
                 {plan && (
