@@ -290,7 +290,7 @@ export function useBoardViewPrefs(
     const collapsedColumns = stored.collapsedColumns ?? [];
     const hideDoneDays: number | null = stored.hideDoneDays ?? null;
     const columnMode: ColumnWidthMode = stored.columnMode ?? 'fixed';
-    const scrollMode: BoardScrollMode = stored.scrollMode ?? 'board';
+    const scrollMode: BoardScrollMode = stored.scrollMode ?? 'column';
     const compactCards: boolean = stored.compactCards ?? false;
 
     return {

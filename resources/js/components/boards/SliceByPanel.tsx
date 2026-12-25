@@ -88,7 +88,7 @@ export function SliceByPanel({
     return (
         <aside
             data-testid="slice-by-panel"
-            className="w-60 shrink-0 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 space-y-4 self-start"
+            className="w-60 shrink-0 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 space-y-4 self-start max-h-full overflow-y-auto"
         >
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">

@@ -34,6 +34,7 @@ import type {
 } from '@/types/board';
 import { BoardColumn, BoardColumnHeader, type ColumnCreateConfig, type ColumnMenuAction } from './BoardColumn';
 import { AddColumnButton, DeleteColumnDialog, DeleteIssueDialog } from './BoardColumnDialogs';
+import { BoardScrollArea } from './BoardScrollArea';
 import {
     type BoardFilters,
     type BoardGroupBy,
@@ -79,7 +80,7 @@ export function KanbanBoard({
     cardLayout,
     hideDoneDays = null,
     columnMode = 'fixed',
-    scrollMode = 'board',
+    scrollMode = 'column',
     filters,
     version = 'all',
     collapsedColumns,
@@ -918,8 +919,11 @@ export function KanbanBoard({
     const canDrag = permissions.canEdit || permissions.canTransition;
     const allLanesCollapsed = grouped && swimlanes.every((l) => collapsedLanes[l.id]);
 
+    // Lanes stack in one scrolling board; only an ungrouped board can give each column its own scroll.
+    const columnsScroll = scrollMode === 'column' && !grouped;
+
     return (
-        <div className="space-y-2">
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
             {grouped && swimlanes.length > 1 && (
                 <div className="flex justify-end">
                     <button
@@ -948,28 +952,33 @@ export function KanbanBoard({
                 onDragEnd={handleDragEnd}
                 onDragCancel={() => setActiveIssue(null)}
             >
-                <div className="overflow-x-auto pb-3">
+                <BoardScrollArea>
                     <div
-                        className={`grid gap-x-2 ${columnMode === 'flexible' ? 'w-full' : 'w-max'} ${grouped ? 'gap-y-1' : ''}`}
+                        className={`grid gap-x-2 ${columnMode === 'flexible' ? 'w-full' : 'w-max'} ${grouped ? 'gap-y-1' : ''} ${columnsScroll ? 'h-full grid-rows-[auto_minmax(0,1fr)]' : ''}`}
                         style={gridStyle}
                         data-testid="board-grid"
                     >
                         {columns.map((col, index) => (
-                            <BoardColumnHeader
-                                columnsFingerprint={columnsFingerprint}
+                            <div
                                 key={`head-${col.id}`}
-                                column={col}
-                                count={columnTotals.get(col.id) ?? 0}
-                                collapsed={collapsedColumns.includes(col.name)}
-                                index={index}
-                                columnCount={columns.length}
-                                canAdminister={permissions.canAdminister}
-                                settingsHref={`/projects/${projectId}/board/settings`}
-                                detached={grouped}
-                                onToggleCollapse={() => onToggleColumn(col.name)}
-                                onMenuAction={(action) => handleColumnMenu(col, action)}
-                                onRename={(name, snapshot) => void updateColumn(col, { name }, snapshot)}
-                            />
+                                data-board-column=""
+                                className="sticky top-0 z-10 min-w-0 bg-[var(--bg-canvas)]"
+                            >
+                                <BoardColumnHeader
+                                    columnsFingerprint={columnsFingerprint}
+                                    column={col}
+                                    count={columnTotals.get(col.id) ?? 0}
+                                    collapsed={collapsedColumns.includes(col.name)}
+                                    index={index}
+                                    columnCount={columns.length}
+                                    canAdminister={permissions.canAdminister}
+                                    settingsHref={`/projects/${projectId}/board/settings`}
+                                    detached={grouped}
+                                    onToggleCollapse={() => onToggleColumn(col.name)}
+                                    onMenuAction={(action) => handleColumnMenu(col, action)}
+                                    onRename={(name, snapshot) => void updateColumn(col, { name }, snapshot)}
+                                />
+                            </div>
                         ))}
                         {canAddColumn &&
                             (canManageSchemes ? (
@@ -1026,7 +1035,7 @@ export function KanbanBoard({
                                                 issues={lane.issues.filter((i) => col.status_ids.includes(i.status_id))}
                                                 totalColumnCount={columnTotals.get(col.id) ?? 0}
                                                 cardLayout={stableCardLayout}
-                                                scrollMode={scrollMode}
+                                                scrolls={columnsScroll}
                                                 canDrag={
                                                     canDrag && !rankPreview && !pendingMove && !submittingTransition
                                                 }
@@ -1042,7 +1051,7 @@ export function KanbanBoard({
                             );
                         })}
                     </div>
-                </div>
+                </BoardScrollArea>
 
                 <DragOverlay>
                     {activeIssue && (

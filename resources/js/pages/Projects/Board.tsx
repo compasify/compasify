@@ -451,10 +451,10 @@ function BoardView({
     );
 
     return (
-        <ProjectLayout project={project} wide tabs>
+        <ProjectLayout project={project} wide tabs fitViewport>
             <Head title={`${project.key} · ${t('agile.board.title')}`} />
-            <div className="flex">
-                <div className="min-w-0 flex-1 space-y-3">
+            <div className="flex min-h-0 flex-1">
+                <div className="-mx-1 flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-1">
                     <BoardToolbar
                         projectId={project.id}
                         issues={issues}
@@ -772,7 +772,7 @@ function BoardView({
                             />
                         </div>
                     ) : columnAxis !== 'status' ? (
-                        <div className="flex items-start gap-4">
+                        <div className="flex min-h-0 shrink-0 grow basis-80 gap-4">
                             {sliceOpen && (
                                 <SliceByPanel
                                     issues={issues}
@@ -781,8 +781,9 @@ function BoardView({
                                     onClose={() => setSliceOpen(false)}
                                 />
                             )}
-                            <div className="min-w-0 flex-1">
+                            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                                 <ActionBoardView
+                                    scrollMode={view.scrollMode}
                                     boardId={board.id}
                                     axis={columnAxis}
                                     issues={slicedIssues}
@@ -792,7 +793,7 @@ function BoardView({
                             </div>
                         </div>
                     ) : (
-                        <div className="flex items-start gap-4">
+                        <div className="flex min-h-0 shrink-0 grow basis-80 gap-4">
                             {sliceOpen && (
                                 <SliceByPanel
                                     issues={issues}
@@ -801,7 +802,10 @@ function BoardView({
                                     onClose={() => setSliceOpen(false)}
                                 />
                             )}
-                            <div className="min-w-0 flex-1" data-density={view.compactCards ? 'compact' : undefined}>
+                            <div
+                                className="flex min-h-0 min-w-0 flex-1 flex-col"
+                                data-density={view.compactCards ? 'compact' : undefined}
+                            >
                                 {boardElement}
                             </div>
                         </div>

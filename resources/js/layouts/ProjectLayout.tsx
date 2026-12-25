@@ -178,7 +178,11 @@ export function ProjectLayout({
                                         {children}
                                     </ProjectIssuePreview>
                                 ) : (
-                                    <div className={tabs || wide ? 'w-full' : 'mx-auto max-w-5xl'}>{children}</div>
+                                    <div
+                                        className={`${tabs || wide ? 'w-full' : 'mx-auto max-w-5xl'} ${fitViewport ? 'flex min-h-0 flex-1 flex-col' : ''}`}
+                                    >
+                                        {children}
+                                    </div>
                                 )}
                             </div>
                         </main>

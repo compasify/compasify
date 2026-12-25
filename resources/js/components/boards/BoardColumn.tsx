@@ -36,7 +36,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/u
 import { useTranslation } from '@/i18n';
 import type { BoardColumnDto, BoardIssueDto, ExtendedBoardCardLayout } from '@/types/board';
 import type { IssueTypeDto } from '@/types/issue';
-import type { BoardScrollMode } from './boardView';
 import { COLUMN_CARD_BATCH, LANE_CARD_BATCH, NextCardBatch, useCardBatches } from './cardBatches';
 import { IssueCard, type IssueCardActions } from './IssueCard';
 
@@ -299,7 +298,7 @@ export function BoardColumn({
     issues,
     totalColumnCount,
     cardLayout,
-    scrollMode = 'board',
+    scrolls,
     canDrag,
     collapsed,
     detached,
@@ -313,7 +312,7 @@ export function BoardColumn({
     issues: BoardIssueDto[];
     totalColumnCount: number;
     cardLayout: ExtendedBoardCardLayout;
-    scrollMode?: BoardScrollMode;
+    scrolls: boolean;
     canDrag: boolean;
     collapsed: boolean;
     detached: boolean;
@@ -348,9 +347,10 @@ export function BoardColumn({
 
     return (
         <div
+            ref={setNodeRef}
             data-testid={`board-column-${column.id}`}
-            className={`group/col flex min-w-0 flex-col self-start px-1.5 pt-0.5 pb-1.5 transition-colors ${detached ? 'rounded-md' : 'rounded-b-md'} ${
-                scrollMode === 'column' ? 'min-h-0 max-h-full overflow-hidden' : ''
+            className={`group/col flex min-w-0 flex-col self-start pt-0.5 pb-1.5 transition-colors ${collapsed ? 'min-h-24' : 'min-h-16'} ${detached ? 'rounded-md' : 'rounded-b-md'} ${
+                scrolls ? 'max-h-full' : ''
             } ${tone}`}
         >
             <SortableContext
@@ -358,13 +358,8 @@ export function BoardColumn({
                 strategy={verticalListSortingStrategy}
             >
                 <div
-                    ref={setNodeRef}
-                    className={`flex flex-1 flex-col ${collapsed ? 'min-h-24 items-center' : 'min-h-16'} ${
-                        scrollMode === 'column'
-                            ? detached
-                                ? 'min-h-0 max-h-96 overflow-y-auto pr-0.5'
-                                : 'min-h-0 max-h-[calc(100vh-17rem)] overflow-y-auto pr-0.5'
-                            : ''
+                    className={`flex flex-col px-1.5 [&>*]:shrink-0 ${collapsed ? 'items-center' : ''} ${
+                        scrolls ? 'min-h-0 overflow-y-auto py-0.5 scrollbar-thin' : ''
                     }`}
                     style={{ gap: 'calc(var(--density-gap) * 0.75)' }}
                 >
@@ -428,11 +423,13 @@ export function BoardColumn({
                             )}
                         </div>
                     )}
-                    {!collapsed && create && column.status_ids.length > 0 && (
-                        <ColumnQuickCreate column={column} config={create} />
-                    )}
                 </div>
             </SortableContext>
+            {!collapsed && create && column.status_ids.length > 0 && (
+                <div className={`shrink-0 px-1.5 ${issues.length > 0 ? 'pt-1.5' : ''}`}>
+                    <ColumnQuickCreate column={column} config={create} />
+                </div>
+            )}
         </div>
     );
 }

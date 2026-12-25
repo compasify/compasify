@@ -5,6 +5,8 @@ import { Badge } from '@/components/ui/badge';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type { BoardColumnAxis, BoardIssueDto, BoardMetadata } from '@/types/board';
+import type { BoardScrollMode } from './boardView';
+import { BoardScrollArea } from './BoardScrollArea';
 import { BatchedCards } from './cardBatches';
 
 interface ActionBucket {
@@ -19,9 +21,10 @@ interface ActionBoardViewProps {
     issues: BoardIssueDto[];
     metadata: BoardMetadata;
     canEdit: boolean;
+    scrollMode: BoardScrollMode;
 }
 
-export function ActionBoardView({ boardId, axis, issues, metadata, canEdit }: ActionBoardViewProps) {
+export function ActionBoardView({ boardId, axis, issues, metadata, canEdit, scrollMode }: ActionBoardViewProps) {
     const { t } = useTranslation();
     const [draggingId, setDraggingId] = useState<number | null>(null);
     const [movingId, setMovingId] = useState<number | null>(null);
@@ -95,61 +98,70 @@ export function ActionBoardView({ boardId, axis, issues, metadata, canEdit }: Ac
         }
     };
 
+    const columnsScroll = scrollMode === 'column';
+
     return (
-        <div className="space-y-2">
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
             <p className="text-xs text-[var(--text-muted)]">{t('planning.actionBoardHint')}</p>
-            <div className="flex gap-3 overflow-x-auto pb-3">
-                {buckets.map((bucket) => (
-                    <div
-                        key={String(bucket.id)}
-                        onDragOver={(e) => {
-                            if (canEdit) e.preventDefault();
-                        }}
-                        onDrop={(e) => {
-                            e.preventDefault();
-                            const dropped = Number(e.dataTransfer.getData('text/plain')) || draggingId;
-                            if (dropped) void moveToBucket(dropped, bucket.id);
-                        }}
-                        className="flex w-72 shrink-0 flex-col gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3"
-                    >
-                        <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--text-secondary)]">
-                            <span className="truncate">{bucket.label}</span>
-                            <Badge variant="outline" className="text-[10px]">
-                                {bucket.issues.length}
-                            </Badge>
-                        </div>
-                        <div className="min-h-16 space-y-2">
-                            <BatchedCards issues={bucket.issues}>
-                                {(iss) => (
-                                    <div
-                                        draggable={canEdit}
-                                        onDragStart={(e) => {
-                                            setDraggingId(iss.id);
-                                            e.dataTransfer.setData('text/plain', String(iss.id));
-                                        }}
-                                        className={`rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-xs ${
-                                            canEdit ? 'cursor-grab' : ''
-                                        } ${movingId === iss.id ? 'opacity-50' : ''}`}
-                                    >
-                                        <div className="flex items-center justify-between gap-1.5">
-                                            <Link
-                                                href={`/browse/${iss.key}`}
-                                                className="font-mono font-semibold text-[var(--accent-fg)] hover:underline"
-                                            >
-                                                {iss.key}
-                                            </Link>
-                                            <Badge variant="outline" className="text-[10px]">
-                                                {iss.status.name}
-                                            </Badge>
+            <BoardScrollArea>
+                <div className={`flex w-max gap-3 ${columnsScroll ? 'h-full items-start' : ''}`}>
+                    {buckets.map((bucket) => (
+                        <div
+                            key={String(bucket.id)}
+                            data-board-column=""
+                            onDragOver={(e) => {
+                                if (canEdit) e.preventDefault();
+                            }}
+                            onDrop={(e) => {
+                                e.preventDefault();
+                                const dropped = Number(e.dataTransfer.getData('text/plain')) || draggingId;
+                                if (dropped) void moveToBucket(dropped, bucket.id);
+                            }}
+                            className={`flex w-72 shrink-0 flex-col gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 ${columnsScroll ? 'max-h-full' : ''}`}
+                        >
+                            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--text-secondary)]">
+                                <span className="truncate">{bucket.label}</span>
+                                <Badge variant="outline" className="text-[10px]">
+                                    {bucket.issues.length}
+                                </Badge>
+                            </div>
+                            <div
+                                className={`min-h-16 space-y-2 ${columnsScroll ? 'overflow-y-auto scrollbar-thin' : ''}`}
+                            >
+                                <BatchedCards issues={bucket.issues}>
+                                    {(iss) => (
+                                        <div
+                                            draggable={canEdit}
+                                            onDragStart={(e) => {
+                                                setDraggingId(iss.id);
+                                                e.dataTransfer.setData('text/plain', String(iss.id));
+                                            }}
+                                            className={`rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-xs ${
+                                                canEdit ? 'cursor-grab' : ''
+                                            } ${movingId === iss.id ? 'opacity-50' : ''}`}
+                                        >
+                                            <div className="flex items-center justify-between gap-1.5">
+                                                <Link
+                                                    href={`/browse/${iss.key}`}
+                                                    className="font-mono font-semibold text-[var(--accent-fg)] hover:underline"
+                                                >
+                                                    {iss.key}
+                                                </Link>
+                                                <Badge variant="outline" className="text-[10px]">
+                                                    {iss.status.name}
+                                                </Badge>
+                                            </div>
+                                            <p className="mt-1 line-clamp-2 text-[var(--text-primary)]">
+                                                {iss.summary}
+                                            </p>
                                         </div>
-                                        <p className="mt-1 line-clamp-2 text-[var(--text-primary)]">{iss.summary}</p>
-                                    </div>
-                                )}
-                            </BatchedCards>
+                                    )}
+                                </BatchedCards>
+                            </div>
                         </div>
-                    </div>
-                ))}
-            </div>
+                    ))}
+                </div>
+            </BoardScrollArea>
         </div>
     );
 }
