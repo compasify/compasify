@@ -1,7 +1,20 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { AlarmClock, Check, ExternalLink, GitMerge, Inbox as InboxIcon, Plus, Trash2, XCircle } from 'lucide-react';
+import {
+    AlarmClock,
+    Check,
+    ExternalLink,
+    GitMerge,
+    MoreHorizontal,
+    Plus,
+    Route,
+    Search,
+    Trash2,
+    X,
+    XCircle,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { EmptyState } from '@/components/empty/EmptyState';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -14,9 +27,15 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -24,6 +43,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { apiRequest } from '@/lib/http';
+import { cn, stripDiacritics } from '@/lib/utils';
 import type { Project } from '@/types/org';
 
 interface DuplicateSuggestion {
@@ -72,9 +92,12 @@ interface SprintOption {
     name: string;
 }
 
-type InboxTab = 'pending' | 'snoozed' | 'accepted' | 'declined' | 'merged';
+const INBOX_TABS = ['pending', 'snoozed', 'accepted', 'declined', 'merged'] as const;
+type InboxTab = (typeof INBOX_TABS)[number];
 
 const NONE_VALUE = '__none__';
+
+const fold = (value: string) => stripDiacritics(value).toLowerCase();
 
 export default function ProjectInbox({
     project,
@@ -101,6 +124,7 @@ export default function ProjectInbox({
     const [items, setItems] = useState<InboxItemDto[]>(initialItems);
     const [rules, setRules] = useState<TriageRuleDto[]>(initialRules);
     const [tab, setTab] = useState<InboxTab>('pending');
+    const [query, setQuery] = useState('');
     const [busy, setBusy] = useState(false);
 
     useEffect(() => {
@@ -128,13 +152,18 @@ export default function ProjectInbox({
     const [declineItem, setDeclineItem] = useState<InboxItemDto | null>(null);
     const [declineReason, setDeclineReason] = useState<string>('');
 
+    const [rulesOpen, setRulesOpen] = useState(false);
     const [ruleName, setRuleName] = useState('');
     const [ruleKeywords, setRuleKeywords] = useState('');
     const [ruleSource, setRuleSource] = useState('');
     const [ruleAutoAccept, setRuleAutoAccept] = useState(false);
     const [deleteRuleTarget, setDeleteRuleTarget] = useState<TriageRuleDto | null>(null);
 
-    const visibleItems = items.filter((i) => i.intake_status === tab);
+    const needle = fold(query.trim());
+    const matchingItems = needle
+        ? items.filter((i) => fold(`${i.key} ${i.summary} ${i.description_text ?? ''}`).includes(needle))
+        : items;
+    const visibleItems = matchingItems.filter((i) => i.intake_status === tab);
 
     const handleIngest = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -347,70 +376,131 @@ export default function ProjectInbox({
     return (
         <ProjectLayout project={project} tabs activeTab="inbox">
             <Head title={`${project.key} · ${t('projectInbox.title')}`} />
-            <div className="space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h1 className="flex items-center gap-2 text-xl font-bold text-[var(--text-primary)]">
-                            <InboxIcon className="h-5 w-5 text-[var(--accent-fg)]" />
-                            <span>{t('projectInbox.title')}</span>
-                        </h1>
-                        <p className="text-xs text-[var(--text-muted)]">{t('projectInbox.subtitle')}</p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        {canTriage && (
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={busy}
-                                onClick={() => void handleUnsnoozeDue()}
-                            >
-                                <AlarmClock className="h-3.5 w-3.5" />
-                                <span>{t('projectInbox.unsnoozeDue')}</span>
-                            </Button>
-                        )}
-                        {canCreate && (
-                            <Button
-                                type="button"
-                                size="sm"
-                                disabled={busy}
-                                onClick={() => setIngestOpen(true)}
-                                data-testid="inbox-ingest-open"
-                            >
-                                <Plus className="h-3.5 w-3.5" />
-                                <span>{t('projectInbox.ingestButton')}</span>
-                            </Button>
-                        )}
-                    </div>
+            <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-2 empty:hidden" data-testid="inbox-toolbar">
+                    {items.length > 0 && (
+                        <>
+                            <div className="relative w-60 max-w-full max-sm:w-full">
+                                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                                <Input
+                                    value={query}
+                                    onChange={(e) => setQuery(e.target.value)}
+                                    placeholder={t('common.searchInput')}
+                                    aria-label={t('common.search')}
+                                    className="h-8 pr-7 pl-7 text-[13px]"
+                                    data-testid="inbox-search"
+                                />
+                                {query && (
+                                    <button
+                                        type="button"
+                                        aria-label={t('projectMemory.clearSearch')}
+                                        onClick={() => setQuery('')}
+                                        className="absolute top-1/2 right-1.5 flex h-5 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                                    >
+                                        <X className="h-3 w-3" />
+                                    </button>
+                                )}
+                            </div>
+                            <div className="order-last w-full xl:order-none xl:w-auto">
+                                <div
+                                    role="group"
+                                    aria-label={t('projectInbox.title')}
+                                    className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-0.5"
+                                >
+                                    {INBOX_TABS.map((statusKey) => {
+                                        const active = tab === statusKey;
+                                        return (
+                                            <button
+                                                key={statusKey}
+                                                type="button"
+                                                aria-pressed={active}
+                                                onClick={() => setTab(statusKey)}
+                                                data-testid={`inbox-tab-${statusKey}`}
+                                                className={cn(
+                                                    'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+                                                    active
+                                                        ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs'
+                                                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                                                )}
+                                            >
+                                                <span>{t(tabLabelKey(statusKey))}</span>
+                                                <span
+                                                    className={cn(
+                                                        'rounded px-1.5 py-0.5 text-[10px] leading-none font-semibold tabular-nums',
+                                                        active
+                                                            ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                                            : 'bg-[var(--bg-canvas)]/70 text-[var(--text-muted)]',
+                                                    )}
+                                                >
+                                                    {matchingItems.filter((i) => i.intake_status === statusKey).length}
+                                                </span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        </>
+                    )}
+                    {(canCreate || canTriage || canAdminister) && (
+                        <div className="ml-auto flex items-center gap-2">
+                            {canCreate && (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={busy}
+                                    onClick={() => setIngestOpen(true)}
+                                    data-testid="inbox-ingest-open"
+                                >
+                                    <Plus className="h-3.5 w-3.5" />
+                                    <span>{t('projectInbox.ingestButton')}</span>
+                                </Button>
+                            )}
+                            {(canTriage || canAdminister) && (
+                                <DropdownMenu modal={false}>
+                                    <DropdownMenuTrigger asChild>
+                                        <Button
+                                            type="button"
+                                            size="icon"
+                                            variant="outline"
+                                            className="h-8 w-8"
+                                            aria-label={t('common.moreOptions')}
+                                            data-testid="inbox-more"
+                                        >
+                                            <MoreHorizontal className="h-4 w-4" />
+                                        </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end">
+                                        {canAdminister && (
+                                            <DropdownMenuItem onSelect={() => setRulesOpen(true)}>
+                                                <Route className="h-4 w-4" />
+                                                {t('projectInbox.rulesTitle')}
+                                            </DropdownMenuItem>
+                                        )}
+                                        {canTriage && (
+                                            <DropdownMenuItem disabled={busy} onSelect={() => void handleUnsnoozeDue()}>
+                                                <AlarmClock className="h-4 w-4" />
+                                                {t('projectInbox.unsnoozeDue')}
+                                            </DropdownMenuItem>
+                                        )}
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
+                            )}
+                        </div>
+                    )}
                 </div>
 
-                <div className="flex flex-wrap gap-2">
-                    {(['pending', 'snoozed', 'accepted', 'declined', 'merged'] as const).map((statusKey) => {
-                        const count = items.filter((i) => i.intake_status === statusKey).length;
-                        return (
-                            <Button
-                                key={statusKey}
-                                type="button"
-                                size="sm"
-                                variant={tab === statusKey ? 'default' : 'outline'}
-                                onClick={() => setTab(statusKey)}
-                                data-testid={`inbox-tab-${statusKey}`}
-                            >
-                                <span>{t(tabLabelKey(statusKey))}</span>
-                                <Badge variant="outline" className="ml-1.5 text-[10px]">
-                                    {count}
-                                </Badge>
-                            </Button>
-                        );
-                    })}
-                </div>
-
-                {visibleItems.length === 0 ? (
-                    <Card>
-                        <CardContent className="py-10 text-center text-sm text-[var(--text-muted)]">
-                            {t('projectInbox.empty')}
-                        </CardContent>
-                    </Card>
+                {items.length === 0 ? (
+                    <EmptyState title={t('projectInbox.emptyTitle')} description={t('projectInbox.subtitle')} />
+                ) : visibleItems.length === 0 && needle ? (
+                    <EmptyState
+                        variant="filters"
+                        title={t('common.noResults')}
+                        description={t('projectInbox.noMatchesDesc')}
+                        actionLabel={t('projectMemory.clearSearch')}
+                        onAction={() => setQuery('')}
+                    />
+                ) : visibleItems.length === 0 ? (
+                    <EmptyState title={t('projectInbox.empty')} description={t('projectInbox.emptyTabDesc')} />
                 ) : (
                     <div className="space-y-3">
                         {visibleItems.map((item) => (
@@ -473,44 +563,46 @@ export default function ProjectInbox({
                                                         <Check className="h-3.5 w-3.5" />
                                                         <span>{t('projectInbox.accept')}</span>
                                                     </Button>
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        variant="outline"
-                                                        disabled={busy}
-                                                        onClick={() => {
-                                                            setMergeItem(item);
-                                                            setMergeTargetId(
-                                                                item.duplicate_suggestions[0]
-                                                                    ? String(item.duplicate_suggestions[0].id)
-                                                                    : '',
-                                                            );
-                                                        }}
-                                                    >
-                                                        <GitMerge className="h-3.5 w-3.5" />
-                                                        <span>{t('projectInbox.merge')}</span>
-                                                    </Button>
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        variant="outline"
-                                                        disabled={busy}
-                                                        onClick={() => setSnoozeItem(item)}
-                                                    >
-                                                        <AlarmClock className="h-3.5 w-3.5" />
-                                                        <span>{t('projectInbox.snooze')}</span>
-                                                    </Button>
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        variant="ghost"
-                                                        disabled={busy}
-                                                        onClick={() => setDeclineItem(item)}
-                                                        className="text-[var(--danger-fg)]"
-                                                    >
-                                                        <XCircle className="h-3.5 w-3.5" />
-                                                        <span>{t('projectInbox.decline')}</span>
-                                                    </Button>
+                                                    <DropdownMenu modal={false}>
+                                                        <DropdownMenuTrigger asChild>
+                                                            <Button
+                                                                type="button"
+                                                                size="icon"
+                                                                variant="ghost"
+                                                                className="h-8 w-8"
+                                                                disabled={busy}
+                                                                aria-label={`${t('common.moreOptions')}: ${item.key}`}
+                                                                data-testid={`inbox-item-more-${item.id}`}
+                                                            >
+                                                                <MoreHorizontal className="h-4 w-4" />
+                                                            </Button>
+                                                        </DropdownMenuTrigger>
+                                                        <DropdownMenuContent align="end">
+                                                            <DropdownMenuItem
+                                                                onSelect={() => {
+                                                                    const suggested = item.duplicate_suggestions[0];
+                                                                    setMergeItem(item);
+                                                                    setMergeTargetId(
+                                                                        suggested ? String(suggested.id) : '',
+                                                                    );
+                                                                }}
+                                                            >
+                                                                <GitMerge className="h-4 w-4" />
+                                                                {t('projectInbox.merge')}
+                                                            </DropdownMenuItem>
+                                                            <DropdownMenuItem onSelect={() => setSnoozeItem(item)}>
+                                                                <AlarmClock className="h-4 w-4" />
+                                                                {t('projectInbox.snooze')}
+                                                            </DropdownMenuItem>
+                                                            <DropdownMenuItem
+                                                                onSelect={() => setDeclineItem(item)}
+                                                                className="text-[var(--danger-fg)]"
+                                                            >
+                                                                <XCircle className="h-4 w-4" />
+                                                                {t('projectInbox.decline')}
+                                                            </DropdownMenuItem>
+                                                        </DropdownMenuContent>
+                                                    </DropdownMenu>
                                                 </>
                                             )}
                                     </div>
@@ -518,89 +610,6 @@ export default function ProjectInbox({
                             </Card>
                         ))}
                     </div>
-                )}
-
-                {canAdminister && (
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm">{t('projectInbox.rulesTitle')}</CardTitle>
-                        </CardHeader>
-                        <CardContent className="space-y-3">
-                            {rules.map((r) => (
-                                <div
-                                    key={r.id}
-                                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs"
-                                >
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <span className="font-medium text-[var(--text-primary)]">{r.name}</span>
-                                        {Array.isArray(r.match_keywords) && r.match_keywords.length > 0 && (
-                                            <span className="text-[var(--text-muted)]">
-                                                [{r.match_keywords.join(', ')}]
-                                            </span>
-                                        )}
-                                        {r.match_source && (
-                                            <Badge variant="outline" className="text-[10px]">
-                                                {r.match_source}
-                                            </Badge>
-                                        )}
-                                        {r.auto_accept && (
-                                            <Badge variant="primary" className="text-[10px]">
-                                                {t('projectInbox.autoAcceptLabel')}
-                                            </Badge>
-                                        )}
-                                    </div>
-                                    <Button
-                                        type="button"
-                                        size="icon"
-                                        variant="ghost"
-                                        disabled={busy}
-                                        className="h-7 w-7 text-[var(--danger-fg)]"
-                                        onClick={() => setDeleteRuleTarget(r)}
-                                        aria-label={t('common.delete')}
-                                    >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                    </Button>
-                                </div>
-                            ))}
-                            <form onSubmit={(e) => void handleAddRule(e)} className="space-y-2.5">
-                                <div className="grid gap-2 sm:grid-cols-4">
-                                    <Input
-                                        value={ruleName}
-                                        onChange={(e) => setRuleName(e.target.value)}
-                                        placeholder={t('projectInbox.ruleNamePlaceholder')}
-                                        className="h-8 text-xs"
-                                        required
-                                    />
-                                    <Input
-                                        value={ruleKeywords}
-                                        onChange={(e) => setRuleKeywords(e.target.value)}
-                                        placeholder={t('projectInbox.ruleKeywordsPlaceholder')}
-                                        className="h-8 text-xs"
-                                    />
-                                    <Input
-                                        value={ruleSource}
-                                        onChange={(e) => setRuleSource(e.target.value)}
-                                        placeholder={t('projectInbox.matchSourcePlaceholder')}
-                                        className="h-8 text-xs"
-                                    />
-                                    <Button type="submit" size="sm" variant="outline" className="h-8" disabled={busy}>
-                                        <Plus className="h-3.5 w-3.5" />
-                                        <span>{t('projectInbox.addRule')}</span>
-                                    </Button>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <Checkbox
-                                        id="rule-auto-accept"
-                                        checked={ruleAutoAccept}
-                                        onCheckedChange={(checked) => setRuleAutoAccept(checked === true)}
-                                    />
-                                    <Label htmlFor="rule-auto-accept" className="cursor-pointer text-xs">
-                                        {t('projectInbox.autoAcceptLabel')}
-                                    </Label>
-                                </div>
-                            </form>
-                        </CardContent>
-                    </Card>
                 )}
             </div>
 
@@ -810,6 +819,105 @@ export default function ProjectInbox({
                                 {t('projectInbox.decline')}
                             </Button>
                         </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={canAdminister && rulesOpen} onOpenChange={setRulesOpen}>
+                <DialogContent className="max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>{t('projectInbox.rulesTitle')}</DialogTitle>
+                        <DialogDescription>{t('projectInbox.rulesDesc')}</DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-4">
+                        {rules.length > 0 && (
+                            <div className="max-h-60 space-y-2 overflow-y-auto scrollbar-thin">
+                                {rules.map((r) => (
+                                    <div
+                                        key={r.id}
+                                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs"
+                                    >
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="font-medium text-[var(--text-primary)]">{r.name}</span>
+                                            {Array.isArray(r.match_keywords) && r.match_keywords.length > 0 && (
+                                                <span className="text-[var(--text-muted)]">
+                                                    [{r.match_keywords.join(', ')}]
+                                                </span>
+                                            )}
+                                            {r.match_source && (
+                                                <Badge variant="outline" className="text-[10px]">
+                                                    {r.match_source}
+                                                </Badge>
+                                            )}
+                                            {r.auto_accept && (
+                                                <Badge variant="primary" className="text-[10px]">
+                                                    {t('projectInbox.autoAcceptLabel')}
+                                                </Badge>
+                                            )}
+                                        </div>
+                                        <Button
+                                            type="button"
+                                            size="icon"
+                                            variant="ghost"
+                                            disabled={busy}
+                                            className="h-7 w-7 text-[var(--danger-fg)]"
+                                            onClick={() => setDeleteRuleTarget(r)}
+                                            aria-label={t('common.delete')}
+                                        >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                        </Button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        <form onSubmit={(e) => void handleAddRule(e)} className="space-y-3">
+                            <div className="space-y-1">
+                                <Label htmlFor="rule-name">{t('common.name')}</Label>
+                                <Input
+                                    id="rule-name"
+                                    value={ruleName}
+                                    onChange={(e) => setRuleName(e.target.value)}
+                                    placeholder={t('projectInbox.ruleNamePlaceholder')}
+                                    required
+                                />
+                            </div>
+                            <div className="space-y-1">
+                                <Label htmlFor="rule-keywords">{t('projectInbox.ruleKeywordsLabel')}</Label>
+                                <Input
+                                    id="rule-keywords"
+                                    value={ruleKeywords}
+                                    onChange={(e) => setRuleKeywords(e.target.value)}
+                                    placeholder={t('projectInbox.ruleKeywordsPlaceholder')}
+                                />
+                            </div>
+                            <div className="space-y-1">
+                                <Label htmlFor="rule-source">{t('projectInbox.sourceLabel')}</Label>
+                                <Input
+                                    id="rule-source"
+                                    value={ruleSource}
+                                    onChange={(e) => setRuleSource(e.target.value)}
+                                    placeholder={t('projectInbox.matchSourcePlaceholder')}
+                                />
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <Checkbox
+                                    id="rule-auto-accept"
+                                    checked={ruleAutoAccept}
+                                    onCheckedChange={(checked) => setRuleAutoAccept(checked === true)}
+                                />
+                                <Label htmlFor="rule-auto-accept" className="cursor-pointer">
+                                    {t('projectInbox.autoAcceptLabel')}
+                                </Label>
+                            </div>
+                            <div className="flex justify-end gap-2">
+                                <Button type="button" variant="ghost" onClick={() => setRulesOpen(false)}>
+                                    {t('common.close')}
+                                </Button>
+                                <Button type="submit" disabled={busy || !ruleName.trim()}>
+                                    {t('projectInbox.addRule')}
+                                </Button>
+                            </div>
+                        </form>
                     </div>
                 </DialogContent>
             </Dialog>
