@@ -102,6 +102,8 @@ pub struct CreatedVsResolvedReport {
     pub days: i64,
     pub total_created: usize,
     pub total_resolved: usize,
+    /// Finished items without a completion date, usually from an import.
+    pub undated_completed: usize,
     pub series: Vec<CreatedResolvedPoint>,
 }
 
@@ -156,11 +158,11 @@ pub struct ReleaseBurndownReport {
     pub sprints: Vec<ReleaseBurndownSprintRow>,
 }
 
-fn ts_to_utc_date(ts: Timestamp) -> Date {
+pub(crate) fn ts_to_utc_date(ts: Timestamp) -> Date {
     ts.in_tz("UTC").map(|z| z.date()).unwrap_or(Date::ZERO)
 }
 
-fn utc_today() -> Date {
+pub(crate) fn utc_today() -> Date {
     ts_to_utc_date(laravel::now().into())
 }
 
@@ -195,8 +197,64 @@ fn end_of_utc_day(d: Date) -> Timestamp {
         .unwrap_or_else(|_| laravel::now().into())
 }
 
-fn round2(v: f64) -> f64 {
+pub(crate) fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
+}
+
+pub(crate) fn median(mut values: Vec<f64>) -> f64 {
+    values.sort_by(f64::total_cmp);
+    let middle = values.len() / 2;
+    match values.len() {
+        0 => 0.0,
+        len if len % 2 == 1 => values[middle],
+        _ => round2((values[middle - 1] + values[middle]) / 2.0),
+    }
+}
+
+pub(crate) async fn histories_by_issue(issue_ids: &[u64]) -> laravel::Result<HashMap<u64, Vec<IssueStatusHistory>>> {
+    let mut by_issue: HashMap<u64, Vec<IssueStatusHistory>> = HashMap::new();
+    if issue_ids.is_empty() {
+        return Ok(by_issue);
+    }
+    let histories = IssueStatusHistory::query()
+        .filter(IssueStatusHistory::issue_id.is_in(issue_ids))
+        .order_by(IssueStatusHistory::entered_at.asc())
+        .order_by(IssueStatusHistory::id.asc())
+        .get()
+        .await?;
+    for history in histories {
+        by_issue.entry(history.issue_id).or_default().push(history);
+    }
+    Ok(by_issue)
+}
+
+fn lead_days(issue: &Issue, resolved_at: Timestamp) -> f64 {
+    round2((resolved_at.as_second() - issue.created_at.as_second()).max(0) as f64 / 86400.0)
+}
+
+/// Time spent in progress, or the time since creation for work that skipped that stage.
+pub(crate) fn cycle_days(
+    issue: &Issue,
+    history: Option<&Vec<IssueStatusHistory>>,
+    in_progress_ids: &HashSet<u64>,
+    resolved_at: Timestamp,
+) -> f64 {
+    let seconds: i64 = history
+        .into_iter()
+        .flatten()
+        .filter(|row| in_progress_ids.contains(&row.to_status_id))
+        .map(|row| {
+            row.duration_seconds.unwrap_or_else(|| {
+                let end = row.exited_at.unwrap_or(resolved_at);
+                (end.as_second() - row.entered_at.as_second()).max(0)
+            })
+        })
+        .sum();
+    if seconds > 0 {
+        round2(seconds as f64 / 86400.0)
+    } else {
+        lead_days(issue, resolved_at)
+    }
 }
 
 pub struct AgileReportService;
@@ -704,30 +762,20 @@ impl AgileReportService {
             .await?;
         let status_cat: HashMap<u64, StatusCategory> = statuses.into_iter().map(|s| (s.id, s.category)).collect();
 
-        let raw_issues = Issue::query()
-            .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
+        let raw_issues: Vec<Issue> = Issue::query()
+            .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
             .get()
-            .await?;
+            .await?
+            .into_iter()
+            .filter(Issue::is_active_work_item)
+            .collect();
         let issues = if let Some(user) = viewer {
             IssueSecurityService::filter_visible_issues(user, project.organization_id, raw_issues).await?
         } else {
             raw_issues
         };
         let issue_ids: Vec<u64> = issues.iter().map(|i| i.id).collect();
-        let histories = if issue_ids.is_empty() {
-            Vec::new()
-        } else {
-            IssueStatusHistory::query()
-                .filter(IssueStatusHistory::issue_id.is_in(&issue_ids))
-                .order_by(IssueStatusHistory::entered_at.asc())
-                .order_by(IssueStatusHistory::id.asc())
-                .get()
-                .await?
-        };
-        let mut hist_by_issue: HashMap<u64, Vec<IssueStatusHistory>> = HashMap::new();
-        for h in histories {
-            hist_by_issue.entry(h.issue_id).or_default().push(h);
-        }
+        let hist_by_issue = histories_by_issue(&issue_ids).await?;
 
         let mut series = Vec::with_capacity(dates.len());
         for d in dates {
@@ -802,52 +850,17 @@ impl AgileReportService {
             .collect();
 
         let issue_ids: Vec<u64> = filtered.iter().map(|i| i.id).collect();
-        let histories = if issue_ids.is_empty() {
-            Vec::new()
-        } else {
-            IssueStatusHistory::query()
-                .filter(IssueStatusHistory::issue_id.is_in(&issue_ids))
-                .order_by(IssueStatusHistory::entered_at.asc())
-                .get()
-                .await?
-        };
-        let mut hist_by_issue: HashMap<u64, Vec<IssueStatusHistory>> = HashMap::new();
-        for h in histories {
-            hist_by_issue.entry(h.issue_id).or_default().push(h);
-        }
+        let hist_by_issue = histories_by_issue(&issue_ids).await?;
 
         let mut points = Vec::with_capacity(filtered.len());
         let mut cycle_values = Vec::with_capacity(filtered.len());
 
         for issue in filtered {
             let resolved_at = issue.resolved_at.unwrap_or(issue.updated_at);
-            let lead_secs = (resolved_at.as_second() - issue.created_at.as_second()).max(0) as f64;
-            let lead_days = round2(lead_secs / 86400.0);
+            let lead_time_days = lead_days(&issue, resolved_at);
+            let cycle_time_days = cycle_days(&issue, hist_by_issue.get(&issue.id), &in_progress_ids, resolved_at);
 
-            let cycle_secs = hist_by_issue
-                .get(&issue.id)
-                .map(|rows| {
-                    let mut sum = 0_i64;
-                    for h in rows {
-                        if in_progress_ids.contains(&h.to_status_id) {
-                            let dur = h.duration_seconds.unwrap_or_else(|| {
-                                let end = h.exited_at.unwrap_or(resolved_at);
-                                (end.as_second() - h.entered_at.as_second()).max(0)
-                            });
-                            sum += dur;
-                        }
-                    }
-                    sum
-                })
-                .unwrap_or(0);
-
-            let cycle_days = if cycle_secs > 0 {
-                round2(cycle_secs as f64 / 86400.0)
-            } else {
-                lead_days
-            };
-
-            cycle_values.push(cycle_days);
+            cycle_values.push(cycle_time_days);
             let window_start = cycle_values.len().saturating_sub(5);
             let slice = &cycle_values[window_start..];
             let rolling = round2(slice.iter().sum::<f64>() / slice.len() as f64);
@@ -857,8 +870,8 @@ impl AgileReportService {
                 key: issue.key,
                 summary: issue.summary,
                 resolved_date: ts_to_utc_date(resolved_at).to_string(),
-                cycle_time_days: cycle_days,
-                lead_time_days: lead_days,
+                cycle_time_days,
+                lead_time_days,
                 rolling_avg_days: rolling,
             });
         }
@@ -869,15 +882,7 @@ impl AgileReportService {
             round2(cycle_values.iter().sum::<f64>() / cycle_values.len() as f64)
         };
 
-        let mut sorted = cycle_values;
-        sorted.sort_by(|a, b| a.total_cmp(b));
-        let median_cycle_days = if sorted.is_empty() {
-            0.0
-        } else if sorted.len() % 2 == 1 {
-            sorted[sorted.len() / 2]
-        } else {
-            round2((sorted[sorted.len() / 2 - 1] + sorted[sorted.len() / 2]) / 2.0)
-        };
+        let median_cycle_days = median(cycle_values);
 
         Ok(ControlReport {
             days,
@@ -916,10 +921,21 @@ impl AgileReportService {
         } else {
             raw_issues
         };
-        Ok(Self::created_vs_resolved_from_issues(&issues, days))
+        let done_status_ids: HashSet<u64> = Status::query()
+            .filter(Status::organization_id.eq(project.organization_id) & Status::category.eq(StatusCategory::Done))
+            .get()
+            .await?
+            .into_iter()
+            .map(|status| status.id)
+            .collect();
+        Ok(Self::created_vs_resolved_from_issues(&issues, &done_status_ids, days))
     }
 
-    pub fn created_vs_resolved_from_issues(issues: &[Issue], days: i64) -> CreatedVsResolvedReport {
+    pub fn created_vs_resolved_from_issues(
+        issues: &[Issue],
+        done_status_ids: &HashSet<u64>,
+        days: i64,
+    ) -> CreatedVsResolvedReport {
         let days = days.clamp(7, 180);
         let today = utc_today();
         let start_date = today.minus((days - 1).days());
@@ -929,6 +945,10 @@ impl AgileReportService {
         let mut resolved_before = 0_isize;
         let mut created_by_day: HashMap<Date, usize> = HashMap::new();
         let mut resolved_by_day: HashMap<Date, usize> = HashMap::new();
+        // Imported work can be finished without a completion date. It is no longer
+        // open, so it must not inflate the backlog, and its date is never guessed.
+        let mut undated_by_day: HashMap<Date, isize> = HashMap::new();
+        let mut undated_completed = 0_usize;
 
         for issue in issues {
             let cd = ts_to_utc_date(issue.created_at);
@@ -936,6 +956,15 @@ impl AgileReportService {
                 created_before += 1;
             } else if cd <= today {
                 *created_by_day.entry(cd).or_insert(0) += 1;
+            }
+
+            if issue.resolved_at.is_none() && done_status_ids.contains(&issue.status_id) {
+                undated_completed += 1;
+                if cd < start_date {
+                    resolved_before += 1;
+                } else {
+                    *undated_by_day.entry(cd).or_insert(0) += 1;
+                }
             }
 
             if let Some(res) = issue.resolved_at {
@@ -960,7 +989,7 @@ impl AgileReportService {
             total_created += c;
             total_resolved += r;
             running_created += c as isize;
-            running_resolved += r as isize;
+            running_resolved += r as isize + undated_by_day.get(&d).copied().unwrap_or(0);
 
             series.push(CreatedResolvedPoint {
                 date: d.to_string(),
@@ -974,6 +1003,7 @@ impl AgileReportService {
             days,
             total_created,
             total_resolved,
+            undated_completed,
             series,
         }
     }

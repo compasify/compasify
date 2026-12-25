@@ -593,12 +593,77 @@ async fn all_five_agile_reports_compute_accurate_metrics(app: Application) -> la
     let last_cvr = cvr["series"].as_array().unwrap().last().unwrap();
     assert_eq!(last_cvr["cumulative_unresolved"], 1);
 
-    app.get(format!("/projects/{}/reports", project.id))
+    app.get(format!("/projects/{}/reports?days=7", project.id))
         .acting_as(&owner)
         .await
         .assert_inertia()
         .component("Projects/Reports/Index")
-        .equals("weekly", cvr["series"].clone());
+        .equals("overview.trend", cvr["series"].clone())
+        .equals("overview.current.completed", 2)
+        .equals("overview.active_sprint.name", "Sprint 2")
+        .equals("overview.active_sprint.done", 1)
+        .equals("overview.available.sprints", true);
+    app.get(format!("/projects/{}/reports?assignee=none&days=7", project.id))
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .equals("overview.total", 3);
+    app.get(format!("/projects/{}/reports?assignee={}", project.id, owner.id))
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .equals("overview.total", 0);
+
+    // The control chart honours an explicit 30-day window
+    assert_eq!(control["days"], 30);
+
+    // Breakdown and aging
+    let breakdown = app
+        .get(format!("/projects/{}/reports/breakdown", project.id))
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(breakdown["total"], 3);
+    let by_sprint = &breakdown["breakdowns"][5];
+    assert_eq!(by_sprint["dimension"], "sprint");
+    assert_eq!(by_sprint["groups"][1]["name"], "Sprint 2");
+    assert_eq!(by_sprint["groups"][1]["done_points"], 5.0);
+    assert_eq!(by_sprint["groups"][1]["in_progress_points"], 3.0);
+    let aging = app
+        .get(format!("/projects/{}/reports/aging", project.id))
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(aging["items"].as_array().unwrap().len(), 1);
+    assert_eq!(aging["items"][0]["key"], i3.key);
+
+    // Finished work without a completion date leaves the backlog without a made-up date
+    let mut undated = Issue::find_or_fail(i1.id).await?;
+    update!(undated {
+        resolved_at: None::<Timestamp>,
+    })
+    .await?;
+    let imported = app
+        .get(format!("/projects/{}/reports/created-vs-resolved?days=7", project.id))
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(imported["total_resolved"], 1);
+    assert_eq!(imported["undated_completed"], 1);
+    assert_eq!(
+        imported["series"].as_array().unwrap().last().unwrap()["cumulative_unresolved"],
+        1
+    );
+    update!(undated {
+        resolved_at: Some(one_day_ago),
+    })
+    .await?;
     for _ in 0..20 {
         create!(IssueActivity {
             issue_id: i3_id,

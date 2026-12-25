@@ -8,6 +8,7 @@ pub mod jql_executor;
 pub mod project_hierarchy;
 pub mod quick_actions;
 pub mod work_hours;
+pub mod work_insights;
 pub mod workflow_engine;
 
 pub use compasify_core::services::{audit_logger, dev_mailbox, file_storage, org_context};

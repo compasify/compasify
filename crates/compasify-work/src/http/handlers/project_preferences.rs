@@ -270,7 +270,7 @@ pub async fn update(
                         "metrics", "weekly", "status", "priority", "type", "workload", "epics", "activity", "teams",
                     ],
                 ),
-                "reportWidgets" => valid_widgets(v, &["overview", "weekly", "catalog"]),
+                "reportWidgets" => valid_widgets(v, &["overview", "sprint", "weekly", "breakdown", "aging", "catalog"]),
                 "pinnedLists" => v.as_array().is_some_and(|list| list.len() <= 12),
                 "pinnedViews" => valid_pins(v),
                 "viewSettings" => v.as_object().is_some_and(|entries| entries.len() == 1),

@@ -57,6 +57,10 @@
     --warning-bg: #fff7d6;
     --warning-fg: #a54800;
 
+    --chart-done: #22a06b;
+    --chart-in-progress: #0c66e4;
+    --chart-to-do: #8590a2;
+
     --density-row-py: 0.625rem;
     --density-card-p: 0.75rem;
     --density-gap: 0.75rem;
@@ -102,6 +106,10 @@
     --danger-fg: #f87168;
     --warning-bg: #332e1b;
     --warning-fg: #f5cd47;
+
+    --chart-done: #2a9d6a;
+    --chart-in-progress: #388bff;
+    --chart-to-do: #738496;
 }
 
 html.density-compact {

@@ -129,7 +129,7 @@ export function ProjectWidgets({
                     {t('projectWidgets.none')}
                 </p>
             )}
-            <div className="grid items-stretch gap-4 lg:grid-cols-2" data-testid={preference}>
+            <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2" data-testid={preference}>
                 {visible.map((id) => {
                     const widget = widgets.find((entry) => entry.id === id);
                     return (

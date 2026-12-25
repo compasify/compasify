@@ -1,30 +1,15 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { router } from '@inertiajs/react';
 import type { EChartsOption } from 'echarts';
-import { ArrowLeft } from 'lucide-react';
 import { useMemo } from 'react';
+import { StatTile } from '@/components/admin/StatTile';
+import { line, useChartFrame } from '@/components/charts/chartPalette';
 import { EChart } from '@/components/charts/EChart';
-import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { formatNumber, shortDate } from '@/components/reports/reportData';
+import { MeasureSelect, ReportCard, ReportPage, SprintSelect } from '@/components/reports/ReportPage';
+import { netScopeChange, type ScopeChange, ScopeChanges } from '@/components/reports/ScopeChanges';
 import { useTranslation } from '@/i18n';
-import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { SprintDto } from '@/types/board';
 import type { Project } from '@/types/org';
-
-interface BurndownPoint {
-    date: string;
-    ideal: number;
-    actual: number | null;
-}
-
-interface ScopeCreepItem {
-    date: string;
-    occurred_at: string;
-    issue_id: number;
-    issue_key: string;
-    event_type: string;
-    delta_points: number;
-}
 
 interface BurndownReport {
     sprint: SprintDto | null;
@@ -32,165 +17,102 @@ interface BurndownReport {
     metric: string;
     initial_scope: number;
     remaining_scope: number;
-    series: BurndownPoint[];
-    scope_events: ScopeCreepItem[];
+    series: { date: string; ideal: number; actual: number | null }[];
+    scope_events: ScopeChange[];
 }
 
 export default function BurndownReportPage({ project, report }: { project: Project; report: BurndownReport }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
+    const { palette, base, category, value } = useChartFrame();
 
-    const navigate = (sprintId: string, metric: string) => {
+    const navigate = (sprintId: string, metric: string) =>
         router.get(
             `/projects/${project.id}/reports/burndown`,
             { sprint_id: sprintId, metric },
-            { preserveState: true, replace: true },
+            { preserveState: true, preserveScroll: true, replace: true },
         );
-    };
 
     const option = useMemo<EChartsOption>(
         () => ({
-            tooltip: { trigger: 'axis' },
-            legend: { data: [t('agile.reports.idealRemaining'), t('agile.reports.actualRemaining')], bottom: 0 },
-            grid: { left: 48, right: 24, top: 24, bottom: 48 },
+            ...base,
             xAxis: {
-                type: 'category',
-                data: report.series.map((p) => p.date),
+                ...category,
+                boundaryGap: false,
+                data: report.series.map((point) => shortDate(point.date, locale)),
             },
-            yAxis: {
-                type: 'value',
-                min: 0,
-            },
+            yAxis: value,
             series: [
                 {
+                    ...line(palette.neutral),
                     name: t('agile.reports.idealRemaining'),
-                    type: 'line',
-                    data: report.series.map((p) => p.ideal),
-                    lineStyle: { type: 'dashed', width: 2, color: '#8C9BAB' },
-                    itemStyle: { color: '#8C9BAB' },
-                    symbol: 'none',
+                    lineStyle: { type: [6, 4], width: 1.5, color: palette.neutral },
+                    data: report.series.map((point) => point.ideal),
                 },
                 {
+                    ...line(palette.blue, { wash: true }),
                     name: t('agile.reports.actualRemaining'),
-                    type: 'line',
-                    data: report.series.map((p) => p.actual),
-                    lineStyle: { width: 3, color: '#0C66E4' },
-                    itemStyle: { color: '#0C66E4' },
-                    areaStyle: { color: 'rgba(12, 102, 228, 0.08)' },
-                    connectNulls: false,
+                    data: report.series.map((point) => point.actual),
                 },
             ],
         }),
-        [report.series, t],
+        [base, category, locale, palette, report.series, t, value],
     );
 
     return (
-        <ProjectLayout project={project}>
-            <Head title={`${project.key} · ${t('agile.reports.burndownTitle')}`} />
-            <div className="space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <Link
-                            href={`/projects/${project.id}/reports`}
-                            className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:underline"
-                        >
-                            <ArrowLeft className="h-3.5 w-3.5" />
-                            <span>{t('agile.reports.title')}</span>
-                        </Link>
-                        <h1 className="text-2xl font-bold tracking-tight" data-testid="burndown-title">
-                            {t('agile.reports.burndownTitle')}
-                        </h1>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                        {report.sprints.length > 0 && (
-                            <Select
-                                value={report.sprint ? String(report.sprint.id) : ''}
-                                onValueChange={(sid) => navigate(sid, report.metric)}
-                            >
-                                <SelectTrigger className="w-48 h-8 text-xs">
-                                    <SelectValue placeholder={t('agile.reports.selectSprint')} />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {report.sprints.map((sp) => (
-                                        <SelectItem key={sp.id} value={String(sp.id)}>
-                                            {sp.name} ({sp.state})
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        )}
-                        <Select
+        <ReportPage
+            project={project}
+            slug="burndown"
+            titleTestId="burndown-title"
+            controls={
+                report.sprint && (
+                    <>
+                        <SprintSelect
+                            sprints={report.sprints}
+                            value={report.sprint}
+                            onChange={(id) => navigate(id, report.metric)}
+                        />
+                        <MeasureSelect
                             value={report.metric}
-                            onValueChange={(m) => navigate(report.sprint ? String(report.sprint.id) : '', m)}
-                        >
-                            <SelectTrigger className="w-36 h-8 text-xs">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="points">{t('agile.reports.metricPoints')}</SelectItem>
-                                <SelectItem value="count">{t('agile.reports.metricCount')}</SelectItem>
-                            </SelectContent>
-                        </Select>
-                    </div>
-                </div>
-
-                <Card>
-                    <CardHeader className="py-3 px-4 flex flex-row items-center justify-between">
-                        <CardTitle className="text-sm">{report.sprint?.name ?? t('ui.noSprintsAvailable')}</CardTitle>
-                        <div className="flex gap-3 text-xs text-[var(--text-muted)]">
-                            <span>
-                                {t('ui.burndownInitial')} {report.initial_scope}
-                            </span>
-                            <span>
-                                {t('ui.burndownRemaining')} {report.remaining_scope}
-                            </span>
-                        </div>
-                    </CardHeader>
-                    <CardContent>
-                        <EChart option={option} height={360} testId="burndown-chart" />
-                    </CardContent>
-                </Card>
-
-                {report.scope_events.length > 0 && (
-                    <Card>
-                        <CardHeader className="py-3 px-4 border-b border-[var(--border-default)]">
-                            <CardTitle className="text-sm">{t('agile.reports.scopeCreepTitle')}</CardTitle>
-                        </CardHeader>
-                        <CardContent className="p-0">
-                            <table className="w-full text-left text-xs">
-                                <thead className="bg-[var(--bg-surface)] text-[var(--text-muted)] uppercase">
-                                    <tr>
-                                        <th className="px-4 py-2">{t('ui.colDate')}</th>
-                                        <th className="px-4 py-2">{t('ui.colIssue')}</th>
-                                        <th className="px-4 py-2">{t('ui.colEvent')}</th>
-                                        <th className="px-4 py-2 text-right">{t('ui.colDelta')}</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-[var(--border-subtle)]">
-                                    {report.scope_events.map((ev, i) => (
-                                        <tr key={`${ev.issue_id}-${i}`}>
-                                            <td className="px-4 py-2 font-mono">{ev.date}</td>
-                                            <td className="px-4 py-2 font-mono font-semibold text-[var(--accent-fg)]">
-                                                <Link href={`/browse/${ev.issue_key}`} className="hover:underline">
-                                                    {ev.issue_key}
-                                                </Link>
-                                            </td>
-                                            <td className="px-4 py-2">
-                                                <Badge variant="outline" className="text-[10px]">
-                                                    {ev.event_type}
-                                                </Badge>
-                                            </td>
-                                            <td className="px-4 py-2 text-right font-mono">
-                                                {ev.delta_points >= 0 ? `+${ev.delta_points}` : ev.delta_points}
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </CardContent>
-                    </Card>
-                )}
-            </div>
-        </ProjectLayout>
+                            onChange={(metric) => navigate(String(report.sprint?.id ?? ''), metric)}
+                        />
+                    </>
+                )
+            }
+            empty={
+                report.sprint
+                    ? undefined
+                    : {
+                          title: t('agile.reports.noSprints'),
+                          action: { label: t('agile.board.goToBacklog'), href: `/projects/${project.id}/backlog` },
+                      }
+            }
+            stats={
+                <>
+                    <StatTile label={t('agile.reports.committed')} value={formatNumber(report.initial_scope, locale)} />
+                    <StatTile
+                        label={t('agile.reports.actualRemaining')}
+                        value={formatNumber(report.remaining_scope, locale)}
+                    />
+                    <StatTile
+                        label={t('agile.reports.scopeChanges')}
+                        value={netScopeChange(report.scope_events)}
+                        hint={t('agile.reports.changesCount', { count: report.scope_events.length })}
+                    />
+                    <StatTile
+                        label={t('agile.reports.sprintEnds')}
+                        value={report.series.length ? shortDate(report.series.at(-1)!.date, locale) : '—'}
+                    />
+                </>
+            }
+            csv={() => [
+                [t('ui.colDate'), t('agile.reports.idealRemaining'), t('agile.reports.actualRemaining')],
+                ...report.series.map((point) => [point.date, point.ideal, point.actual]),
+            ]}
+        >
+            <ReportCard title={report.sprint?.name}>
+                <EChart option={option} height={360} testId="burndown-chart" label={t('agile.reports.burndownTitle')} />
+            </ReportCard>
+            <ScopeChanges changes={report.scope_events} />
+        </ReportPage>
     );
 }

@@ -1227,6 +1227,25 @@ async fn probe_3b_sprint_burndown_gadget_and_reports_must_not_leak_security_leve
         1,
         "SECURITY LEVEL LEAK in /reports/created-vs-resolved: counted restricted issue!"
     );
+    let breakdown: serde_json::Value = app
+        .get(format!("/projects/{}/reports/breakdown", project.id))
+        .acting_as(&dev)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(breakdown["total"], 1, "breakdown counted a restricted issue");
+    let aging = app
+        .get(format!("/projects/{}/reports/aging", project.id))
+        .acting_as(&dev)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert!(
+        !aging.to_string().contains(&secret_issue.key),
+        "aging listed a restricted issue"
+    );
 
     Ok(())
 }
