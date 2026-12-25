@@ -410,6 +410,7 @@ pub async fn index(
 
     let can_delete = PermissionService::can_project(&user, &project, ProjectPermission::DeleteIssues).await?;
     let can_link = PermissionService::can_project(&user, &project, ProjectPermission::LinkIssues).await?;
+    let can_manage_sprints = PermissionService::can_project(&user, &project, ProjectPermission::ManageSprints).await?;
     let can_comment = PermissionService::can_project(&user, &project, ProjectPermission::AddComments).await?;
     let can_work = PermissionService::can_project(&user, &project, ProjectPermission::WorkOnIssues).await?;
     let active_filter_label: Option<String> = if let Some(cid) = query.component_id {
@@ -441,6 +442,7 @@ pub async fn index(
             "canTransition" => can_transition,
             "canDelete" => can_delete,
             "canLink" => can_link,
+            "canManageSprints" => can_manage_sprints,
             "canComment" => can_comment,
             "canWork" => can_work,
             "activeFilterLabel" => active_filter_label,

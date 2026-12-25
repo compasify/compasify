@@ -43,11 +43,13 @@ import {
     Trash2,
     Workflow,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { type MouseEvent, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { matchesVersion, VersionFilter, useVersionSelection } from '@/components/boards/VersionFilter';
 import { EmptyState } from '@/components/empty/EmptyState';
+import { IssueMenuButton, type IssueMove } from '@/components/issues/IssueActionMenu';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
+import { useIssueActionMenu } from '@/components/issues/useIssueActionMenu';
 import { IssuePreview, useIssueSelection } from '@/components/issues/ProjectIssuePreview';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
@@ -69,6 +71,7 @@ import { useProjectPreferences } from '@/hooks/useProjectPreferences';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { openIssueCreate } from '@/layouts/AppShell';
 import { buildJsonHeaders } from '@/lib/http';
+import { childIssueTypeId, issueTypesForProject } from '@/lib/project-issue-types';
 import type {
     BoardIssueDto,
     BoardMetadata,
@@ -170,6 +173,7 @@ function BacklogIssueRow({
     canAssign,
     metadata,
     onSelect,
+    onOpenMenu,
     onPatch,
 }: {
     issue: BoardIssueDto;
@@ -180,6 +184,7 @@ function BacklogIssueRow({
     canAssign: boolean;
     metadata: BoardMetadata;
     onSelect: () => void;
+    onOpenMenu: (event: MouseEvent<HTMLElement>) => void;
     onPatch: (payload: Record<string, unknown>) => void;
 }) {
     const { t } = useTranslation();
@@ -200,8 +205,10 @@ function BacklogIssueRow({
         <div
             ref={setNodeRef}
             style={style}
+            onContextMenu={onOpenMenu}
+            data-issue-menu-row=""
             data-testid={`backlog-row-${issue.key}`}
-            className={`flex items-center gap-2 border-b border-[var(--border-subtle)] px-3 text-xs last:border-b-0 ${
+            className={`flex items-center gap-2 border-b border-[var(--border-subtle)] px-3 text-xs last:border-b-0 data-[menu-open]:bg-[var(--accent-subtle)] ${
                 checked ? 'bg-[var(--accent-subtle)]' : 'bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface)]'
             }`}
         >
@@ -326,6 +333,8 @@ function BacklogIssueRow({
                     ))}
                 </SelectContent>
             </Select>
+
+            <IssueMenuButton issueKey={issue.key} data-testid={`backlog-row-menu-${issue.key}`} onOpen={onOpenMenu} />
         </div>
     );
 }
@@ -344,6 +353,7 @@ function SprintContainer({
     canCreate,
     metadata,
     onSelectIssue,
+    onOpenMenu,
     onPatchIssue,
     onQuickCreate,
     onStartSprint,
@@ -367,6 +377,7 @@ function SprintContainer({
     canCreate: boolean;
     metadata: BoardMetadata;
     onSelectIssue: (issue: BoardIssueDto) => void;
+    onOpenMenu: (event: MouseEvent<HTMLElement>, issue: BoardIssueDto, listed: BoardIssueDto[]) => void;
     onPatchIssue: (issueId: number, payload: Record<string, unknown>) => void;
     onQuickCreate: (sprintId: number | null, summary: string, onCreated: () => void, onFinished: () => void) => void;
     onStartSprint?: (s: SprintDto) => void;
@@ -551,6 +562,7 @@ function SprintContainer({
                                         canAssign={canAssign}
                                         metadata={metadata}
                                         onSelect={() => onSelectIssue(iss)}
+                                        onOpenMenu={(event) => onOpenMenu(event, iss, issues)}
                                         onPatch={(payload) => onPatchIssue(iss.id, payload)}
                                     />
                                 ))}
@@ -690,6 +702,7 @@ function BacklogView({
     const {
         mode: issueMode,
         selectedIssue,
+        initialAction,
         setSelectedIssue,
         selectIssue,
         setModeOverride,
@@ -1186,6 +1199,59 @@ function BacklogView({
         }
     }
 
+    /** `listed` is what the section shows, so up and down step over the neighbours on screen. */
+    const moveInList = (issue: BoardIssueDto, listed: BoardIssueDto[], where: IssueMove) => {
+        const index = listed.findIndex((i) => i.id === issue.id);
+        const beside = {
+            top: issues.find((i) => i.sprint_id === issue.sprint_id && i.id !== issue.id),
+            up: listed[index - 1],
+            down: listed[index + 1],
+            bottom: undefined,
+        }[where];
+        void moveIssues(issue.id, [issue.id], issue.sprint_id, beside, where === 'down');
+    };
+
+    const { openMenu, menu: issueMenu } = useIssueActionMenu<BoardIssueDto>({
+        projectId: project.id,
+        permissions,
+        options: { ...metadata, sprints },
+        screenFields: metadata,
+        currentUserId: currentUserId ?? null,
+        childTypeFor: (issue) =>
+            childIssueTypeId(issueTypesForProject([project], metadata.issueTypes, project.id), issue.issue_type),
+        onChanged: () => router.reload({ only: ['issues', 'epics', 'sprintCounts'] }),
+        onAction: (issue, action) => {
+            switch (action.type) {
+                case 'open':
+                    selectIssue(issue);
+                    return true;
+                case 'detail':
+                    selectIssue(issue, action.action);
+                    return true;
+                case 'move': {
+                    const listed = filteredIssues.filter((i) => i.sprint_id === issue.sprint_id);
+                    moveInList(issue, listed, action.where);
+                    return true;
+                }
+                case 'sprint':
+                    if (action.sprintId !== issue.sprint_id) void moveIssues(issue.id, [issue.id], action.sprintId);
+                    return true;
+                default:
+                    return false;
+            }
+        },
+    });
+
+    const openIssueMenu = (event: MouseEvent<HTMLElement>, issue: BoardIssueDto, listed: BoardIssueDto[]) => {
+        const index = listed.findIndex((i) => i.id === issue.id);
+        const hasBefore = index > 0;
+        const hasAfter = index < listed.length - 1;
+        openMenu(event, issue, {
+            moves: { top: hasBefore, up: hasBefore, down: hasAfter, bottom: hasAfter },
+            boardHref: `/projects/${project.id}/board?q=${encodeURIComponent(issue.key)}`,
+        });
+    };
+
     const doneStatusIds = useMemo(
         () => new Set(metadata.statuses.filter((s) => s.category === 'done').map((s) => s.id)),
         [metadata.statuses],
@@ -1582,6 +1648,7 @@ function BacklogView({
                                         canCreate={Boolean(storyType) && canQuickCreateInBucket(permissions, sp.id)}
                                         metadata={metadata}
                                         onSelectIssue={selectIssue}
+                                        onOpenMenu={openIssueMenu}
                                         onPatchIssue={patchIssue}
                                         onQuickCreate={handleQuickCreate}
                                         onStartSprint={(s) => openSprintModal(s, 'start')}
@@ -1630,6 +1697,7 @@ function BacklogView({
                                 canCreate={Boolean(storyType) && canQuickCreateInBucket(permissions, null)}
                                 metadata={metadata}
                                 onSelectIssue={selectIssue}
+                                onOpenMenu={openIssueMenu}
                                 onPatchIssue={patchIssue}
                                 onQuickCreate={handleQuickCreate}
                             />
@@ -1654,12 +1722,15 @@ function BacklogView({
                 </DndContext>
             </div>
 
+            {issueMenu}
+
             {issueMode !== 'page' && selectedIssue && (
                 <IssuePreview
-                    key={selectedIssue.fullUrl}
+                    key={`${selectedIssue.fullUrl}:${initialAction ?? ''}`}
                     projectId={project.id}
                     issueId={selectedIssue.id}
                     fullUrl={selectedIssue.fullUrl}
+                    initialAction={initialAction}
                     mode={issueMode}
                     items={backlogPreviewItems}
                     onModeChange={(next) => {
@@ -1674,7 +1745,7 @@ function BacklogView({
                         setModeOverride(null);
                         setSelectedIssue(null);
                     }}
-                    onSelectIssue={setSelectedIssue}
+                    onSelectIssue={(next) => setSelectedIssue(next)}
                     onRefresh={() =>
                         router.reload({
                             only: ['issues', 'epics', 'sprintCounts'],

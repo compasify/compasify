@@ -310,6 +310,10 @@ pub async fn index(
         "canEdit": user.can(ProjectPolicy::edit_issues, &project).await?,
         "canTransition": user.can(ProjectPolicy::transition_issues, &project).await?,
         "canAssign": user.can(ProjectPolicy::assign_issues, &project).await?,
+        "canDelete": user.can(ProjectPolicy::delete_issues, &project).await?,
+        "canLink": user.can(ProjectPolicy::link_issues, &project).await?,
+        "canComment": user.can(ProjectPolicy::add_comments, &project).await?,
+        "canWork": user.can(ProjectPolicy::work_on_issues, &project).await?,
         "canManageSprints": user.can(ProjectPolicy::manage_sprints, &project).await?,
         "canAdminister": user.can(ProjectPolicy::administer, &project).await?,
     });

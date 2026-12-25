@@ -19,3 +19,10 @@ export function defaultIssueType(issueTypes: IssueTypeDto[]): IssueTypeDto | und
         issueTypes.find((it) => !it.is_subtask)
     );
 }
+
+/** The type a new child gets: a regular type under an Epic, a sub-task under anything else that can have one. */
+export function childIssueTypeId(issueTypes: IssueTypeDto[], parent: IssueTypeDto): number | undefined {
+    if (parent.is_subtask || parent.hierarchy_level === 0) return undefined;
+    if (parent.hierarchy_level >= 2) return defaultIssueType(issueTypes)?.id;
+    return issueTypes.find((it) => it.is_subtask || it.hierarchy_level === 0)?.id;
+}

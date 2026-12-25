@@ -19,6 +19,7 @@ export default function ProjectIssues({
     canAssign,
     canTransition,
     canDelete = false,
+    canManageSprints = false,
     canLink = false,
     canComment = false,
     canWork = false,
@@ -86,6 +87,7 @@ export default function ProjectIssues({
                         project={project}
                         issues={issues}
                         totalCount={totalCount}
+                        canManageSprints={canManageSprints}
                         hasMore={hasMore}
                         tableQuery={tableQuery.toString()}
                         canEdit={canEdit}

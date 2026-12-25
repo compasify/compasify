@@ -1,10 +1,13 @@
 import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { IssueMenuButton } from '@/components/issues/IssueActionMenu';
+import type { IssueDetailAction } from '@/components/issues/IssueDetailView';
+import { useIssueActionMenu } from '@/components/issues/useIssueActionMenu';
 import { Badge } from '@/components/ui/badge';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
-import type { BoardColumnAxis, BoardIssueDto, BoardMetadata } from '@/types/board';
+import type { BoardColumnAxis, BoardIssueDto, BoardMetadata, BoardPermissions, SprintDto } from '@/types/board';
 import type { BoardScrollMode } from './boardView';
 import { BoardScrollArea } from './BoardScrollArea';
 import { BatchedCards } from './cardBatches';
@@ -16,16 +19,48 @@ interface ActionBucket {
 }
 
 interface ActionBoardViewProps {
+    projectId: number;
     boardId: number;
     axis: Exclude<BoardColumnAxis, 'status'>;
     issues: BoardIssueDto[];
     metadata: BoardMetadata;
-    canEdit: boolean;
+    permissions: BoardPermissions;
+    sprints: SprintDto[];
+    currentUserId: number | null;
+    childTypeFor: (issue: BoardIssueDto) => number | undefined;
+    onSelectIssue: (issue: BoardIssueDto, action?: IssueDetailAction) => void;
     scrollMode: BoardScrollMode;
 }
 
-export function ActionBoardView({ boardId, axis, issues, metadata, canEdit, scrollMode }: ActionBoardViewProps) {
+export function ActionBoardView({
+    projectId,
+    boardId,
+    axis,
+    issues,
+    metadata,
+    permissions,
+    sprints,
+    currentUserId,
+    childTypeFor,
+    onSelectIssue,
+    scrollMode,
+}: ActionBoardViewProps) {
     const { t } = useTranslation();
+    const { canEdit } = permissions;
+    const { openMenu, menu: issueMenu } = useIssueActionMenu<BoardIssueDto>({
+        projectId,
+        permissions,
+        options: { ...metadata, sprints },
+        screenFields: metadata,
+        currentUserId,
+        childTypeFor,
+        onChanged: () => router.reload({ only: ['issues'] }),
+        onAction: (issue, action) => {
+            if (action.type !== 'open' && action.type !== 'detail') return false;
+            onSelectIssue(issue, action.type === 'detail' ? action.action : undefined);
+            return true;
+        },
+    });
     const [draggingId, setDraggingId] = useState<number | null>(null);
     const [movingId, setMovingId] = useState<number | null>(null);
 
@@ -136,7 +171,9 @@ export function ActionBoardView({ boardId, axis, issues, metadata, canEdit, scro
                                                 setDraggingId(iss.id);
                                                 e.dataTransfer.setData('text/plain', String(iss.id));
                                             }}
-                                            className={`rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-xs ${
+                                            onContextMenu={(e) => openMenu(e, iss)}
+                                            data-issue-menu-row=""
+                                            className={`rounded-md border border-[var(--border-subtle)] data-[menu-open]:border-[var(--accent-primary)] bg-[var(--bg-canvas)] p-2.5 text-xs ${
                                                 canEdit ? 'cursor-grab' : ''
                                             } ${movingId === iss.id ? 'opacity-50' : ''}`}
                                         >
@@ -150,6 +187,11 @@ export function ActionBoardView({ boardId, axis, issues, metadata, canEdit, scro
                                                 <Badge variant="outline" className="text-[10px]">
                                                     {iss.status.name}
                                                 </Badge>
+                                                <IssueMenuButton
+                                                    issueKey={iss.key}
+                                                    className="ml-auto"
+                                                    onOpen={(e) => openMenu(e, iss)}
+                                                />
                                             </div>
                                             <p className="mt-1 line-clamp-2 text-[var(--text-primary)]">
                                                 {iss.summary}
@@ -162,6 +204,7 @@ export function ActionBoardView({ boardId, axis, issues, metadata, canEdit, scro
                     ))}
                 </div>
             </BoardScrollArea>
+            {issueMenu}
         </div>
     );
 }

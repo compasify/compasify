@@ -1,6 +1,15 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import { Check, ChevronDown, ChevronUp, ExternalLink, Maximize2, PanelRight, PanelsTopLeft } from 'lucide-react';
-import { createContext, type MouseEvent, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import {
+    createContext,
+    type MouseEvent,
+    type ReactNode,
+    useCallback,
+    useContext,
+    useEffect,
+    useRef,
+    useState,
+} from 'react';
 import { type IssueDetailAction, type IssueDetailData, IssueDetailView } from '@/components/issues/IssueDetailView';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -157,7 +166,8 @@ export function useIssueSelection(projectId: number) {
     const { preferences } = useProjectPreferences(projectId);
     const persistedMode = preferences.issueMode ?? DEFAULT_ISSUE_MODE;
     const { url } = usePage();
-    const [selectedIssue, setSelectedIssue] = useState<OpenIssueRef | null>(() => selectedIssueFromUrl(url));
+    const [selectedIssue, setSelected] = useState<OpenIssueRef | null>(() => selectedIssueFromUrl(url));
+    const [initialAction, setInitialAction] = useState<IssueDetailAction | null>(null);
     const [modeOverride, setModeOverride] = useState<IssueOpenMode | null>(
         selectedIssue && persistedMode === 'page' ? 'modal' : null,
     );
@@ -177,15 +187,29 @@ export function useIssueSelection(projectId: number) {
 
     const mode = modeOverride ?? persistedMode;
 
-    function selectIssue(issue: BoardIssueDto) {
-        if (persistedMode === 'page') router.visit(`/browse/${issue.key}`);
+    const setSelectedIssue = useCallback((issue: OpenIssueRef | null, action: IssueDetailAction | null = null) => {
+        setInitialAction(action);
+        setSelected(issue);
+    }, []);
+
+    /** An action needs the details on this page, so it opens a dialog even when issues open as pages. */
+    function selectIssue(issue: Pick<BoardIssueDto, 'id' | 'key'>, action: IssueDetailAction | null = null) {
+        if (persistedMode === 'page' && !action) router.visit(`/browse/${issue.key}`);
         else {
-            setModeOverride(null);
-            setSelectedIssue({ id: issue.id, fullUrl: `/browse/${issue.key}` });
+            setModeOverride(persistedMode === 'page' ? 'modal' : null);
+            setSelectedIssue({ id: issue.id, fullUrl: `/browse/${issue.key}` }, action);
         }
     }
 
-    return { mode, persistedMode, selectedIssue, setSelectedIssue, selectIssue, setModeOverride };
+    return {
+        mode,
+        persistedMode,
+        selectedIssue,
+        initialAction,
+        setSelectedIssue,
+        selectIssue,
+        setModeOverride,
+    };
 }
 
 export function ProjectIssuePreview({
@@ -197,8 +221,8 @@ export function ProjectIssuePreview({
     className?: string;
     children: ReactNode;
 }) {
-    const { mode, persistedMode, selectedIssue, setSelectedIssue, setModeOverride } = useIssueSelection(projectId);
-    const [initialAction, setInitialAction] = useState<IssueDetailAction | null>(null);
+    const { mode, persistedMode, selectedIssue, initialAction, setSelectedIssue, setModeOverride } =
+        useIssueSelection(projectId);
     const [registeredItems, setRegisteredItems] = useState<readonly SelectedIssueRef[] | null>(null);
     const [domItems, setDomItems] = useState<readonly SelectedIssueRef[]>([]);
     const containerRef = useRef<HTMLDivElement | null>(null);
@@ -212,8 +236,7 @@ export function ProjectIssuePreview({
             if (!detail || !Number.isSafeInteger(detail.id) || detail.id <= 0) return;
             setDomItems(collectDomPreviewItems(containerRef.current));
             setModeOverride(detail.mode ?? (persistedMode === 'page' ? 'modal' : null));
-            setInitialAction(detail.action ?? null);
-            setSelectedIssue({ id: detail.id, fullUrl: detail.fullUrl });
+            setSelectedIssue({ id: detail.id, fullUrl: detail.fullUrl }, detail.action);
         };
         window.addEventListener('compasify:open-issue-preview', onOpen);
         return () => window.removeEventListener('compasify:open-issue-preview', onOpen);
@@ -240,7 +263,6 @@ export function ProjectIssuePreview({
         event.stopPropagation();
         setDomItems(collectDomPreviewItems(containerRef.current));
         setModeOverride(forceModal ? 'modal' : null);
-        setInitialAction(null);
         setSelectedIssue({ id, fullUrl: link.pathname });
     }
 
@@ -269,13 +291,9 @@ export function ProjectIssuePreview({
                         }}
                         onClose={() => {
                             setModeOverride(null);
-                            setInitialAction(null);
                             setSelectedIssue(null);
                         }}
-                        onSelectIssue={(next) => {
-                            setInitialAction(null);
-                            setSelectedIssue(next);
-                        }}
+                        onSelectIssue={(next) => setSelectedIssue(next)}
                     />
                 )}
             </div>

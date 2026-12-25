@@ -65,6 +65,7 @@ import { useTranslation } from '@/i18n';
 import { useProjectViewPreferences } from '@/hooks/useProjectPreferences';
 import { openIssueCreate } from '@/layouts/AppShell';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
+import { childIssueTypeId, issueTypesForProject } from '@/lib/project-issue-types';
 import type { SharedPageProps } from '@/types/auth';
 import type {
     BoardColumnDto,
@@ -228,6 +229,7 @@ function BoardView({
     const {
         mode: issueMode,
         selectedIssue,
+        initialAction,
         setSelectedIssue,
         selectIssue,
         setModeOverride,
@@ -241,6 +243,9 @@ function BoardView({
     const [quickCreateOpen, setQuickCreateOpen] = useState(false);
     const [quickSummary, setQuickSummary] = useState('');
     const [quickSubmitting, setQuickSubmitting] = useState(false);
+    const childTypeFor = (issue: BoardIssueDto) =>
+        childIssueTypeId(issueTypesForProject([project], metadata.issueTypes, project.id), issue.issue_type);
+    const menuSprints = activeSprint ? [activeSprint, ...futureSprints] : futureSprints;
     const creatableTypes = creationTypes;
     const [selectedQuickTypeId, setQuickTypeId] = useState('');
     const quickType =
@@ -443,6 +448,8 @@ function BoardView({
             version={version}
             collapsedColumns={view.collapsedColumns}
             currentUserId={currentUserId}
+            sprints={menuSprints}
+            childTypeFor={childTypeFor}
             onToggleColumn={view.toggleColumn}
             onSelectIssue={selectIssue}
             onCreateIssue={canCreateHere ? (payload, onCreated) => createIssue(payload, onCreated, false) : undefined}
@@ -788,7 +795,12 @@ function BoardView({
                                     axis={columnAxis}
                                     issues={slicedIssues}
                                     metadata={metadata}
-                                    canEdit={permissions.canEdit}
+                                    projectId={project.id}
+                                    permissions={permissions}
+                                    sprints={menuSprints}
+                                    currentUserId={currentUserId}
+                                    childTypeFor={childTypeFor}
+                                    onSelectIssue={selectIssue}
                                 />
                             </div>
                         </div>
@@ -872,10 +884,11 @@ function BoardView({
 
             {issueMode !== 'page' && selectedIssue && (
                 <IssuePreview
-                    key={selectedIssue.fullUrl}
+                    key={`${selectedIssue.fullUrl}:${initialAction ?? ''}`}
                     projectId={project.id}
                     issueId={selectedIssue.id}
                     fullUrl={selectedIssue.fullUrl}
+                    initialAction={initialAction}
                     mode={issueMode}
                     items={boardPreviewItems}
                     onModeChange={(next) => {
@@ -890,7 +903,7 @@ function BoardView({
                         setModeOverride(null);
                         setSelectedIssue(null);
                     }}
-                    onSelectIssue={setSelectedIssue}
+                    onSelectIssue={(next) => setSelectedIssue(next)}
                     onRefresh={() =>
                         router.reload({
                             only: [

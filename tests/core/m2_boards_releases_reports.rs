@@ -335,6 +335,28 @@ async fn component_lead_auto_assignment_and_releases_with_release_notes_work(app
         .await
         .assert_redirect_to(&backlog_url);
 
+    // Board, backlog and list offer the same issue actions, so each tells the page what the user may do
+    for page in ["board", "backlog"] {
+        app.get(format!("/projects/{}/{page}", project.id))
+            .acting_as(&owner)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .scope("permissions", |p| {
+                p.equals("canDelete", true)
+                    .equals("canLink", true)
+                    .equals("canComment", true)
+                    .equals("canWork", true)
+                    .etc()
+            });
+    }
+    app.get(format!("/projects/{}/issues", project.id))
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("canManageSprints", true);
+
     // Default Inertia issue creation still redirects to /browse/{key}
     app.post(format!("/projects/{}/issues", project.id))
         .acting_as(&owner)

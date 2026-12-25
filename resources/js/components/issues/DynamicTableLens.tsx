@@ -16,29 +16,16 @@ import {
     Archive,
     ArrowUpDown,
     ArrowDown,
-    ArrowDownToLine,
     ArrowUp,
-    ArrowUpToLine,
     ArrowLeft,
     ArrowRight,
-    ArrowRightLeft,
     ArrowUpRight,
     BarChart3,
-    Clock,
-    Copy,
-    CopyPlus,
     Download,
     ExternalLink,
-    Eye,
-    EyeOff,
     FileSpreadsheet,
     FileUp,
     Flag,
-    Globe,
-    KanbanSquare,
-    Link2,
-    MessageSquare,
-    Paperclip,
     Pin,
     PinOff,
     Printer,
@@ -54,10 +41,18 @@ import {
     Save,
     RotateCcw,
     Sigma,
-    ThumbsUp,
     Trash2,
 } from 'lucide-react';
-import { type ComponentProps, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+    type ComponentProps,
+    type MouseEvent as ReactMouseEvent,
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from 'react';
 import { toast } from 'sonner';
 import { TransitionScreenModal, type TransitionSubmitPayload } from '@/components/boards/TransitionScreenModal';
 import { IssueTypeIcon } from '@/components/icons/JiraIcons';
@@ -77,17 +72,10 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuSeparator,
-    DropdownMenuSub,
-    DropdownMenuSubContent,
-    DropdownMenuSubTrigger,
-    DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { openIssuePreview, useRegisterIssuePreviewList } from './ProjectIssuePreview';
+import { IssueMenuButton } from './IssueActionMenu';
+import { editPayload, keepsBrowserMenu, useIssueActionMenu } from './useIssueActionMenu';
 import { TableGrouping } from './TableGrouping';
 import { TableCreateRow } from './TableCreateRow';
 import {
@@ -118,7 +106,7 @@ import { useTranslation } from '@/i18n';
 import { SavedFiltersPicker } from '@/components/projects/SavedFiltersPicker';
 import { openIssueCreate } from '@/layouts/AppShell';
 import { buildJsonHeaders } from '@/lib/http';
-import { defaultIssueType, issueTypesForProject } from '@/lib/project-issue-types';
+import { childIssueTypeId, defaultIssueType, issueTypesForProject } from '@/lib/project-issue-types';
 import { sharedFilterJql } from '@/lib/views/sharedFilters';
 import { evaluateConditionalFormatting } from '@/lib/views/conditionalFormatting';
 import { evaluateAllFormulaColumns, formatFormulaValue } from '@/lib/views/formulaEngine';
@@ -196,6 +184,7 @@ export interface DynamicTableLensProps {
     canTransition: boolean;
     canDelete?: boolean;
     canLink?: boolean;
+    canManageSprints?: boolean;
     canComment?: boolean;
     canWork?: boolean;
     issueTypes: IssueTypeDto[];
@@ -244,6 +233,7 @@ export function DynamicTableLens({
     canTransition,
     canDelete = false,
     canLink = false,
+    canManageSprints = false,
     canComment = false,
     canWork = false,
     issueTypes,
@@ -276,12 +266,6 @@ export function DynamicTableLens({
     const batchPending = useRef(false);
     const loadedListKey = useRef<string | null>(null);
     const [cellRange, setCellRange] = useState<CellRange | null>(null);
-    const [cellMenu, setCellMenu] = useState<{
-        row: TableIssueRowDto;
-        range: CellRange | null;
-        x: number;
-        y: number;
-    } | null>(null);
     const [cellEditor, setCellEditor] = useState<
         | ({ rows: TableIssueRowDto[]; columns: ListColumn[]; appliedValues?: ReadonlyMap<number, string[]> } & (
               | { mode: 'grid'; values: string[][] }
@@ -290,7 +274,6 @@ export function DynamicTableLens({
         | null
     >(null);
     const [cellError, setCellError] = useState('');
-    const menuCell = useRef<HTMLTableCellElement>(null);
     const [loadedCount, setLoadedCount] = useState<number>(initialIssues.length);
     const [isLoadingMore, setIsLoadingMore] = useState<boolean>(initialHasMore);
 
@@ -399,20 +382,7 @@ export function DynamicTableLens({
     const [savingView, setSavingView] = useState(false);
     const [inlineCreateOpen, setInlineCreateOpen] = useState(false);
     const [deleteViewOpen, setDeleteViewOpen] = useState(false);
-    const [openRowMenuId, setOpenRowMenuId] = useState<number | null>(null);
     const [rowActionBusyId, setRowActionBusyId] = useState<number | null>(null);
-    const [cloneTarget, setCloneTarget] = useState<TableIssueRowDto | null>(null);
-    const [cloneSummary, setCloneSummary] = useState('');
-    const [cloneLinkToSource, setCloneLinkToSource] = useState(true);
-    const [cloneIncludeSubtasks, setCloneIncludeSubtasks] = useState(false);
-    const [cloneIncludeLinks, setCloneIncludeLinks] = useState(false);
-    const [cloneSubmitting, setCloneSubmitting] = useState(false);
-    const [cloneError, setCloneError] = useState('');
-    const [webLinkTarget, setWebLinkTarget] = useState<TableIssueRowDto | null>(null);
-    const [webLinkUrl, setWebLinkUrl] = useState('');
-    const [webLinkTitle, setWebLinkTitle] = useState('');
-    const [webLinkSubmitting, setWebLinkSubmitting] = useState(false);
-    const [webLinkError, setWebLinkError] = useState('');
     const [toolbarMoreOpen, setToolbarMoreOpen] = useState(false);
     const [toolbarExportOpen, setToolbarExportOpen] = useState(false);
     const [hideDone, setHideDone] = useState(false);
@@ -629,30 +599,6 @@ export function DynamicTableLens({
         [defaultChildIssueType, project.id, subtaskIssueType],
     );
 
-    const handleCopyIssueKey = useCallback(
-        async (key: string) => {
-            try {
-                await navigator.clipboard.writeText(key);
-                toast.success(t('common.copied'));
-            } catch {
-                toast.error(t('listCells.clipboardFailed'));
-            }
-        },
-        [t],
-    );
-
-    const handleCopyIssueLink = useCallback(
-        async (key: string) => {
-            try {
-                await navigator.clipboard.writeText(`${window.location.origin}/browse/${key}`);
-                toast.success(t('planning.copied'));
-            } catch {
-                toast.error(t('listCells.clipboardFailed'));
-            }
-        },
-        [t],
-    );
-
     const handleToggleWatch = useCallback(
         async (issue: TableIssueRowDto) => {
             if (rowActionBusyId !== null) return;
@@ -794,97 +740,6 @@ export function DynamicTableLens({
         },
         [rowActionBusyId, t],
     );
-
-    const openCloneDialog = useCallback((issue: TableIssueRowDto) => {
-        setCloneTarget(issue);
-        setCloneSummary(`CLONE - ${issue.summary}`.slice(0, 500));
-        setCloneLinkToSource(true);
-        setCloneIncludeSubtasks(false);
-        setCloneIncludeLinks(false);
-        setCloneError('');
-    }, []);
-
-    const handleSubmitClone = async (event: React.FormEvent) => {
-        event.preventDefault();
-        if (!cloneTarget || cloneSubmitting) return;
-        const trimmed = cloneSummary.trim();
-        if (!trimmed) {
-            setCloneError(t('issues.cloneFailed'));
-            return;
-        }
-        setCloneSubmitting(true);
-        setCloneError('');
-        try {
-            const res = await fetch(`/issues/${cloneTarget.id}/clone`, {
-                method: 'POST',
-                headers: buildJsonHeaders(),
-                body: JSON.stringify({
-                    summary: trimmed,
-                    link_to_source: cloneLinkToSource,
-                    include_subtasks: cloneIncludeSubtasks,
-                    include_links: cloneIncludeLinks,
-                }),
-            });
-            const body = (await res.json().catch(() => ({}))) as { key?: string };
-            if (!res.ok || !body.key) {
-                setCloneError(extractApiError(body, t('issues.cloneFailed')));
-                return;
-            }
-            toast.success(t('issues.clonedToast', { key: body.key }));
-            setCloneTarget(null);
-            router.reload({ only: ['issues', 'totalCount', 'hasMore', 'epics'] });
-        } catch {
-            setCloneError(t('issues.cloneFailed'));
-        } finally {
-            setCloneSubmitting(false);
-        }
-    };
-
-    const openWebLinkDialog = useCallback((issue: TableIssueRowDto) => {
-        setWebLinkTarget(issue);
-        setWebLinkUrl('');
-        setWebLinkTitle('');
-        setWebLinkError('');
-    }, []);
-
-    const handleSubmitWebLink = async (event: React.FormEvent) => {
-        event.preventDefault();
-        if (!webLinkTarget || webLinkSubmitting) return;
-        const trimmedUrl = webLinkUrl.trim();
-        try {
-            const parsed = new URL(trimmedUrl);
-            if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
-                setWebLinkError(t('issues.webLinkInvalidUrl'));
-                return;
-            }
-        } catch {
-            setWebLinkError(t('issues.webLinkInvalidUrl'));
-            return;
-        }
-        setWebLinkSubmitting(true);
-        setWebLinkError('');
-        try {
-            const res = await fetch(`/issues/${webLinkTarget.id}/web-links`, {
-                method: 'POST',
-                headers: buildJsonHeaders(),
-                body: JSON.stringify({
-                    url: trimmedUrl,
-                    title: webLinkTitle.trim() || undefined,
-                }),
-            });
-            const body = (await res.json().catch(() => ({}))) as unknown;
-            if (!res.ok) {
-                setWebLinkError(extractApiError(body, t('issues.webLinkFailed')));
-                return;
-            }
-            toast.success(t('issues.webLinkAdded'));
-            setWebLinkTarget(null);
-        } catch {
-            setWebLinkError(t('issues.webLinkFailed'));
-        } finally {
-            setWebLinkSubmitting(false);
-        }
-    };
 
     const epicsById = useMemo(() => {
         const map = new Map<number, { id: number; key: string; summary: string }>();
@@ -1341,6 +1196,160 @@ export function DynamicTableLens({
         },
         [executeTransitionRequest],
     );
+
+    const menuToggleKey = useRef<string | null>(null);
+    const { openMenu, menu: issueMenu } = useIssueActionMenu<TableIssueRowDto>({
+        projectId: project.id,
+        permissions: {
+            canCreate: Boolean(onOpenCreate),
+            canEdit,
+            canAssign,
+            canTransition,
+            canDelete,
+            canLink,
+            canComment,
+            canWork,
+            canManageSprints,
+        },
+        options: { users, priorities, epics, labels, sprints },
+        screenFields: { resolutions, teams, customFields },
+        currentUserId: page.props.auth?.user?.id ?? null,
+        childTypeFor: (issue) => childIssueTypeId(allowedIssueTypes, issue.issue_type),
+        onChanged: () => router.reload({ only: ['issues', 'totalCount', 'hasMore', 'epics'] }),
+        onAction: (issue, action) => {
+            const preview = { id: issue.id, fullUrl: `/browse/${issue.key}`, mode: 'modal' } as const;
+            const edit = editPayload(action, issue);
+            switch (action.type) {
+                case 'open':
+                    openIssuePreview(preview);
+                    return true;
+                case 'detail':
+                    openIssuePreview({ ...preview, action: action.action });
+                    return true;
+                case 'move':
+                    if (action.where === 'top' || action.where === 'bottom') void handleRankIssue(issue, action.where);
+                    return true;
+                case 'flag':
+                    void handleToggleFlag(issue);
+                    return true;
+                case 'watch':
+                    void handleToggleWatch(issue);
+                    return true;
+                case 'vote':
+                    void handleToggleVote(issue);
+                    return true;
+                case 'archive':
+                    void handleArchiveIssue(issue);
+                    return true;
+                case 'delete':
+                    setBulkDeleteConfirm([issue.id]);
+                    return true;
+                case 'addChild':
+                    openAddChildIssue(issue, menuToggleKey.current);
+                    return true;
+                case 'transition':
+                    handleTransitionSelect(issue, action.transition);
+                    return true;
+                case 'assign':
+                    if (edit)
+                        void handleCommitStandard(issue, edit, (row) => ({
+                            ...row,
+                            assignee_id: action.userId,
+                            assignee: users.find(({ id }) => id === action.userId) ?? null,
+                        }));
+                    return true;
+                case 'priority':
+                    if (edit)
+                        void handleCommitStandard(issue, edit, (row) => ({
+                            ...row,
+                            priority_id: action.priorityId,
+                            priority: priorities.find(({ id }) => id === action.priorityId) ?? row.priority,
+                        }));
+                    return true;
+                case 'epic':
+                    if (edit) void handleCommitStandard(issue, edit, (row) => ({ ...row, epic_id: action.epicId }));
+                    return true;
+                case 'sprint':
+                    if (edit)
+                        void handleCommitStandard(issue, edit, (row) => ({
+                            ...row,
+                            sprint_id: action.sprintId,
+                            sprint: sprints.find(({ id }) => id === action.sprintId) ?? null,
+                        }));
+                    return true;
+                case 'labels':
+                    void handleCommitStandard(issue, { labels: action.names }, (row) => ({
+                        ...row,
+                        labels: [...labels, ...row.labels].filter(
+                            (label, index, all) =>
+                                action.names.includes(label.name) &&
+                                all.findIndex(({ name }) => name === label.name) === index,
+                        ),
+                    }));
+                    return true;
+                default:
+                    return false;
+            }
+        },
+    });
+
+    const copyCells = async (range: CellRange) => {
+        const area = listCellRange(clipboardRows, clipboardColumns, range);
+        if (!area) return;
+        try {
+            await navigator.clipboard.writeText(
+                copyListCells(
+                    area.rows.map(({ issue }) => issue),
+                    area.columns,
+                ),
+            );
+        } catch {
+            toast.error(t('listCells.clipboardFailed'));
+        }
+    };
+
+    const openRowMenu = (
+        event: ReactMouseEvent<HTMLElement>,
+        issue: TableIssueRowDto,
+        toggleKey: string | null,
+        range: CellRange | null = null,
+    ) => {
+        menuToggleKey.current = toggleKey;
+        openMenu(event, issue, {
+            moves: { top: true, bottom: true },
+            boardHref: `/projects/${project.id}/board?q=${encodeURIComponent(issue.key)}`,
+            extra: (
+                <>
+                    {range && (
+                        <DropdownMenuItem onSelect={() => void copyCells(range)}>
+                            {t('listCells.copy')}
+                        </DropdownMenuItem>
+                    )}
+                    {range && canEdit && (
+                        <>
+                            <DropdownMenuItem onSelect={() => startCellEdit(range)}>
+                                {t('listCells.edit')}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => startCellEdit(range, '', false)}>
+                                {t('listCells.paste')}
+                            </DropdownMenuItem>
+                        </>
+                    )}
+                    <DropdownMenuItem
+                        onSelect={() =>
+                            setSelectedIds((prev) => {
+                                const next = new Set(prev);
+                                if (!next.delete(issue.id)) next.add(issue.id);
+                                return next;
+                            })
+                        }
+                    >
+                        {t(selectedIds.has(issue.id) ? 'listCells.unselectIssue' : 'listCells.selectIssue')}
+                    </DropdownMenuItem>
+                </>
+            ),
+        });
+    };
 
     // TanStack Table column definitions
     const columns = useMemo<LegacyColumnDef<TableIssueRowDto>[]>(() => {
@@ -3150,13 +3159,17 @@ export function DynamicTableLens({
                                             Boolean(onOpenCreate) &&
                                             !isSubtaskRow &&
                                             Boolean(isEpicRow ? defaultChildIssueType : subtaskIssueType);
-                                        const menuOpen = openRowMenuId === item.issue.id;
                                         const rowBusy = bulkBusy || rowActionBusyId === item.issue.id;
 
                                         return (
                                             <tr
                                                 key={`${item.groupKey}-${item.issue.id}`}
                                                 aria-selected={selectedIds.has(item.issue.id)}
+                                                data-issue-menu-row=""
+                                                onContextMenu={(event) => {
+                                                    if (event.defaultPrevented || rowBusy) return;
+                                                    openRowMenu(event, item.issue, toggleKey);
+                                                }}
                                                 style={{
                                                     height: rowHeight,
                                                     backgroundColor: selectedIds.has(item.issue.id)
@@ -3165,7 +3178,7 @@ export function DynamicTableLens({
                                                     color: styles.rowStyle?.textColor ?? undefined,
                                                 }}
                                                 className={cn(
-                                                    'group/row border-b border-[var(--border-subtle)] transition-colors hover:bg-[var(--bg-surface)]',
+                                                    'group/row border-b border-[var(--border-subtle)] transition-colors hover:bg-[var(--bg-surface)] data-[menu-open]:bg-[var(--accent-subtle)]',
                                                     styles.rowStyle?.className,
                                                 )}
                                             >
@@ -3358,29 +3371,14 @@ export function DynamicTableLens({
                                                                     : undefined
                                                             }
                                                             onContextMenu={(event) => {
-                                                                if (
-                                                                    bulkBusy ||
-                                                                    (event.target as HTMLElement).closest(
-                                                                        'input, textarea, [contenteditable]',
-                                                                    )
-                                                                )
-                                                                    return;
-                                                                event.preventDefault();
+                                                                if (rowBusy || keepsBrowserMenu(event.target)) return;
                                                                 const range = address
                                                                     ? inRange && cellRange
                                                                         ? cellRange
                                                                         : { anchor: address, end: address }
                                                                     : null;
                                                                 if (range) setCellRange(range);
-                                                                menuCell.current = event.currentTarget;
-                                                                const rect =
-                                                                    event.currentTarget.getBoundingClientRect();
-                                                                setCellMenu({
-                                                                    row: item.issue,
-                                                                    range,
-                                                                    x: event.clientX || rect.left,
-                                                                    y: event.clientY || rect.bottom,
-                                                                });
+                                                                openRowMenu(event, item.issue, toggleKey, range);
                                                             }}
                                                             style={{
                                                                 width: cell.column.getSize(),
@@ -3523,283 +3521,16 @@ export function DynamicTableLens({
                                                         className="flex items-center justify-center"
                                                         data-row-action=""
                                                     >
-                                                        <DropdownMenu
-                                                            open={menuOpen}
-                                                            onOpenChange={(open) =>
-                                                                setOpenRowMenuId((prev) =>
-                                                                    open
-                                                                        ? item.issue.id
-                                                                        : prev === item.issue.id
-                                                                          ? null
-                                                                          : prev,
-                                                                )
+                                                        <IssueMenuButton
+                                                            issueKey={item.issue.key}
+                                                            busy={rowActionBusyId === item.issue.id}
+                                                            disabled={rowBusy}
+                                                            data-testid={`row-more-btn-${item.issue.id}`}
+                                                            className="size-7"
+                                                            onOpen={(event) =>
+                                                                openRowMenu(event, item.issue, toggleKey)
                                                             }
-                                                        >
-                                                            <DropdownMenuTrigger asChild>
-                                                                <button
-                                                                    type="button"
-                                                                    disabled={rowBusy}
-                                                                    data-testid={`row-more-btn-${item.issue.id}`}
-                                                                    aria-label={`${t('listCells.actions')} ${item.issue.key}`}
-                                                                    className={cn(
-                                                                        'grid size-7 cursor-pointer place-items-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-50',
-                                                                        menuOpen &&
-                                                                            'bg-[var(--bg-hover)] text-[var(--text-primary)]',
-                                                                    )}
-                                                                >
-                                                                    {rowActionBusyId === item.issue.id ? (
-                                                                        <Loader2 className="size-3.5 animate-spin" />
-                                                                    ) : (
-                                                                        <Ellipsis className="size-3.5" />
-                                                                    )}
-                                                                </button>
-                                                            </DropdownMenuTrigger>
-                                                            <DropdownMenuContent
-                                                                align="end"
-                                                                className="w-56 text-xs"
-                                                                data-testid={`row-more-menu-${item.issue.id}`}
-                                                            >
-                                                                <DropdownMenuItem
-                                                                    onSelect={() =>
-                                                                        openIssuePreview({
-                                                                            id: item.issue.id,
-                                                                            fullUrl: `/browse/${item.issue.key}`,
-                                                                            mode: 'modal',
-                                                                        })
-                                                                    }
-                                                                >
-                                                                    <ArrowUpRight className="size-3.5 text-[var(--text-muted)]" />
-                                                                    {t('listCells.openIssue')}
-                                                                </DropdownMenuItem>
-                                                                <DropdownMenuItem
-                                                                    onSelect={() =>
-                                                                        void handleCopyIssueKey(item.issue.key)
-                                                                    }
-                                                                >
-                                                                    <Copy className="size-3.5 text-[var(--text-muted)]" />
-                                                                    {t('issues.copyKey')}
-                                                                </DropdownMenuItem>
-                                                                <DropdownMenuItem
-                                                                    onSelect={() =>
-                                                                        void handleCopyIssueLink(item.issue.key)
-                                                                    }
-                                                                >
-                                                                    <Link2 className="size-3.5 text-[var(--text-muted)]" />
-                                                                    {t('agile.board.copyLink')}
-                                                                </DropdownMenuItem>
-                                                                <DropdownMenuItem asChild>
-                                                                    <Link
-                                                                        href={`/projects/${project.id}/board?q=${encodeURIComponent(item.issue.key)}`}
-                                                                    >
-                                                                        <KanbanSquare className="size-3.5 text-[var(--text-muted)]" />
-                                                                        {t('issues.openOnBoard')}
-                                                                    </Link>
-                                                                </DropdownMenuItem>
-
-                                                                {(canComment || canWork || canEdit || canLink) && (
-                                                                    <DropdownMenuSeparator />
-                                                                )}
-                                                                {canComment && (
-                                                                    <DropdownMenuItem
-                                                                        onSelect={() =>
-                                                                            openIssuePreview({
-                                                                                id: item.issue.id,
-                                                                                fullUrl: `/browse/${item.issue.key}`,
-                                                                                mode: 'modal',
-                                                                                action: 'comment',
-                                                                            })
-                                                                        }
-                                                                    >
-                                                                        <MessageSquare className="size-3.5 text-[var(--text-muted)]" />
-                                                                        {t('issues.tabComments')}
-                                                                    </DropdownMenuItem>
-                                                                )}
-                                                                {canWork && (
-                                                                    <DropdownMenuItem
-                                                                        onSelect={() =>
-                                                                            openIssuePreview({
-                                                                                id: item.issue.id,
-                                                                                fullUrl: `/browse/${item.issue.key}`,
-                                                                                mode: 'modal',
-                                                                                action: 'worklog',
-                                                                            })
-                                                                        }
-                                                                    >
-                                                                        <Clock className="size-3.5 text-[var(--text-muted)]" />
-                                                                        {t('issues.logWorkTitle')}
-                                                                    </DropdownMenuItem>
-                                                                )}
-                                                                {canEdit && (
-                                                                    <DropdownMenuItem
-                                                                        onSelect={() =>
-                                                                            openIssuePreview({
-                                                                                id: item.issue.id,
-                                                                                fullUrl: `/browse/${item.issue.key}`,
-                                                                                mode: 'modal',
-                                                                                action: 'attachment',
-                                                                            })
-                                                                        }
-                                                                    >
-                                                                        <Paperclip className="size-3.5 text-[var(--text-muted)]" />
-                                                                        {t('issues.uploadFile')}
-                                                                    </DropdownMenuItem>
-                                                                )}
-                                                                {canLink && (
-                                                                    <>
-                                                                        <DropdownMenuItem
-                                                                            onSelect={() =>
-                                                                                openIssuePreview({
-                                                                                    id: item.issue.id,
-                                                                                    fullUrl: `/browse/${item.issue.key}`,
-                                                                                    mode: 'modal',
-                                                                                    action: 'link',
-                                                                                })
-                                                                            }
-                                                                        >
-                                                                            <Link2 className="size-3.5 text-[var(--text-muted)]" />
-                                                                            {t('issues.addLink')}
-                                                                        </DropdownMenuItem>
-                                                                        <DropdownMenuItem
-                                                                            data-testid={`row-add-weblink-${item.issue.id}`}
-                                                                            onSelect={() =>
-                                                                                openWebLinkDialog(item.issue)
-                                                                            }
-                                                                        >
-                                                                            <Globe className="size-3.5 text-[var(--text-muted)]" />
-                                                                            {t('issues.addWebLink')}
-                                                                        </DropdownMenuItem>
-                                                                    </>
-                                                                )}
-
-                                                                {(canAddChild || Boolean(onOpenCreate) || canEdit) && (
-                                                                    <DropdownMenuSeparator />
-                                                                )}
-                                                                {canAddChild && (
-                                                                    <DropdownMenuItem
-                                                                        onSelect={() =>
-                                                                            openAddChildIssue(item.issue, toggleKey)
-                                                                        }
-                                                                    >
-                                                                        <Plus className="size-3.5 text-[var(--text-muted)]" />
-                                                                        {t('issues.addSubtask')}
-                                                                    </DropdownMenuItem>
-                                                                )}
-                                                                {Boolean(onOpenCreate) && (
-                                                                    <DropdownMenuItem
-                                                                        data-testid={`row-clone-${item.issue.id}`}
-                                                                        onSelect={() => openCloneDialog(item.issue)}
-                                                                    >
-                                                                        <CopyPlus className="size-3.5 text-[var(--text-muted)]" />
-                                                                        {t('issues.cloneIssue')}
-                                                                    </DropdownMenuItem>
-                                                                )}
-                                                                {canEdit && (
-                                                                    <>
-                                                                        <DropdownMenuItem
-                                                                            onSelect={() =>
-                                                                                openIssuePreview({
-                                                                                    id: item.issue.id,
-                                                                                    fullUrl: `/browse/${item.issue.key}`,
-                                                                                    mode: 'modal',
-                                                                                    action: 'move',
-                                                                                })
-                                                                            }
-                                                                        >
-                                                                            <ArrowRightLeft className="size-3.5 text-[var(--text-muted)]" />
-                                                                            {t('issues.moveIssue')}
-                                                                        </DropdownMenuItem>
-                                                                        <DropdownMenuItem
-                                                                            onSelect={() =>
-                                                                                void handleRankIssue(item.issue, 'top')
-                                                                            }
-                                                                        >
-                                                                            <ArrowUpToLine className="size-3.5 text-[var(--text-muted)]" />
-                                                                            {t('issues.rankToTop')}
-                                                                        </DropdownMenuItem>
-                                                                        <DropdownMenuItem
-                                                                            onSelect={() =>
-                                                                                void handleRankIssue(
-                                                                                    item.issue,
-                                                                                    'bottom',
-                                                                                )
-                                                                            }
-                                                                        >
-                                                                            <ArrowDownToLine className="size-3.5 text-[var(--text-muted)]" />
-                                                                            {t('issues.rankToBottom')}
-                                                                        </DropdownMenuItem>
-                                                                    </>
-                                                                )}
-
-                                                                <DropdownMenuSeparator />
-                                                                <DropdownMenuItem
-                                                                    onSelect={() => void handleToggleWatch(item.issue)}
-                                                                >
-                                                                    {item.issue.is_watching ? (
-                                                                        <EyeOff className="size-3.5 text-[var(--text-muted)]" />
-                                                                    ) : (
-                                                                        <Eye className="size-3.5 text-[var(--text-muted)]" />
-                                                                    )}
-                                                                    {t(
-                                                                        item.issue.is_watching
-                                                                            ? 'issues.unwatch'
-                                                                            : 'issues.watch',
-                                                                    )}
-                                                                </DropdownMenuItem>
-                                                                <DropdownMenuItem
-                                                                    onSelect={() => void handleToggleVote(item.issue)}
-                                                                >
-                                                                    <ThumbsUp className="size-3.5 text-[var(--text-muted)]" />
-                                                                    {t(
-                                                                        item.issue.has_voted
-                                                                            ? 'issues.unvote'
-                                                                            : 'issues.vote',
-                                                                    )}
-                                                                </DropdownMenuItem>
-                                                                {canEdit && (
-                                                                    <DropdownMenuItem
-                                                                        onSelect={() =>
-                                                                            void handleToggleFlag(item.issue)
-                                                                        }
-                                                                    >
-                                                                        <Flag
-                                                                            className={`size-3.5 ${
-                                                                                item.issue.is_flagged
-                                                                                    ? 'fill-current text-amber-500'
-                                                                                    : 'text-[var(--text-muted)]'
-                                                                            }`}
-                                                                        />
-                                                                        {t(
-                                                                            item.issue.is_flagged
-                                                                                ? 'agile.board.removeFlag'
-                                                                                : 'agile.board.addFlag',
-                                                                        )}
-                                                                    </DropdownMenuItem>
-                                                                )}
-
-                                                                {(canEdit || canDelete) && <DropdownMenuSeparator />}
-                                                                {canEdit && (
-                                                                    <DropdownMenuItem
-                                                                        onSelect={() =>
-                                                                            void handleArchiveIssue(item.issue)
-                                                                        }
-                                                                    >
-                                                                        <Archive className="size-3.5 text-[var(--text-muted)]" />
-                                                                        {t('issues.archive')}
-                                                                    </DropdownMenuItem>
-                                                                )}
-                                                                {canDelete && (
-                                                                    <DropdownMenuItem
-                                                                        className="text-[var(--danger-fg)] focus:text-[var(--danger-fg)]"
-                                                                        onSelect={() =>
-                                                                            setBulkDeleteConfirm([item.issue.id])
-                                                                        }
-                                                                    >
-                                                                        <Trash2 className="size-3.5" />
-                                                                        {t('issues.deleteIssue')}
-                                                                    </DropdownMenuItem>
-                                                                )}
-                                                            </DropdownMenuContent>
-                                                        </DropdownMenu>
+                                                        />
                                                     </div>
                                                 </td>
                                             </tr>
@@ -4069,228 +3800,6 @@ export function DynamicTableLens({
                     </footer>
                 )}
             </div>
-
-            <DropdownMenu open={cellMenu !== null} onOpenChange={(open) => !open && setCellMenu(null)}>
-                <DropdownMenuTrigger asChild>
-                    <button
-                        type="button"
-                        aria-hidden="true"
-                        tabIndex={-1}
-                        className="pointer-events-none fixed size-px opacity-0"
-                        style={{ left: cellMenu?.x ?? 0, top: cellMenu?.y ?? 0 }}
-                    />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                    aria-label={t('listCells.actions')}
-                    align="start"
-                    sideOffset={0}
-                    onCloseAutoFocus={(event) => {
-                        event.preventDefault();
-                        if (!cellEditor) menuCell.current?.focus();
-                    }}
-                >
-                    {cellMenu && (
-                        <>
-                            <DropdownMenuItem asChild>
-                                <Link href={`/browse/${cellMenu.row.key}`}>{t('listCells.openIssue')}</Link>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                                onSelect={() => {
-                                    const area = cellMenu.range
-                                        ? listCellRange(clipboardRows, clipboardColumns, cellMenu.range)
-                                        : null;
-                                    if (navigator.clipboard) {
-                                        void navigator.clipboard
-                                            .writeText(
-                                                area
-                                                    ? copyListCells(
-                                                          area.rows.map(({ issue }) => issue),
-                                                          area.columns,
-                                                      )
-                                                    : cellMenu.row.key,
-                                            )
-                                            .catch(() => toast.error(t('listCells.clipboardFailed')));
-                                    } else toast.error(t('listCells.clipboardFailed'));
-                                }}
-                            >
-                                {t('listCells.copy')}
-                            </DropdownMenuItem>
-                            {cellMenu.range && canEdit && (
-                                <>
-                                    <DropdownMenuItem
-                                        onSelect={() => {
-                                            if (cellMenu.range) startCellEdit(cellMenu.range);
-                                        }}
-                                    >
-                                        {t('listCells.edit')}
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem
-                                        onSelect={() => {
-                                            if (cellMenu.range) startCellEdit(cellMenu.range, '', false);
-                                        }}
-                                    >
-                                        {t('listCells.paste')}
-                                    </DropdownMenuItem>
-                                </>
-                            )}
-                            <DropdownMenuItem
-                                onSelect={() =>
-                                    setSelectedIds((prev) => {
-                                        const next = new Set(prev);
-                                        if (next.has(cellMenu.row.id)) next.delete(cellMenu.row.id);
-                                        else next.add(cellMenu.row.id);
-                                        return next;
-                                    })
-                                }
-                            >
-                                {t(
-                                    selectedIds.has(cellMenu.row.id)
-                                        ? 'listCells.unselectIssue'
-                                        : 'listCells.selectIssue',
-                                )}
-                            </DropdownMenuItem>
-                            {(canEdit || canAssign || canDelete) && <DropdownMenuSeparator />}
-                            {canEdit && (
-                                <DropdownMenuSub>
-                                    <DropdownMenuSubTrigger>{t('search.bulk.setPriority')}</DropdownMenuSubTrigger>
-                                    <DropdownMenuSubContent>
-                                        {priorities.map((p) => (
-                                            <DropdownMenuItem
-                                                key={p.id}
-                                                onSelect={() =>
-                                                    void runBulkOperation(
-                                                        [cellMenu.row],
-                                                        { operation: 'edit', edit: { priority_id: p.id } },
-                                                        (updated) => {
-                                                            setRows((prev) =>
-                                                                prev.map((r) =>
-                                                                    updated.has(r.id)
-                                                                        ? { ...r, priority_id: p.id, priority: p }
-                                                                        : r,
-                                                                ),
-                                                            );
-                                                        },
-                                                    )
-                                                }
-                                            >
-                                                {p.name}
-                                            </DropdownMenuItem>
-                                        ))}
-                                    </DropdownMenuSubContent>
-                                </DropdownMenuSub>
-                            )}
-                            {canEdit && canAssign && (
-                                <DropdownMenuSub>
-                                    <DropdownMenuSubTrigger>{t('search.bulk.setAssignee')}</DropdownMenuSubTrigger>
-                                    <DropdownMenuSubContent>
-                                        <DropdownMenuItem
-                                            onSelect={() =>
-                                                void runBulkOperation(
-                                                    [cellMenu.row],
-                                                    { operation: 'edit', edit: { assignee_id: null } },
-                                                    (updated) => {
-                                                        setRows((prev) =>
-                                                            prev.map((r) =>
-                                                                updated.has(r.id)
-                                                                    ? { ...r, assignee_id: null, assignee: null }
-                                                                    : r,
-                                                            ),
-                                                        );
-                                                    },
-                                                )
-                                            }
-                                        >
-                                            {t('search.bulk.unassigned')}
-                                        </DropdownMenuItem>
-                                        {users.map((u) => (
-                                            <DropdownMenuItem
-                                                key={u.id}
-                                                onSelect={() =>
-                                                    void runBulkOperation(
-                                                        [cellMenu.row],
-                                                        { operation: 'edit', edit: { assignee_id: u.id } },
-                                                        (updated) => {
-                                                            setRows((prev) =>
-                                                                prev.map((r) =>
-                                                                    updated.has(r.id)
-                                                                        ? { ...r, assignee_id: u.id, assignee: u }
-                                                                        : r,
-                                                                ),
-                                                            );
-                                                        },
-                                                    )
-                                                }
-                                            >
-                                                {u.name}
-                                            </DropdownMenuItem>
-                                        ))}
-                                    </DropdownMenuSubContent>
-                                </DropdownMenuSub>
-                            )}
-                            {canEdit && sprints.length > 0 && (
-                                <DropdownMenuSub>
-                                    <DropdownMenuSubTrigger>{t('views.table.columnsSprint')}</DropdownMenuSubTrigger>
-                                    <DropdownMenuSubContent>
-                                        <DropdownMenuItem
-                                            onSelect={() =>
-                                                void runBulkOperation(
-                                                    [cellMenu.row],
-                                                    { operation: 'edit', edit: { sprint_id: null } },
-                                                    (updated) => {
-                                                        setRows((prev) =>
-                                                            prev.map((r) =>
-                                                                updated.has(r.id)
-                                                                    ? { ...r, sprint_id: null, sprint: null }
-                                                                    : r,
-                                                            ),
-                                                        );
-                                                    },
-                                                )
-                                            }
-                                        >
-                                            {t('agile.backlog.backlogSection')}
-                                        </DropdownMenuItem>
-                                        {sprints.map((sp) => (
-                                            <DropdownMenuItem
-                                                key={sp.id}
-                                                onSelect={() =>
-                                                    void runBulkOperation(
-                                                        [cellMenu.row],
-                                                        { operation: 'edit', edit: { sprint_id: sp.id } },
-                                                        (updated) => {
-                                                            setRows((prev) =>
-                                                                prev.map((r) =>
-                                                                    updated.has(r.id)
-                                                                        ? {
-                                                                              ...r,
-                                                                              sprint_id: sp.id,
-                                                                              sprint: sp,
-                                                                          }
-                                                                        : r,
-                                                                ),
-                                                            );
-                                                        },
-                                                    )
-                                                }
-                                            >
-                                                {sp.name}
-                                            </DropdownMenuItem>
-                                        ))}
-                                    </DropdownMenuSubContent>
-                                </DropdownMenuSub>
-                            )}
-                            {canDelete && (
-                                <DropdownMenuItem
-                                    className="text-[var(--danger-fg)]"
-                                    onSelect={() => setBulkDeleteConfirm([cellMenu.row.id])}
-                                >
-                                    {t('common.delete')}
-                                </DropdownMenuItem>
-                            )}
-                        </>
-                    )}
-                </DropdownMenuContent>
-            </DropdownMenu>
 
             <Dialog
                 open={cellEditor !== null}
@@ -4816,162 +4325,7 @@ export function DynamicTableLens({
                 }}
             />
 
-            {/* Clone Issue Dialog */}
-            <Dialog
-                open={cloneTarget !== null}
-                onOpenChange={(open) => !open && !cloneSubmitting && setCloneTarget(null)}
-            >
-                <DialogContent className="max-w-md" data-testid="clone-issue-dialog" aria-describedby={undefined}>
-                    <DialogHeader>
-                        <DialogTitle>
-                            {cloneTarget ? t('issues.cloneDialogTitle', { key: cloneTarget.key }) : ''}
-                        </DialogTitle>
-                    </DialogHeader>
-                    <form className="space-y-4" onSubmit={(event) => void handleSubmitClone(event)}>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="clone-issue-summary">{t('issues.cloneSummaryLabel')}</Label>
-                            <Input
-                                id="clone-issue-summary"
-                                autoFocus
-                                maxLength={500}
-                                value={cloneSummary}
-                                onChange={(e) => setCloneSummary(e.target.value)}
-                                disabled={cloneSubmitting}
-                                data-testid="clone-summary-input"
-                                required
-                            />
-                        </div>
-                        <div className="space-y-2.5 text-xs">
-                            {canLink && (
-                                <label className="flex cursor-pointer items-center gap-2">
-                                    <Checkbox
-                                        checked={cloneLinkToSource}
-                                        disabled={cloneSubmitting}
-                                        onCheckedChange={(checked) => setCloneLinkToSource(Boolean(checked))}
-                                    />
-                                    <span>{t('issues.cloneLinkToSource')}</span>
-                                </label>
-                            )}
-                            {cloneTarget &&
-                                !cloneTarget.issue_type.is_subtask &&
-                                cloneTarget.issue_type.hierarchy_level !== 0 && (
-                                    <label className="flex cursor-pointer items-center gap-2">
-                                        <Checkbox
-                                            checked={cloneIncludeSubtasks}
-                                            disabled={cloneSubmitting}
-                                            onCheckedChange={(checked) => setCloneIncludeSubtasks(Boolean(checked))}
-                                        />
-                                        <span>{t('issues.cloneIncludeSubtasks')}</span>
-                                    </label>
-                                )}
-                            {canLink && (
-                                <label className="flex cursor-pointer items-center gap-2">
-                                    <Checkbox
-                                        checked={cloneIncludeLinks}
-                                        disabled={cloneSubmitting}
-                                        onCheckedChange={(checked) => setCloneIncludeLinks(Boolean(checked))}
-                                    />
-                                    <span>{t('issues.cloneIncludeLinks')}</span>
-                                </label>
-                            )}
-                        </div>
-                        {cloneError && (
-                            <p role="alert" className="text-xs text-[var(--danger-fg)]">
-                                {cloneError}
-                            </p>
-                        )}
-                        <div className="flex justify-end gap-2 pt-1">
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                disabled={cloneSubmitting}
-                                onClick={() => setCloneTarget(null)}
-                            >
-                                {t('common.cancel')}
-                            </Button>
-                            <Button
-                                type="submit"
-                                size="sm"
-                                disabled={cloneSubmitting || !cloneSummary.trim()}
-                                data-testid="clone-submit-btn"
-                            >
-                                {cloneSubmitting && <Loader2 className="size-3.5 animate-spin" />}
-                                {cloneSubmitting ? t('issues.cloning') : t('issues.cloneButton')}
-                            </Button>
-                        </div>
-                    </form>
-                </DialogContent>
-            </Dialog>
-
-            {/* Add Web Link Dialog */}
-            <Dialog
-                open={webLinkTarget !== null}
-                onOpenChange={(open) => !open && !webLinkSubmitting && setWebLinkTarget(null)}
-            >
-                <DialogContent className="max-w-md" data-testid="add-web-link-dialog" aria-describedby={undefined}>
-                    <DialogHeader>
-                        <DialogTitle>
-                            {t('issues.addWebLink')}
-                            {webLinkTarget ? ` · ${webLinkTarget.key}` : ''}
-                        </DialogTitle>
-                    </DialogHeader>
-                    <form className="space-y-4" onSubmit={(event) => void handleSubmitWebLink(event)}>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="web-link-url">{t('issues.webLinkUrlLabel')}</Label>
-                            <Input
-                                id="web-link-url"
-                                type="url"
-                                autoFocus
-                                maxLength={2048}
-                                placeholder="https://example.com/spec"
-                                value={webLinkUrl}
-                                onChange={(e) => setWebLinkUrl(e.target.value)}
-                                disabled={webLinkSubmitting}
-                                data-testid="dialog-web-link-url"
-                                required
-                            />
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="web-link-title">{t('issues.webLinkTitleLabel')}</Label>
-                            <Input
-                                id="web-link-title"
-                                maxLength={255}
-                                placeholder={t('issues.webLinkTitlePlaceholder')}
-                                value={webLinkTitle}
-                                onChange={(e) => setWebLinkTitle(e.target.value)}
-                                disabled={webLinkSubmitting}
-                                data-testid="dialog-web-link-title"
-                            />
-                        </div>
-                        {webLinkError && (
-                            <p role="alert" className="text-xs text-[var(--danger-fg)]">
-                                {webLinkError}
-                            </p>
-                        )}
-                        <div className="flex justify-end gap-2 pt-1">
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                disabled={webLinkSubmitting}
-                                onClick={() => setWebLinkTarget(null)}
-                            >
-                                {t('common.cancel')}
-                            </Button>
-                            <Button
-                                type="submit"
-                                size="sm"
-                                disabled={webLinkSubmitting || !webLinkUrl.trim()}
-                                data-testid="dialog-web-link-submit"
-                            >
-                                {webLinkSubmitting && <Loader2 className="size-3.5 animate-spin" />}
-                                {t('common.add')}
-                            </Button>
-                        </div>
-                    </form>
-                </DialogContent>
-            </Dialog>
+            {issueMenu}
         </div>
     );
 }

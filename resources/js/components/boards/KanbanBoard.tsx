@@ -15,6 +15,9 @@ import { useEcho } from '@laravel/echo-react';
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Plus } from 'lucide-react';
 import { type CSSProperties, Fragment, useCallback, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import type { IssueMove } from '@/components/issues/IssueActionMenu';
+import type { IssueDetailAction } from '@/components/issues/IssueDetailView';
+import { useIssueActionMenu } from '@/components/issues/useIssueActionMenu';
 import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -31,9 +34,10 @@ import type {
     BoardMetadata,
     BoardPermissions,
     ExtendedBoardCardLayout,
+    SprintDto,
 } from '@/types/board';
 import { BoardColumn, BoardColumnHeader, type ColumnCreateConfig, type ColumnMenuAction } from './BoardColumn';
-import { AddColumnButton, DeleteColumnDialog, DeleteIssueDialog } from './BoardColumnDialogs';
+import { AddColumnButton, DeleteColumnDialog } from './BoardColumnDialogs';
 import { BoardScrollArea } from './BoardScrollArea';
 import {
     type BoardFilters,
@@ -50,7 +54,6 @@ import {
     typesForCreationLane,
 } from './boardView';
 import { IssueCard, type IssueCardActions } from './IssueCard';
-import type { CardAction } from './IssueCardMenu';
 import { TransitionScreenModal, type TransitionSubmitPayload } from './TransitionScreenModal';
 import { matchesVersion, type VersionSelection } from './VersionFilter';
 
@@ -85,6 +88,8 @@ export function KanbanBoard({
     version = 'all',
     collapsedColumns,
     currentUserId,
+    sprints,
+    childTypeFor,
     onToggleColumn,
     onSelectIssue,
     onCreateIssue,
@@ -111,8 +116,10 @@ export function KanbanBoard({
     version?: VersionSelection;
     collapsedColumns: string[];
     currentUserId: number | null;
+    sprints: SprintDto[];
+    childTypeFor: (issue: BoardIssueDto) => number | undefined;
     onToggleColumn: (columnName: string) => void;
-    onSelectIssue: (issue: BoardIssueDto) => void;
+    onSelectIssue: (issue: BoardIssueDto, action?: IssueDetailAction) => void;
     onCreateIssue?: (payload: Record<string, unknown>, onCreated: () => void) => Promise<void>;
     onError?: (msg: string) => void;
 }) {
@@ -127,7 +134,6 @@ export function KanbanBoard({
     const [limitMin, setLimitMin] = useState('');
     const [limitMax, setLimitMax] = useState('');
     const [deletingColumn, setDeletingColumn] = useState<BoardColumnDto | null>(null);
-    const [deletingIssue, setDeletingIssue] = useState<BoardIssueDto | null>(null);
 
     const [pendingMove, setPendingMove] = useState<{
         issue: BoardIssueDto;
@@ -707,21 +713,6 @@ export function KanbanBoard({
             ],
         });
 
-    const setFlag = async (issue: BoardIssueDto, flagged: boolean) => {
-        const err = await sendJson(`/issues/${issue.id}/flag`, flagged ? 'POST' : 'DELETE');
-        if (err) onError?.(err);
-        else toast.success(t(flagged ? 'agile.board.flagAdded' : 'agile.board.flagRemoved', { key: issue.key }));
-        reloadBoard();
-    };
-
-    const deleteIssue = async (issue: BoardIssueDto) => {
-        setDeletingIssue(null);
-        const err = await sendJson(`/issues/${issue.id}`, 'DELETE');
-        if (err) onError?.(err);
-        else toast.success(t('agile.board.issueDeleted', { key: issue.key }));
-        reloadBoard();
-    };
-
     const updateColumn = async (column: BoardColumnDto, payload: Record<string, unknown>, snapshot: string) => {
         const err = await sendJson(`/projects/${projectId}/board/columns/${column.id}`, 'PATCH', payload, snapshot);
         if (err) {
@@ -760,69 +751,69 @@ export function KanbanBoard({
         reloadBoard();
     };
 
-    const copyText = async (text: string) => {
-        try {
-            await navigator.clipboard.writeText(text);
-            toast.success(t('agile.board.copied'));
-        } catch {
-            onError?.(text);
-        }
+    /** Cards around this one as shown: same column, same lane. */
+    const cardsBeside = (issue: BoardIssueDto) => {
+        const colId = statusToColumnId.get(issue.status_id);
+        const lane = swimlanes.find((l) => l.issues.some((i) => i.id === issue.id));
+        const cards = (lane?.issues ?? []).filter((i) => statusToColumnId.get(i.status_id) === colId);
+        return { cards, index: cards.findIndex((i) => i.id === issue.id) };
     };
 
-    const handleCardAction = (issue: BoardIssueDto, action: CardAction) => {
-        switch (action.type) {
-            case 'open':
-                onSelectIssue(issue);
-                return;
-            case 'copyLink':
-                void copyText(`${window.location.origin}/browse/${issue.key}`);
-                return;
-            case 'copyKey':
-                void copyText(issue.key);
-                return;
-            case 'flag':
-                void setFlag(issue, action.flagged);
-                return;
-            case 'rename':
-                void patchIssue(issue, { summary: action.summary });
-                return;
-            case 'delete':
-                setDeletingIssue(issue);
-                return;
-            case 'editSummary':
-                return;
-            case 'assign': {
-                if (action.userId === issue.assignee_id) return;
-                void patchIssue(issue, { assignee_id: action.userId });
-                return;
-            }
-            case 'priority': {
-                const priority = metadata.priorities.find((p) => p.id === action.priorityId);
-                if (!priority || priority.id === issue.priority_id) return;
-                void patchIssue(issue, { priority_id: priority.id });
-                return;
-            }
-            case 'move': {
-                const colId = statusToColumnId.get(issue.status_id);
-                if (colId === undefined) return;
-                const others = issuesInColumn(colId, issue.id);
-                if (others.length === 0) return;
-                if (action.where === 'top') {
-                    moveIssue(issue, issue.status_id, null, others[0].id);
-                } else {
-                    moveIssue(issue, issue.status_id, others[others.length - 1].id, null);
-                }
-                return;
-            }
-            case 'transition': {
-                const tr = action.transition;
-                const targetColId = statusToColumnId.get(tr.to_status_id);
-                const others = targetColId === undefined ? [] : issuesInColumn(targetColId, issue.id);
-                const prev = others.length > 0 ? others[others.length - 1].id : null;
-                moveIssue(issue, tr.to_status_id, prev, null, tr);
-                return;
-            }
+    const moveCard = (issue: BoardIssueDto, where: IssueMove) => {
+        const colId = statusToColumnId.get(issue.status_id);
+        if (colId === undefined) return;
+        const others = issuesInColumn(colId, issue.id);
+        if (others.length === 0) return;
+        let insertAt = where === 'top' ? 0 : others.length;
+        if (where === 'up' || where === 'down') {
+            const { cards, index } = cardsBeside(issue);
+            const beside = cards[where === 'up' ? index - 1 : index + 1];
+            if (!beside) return;
+            insertAt = others.findIndex((i) => i.id === beside.id) + (where === 'down' ? 1 : 0);
         }
+        moveIssue(issue, issue.status_id, others[insertAt - 1]?.id ?? null, others[insertAt]?.id ?? null);
+    };
+
+    const { openMenu, menu: issueMenu } = useIssueActionMenu<BoardIssueDto>({
+        projectId,
+        permissions,
+        options: { ...metadata, sprints },
+        screenFields: metadata,
+        currentUserId,
+        childTypeFor,
+        onChanged: () => reloadBoard(),
+        onAction: (issue, action) => {
+            switch (action.type) {
+                case 'open':
+                    onSelectIssue(issue);
+                    return true;
+                case 'detail':
+                    onSelectIssue(issue, action.action);
+                    return true;
+                case 'move':
+                    moveCard(issue, action.where);
+                    return true;
+                case 'transition': {
+                    const { transition } = action;
+                    const colId = statusToColumnId.get(transition.to_status_id);
+                    const others = colId === undefined ? [] : issuesInColumn(colId, issue.id);
+                    moveIssue(issue, transition.to_status_id, others.at(-1)?.id ?? null, null, transition);
+                    return true;
+                }
+                default:
+                    return false;
+            }
+        },
+    });
+
+    const openCardMenu: IssueCardActions['onOpenMenu'] = (event, issue, onEditSummary) => {
+        const { cards, index } = cardsBeside(issue);
+        const hasBefore = index > 0;
+        const hasAfter = index >= 0 && index < cards.length - 1;
+        openMenu(event, issue, {
+            moves: { top: hasBefore, up: hasBefore, down: hasAfter, bottom: hasAfter },
+            onEditSummary,
+        });
     };
 
     const saveColumns = (next: BoardColumnDto[]) => {
@@ -901,17 +892,17 @@ export function KanbanBoard({
     };
 
     // Cards are memoized, so what they receive must stay the same object while its content does.
-    const cardHandlers = useRef({ onAction: handleCardAction, onSelect: onSelectIssue });
-    cardHandlers.current = { onAction: handleCardAction, onSelect: onSelectIssue };
+    const renameIssue: IssueCardActions['onRename'] = (issue, summary) => void patchIssue(issue, { summary });
+    const cardHandlers = useRef({ onOpenMenu: openCardMenu, onRename: renameIssue, onSelect: onSelectIssue });
+    cardHandlers.current = { onOpenMenu: openCardMenu, onRename: renameIssue, onSelect: onSelectIssue };
     const selectCard = useCallback((issue: BoardIssueDto) => cardHandlers.current.onSelect(issue), []);
     const cardActions = useMemo<IssueCardActions>(
         () => ({
             metadata,
-            permissions,
-            currentUserId,
-            onAction: (issue, action) => cardHandlers.current.onAction(issue, action),
+            onOpenMenu: (...args) => cardHandlers.current.onOpenMenu(...args),
+            onRename: (...args) => cardHandlers.current.onRename(...args),
         }),
-        [metadata, permissions, currentUserId],
+        [metadata],
     );
     const layoutKey = JSON.stringify(cardLayout);
     const stableCardLayout = useMemo<typeof cardLayout>(() => JSON.parse(layoutKey), [layoutKey]);
@@ -1098,11 +1089,7 @@ export function KanbanBoard({
                 onConfirm={(moveTo) => deletingColumn && void deleteColumn(deletingColumn, moveTo)}
             />
 
-            <DeleteIssueDialog
-                issue={deletingIssue}
-                onOpenChange={(open) => !open && setDeletingIssue(null)}
-                onConfirm={() => deletingIssue && void deleteIssue(deletingIssue)}
-            />
+            {issueMenu}
 
             <Dialog open={limitColumn !== null} onOpenChange={(open) => !open && setLimitColumn(null)}>
                 <DialogContent className="max-w-sm" data-testid="column-limit-modal">

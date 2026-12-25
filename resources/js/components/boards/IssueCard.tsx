@@ -11,15 +11,15 @@ import {
     PauseCircle,
     UserRound,
 } from 'lucide-react';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, type MouseEvent, useEffect, useRef, useState } from 'react';
 import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
+import { IssueMenuButton } from '@/components/issues/IssueActionMenu';
 import { ScopedLabelBadge } from '@/components/issues/ScopedLabelBadge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
-import type { BoardIssueDto, BoardMetadata, BoardPermissions, ExtendedBoardCardLayout } from '@/types/board';
+import type { BoardIssueDto, BoardMetadata, ExtendedBoardCardLayout } from '@/types/board';
 import { dueState, formatShortDate, initials } from './boardView';
-import { type CardAction, IssueCardMenu } from './IssueCardMenu';
 
 function isSafeHttpUrl(url: string | null | undefined): url is string {
     if (!url) return false;
@@ -33,9 +33,8 @@ function isSafeHttpUrl(url: string | null | undefined): url is string {
 
 export interface IssueCardActions {
     metadata: BoardMetadata;
-    permissions: BoardPermissions;
-    currentUserId: number | null;
-    onAction: (issue: BoardIssueDto, action: CardAction) => void;
+    onOpenMenu: (event: MouseEvent<HTMLElement>, issue: BoardIssueDto, onEditSummary: () => void) => void;
+    onRename: (issue: BoardIssueDto, summary: string) => void;
 }
 
 export const IssueCard = memo(function IssueCard({
@@ -56,7 +55,6 @@ export const IssueCard = memo(function IssueCard({
     actions?: IssueCardActions;
 }) {
     const { t, locale } = useTranslation();
-    const [menuOpen, setMenuOpen] = useState(false);
     const [editing, setEditing] = useState(false);
     const [peeking, setPeeking] = useState(false);
     const [hovered, setHovered] = useState(false);
@@ -103,19 +101,18 @@ export const IssueCard = memo(function IssueCard({
         };
     }, [hovered, editing]);
 
-    const handleAction = (action: CardAction) => {
-        if (action.type === 'editSummary') {
+    const openMenu = (event: MouseEvent<HTMLElement>) => {
+        setPeeking(false);
+        actions?.onOpenMenu(event, issue, () => {
             setDraft(issue.summary);
             setEditing(true);
-            return;
-        }
-        actions?.onAction(issue, action);
+        });
     };
 
     const commitEdit = () => {
         const next = draft.trim();
         setEditing(false);
-        if (next && next !== issue.summary) actions?.onAction(issue, { type: 'rename', summary: next });
+        if (next && next !== issue.summary) actions?.onRename(issue, next);
     };
 
     const style = {
@@ -177,9 +174,11 @@ export const IssueCard = memo(function IssueCard({
             onClick={() => {
                 if (!isDragging && !editing && onSelect) onSelect(issue);
             }}
+            onContextMenu={editing || isOverlay ? undefined : openMenu}
+            data-issue-menu-row=""
             data-testid={`board-card-${issue.key}`}
             data-flagged={isFlaggedVisible || undefined}
-            className={`group/card relative rounded-lg border text-left transition-[box-shadow,background-color,border-color] cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+            className={`group/card relative rounded-lg border text-left transition-[box-shadow,background-color,border-color] cursor-pointer select-none data-[menu-open]:ring-2 data-[menu-open]:ring-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                 isFlaggedVisible ? 'bg-amber-50 dark:bg-amber-500/10' : 'bg-[var(--bg-elevated)]'
             } ${
                 isOverlay
@@ -226,23 +225,12 @@ export const IssueCard = memo(function IssueCard({
                     </p>
                 )}
                 {actions && !isOverlay && !editing && (
-                    <div
-                        className={`-mt-0.5 -mr-1 shrink-0 transition-opacity ${
-                            menuOpen
-                                ? 'opacity-100'
-                                : 'opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100 pointer-coarse:opacity-100'
-                        }`}
-                    >
-                        <IssueCardMenu
-                            issue={issue}
-                            metadata={actions.metadata}
-                            permissions={actions.permissions}
-                            currentUserId={actions.currentUserId}
-                            open={menuOpen}
-                            onOpenChange={setMenuOpen}
-                            onAction={handleAction}
-                        />
-                    </div>
+                    <IssueMenuButton
+                        issueKey={issue.key}
+                        data-testid={`board-card-menu-${issue.key}`}
+                        onOpen={openMenu}
+                        className="-mt-0.5 -mr-1 opacity-0 transition-opacity group-hover/card:opacity-100 group-focus-within/card:opacity-100 group-data-[menu-open]/card:opacity-100 pointer-coarse:opacity-100"
+                    />
                 )}
             </div>
 

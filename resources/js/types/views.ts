@@ -167,6 +167,7 @@ export interface ProjectIssuesTablePageProps extends SharedPageProps {
     canTransition: boolean;
     canDelete?: boolean;
     canLink?: boolean;
+    canManageSprints?: boolean;
     canComment?: boolean;
     canWork?: boolean;
     activeFilterLabel?: string | null;

@@ -17,7 +17,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { type TranslationKey, useTranslation } from '@/i18n';
-import type { BoardColumnDto, BoardIssueDto } from '@/types/board';
+import type { BoardColumnDto } from '@/types/board';
 
 export type StatusCategoryValue = 'to_do' | 'in_progress' | 'done';
 
@@ -199,7 +199,7 @@ export function DeleteIssueDialog({
     onOpenChange,
     onConfirm,
 }: {
-    issue: BoardIssueDto | null;
+    issue: { key: string } | null;
     onOpenChange: (open: boolean) => void;
     onConfirm: () => void;
 }) {

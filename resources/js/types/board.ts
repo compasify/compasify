@@ -208,6 +208,9 @@ export interface BoardPermissions {
     canTransition: boolean;
     canAssign: boolean;
     canDelete?: boolean;
+    canLink?: boolean;
+    canComment?: boolean;
+    canWork?: boolean;
     canManageSprints: boolean;
     canAdminister: boolean;
 }
