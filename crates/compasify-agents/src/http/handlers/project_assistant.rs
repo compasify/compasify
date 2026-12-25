@@ -1,123 +1,13 @@
 use std::collections::{HashMap, HashSet};
-#[cfg(feature = "agent-runtime")]
-use std::sync::LazyLock;
 
-#[cfg(feature = "agent-runtime")]
-use laravel::http::client::{Client, reqwest};
 use laravel::prelude::*;
 use serde::Serialize;
 use serde_json::json;
 
-#[cfg(feature = "agent-runtime")]
-use crate::config::project_assistant::local_model;
 use crate::models::{
     Issue, IssueLink, IssueLinkType, Project, ProjectPolicy, Sprint, SprintState, StatusCategory, User,
 };
 use crate::services::permissions::IssueSecurityService;
-
-#[cfg(feature = "agent-runtime")]
-static OLLAMA: LazyLock<Client> = LazyLock::new(|| {
-    Client::new().timeout(30.seconds()).configure_transport(|transport| {
-        transport
-            .no_proxy()
-            .retry(reqwest::retry::never())
-            .redirect(reqwest::redirect::Policy::none())
-    })
-});
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct DraftInput {
-    #[validate(required, max_length(4000))]
-    pub description: String,
-    #[serde(default)]
-    pub use_ai: bool,
-}
-
-#[derive(Serialize)]
-struct IssueDraft {
-    summary: String,
-    description: String,
-    generated_by_ai: bool,
-}
-
-pub async fn draft(
-    Authenticated(user): Authenticated<User>,
-    project: Project,
-    Valid(form): Valid<DraftInput>,
-) -> laravel::Result<Response> {
-    user.authorize(ProjectPolicy::browse, &project).await?;
-    user.authorize(ProjectPolicy::create_issues, &project).await?;
-    super::require_active_project(&project)?;
-    let text = form.description.trim();
-    let Some(first_line) = text.lines().next() else {
-        laravel::validation::invalid!(description => "Enter a description for the issue.");
-    };
-
-    let draft = if form.use_ai {
-        generate_draft(&user, &project, text).await?
-    } else {
-        IssueDraft {
-            summary: first_line.chars().take(255).collect(),
-            description: text.to_owned(),
-            generated_by_ai: false,
-        }
-    };
-    Ok(private_json(draft))
-}
-
-pub(super) async fn ai_enabled(user: &User, project: &Project) -> laravel::Result<bool> {
-    #[cfg(feature = "agent-runtime")]
-    {
-        if user.is_agent() || local_model().is_none() {
-            return Ok(false);
-        }
-        Ok(
-            crate::services::agent_runtime_settings::current_admission(project.id, user.id)
-                .await?
-                .is_some(),
-        )
-    }
-    #[cfg(not(feature = "agent-runtime"))]
-    {
-        let _ = (user, project);
-        Ok(false)
-    }
-}
-
-#[cfg(not(feature = "agent-runtime"))]
-async fn generate_draft(_: &User, _: &Project, _: &str) -> laravel::Result<IssueDraft> {
-    Err(laravel::abort(403))
-}
-
-#[cfg(feature = "agent-runtime")]
-async fn generate_draft(user: &User, project: &Project, text: &str) -> laravel::Result<IssueDraft> {
-    use crate::services::agent_runtime_settings::current_admission;
-    use compasify_agent_runtime::issue_draft;
-
-    laravel::abort_unless(!user.is_agent(), 403)?;
-    let fence = current_admission(project.id, user.id).await?.or_abort(403)?;
-    let model = local_model().or_abort(503)?;
-    let response = OLLAMA
-        .post("http://127.0.0.1:11434/api/generate")
-        .json(issue_draft::request_body(&model, text))
-        .await
-        .map_err(|_| laravel::abort(503))?;
-    laravel::abort_unless(response.successful(), 503)?;
-    let draft = issue_draft::decode(response.bytes()).or_abort(503)?;
-
-    // Do not hold database locks during provider I/O or return a stale preview.
-    let current = Project::find(project.id).await?.or_abort(404)?;
-    super::require_active_project(&current)?;
-    user.authorize(ProjectPolicy::browse, &current).await?;
-    user.authorize(ProjectPolicy::create_issues, &current).await?;
-    laravel::abort_unless(current_admission(current.id, user.id).await? == Some(fence), 403)?;
-    Ok(IssueDraft {
-        summary: draft.summary,
-        description: draft.description,
-        generated_by_ai: true,
-    })
-}
 
 #[derive(Serialize)]
 pub(super) struct SprintOption {

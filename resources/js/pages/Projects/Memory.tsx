@@ -51,8 +51,6 @@ interface Props {
     canEdit: boolean;
     canDelete: boolean;
     canPropose: boolean;
-    canCreate: boolean;
-    aiEnabled: boolean;
     sprints: SprintOption[];
     search: string;
     page: number;
@@ -70,8 +68,6 @@ export default function ProjectMemory({
     canEdit,
     canDelete,
     canPropose,
-    canCreate,
-    aiEnabled,
     sprints,
     search,
     page,
@@ -107,14 +103,7 @@ export default function ProjectMemory({
             <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-end gap-2 empty:hidden">
                     {(memories.length > 0 || search) && <MemorySearch path={path} search={search} />}
-                    <MemoryActions
-                        key={project.id}
-                        projectId={project.id}
-                        canPropose={canPropose}
-                        canCreate={canCreate}
-                        aiEnabled={aiEnabled}
-                        sprints={sprints}
-                    />
+                    <MemoryActions key={project.id} projectId={project.id} canPropose={canPropose} sprints={sprints} />
                 </div>
 
                 {memories.length > 0 ? (

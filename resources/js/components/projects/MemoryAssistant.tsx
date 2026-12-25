@@ -1,23 +1,15 @@
 import { Link, useForm } from '@inertiajs/react';
-import { ChevronDown, ChartNoAxesColumn, FilePlus2, Plus, Sparkles } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { ChartNoAxesColumn, Plus } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { SettingsField, SettingsNote } from '@/components/settings/SettingsPrimitives';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
-import { openIssueCreate } from '@/layouts/AppShell';
-import { buildJsonHeaders } from '@/lib/http';
 
 export interface SprintOption {
     id: number;
@@ -43,60 +35,26 @@ interface Summary {
 export function MemoryActions({
     projectId,
     canPropose,
-    canCreate,
-    aiEnabled,
     sprints,
 }: {
     projectId: number;
     canPropose: boolean;
-    canCreate: boolean;
-    aiEnabled: boolean;
     sprints: SprintOption[];
 }) {
     const { t } = useTranslation();
-    const [open, setOpen] = useState<'decision' | 'draft' | 'sprint' | null>(null);
+    const [open, setOpen] = useState<'decision' | 'sprint' | null>(null);
     const path = `/projects/${projectId}/memory`;
-    const dialog = (name: 'decision' | 'draft' | 'sprint') => ({
+    const dialog = (name: 'decision' | 'sprint') => ({
         open: open === name,
         onOpenChange: (next: boolean) => setOpen(next ? name : null),
     });
-    const tools = [
-        ...(canCreate ? [{ id: 'draft' as const, icon: FilePlus2 }] : []),
-        ...(sprints.length > 0 ? [{ id: 'sprint' as const, icon: ChartNoAxesColumn }] : []),
-    ];
-
     return (
         <>
-            {tools.length === 1 &&
-                tools.map(({ id, icon: Icon }) => (
-                    <Button key={id} type="button" size="sm" variant="outline" onClick={() => setOpen(id)}>
-                        <Icon className="size-4" />
-                        {t(`projectMemory.${id}.open`)}
-                    </Button>
-                ))}
-            {tools.length > 1 && (
-                <DropdownMenu modal={false}>
-                    <DropdownMenuTrigger asChild>
-                        <Button type="button" size="sm" variant="outline">
-                            <Sparkles className="size-4" />
-                            {t('projectMemory.assistant')}
-                            <ChevronDown className="size-3.5" />
-                        </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-72">
-                        {tools.map(({ id, icon: Icon }) => (
-                            <DropdownMenuItem key={id} className="items-start gap-3" onSelect={() => setOpen(id)}>
-                                <Icon className="mt-0.5 size-4 shrink-0 text-[var(--text-muted)]" />
-                                <span className="min-w-0">
-                                    <span className="block font-medium">{t(`projectMemory.${id}.open`)}</span>
-                                    <span className="block text-xs text-[var(--text-muted)]">
-                                        {t(`projectMemory.${id}.openHint`)}
-                                    </span>
-                                </span>
-                            </DropdownMenuItem>
-                        ))}
-                    </DropdownMenuContent>
-                </DropdownMenu>
+            {sprints.length > 0 && (
+                <Button type="button" size="sm" variant="outline" onClick={() => setOpen('sprint')}>
+                    <ChartNoAxesColumn className="size-4" />
+                    {t('projectMemory.sprint.open')}
+                </Button>
             )}
             {canPropose && (
                 <Button type="button" size="sm" onClick={() => setOpen('decision')}>
@@ -106,7 +64,6 @@ export function MemoryActions({
             )}
 
             {canPropose && <DecisionDialog path={path} {...dialog('decision')} />}
-            {canCreate && <DraftDialog path={path} projectId={projectId} aiEnabled={aiEnabled} {...dialog('draft')} />}
             {sprints.length > 0 && <SprintDialog path={path} sprints={sprints} {...dialog('sprint')} />}
         </>
     );
@@ -216,134 +173,6 @@ function DecisionDialog({ path, open, onOpenChange }: DialogState & { path: stri
 
 export function DialogButtons({ children }: { children: React.ReactNode }) {
     return <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">{children}</div>;
-}
-
-function DraftDialog({
-    path,
-    projectId,
-    aiEnabled,
-    open,
-    onOpenChange,
-}: DialogState & {
-    path: string;
-    projectId: number;
-    aiEnabled: boolean;
-}) {
-    const { t } = useTranslation();
-    const [description, setDescription] = useState('');
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState(false);
-    const pending = useRef<AbortController | null>(null);
-    const descriptionRevision = useRef(0);
-    useEffect(() => () => pending.current?.abort(), []);
-
-    function changeOpen(next: boolean) {
-        if (!next) {
-            pending.current?.abort();
-            pending.current = null;
-            setBusy(false);
-            setError(false);
-        }
-        onOpenChange(next);
-    }
-
-    async function prepare(useAi: boolean) {
-        if (pending.current) return;
-        const controller = new AbortController();
-        const revision = descriptionRevision.current;
-        pending.current = controller;
-        setBusy(true);
-        setError(false);
-        try {
-            const response = await fetch(`${path}/issue-draft`, {
-                method: 'POST',
-                signal: controller.signal,
-                headers: buildJsonHeaders(),
-                body: JSON.stringify({ description, use_ai: useAi }),
-            });
-            if (!response.ok) throw new Error('Issue draft request failed');
-            const data: { summary: string; description: string } = await response.json();
-            if (controller.signal.aborted) return;
-            onOpenChange(false);
-            openIssueCreate({
-                projectId,
-                lockProject: true,
-                summary: data.summary,
-                description_json: {
-                    type: 'doc',
-                    content: data.description.split(/\r?\n/).map((line) => ({
-                        type: 'paragraph',
-                        ...(line ? { content: [{ type: 'text', text: line }] } : {}),
-                    })),
-                },
-                redirect_back: true,
-                onCreated: () => {
-                    if (descriptionRevision.current === revision) setDescription('');
-                },
-            });
-        } catch {
-            if (!controller.signal.aborted) setError(true);
-        } finally {
-            if (!controller.signal.aborted) {
-                pending.current = null;
-                setBusy(false);
-            }
-        }
-    }
-
-    return (
-        <Dialog open={open} onOpenChange={changeOpen}>
-            <DialogContent className="sm:max-w-lg">
-                <DialogHeader>
-                    <DialogTitle>{t('projectMemory.draft.title')}</DialogTitle>
-                    <DialogDescription>
-                        {t(aiEnabled ? 'projectMemory.draft.aiHint' : 'projectMemory.draft.manualHint')}
-                    </DialogDescription>
-                </DialogHeader>
-                <div className="space-y-4" aria-busy={busy}>
-                    <SettingsField
-                        id="memory-draft"
-                        label={t('projectMemory.draft.description')}
-                        error={error ? t('projectMemory.draft.error') : undefined}
-                    >
-                        <Textarea
-                            id="memory-draft"
-                            rows={7}
-                            maxLength={4000}
-                            value={description}
-                            disabled={busy}
-                            onChange={(event) => {
-                                descriptionRevision.current += 1;
-                                setDescription(event.target.value);
-                            }}
-                        />
-                    </SettingsField>
-                    <DialogButtons>
-                        {aiEnabled && (
-                            <Button
-                                type="button"
-                                variant="outline"
-                                disabled={busy || !description.trim()}
-                                onClick={() => void prepare(false)}
-                            >
-                                {t('projectMemory.draft.useAsWritten')}
-                            </Button>
-                        )}
-                        <Button
-                            type="button"
-                            disabled={busy || !description.trim()}
-                            onClick={() => void prepare(aiEnabled)}
-                        >
-                            {aiEnabled && <Sparkles className="size-4" />}
-                            {busy
-                                ? t('common.loading')
-                                : t(aiEnabled ? 'projectMemory.draft.prepareWithAi' : 'projectMemory.draft.prepare')}
-                        </Button>
-                    </DialogButtons>
-                </div>
-            </DialogContent>
-        </Dialog>
-    );
 }
 
 function SprintDialog({ path, sprints, open, onOpenChange }: DialogState & { path: string; sprints: SprintOption[] }) {

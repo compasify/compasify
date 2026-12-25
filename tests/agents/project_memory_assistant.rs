@@ -4,7 +4,7 @@ use app::models::{
     IssueSecurityScheme, IssueType, OrgRole, OrganizationMember, PersonalApiToken, Project, ProjectMemory, ProjectRole,
     ProjectRoleAssignment, SecurityMemberType, Sprint, SprintState, Status, StatusCategory, SubjectType, User,
 };
-use laravel::http::client::{self, Attachment};
+use laravel::http::client::Attachment;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -434,7 +434,6 @@ async fn archived_project_memory_is_read_only(app: Application) -> laravel::Resu
         .equals("canEdit", false)
         .equals("canDelete", false)
         .equals("canPropose", false)
-        .equals("canCreate", false)
         .equals("total", 3);
     let shared_source = format!("doc:{shared_page}");
     let shared_url = format!("{docs_path}/{shared_page}");
@@ -496,11 +495,6 @@ async fn archived_project_memory_is_read_only(app: Application) -> laravel::Resu
     app.post(&path)
         .acting_as(&member)
         .json(proposal)
-        .await
-        .assert_status(422);
-    app.post(format!("{path}/issue-draft"))
-        .acting_as(&member)
-        .json(json!({"description":"Draft"}))
         .await
         .assert_status(422);
     app.assert_database_has(
@@ -617,169 +611,5 @@ async fn sprint_summary_counts_only_visible_work_and_visible_blockers(app: Appli
         .find(|risk| risk["key"] == target.key)
         .unwrap();
     assert_eq!(blocked["blockers"], json!([[blocker.id, blocker.key]]));
-    Ok(())
-}
-
-#[laravel::test(app = app::testing::create)]
-async fn draft_is_a_preview_and_the_normal_issue_form_commits_it(app: Application) -> laravel::Result<()> {
-    let (owner, _member, project) = workspace(&app).await?;
-    let path = format!("/projects/{}/memory/issue-draft", project.id);
-    let description = "Update the runbook\nInclude a rollback procedure.";
-    let body = json!({"description":description});
-    let outsider = User::factory().create().await?;
-    app.post(&path)
-        .acting_as(&outsider)
-        .json(body.clone())
-        .await
-        .assert_not_found();
-    app.post(&path)
-        .acting_as(&owner)
-        .json(json!({"description":" "}))
-        .await
-        .assert_status(422);
-    let draft: Value = app.post(&path).acting_as(&owner).json(body).await.assert_ok().json();
-    assert_eq!(draft["summary"], "Update the runbook");
-    assert_eq!(draft["description"], description);
-    assert_eq!(draft["generated_by_ai"], false);
-    app.assert_database_count("issues", 0).await;
-
-    let task =
-        IssueType::first_where(IssueType::organization_id.eq(project.organization_id) & IssueType::slug.eq("task"))
-            .await?
-            .unwrap();
-    let doc =
-        json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":draft["description"]}]}]});
-    app.post(format!("/projects/{}/issues", project.id))
-        .acting_as(&owner)
-        .json(json!({"issue_type_id":task.id,"summary":draft["summary"],"description_json":doc}))
-        .await
-        .assert_created();
-    app.assert_database_has(
-        "issues",
-        json!({"project_id":project.id,"summary":"Update the runbook"}),
-    )
-    .await;
-    Ok(())
-}
-
-fn configured_assistant() -> Application {
-    app::testing::configure()
-        .with_env("COMPASIFY_OLLAMA_MODEL", "local-test-model")
-        .create()
-}
-
-#[cfg(feature = "agent-runtime")]
-#[laravel::test(app = configured_assistant)]
-async fn assistant_only_sends_the_description_on_explicit_ai_request(app: Application) -> laravel::Result<()> {
-    let (owner, member, project) = workspace(&app).await?;
-    issue(&app, &owner, &project, "Unrelated issue content").await?;
-    let http = client::fake().with(
-        "http://127.0.0.1:11434/api/generate",
-        client::sequence()
-            .push(json!({"done":true,"response":json!({"summary":"Confirm rollout","description":"Check the rollout results."}).to_string()}))
-            .push(json!({"done":true,"response":"not JSON"})),
-    );
-    let path = format!("/projects/{}/memory/issue-draft", project.id);
-    app.post(&path)
-        .acting_as(&member)
-        .json(json!({"description":"Check the rollout"}))
-        .await
-        .assert_ok();
-    http.assert_nothing_sent();
-
-    let input = json!({"description":"Check the rollout","use_ai":true});
-    let draft: Value = app
-        .post(&path)
-        .acting_as(&member)
-        .json(input.clone())
-        .await
-        .assert_ok()
-        .json();
-    assert_eq!(draft["summary"], "Confirm rollout");
-    assert_eq!(draft["generated_by_ai"], true);
-    http.assert_sent(|request| {
-        request.url() == "http://127.0.0.1:11434/api/generate"
-            && request.data()["model"] == "local-test-model"
-            && request.data()["prompt"] == "Check the rollout"
-            && !request.data().to_string().contains("Unrelated issue content")
-    });
-    app.post(&path).acting_as(&member).json(input).await.assert_status(503);
-    app.assert_database_count("issues", 1).await;
-    Ok(())
-}
-
-#[laravel::test(app = configured_assistant)]
-async fn ai_drafting_requires_runtime_and_both_preferences_while_manual_drafts_stay_open(
-    app: Application,
-) -> laravel::Result<()> {
-    let (owner, member, project) = workspace(&app).await?;
-    let http = client::fake();
-    let memory = format!("/projects/{}/memory", project.id);
-    let draft = format!("{memory}/issue-draft");
-    let input = json!({"description":"Manual work","use_ai":true});
-    let manual = json!({"description":"Manual work","use_ai":false});
-    #[cfg(feature = "agent-runtime")]
-    {
-        app.get(&memory)
-            .acting_as(&member)
-            .await
-            .assert_inertia()
-            .equals("aiEnabled", true);
-        let settings = format!("/projects/{}/settings/agent-runtime", project.id);
-        app.patch(&settings)
-            .acting_as(&owner)
-            .json(json!({"enabled":false}))
-            .await
-            .assert_redirect();
-        app.get(&memory)
-            .acting_as(&member)
-            .await
-            .assert_inertia()
-            .equals("aiEnabled", false);
-        app.post(&draft)
-            .acting_as(&member)
-            .json(input.clone())
-            .await
-            .assert_status(403);
-        app.post(&draft)
-            .acting_as(&member)
-            .json(manual.clone())
-            .await
-            .assert_ok();
-        app.patch(&settings)
-            .acting_as(&owner)
-            .json(json!({"enabled":true}))
-            .await
-            .assert_redirect();
-        app.patch("/profile/agent-runtime")
-            .acting_as(&member)
-            .json(json!({"enabled":false}))
-            .await
-            .assert_redirect();
-        app.get(&memory)
-            .acting_as(&owner)
-            .await
-            .assert_inertia()
-            .equals("aiEnabled", true);
-    }
-    #[cfg(not(feature = "agent-runtime"))]
-    let _ = owner;
-    app.get(&memory)
-        .acting_as(&member)
-        .await
-        .assert_inertia()
-        .equals("aiEnabled", false);
-    app.post(&draft).acting_as(&member).json(input).await.assert_status(403);
-    let preview: Value = app
-        .post(&draft)
-        .acting_as(&member)
-        .json(manual)
-        .await
-        .assert_ok()
-        .json();
-    assert_eq!(preview["summary"], "Manual work");
-    assert_eq!(preview["generated_by_ai"], false);
-    http.assert_nothing_sent();
-    app.assert_database_count("issues", 0).await;
     Ok(())
 }

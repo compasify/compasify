@@ -1176,22 +1176,8 @@ export const en = {
             documentHint: 'The number in the document address.',
             submit: 'Save for review',
         },
-        assistant: 'Assistant',
-        draft: {
-            open: 'Draft an issue',
-            openHint: 'Turn a description into a new issue',
-            title: 'Draft an issue from a description',
-            aiHint: 'AI sends your description to the Ollama service on this server. Review the draft before saving.',
-            manualHint: 'AI is off. The first line becomes the title and the full text goes into the issue form.',
-            description: 'Work description',
-            prepare: 'Prepare draft',
-            prepareWithAi: 'Prepare draft with AI',
-            useAsWritten: 'Use text as written',
-            error: 'Could not prepare the draft. Try again or use your text as written.',
-        },
         sprint: {
             open: 'Sprint summary',
-            openHint: 'Progress and risks of a sprint',
             title: 'Sprint summary and risks',
             description: 'Based on current sprint membership and the issues you can view.',
             choose: 'Sprint',
@@ -1327,9 +1313,9 @@ export const en = {
         title: 'Agent Runtime',
         enable: 'Enable Agent Runtime',
         projectDescription:
-            'Turning this off blocks agent runs and AI issue drafting in Project Memory for everyone in this project. Standard workflows and history are unchanged.',
+            'Turning this off blocks agent runs for everyone in this project. Standard workflows and history are unchanged.',
         userDescription:
-            'Turning this off disables AI issue drafting in Project Memory for you and blocks runs for agents you sponsor across all projects. Each project can also disable Agent Runtime.',
+            'Turning this off blocks runs for agents you sponsor across all projects. Each project can also disable Agent Runtime.',
     },
     projects: {
         title: 'Projects',

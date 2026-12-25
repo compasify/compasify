@@ -50,8 +50,6 @@ it('renders legacy prototype names as source text and links verified sources', (
             canEdit={false}
             canDelete={false}
             canPropose={false}
-            canCreate={false}
-            aiEnabled={false}
             sprints={[]}
             search=""
             page={1}

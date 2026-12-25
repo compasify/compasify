@@ -322,8 +322,6 @@ pub async fn index(
     let can_approve = editable && user.can(ProjectPolicy::approve_memories, &project).await?;
     let can_edit = editable && user.can(ProjectPolicy::edit_memories, &project).await?;
     let can_delete = editable && user.can(ProjectPolicy::delete_memories, &project).await?;
-    let can_create = editable && user.can(ProjectPolicy::create_issues, &project).await?;
-    let ai_enabled = can_create && assistant::ai_enabled(&user, &project).await?;
     let sprints = assistant::sprint_options(&project).await?;
     Ok(inertia::render(
         "Projects/Memory",
@@ -335,8 +333,6 @@ pub async fn index(
             "canEdit" => can_edit,
             "canDelete" => can_delete,
             "canPropose" => can_propose,
-            "canCreate" => can_create,
-            "aiEnabled" => ai_enabled,
             "sprints" => sprints,
             "search" => search.to_owned(),
             "page" => filters.page,

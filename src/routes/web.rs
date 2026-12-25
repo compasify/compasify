@@ -1684,12 +1684,6 @@ pub fn routes(route: &mut Router) {
                 project_memories::show_source_issue,
             );
             route.post("/projects/{project}/memory", project_memories::store_decision);
-            route
-                .post(
-                    "/projects/{project}/memory/issue-draft",
-                    project_memories::assistant::draft,
-                )
-                .middleware(Throttle::per_minute(10).bucket("project-issue-draft"));
             route.get(
                 "/projects/{project}/memory/sprints/{sprint}",
                 project_memories::assistant::sprint_summary,

@@ -1,17 +1,10 @@
-# Project Memory and issue drafts
+# Project Memory
 
 - A decision requires a readable source inside the same project: `issue:PROJ-42` or `doc:123` (a native project document ID). The API also accepts `issue:123`, where `123` is the issue's internal ID. A key submitted with a new proposal resolves to the issue currently using it in that project; the proposal stores the issue ID. Issue source links use the project and issue IDs, independent of the workspace selected in the browser.
 - Everyone who can open the project reads every entry, including pending and rejected ones, whatever source it cites. The link to the source appears only for people who can open that issue or document. An old reference by issue key (`issue:KEY`) stays plain text, because a key cannot prove which issue was cited.
 - Four project permissions apply: `create_memories`, `edit_memories`, `delete_memories` and `approve_memories` (approve, reject, pin). A new or edited entry is pending; anyone with `approve_memories` may approve it, including its author. Agents and the API read only approved, unexpired entries. Deleting hides the entry everywhere and keeps the row and its revisions. Archived projects stay readable but take no changes.
 - Over MCP, sponsored agents and personal keys use `context`, `memories` (both `read:projects`) and `propose_memory` (`write:projects`). Personal keys also have `update_memory`, `delete_memory` and `approve_memory`; the last two are off until the key's owner turns them on. Nothing is recorded automatically.
 - `POST /api/v1/projects/{project}/memories` accepts an `Idempotency-Key` with JSON or URL-encoded bodies. Replaying a successful proposal checks both the submitted reference and the source recorded in the cached proposal. A cached proposal that stores an issue key without its ID cannot be replayed.
-- A draft from Project Memory opens the normal create-issue form locked to the original project. If that project is absent from the current workspace's create metadata, the form cannot submit. Creating the issue still uses the normal project permission, validation, and issue lifecycle.
 - Sprint summaries count visible, non-archived issues currently in the sprint. Open sprints report risks based on current data, including visible unfinished blockers in the same project. Closed sprints show current counts without risk warnings; the summary does not reconstruct historical membership.
 
 Agent runs (REST and MCP) read any approved entry of their project. Listing a run's document reads still depends on access to those documents.
-
-## Optional Ollama service
-
-AI drafting requires the `agent-runtime` build feature, both project and user preferences enabled, and an explicit request from a human who can create issues. Disabling either preference hides and blocks AI drafts. Manual drafts, decisions and sprint summaries remain available under their usual permissions. This preview is separate from autonomous runner bindings and never creates an issue.
-
-Set `COMPASIFY_OLLAMA_MODEL` to an installed model to offer AI drafting. Compasify submits the entered description and drafting instructions to `http://127.0.0.1:11434/api/generate` without system proxies or redirects. It does not include saved issue or document context. Compasify cannot verify what the configured Ollama service does with a prompt. For local-only processing, run Ollama with `OLLAMA_NO_CLOUD=1` and use an installed local model. Using the original text does not call Ollama.

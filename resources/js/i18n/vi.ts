@@ -1178,22 +1178,8 @@ export const vi: TranslationDict = {
             documentHint: 'Là số trong địa chỉ của tài liệu.',
             submit: 'Lưu để duyệt',
         },
-        assistant: 'Trợ lý',
-        draft: {
-            open: 'Soạn công việc',
-            openHint: 'Tạo công việc mới từ một đoạn mô tả',
-            title: 'Soạn công việc từ mô tả',
-            aiHint: 'AI gửi mô tả đến dịch vụ Ollama trên máy chủ này. Hãy kiểm tra bản nháp trước khi lưu.',
-            manualHint: 'AI đang tắt. Dòng đầu sẽ làm tiêu đề, toàn bộ nội dung được đưa vào biểu mẫu công việc.',
-            description: 'Mô tả công việc',
-            prepare: 'Soạn bản nháp',
-            prepareWithAi: 'Soạn bằng AI',
-            useAsWritten: 'Dùng nguyên văn',
-            error: 'Không thể soạn bản nháp. Hãy thử lại hoặc dùng nguyên văn mô tả.',
-        },
         sprint: {
             open: 'Tóm tắt sprint',
-            openHint: 'Tiến độ và rủi ro của một sprint',
             title: 'Tóm tắt sprint và rủi ro',
             description: 'Dựa trên các công việc bạn có quyền xem hiện đang thuộc sprint.',
             choose: 'Sprint',
@@ -1330,9 +1316,9 @@ export const vi: TranslationDict = {
         title: 'Agent Runtime',
         enable: 'Bật Agent Runtime',
         projectDescription:
-            'Khi tắt, cả dự án sẽ không thể chạy agent hoặc dùng AI để soạn nháp công việc trong Bộ nhớ dự án. Quy trình thông thường và lịch sử không thay đổi.',
+            'Khi tắt, cả dự án sẽ không thể chạy agent. Quy trình thông thường và lịch sử không thay đổi.',
         userDescription:
-            'Khi tắt, bạn không thể dùng AI để soạn nháp công việc trong Bộ nhớ dự án. Các agent bạn bảo trợ cũng không thể chạy ở bất kỳ dự án nào. Mỗi dự án vẫn có thể tắt Agent Runtime riêng.',
+            'Khi tắt, các agent bạn bảo trợ không thể chạy ở bất kỳ dự án nào. Mỗi dự án vẫn có thể tắt Agent Runtime riêng.',
     },
     projects: {
         title: 'Dự án',

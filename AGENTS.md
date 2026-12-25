@@ -12,6 +12,14 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - **Auto-record new or extending decisions**: When a chat/coding change introduces a durable new decision not yet in `DECISIONS.md`, or extends an existing decision in the same direction without conflict, append a one-line entry automatically without asking the user. Skip trivial edits, formatting, or routine refactors that establish no durable rule.
 - **Format**: Keep every entry in `DECISIONS.md` to a single line. Create `decisions/D-NNN-slug.md` and link it from that line only when deeper rationale, specs, or examples are needed.
 
+## Project Memory (Compasify MCP)
+
+Project memory holds this project's basic principles in short form. It supplements this file, `DESIGN.md`, `DECISIONS.md` and the docs, and never replaces them.
+
+- **Read both**: When the `compasify` MCP server is connected, call `memories` for the PROJ project (find its ID with `projects`) before substantial work, and still read the files above.
+- **Repository files win**: If an entry disagrees with them, follow the files and tell the user which entry is out of date.
+- **Keep it short**: Propose an entry only for a basic principle that people or agents need outside the repository. Details stay in the files.
+
 ## UI Design System (`DESIGN.md`)
 
 `DESIGN.md` is the living reference for Compasify's design tokens, layouts, UI primitives, and generalized UI refinements.
