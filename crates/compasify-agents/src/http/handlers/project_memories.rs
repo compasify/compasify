@@ -9,14 +9,14 @@ use laravel::pagination::Paginator;
 use laravel::prelude::*;
 use laravel::validation::{Valid, invalid};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::http::guards::TokenScopeContext;
 use crate::models::{Issue, IssuePolicy, MemoryRevision, Project, ProjectMemory, ProjectPolicy, User};
 use crate::services::audit_logger::AuditLogger;
 use crate::services::docs;
 use crate::services::project_memory_sources::{
-    ResolvedSource, SourceScopes, is_internal_source, resolve_proposed_source, visible_source, visible_sources,
+    SourceScopes, is_internal_source, resolve_proposed_source, visible_source, visible_sources,
 };
 
 #[path = "project_assistant.rs"]
@@ -55,6 +55,20 @@ pub struct Review {
 
 #[laravel::input]
 #[validate(authenticated)]
+pub struct Edit {
+    #[validate(required, max_length(8000))]
+    pub content: String,
+    pub expected_version: Option<i32>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct Approval {
+    pub expected_version: i32,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
 pub struct Decision {
     #[validate(required, max_length(8000))]
     pub content: String,
@@ -81,7 +95,7 @@ pub async fn authorize_proposal(
         .or_abort(404)?;
     let project = Project::find_or_fail(id).await?;
     user.authorize(ProjectPolicy::browse, &project).await?;
-    user.authorize(ProjectPolicy::edit_issues, &project).await?;
+    user.authorize(ProjectPolicy::create_memories, &project).await?;
     require_active_project(&project)?;
     request.load_input().await?;
     // The generic middleware cannot hash multipart contents, only their length.
@@ -155,7 +169,7 @@ pub async fn store_decision(
     Valid(form): Valid<Decision>,
 ) -> laravel::Result<Redirect> {
     user.authorize(ProjectPolicy::browse, &project).await?;
-    user.authorize(ProjectPolicy::edit_issues, &project).await?;
+    user.authorize(ProjectPolicy::create_memories, &project).await?;
     save_proposal(
         &user,
         &project,
@@ -248,13 +262,11 @@ pub async fn published(
     Authenticated(user): Authenticated<User>,
     project: Project,
     Query(filters): Query<MemorySearch>,
-    request: Request,
 ) -> laravel::Result<Response> {
     user.authorize(ProjectPolicy::browse, &project).await?;
     let search = filters.q.as_deref().unwrap_or_default().trim();
-    let query = matching_entries(&project, false, None, false, search);
-    let sources = visible_sources(&user, &project, &query, source_scopes(&request, &user).await?).await?;
-    let items = entries(query, (filters.page, 100), &sources).await?.into_items();
+    let query = published_entries(&project, search);
+    let items = entries(query, (filters.page, 100)).await?.into_items();
     Ok(Json(items)
         .into_response()
         .with_header("cache-control", "private, no-store"))
@@ -272,9 +284,8 @@ pub async fn context(
     } else {
         Vec::new()
     };
-    let query = matching_entries(&project, false, None, true, "");
-    let sources = visible_sources(&user, &project, &query, scopes).await?;
-    let pins = entries(query, (1, 100), &sources).await?;
+    let query = published_entries(&project, "").filter(ProjectMemory::pinned.eq(true));
+    let pins = entries(query, (1, 100)).await?;
     let total = pins.total();
     let memories = pins.into_items();
     let truncated = total > memories.len() as u64;
@@ -291,27 +302,26 @@ pub async fn index(
     Query(filters): Query<MemorySearch>,
 ) -> laravel::Result<Response> {
     user.authorize(ProjectPolicy::browse, &project).await?;
-    let review = user.can(ProjectPolicy::administer, &project).await?;
     let search = filters.q.as_deref().unwrap_or_default().trim();
-    let query = matching_entries(&project, review, Some(user.id), false, search);
-    let sources = visible_sources(&user, &project, &query, SourceScopes::all()).await?;
-    let results = entries(query, (filters.page, 25), &sources).await?;
+    let results = entries(matching_entries(&project, search), (filters.page, 25)).await?;
     let last_page = results.last_page().max(1);
     if filters.page > last_page {
         return Ok(Redirect::to(memory_url(project.id, search, last_page)).into_response());
     }
     let total = results.total();
     let memories = results.into_items();
-    let source_links: HashMap<_, _> = memories
-        .iter()
-        .filter_map(|memory| {
-            sources
-                .get(&memory.source_ref)
-                .map(|source| (memory.source_ref.clone(), source.url.clone()))
-        })
+    // Everyone in the project reads every entry; only the link to its source depends on the viewer.
+    let cited: Vec<String> = memories.iter().map(|memory| memory.source_ref.clone()).collect();
+    let source_links: HashMap<_, _> = visible_sources(&user, &project, &cited)
+        .await?
+        .into_iter()
+        .map(|(reference, source)| (reference, source.url))
         .collect();
     let editable = !project.is_archived();
-    let can_propose = editable && user.can(ProjectPolicy::edit_issues, &project).await?;
+    let can_propose = editable && user.can(ProjectPolicy::create_memories, &project).await?;
+    let can_approve = editable && user.can(ProjectPolicy::approve_memories, &project).await?;
+    let can_edit = editable && user.can(ProjectPolicy::edit_memories, &project).await?;
+    let can_delete = editable && user.can(ProjectPolicy::delete_memories, &project).await?;
     let can_create = editable && user.can(ProjectPolicy::create_issues, &project).await?;
     let ai_enabled = can_create && assistant::ai_enabled(&user, &project).await?;
     let sprints = assistant::sprint_options(&project).await?;
@@ -321,12 +331,13 @@ pub async fn index(
             "project" => project,
             "memories" => memories,
             "sourceLinks" => source_links,
-            "canReview" => editable && review,
+            "canApprove" => can_approve,
+            "canEdit" => can_edit,
+            "canDelete" => can_delete,
             "canPropose" => can_propose,
             "canCreate" => can_create,
             "aiEnabled" => ai_enabled,
             "sprints" => sprints,
-            "viewerId" => user.id,
             "search" => search.to_owned(),
             "page" => filters.page,
             "lastPage" => last_page,
@@ -354,54 +365,35 @@ fn memory_url(project_id: u64, search: &str, page: u64) -> String {
     path
 }
 
-fn matching_entries(
-    project: &Project,
-    review: bool,
-    own_decisions: Option<u64>,
-    pinned: bool,
-    search: &str,
-) -> db::Builder<ProjectMemory> {
-    let mut query = ProjectMemory::query().filter(ProjectMemory::project_id.eq(project.id));
-    if !review {
-        let approved = ProjectMemory::state.eq("approved")
-            & (ProjectMemory::expires_at.is_null() | ProjectMemory::expires_at.gt(laravel::now()));
-        let visible_state = if let Some(user_id) = own_decisions {
-            approved | (ProjectMemory::author_id.eq(user_id) & ProjectMemory::category.eq("decision"))
-        } else {
-            approved
-        };
-        query = query.filter(visible_state);
+fn matching_entries(project: &Project, search: &str) -> db::Builder<ProjectMemory> {
+    let query =
+        ProjectMemory::query().filter(ProjectMemory::project_id.eq(project.id) & ProjectMemory::state.ne("revoked"));
+    if search.is_empty() {
+        return query;
     }
-    if pinned {
-        query = query.filter(ProjectMemory::pinned.eq(true));
-    }
-    if !search.is_empty() {
-        // The search box matches literal substrings, including SQL pattern characters.
-        let text = search.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
-        let pattern = format!("%{text}%");
-        query = query.filter(
-            ProjectMemory::content.like(&pattern)
-                | ProjectMemory::source_ref.like(&pattern)
-                | ProjectMemory::category.like(&pattern)
-                | ProjectMemory::state.like(&pattern),
-        );
-    }
-    query
+    // The search box matches literal substrings, including SQL pattern characters.
+    let text = search.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    let pattern = format!("%{text}%");
+    query.filter(
+        ProjectMemory::content.like(&pattern)
+            | ProjectMemory::source_ref.like(&pattern)
+            | ProjectMemory::category.like(&pattern)
+            | ProjectMemory::state.like(&pattern),
+    )
+}
+
+fn published_entries(project: &Project, search: &str) -> db::Builder<ProjectMemory> {
+    matching_entries(project, search).filter(
+        ProjectMemory::state.eq("approved")
+            & (ProjectMemory::expires_at.is_null() | ProjectMemory::expires_at.gt(laravel::now())),
+    )
 }
 
 async fn entries(
     query: db::Builder<ProjectMemory>,
     (page, per_page): (u64, u64),
-    sources: &HashMap<String, ResolvedSource>,
 ) -> laravel::Result<Paginator<ProjectMemory>> {
-    let legacy_source = !(ProjectMemory::source_ref.like("issue:%") | ProjectMemory::source_ref.like("doc:%"));
-    // Use one parameter so projects with many visible sources do not hit the driver's bind limit.
-    let allowed = json!(sources.keys().collect::<Vec<_>>()).to_string();
     query
-        .filter(
-            legacy_source
-                | db::raw!("source_ref IN (SELECT value FROM jsonb_array_elements_text(CAST({allowed} AS jsonb)))"),
-        )
         .order_by(ProjectMemory::updated_at.desc())
         .order_by(ProjectMemory::id.desc())
         .paginate(per_page)
@@ -451,9 +443,75 @@ pub async fn update(
     Query(filters): Query<MemorySearch>,
     Valid(form): Valid<Review>,
 ) -> laravel::Result<Response> {
-    user.authorize(ProjectPolicy::browse, &project).await?;
-    user.authorize(ProjectPolicy::administer, &project).await?;
-    let id = form.memory_id as i64;
+    let action = match form.action.as_str() {
+        "approve" => Change::Approve,
+        "reject" => Change::Reject,
+        "pin" => Change::Pin(true),
+        "unpin" => Change::Pin(false),
+        "edit" => Change::Edit(form.content.unwrap_or_default()),
+        "delete" => Change::Delete,
+        _ => return Err(laravel::abort(403)),
+    };
+    change_entry(&user, &project, form.memory_id, Some(form.expected_version), action).await?;
+    let search = filters.q.as_deref().unwrap_or_default().trim();
+    Ok(Redirect::to(memory_url(project.id, search, filters.page)).into_response())
+}
+
+pub async fn update_entry(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    project_memory: ProjectMemory,
+    Valid(form): Valid<Edit>,
+) -> laravel::Result<Json<ProjectMemory>> {
+    let action = Change::Edit(form.content);
+    let memory = change_entry(&user, &project, project_memory.id, form.expected_version, action).await?;
+    Ok(Json(memory))
+}
+
+pub async fn destroy_entry(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    project_memory: ProjectMemory,
+) -> laravel::Result<Json<Value>> {
+    let memory = change_entry(&user, &project, project_memory.id, None, Change::Delete).await?;
+    Ok(Json(json!({ "deleted": true, "id": memory.id })))
+}
+
+pub async fn approve_entry(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    project_memory: ProjectMemory,
+    Valid(form): Valid<Approval>,
+) -> laravel::Result<Json<ProjectMemory>> {
+    let expected = Some(form.expected_version);
+    let memory = change_entry(&user, &project, project_memory.id, expected, Change::Approve).await?;
+    Ok(Json(memory))
+}
+
+enum Change {
+    Approve,
+    Reject,
+    Pin(bool),
+    Edit(String),
+    Delete,
+}
+
+async fn change_entry(
+    user: &User,
+    project: &Project,
+    id: u64,
+    expected_version: Option<i32>,
+    change: Change,
+) -> laravel::Result<ProjectMemory> {
+    user.authorize(ProjectPolicy::browse, project).await?;
+    match change {
+        Change::Approve | Change::Reject | Change::Pin(_) => {
+            user.authorize(ProjectPolicy::approve_memories, project).await?;
+        }
+        Change::Edit(_) => user.authorize(ProjectPolicy::edit_memories, project).await?,
+        Change::Delete => user.authorize(ProjectPolicy::delete_memories, project).await?,
+    }
+    let id = id as i64;
     let pid = project.id as i64;
     db::transaction(async |_| {
         let project = db::query!("SELECT * FROM projects WHERE id = {pid} FOR SHARE")
@@ -461,37 +519,56 @@ pub async fn update(
             .await?
             .or_abort(404)?;
         require_active_project(&project)?;
-        let mut memory = db::query!("SELECT * FROM project_memories WHERE id = {id} AND project_id = {pid} FOR UPDATE")
-            .select_one_as::<ProjectMemory>()
-            .await?
-            .or_abort(404)?;
-        if is_internal_source(&memory.source_ref)
-            && visible_source(&user, &project, &memory.source_ref).await?.is_none()
-        {
-            return Err(laravel::abort(404));
-        }
-        if memory.version != form.expected_version
-            || memory.expires_at.is_some_and(|time| time <= laravel::now().into())
+        let mut memory = db::query!(
+            "SELECT * FROM project_memories
+             WHERE id = {id} AND project_id = {pid} AND state <> 'revoked' FOR UPDATE"
+        )
+        .select_one_as::<ProjectMemory>()
+        .await?
+        .or_abort(404)?;
+        let expired = memory.expires_at.is_some_and(|time| time <= laravel::now().into());
+        if expected_version.is_some_and(|expected| expected != memory.version)
+            || (expired && !matches!(change, Change::Delete))
         {
             return Err(laravel::abort(409));
         }
         let version = memory.version + 1;
-        match (memory.state.as_str(), form.action.as_str()) {
-            ("pending", "approve") if memory.author_id != Some(user.id) => {
+        match (memory.state.as_str(), &change) {
+            ("pending", Change::Approve) => {
                 update!(memory {
                     state: "approved",
                     version
                 })
                 .await?
             }
-            ("pending", "reject") => {
+            ("pending", Change::Reject) => {
                 update!(memory {
                     state: "rejected",
                     version
                 })
                 .await?
             }
-            ("approved", "revoke") => {
+            ("approved", Change::Pin(pinned)) => {
+                update!(memory {
+                    pinned: *pinned,
+                    version
+                })
+                .await?
+            }
+            ("pending" | "approved", Change::Edit(content)) => {
+                if content.trim().is_empty() {
+                    invalid!(content => "Content is required.");
+                }
+                update!(memory {
+                    content: content.as_str(),
+                    state: "pending",
+                    pinned: false,
+                    version
+                })
+                .await?
+            }
+            // The row and its revisions stay for the record; no page or API shows it again.
+            (_, Change::Delete) => {
                 update!(memory {
                     state: "revoked",
                     pinned: false,
@@ -499,33 +576,12 @@ pub async fn update(
                 })
                 .await?
             }
-            ("approved", "pin" | "unpin") => {
-                update!(memory {
-                    pinned: form.action == "pin",
-                    version
-                })
-                .await?
-            }
-            ("pending" | "approved", "edit") => {
-                let Some(content) = form.content.filter(|s| !s.trim().is_empty()) else {
-                    invalid!(content => "Content is required.");
-                };
-                update!(memory {
-                    content,
-                    author_id: Some(user.id),
-                    state: "pending",
-                    pinned: false,
-                    version
-                })
-                .await?
-            }
             _ => return Err(laravel::abort(403)),
         };
-        record_revision(&memory, &user).await
+        record_revision(&memory, user).await?;
+        Ok(memory)
     })
-    .await?;
-    let search = filters.q.as_deref().unwrap_or_default().trim();
-    Ok(Redirect::to(memory_url(project.id, search, filters.page)).into_response())
+    .await
 }
 
 async fn record_revision(memory: &ProjectMemory, user: &User) -> laravel::Result<()> {

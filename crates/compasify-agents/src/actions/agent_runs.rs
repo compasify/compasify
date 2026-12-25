@@ -13,7 +13,7 @@ use crate::models::{
     ProjectMemory, ProjectPolicy, User, WorkLease, WorkflowTransition,
 };
 use crate::services::audit_logger::AuditLogger;
-use crate::services::project_memory_sources::{SourceScopes, is_internal_source, visible_source};
+use crate::services::project_memory_sources::SourceScopes;
 use crate::services::workflow_engine::{TransitionTxOutcome, WorkflowEngine};
 use crate::support::provenance::{self, ActorType};
 
@@ -443,26 +443,14 @@ pub async fn append_event(run_id: i64, kind: &str, reason: &str, now: i64) -> la
     Ok(())
 }
 
-async fn readable_memory(
-    user: &User,
-    project: &Project,
-    scopes: &SourceScopes,
-    id: u64,
-) -> laravel::Result<Option<ProjectMemory>> {
-    let Some(memory) = ProjectMemory::find(id).await?.filter(|entry| {
+async fn readable_memory(project: &Project, id: u64) -> laravel::Result<Option<ProjectMemory>> {
+    Ok(ProjectMemory::find(id).await?.filter(|entry| {
         entry.project_id == project.id
             && entry.state == "approved"
             && entry
                 .expires_at
                 .is_none_or(|expiry| expiry > laravel::now().timestamp())
-            && scopes.allows(&entry.source_ref)
-    }) else {
-        return Ok(None);
-    };
-    if is_internal_source(&memory.source_ref) && visible_source(user, project, &memory.source_ref).await?.is_none() {
-        return Ok(None);
-    }
-    Ok(Some(memory))
+    }))
 }
 
 // Keep the numeric wire format within JavaScript's safe integer range.
@@ -544,9 +532,7 @@ pub async fn visible_events(
                         }
                         _ => false,
                     },
-                    "memory_read" if can_read_project => readable_memory(user, &project, &scopes, reference as u64)
-                        .await?
-                        .is_some(),
+                    "memory_read" if can_read_project => readable_memory(&project, reference as u64).await?.is_some(),
                     _ => false,
                 };
                 decisions.insert(key, allowed);
@@ -1232,11 +1218,7 @@ pub async fn read_context(
                 let project = Project::find(issue.project_id).await?.or_abort(404)?;
                 laravel::abort_unless(project.organization_id == issue.organization_id, 404)?;
                 actor.authorize(ProjectPolicy::browse, &project).await?;
-                let credential = PersonalApiToken::find(principal.credential_id).await?.or_abort(403)?;
-                let scopes = SourceScopes::from_grants(&actor, &credential.scopes.0);
-                let memory = readable_memory(&actor, &project, &scopes, memory_id)
-                    .await?
-                    .or_abort(404)?;
+                let memory = readable_memory(&project, memory_id).await?.or_abort(404)?;
                 (
                     "memory_read",
                     memory.id as i64,

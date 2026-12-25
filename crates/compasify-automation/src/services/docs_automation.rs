@@ -945,7 +945,7 @@ pub async fn execute_docs_action(
             };
             let truncated: String = formatted.chars().take(max_chars).collect();
             let source_ref = format!("doc:{}", page.id);
-            let default_state = if actor.can(ProjectPolicy::administer, &project).await? {
+            let default_state = if actor.can(ProjectPolicy::approve_memories, &project).await? {
                 "approved"
             } else {
                 "pending"
@@ -961,7 +961,8 @@ pub async fn execute_docs_action(
                         .await?;
                         if let Some(mut mem) = existing {
                             let next_version = mem.version + 1;
-                            let new_state = if mem.state == "archived" {
+                            // New text in an approved entry needs the same right as approving it.
+                            let new_state = if matches!(mem.state.as_str(), "approved" | "archived") {
                                 default_state.to_owned()
                             } else {
                                 mem.state.clone()

@@ -37,7 +37,6 @@ it('renders legacy prototype names as source text and links verified sources', (
             memories={sources.map((source_ref, id) => ({
                 id,
                 source_ref,
-                author_id: null,
                 content: 'Memory entry',
                 category: 'architecture',
                 confidence: 100,
@@ -47,12 +46,13 @@ it('renders legacy prototype names as source text and links verified sources', (
                 expires_at: null,
             }))}
             sourceLinks={{ 'issue:10': '/projects/1/memory/issues/10' }}
-            canReview={false}
+            canApprove={false}
+            canEdit={false}
+            canDelete={false}
             canPropose={false}
             canCreate={false}
             aiEnabled={false}
             sprints={[]}
-            viewerId={1}
             search=""
             page={1}
             lastPage={1}

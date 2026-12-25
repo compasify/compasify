@@ -1508,3 +1508,125 @@ async fn offered_tool_names(app: &Application, user: &User) -> Vec<Value> {
         .map(|tool| tool["name"].clone())
         .collect()
 }
+
+#[cfg(feature = "agent-runtime")]
+#[laravel::test(app = listening_app)]
+async fn a_personal_key_reads_project_memory_and_proposes_entries_for_review(app: Application) -> laravel::Result<()> {
+    let _env = EnvRestore::set(&[
+        ("COMPASIFY_MCP_HTTP_ENABLED", "1"),
+        ("COMPASIFY_MCP_LOOPBACK_HTTP", "1"),
+        ("COMPASIFY_MCP_ALLOWED_ORIGINS", "https://allowed.example"),
+    ])
+    .await;
+    let f = setup_fixture(&app).await?;
+    let server = tokio::spawn(app.clone().serve(("127.0.0.1", *RELAY_PORT)));
+    for _ in 0..100 {
+        if tokio::net::TcpStream::connect(("127.0.0.1", *RELAY_PORT)).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    let key = create_human_token(&f.dev, "assistant", vec!["read", "write"]).await?;
+    let call = async |id: u64, name: &str, arguments: Value| mcp_call(&app, &key, id, name, arguments).await;
+    let project = f.project.id;
+    let issue = mcp_result_json(
+        &call(
+            1,
+            "create_issue",
+            json!({ "project_id": project, "summary": "Choose a queue" }),
+        )
+        .await,
+    );
+    let source = format!("issue:{}", issue["key"].as_str().unwrap());
+    let decision = json!({
+        "project": project, "category": "decision", "confidence": 90, "source_ref": source,
+        "content": "Dùng PostgreSQL làm hàng đợi. ".repeat(250).trim_end()
+    });
+
+    let proposed = mcp_result_json(&call(2, "propose_memory", decision.clone()).await);
+    assert_eq!(proposed["state"], "pending", "{proposed}");
+    assert_eq!(proposed["author_id"], f.dev.id);
+    assert_eq!(
+        mcp_result_json(&call(3, "memories", json!({ "project": project })).await),
+        json!([])
+    );
+
+    let mut unsourced = decision.clone();
+    unsourced["source_ref"] = json!("a chat with the team");
+    let refused = call(4, "propose_memory", unsourced).await;
+    assert_eq!(refused["result"]["isError"], json!(true), "{refused}");
+
+    for (version, action) in [(1, "approve"), (2, "pin")] {
+        app.patch(format!("/projects/{project}/memory"))
+            .acting_as(&f.owner)
+            .json(json!({ "memory_id": proposed["id"], "expected_version": version, "action": action }))
+            .await
+            .assert_redirect();
+    }
+    let published = mcp_result_json(&call(5, "memories", json!({ "project": project, "q": "PostgreSQL" })).await);
+    assert_eq!(published[0]["id"], proposed["id"], "{published}");
+    let context = mcp_result_json(&call(6, "context", json!({ "project": project })).await);
+    assert_eq!(context["memories"][0]["id"], proposed["id"], "{context}");
+
+    let reader = create_human_token(&f.dev, "reader", vec!["read"]).await?;
+    let readable = mcp_result_json(&mcp_call(&app, &reader, 7, "memories", json!({ "project": project })).await);
+    assert_eq!(readable[0]["id"], proposed["id"]);
+    let denied = mcp_call(&app, &reader, 8, "propose_memory", decision.clone()).await;
+    assert_eq!(denied["error"]["message"], "Tool unavailable");
+
+    let raw = create_human_token(&f.owner, "one project", vec!["read", "write"]).await?;
+    let mut limited =
+        PersonalApiToken::first_where(PersonalApiToken::token_hash.eq(hex::encode(Sha256::digest(raw.as_bytes()))))
+            .await?
+            .unwrap();
+    let entry =
+        json!({ "project_id": project, "memory_id": proposed["id"], "content": "Shorter", "expected_version": 3 });
+    let forbidden = call(12, "update_memory", entry.clone()).await;
+    assert_eq!(forbidden["result"]["isError"], json!(true), "{forbidden}");
+    let off = mcp_call(&app, &raw, 13, "approve_memory", entry.clone()).await;
+    assert!(off.to_string().contains("turned off for this key"), "{off}");
+    update!(limited {
+        mcp_tools: Some(DbJson(
+            [
+                "update_memory",
+                "approve_memory",
+                "delete_memory",
+                "memories",
+                "context",
+                "propose_memory"
+            ]
+            .map(str::to_owned)
+            .to_vec()
+        ))
+    })
+    .await?;
+    let edited = mcp_result_json(&mcp_call(&app, &raw, 14, "update_memory", entry).await);
+    assert_eq!(edited["state"], "pending", "{edited}");
+    let current = json!({ "project_id": project, "memory_id": proposed["id"], "expected_version": 4 });
+    let approved = mcp_result_json(&mcp_call(&app, &raw, 15, "approve_memory", current).await);
+    assert_eq!(approved["state"], "approved", "{approved}");
+    let target = json!({ "project_id": project, "memory_id": proposed["id"] });
+    mcp_result_json(&mcp_call(&app, &raw, 16, "delete_memory", target).await);
+    let left = mcp_result_json(&call(17, "memories", json!({ "project": project })).await);
+    assert_eq!(left, json!([]));
+    update!(limited {
+        project_ids: Some(DbJson(vec![f.other_project.id]))
+    })
+    .await?;
+    for (id, name, arguments) in [
+        (9, "memories", json!({ "project": project })),
+        (10, "context", json!({ "project": project })),
+        (11, "propose_memory", decision),
+    ] {
+        let hidden = mcp_call(&app, &raw, id, name, arguments).await;
+        assert_eq!(hidden["result"]["isError"], json!(true), "{name}: {hidden}");
+        assert!(
+            hidden.to_string().contains("not authorized for this project"),
+            "{hidden}"
+        );
+    }
+
+    server.abort();
+    Ok(())
+}

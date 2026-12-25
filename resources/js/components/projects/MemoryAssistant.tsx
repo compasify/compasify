@@ -1,94 +1,23 @@
-import { Form, Link } from '@inertiajs/react';
+import { Link, useForm } from '@inertiajs/react';
+import { ChevronDown, ChartNoAxesColumn, FilePlus2, Plus, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { SettingsField, SettingsNote } from '@/components/settings/SettingsPrimitives';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { openIssueCreate } from '@/layouts/AppShell';
 import { buildJsonHeaders } from '@/lib/http';
-
-export const memoryCopy = {
-    en: {
-        decision: 'Decision',
-        legacySourceNotice:
-            'Older entries whose issue source was stored only as a key are hidden because the original issue cannot be verified.',
-        newDecision: 'Record a decision',
-        decisionText: 'Decision and rationale',
-        source: 'Source',
-        sourceHint: 'Use issue:PROJ-42 or doc:123 (the number in the project document URL).',
-        submit: 'Save for review',
-        states: { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', revoked: 'Revoked' },
-        draft: 'Draft an issue from a description',
-        aiHint: 'AI sends your description to the Ollama service on this server. Processing follows the service configuration. Review the draft before saving.',
-        manualHint: 'Use the first line as the title and carry the full text into the issue form. Local AI is off.',
-        description: 'Work description',
-        prepare: 'Prepare draft',
-        prepareWithAi: 'Prepare draft with AI',
-        draftError: 'Could not prepare the draft. Try again or use your text as written.',
-        prepareWithoutAi: 'Use text as written',
-        sprint: 'Sprint summary and risks',
-        choose: 'Choose a sprint',
-        load: 'Summarize',
-        sprintError: 'Could not load this sprint summary. Try again.',
-        counts: (total: number, done: number, remaining: number) =>
-            `${total} visible issues · ${done} done · ${remaining} remaining`,
-        snapshot: 'Based on current sprint membership and the issues you can view.',
-        noRisks: 'No risks detected among visible issues.',
-        closed: 'Risk warnings apply to open and planned sprints.',
-        sprintStates: { future: 'Planned', active: 'Active', closed: 'Closed' },
-        reasons: {
-            blocked: 'Blocked by visible unfinished work',
-            flagged: 'Flagged',
-            unassigned: 'Unassigned',
-            overdue: 'Overdue',
-            after_sprint: 'Due after the sprint ends',
-        },
-    },
-    vi: {
-        decision: 'Quyết định',
-        legacySourceNotice: 'Các mục cũ chỉ lưu mã công việc làm nguồn được ẩn vì không thể xác minh công việc gốc.',
-        newDecision: 'Lưu quyết định',
-        decisionText: 'Quyết định và lý do',
-        source: 'Nguồn',
-        sourceHint: 'Nhập issue:PROJ-42 hoặc doc:123 (số trong URL tài liệu dự án).',
-        submit: 'Lưu để duyệt',
-        states: {
-            pending: 'Chờ duyệt',
-            approved: 'Đã duyệt',
-            rejected: 'Đã từ chối',
-            revoked: 'Đã thu hồi',
-        },
-        draft: 'Soạn công việc từ mô tả',
-        aiHint: 'AI gửi mô tả bạn nhập đến dịch vụ Ollama trên máy chủ này. Việc xử lý phụ thuộc vào cấu hình dịch vụ. Hãy kiểm tra bản nháp trước khi lưu.',
-        manualHint: 'Dùng dòng đầu làm tiêu đề và đưa toàn bộ nội dung vào biểu mẫu. AI cục bộ đang tắt.',
-        description: 'Mô tả công việc',
-        prepare: 'Soạn bản nháp',
-        prepareWithAi: 'Soạn bản nháp bằng AI',
-        draftError: 'Không thể soạn bản nháp. Hãy thử lại hoặc dùng nguyên văn mô tả.',
-        prepareWithoutAi: 'Dùng nguyên văn mô tả',
-        sprint: 'Tóm tắt sprint và rủi ro',
-        choose: 'Chọn sprint',
-        load: 'Tóm tắt',
-        sprintError: 'Không thể tải bản tóm tắt sprint. Hãy thử lại.',
-        counts: (total: number, done: number, remaining: number) =>
-            `${total} công việc có quyền xem · ${done} đã xong · ${remaining} còn lại`,
-        snapshot: 'Dựa trên các công việc bạn có quyền xem hiện đang thuộc sprint.',
-        noRisks: 'Không phát hiện rủi ro trong các công việc bạn có quyền xem.',
-        closed: 'Cảnh báo rủi ro chỉ áp dụng cho sprint đang chạy hoặc dự kiến.',
-        sprintStates: { future: 'Dự kiến', active: 'Đang chạy', closed: 'Đã đóng' },
-        reasons: {
-            blocked: 'Bị chặn bởi công việc chưa xong mà bạn có quyền xem',
-            flagged: 'Đã gắn cờ',
-            unassigned: 'Chưa phân công',
-            overdue: 'Quá hạn',
-            after_sprint: 'Hạn xử lý sau khi sprint kết thúc',
-        },
-    },
-};
-
-type MemoryCopy = typeof memoryCopy.en;
 
 export interface SprintOption {
     id: number;
@@ -104,13 +33,14 @@ interface Summary {
     risks: {
         key: string;
         summary: string;
-        reasons: (keyof MemoryCopy['reasons'])[];
+        reasons: ('blocked' | 'flagged' | 'unassigned' | 'overdue' | 'after_sprint')[];
         id: number;
         blockers: [number, string][];
     }[];
 }
 
-export function MemoryAssistant({
+/** The toolbar actions of the project memory page. Each one opens its own dialog. */
+export function MemoryActions({
     projectId,
     canPropose,
     canCreate,
@@ -123,84 +53,199 @@ export function MemoryAssistant({
     aiEnabled: boolean;
     sprints: SprintOption[];
 }) {
-    const { locale } = useTranslation();
-    const copy = memoryCopy[locale];
+    const { t } = useTranslation();
+    const [open, setOpen] = useState<'decision' | 'draft' | 'sprint' | null>(null);
     const path = `/projects/${projectId}/memory`;
+    const dialog = (name: 'decision' | 'draft' | 'sprint') => ({
+        open: open === name,
+        onOpenChange: (next: boolean) => setOpen(next ? name : null),
+    });
+    const tools = [
+        ...(canCreate ? [{ id: 'draft' as const, icon: FilePlus2 }] : []),
+        ...(sprints.length > 0 ? [{ id: 'sprint' as const, icon: ChartNoAxesColumn }] : []),
+    ];
+
     return (
-        <div className="grid gap-3 lg:grid-cols-2">
-            {canPropose && <DecisionForm path={path} copy={copy} />}
-            {canCreate && <DraftForm path={path} projectId={projectId} aiEnabled={aiEnabled} copy={copy} />}
-            {sprints.length > 0 && <SprintSummary path={path} sprints={sprints} copy={copy} />}
-        </div>
+        <>
+            {tools.length === 1 &&
+                tools.map(({ id, icon: Icon }) => (
+                    <Button key={id} type="button" size="sm" variant="outline" onClick={() => setOpen(id)}>
+                        <Icon className="size-4" />
+                        {t(`projectMemory.${id}.open`)}
+                    </Button>
+                ))}
+            {tools.length > 1 && (
+                <DropdownMenu modal={false}>
+                    <DropdownMenuTrigger asChild>
+                        <Button type="button" size="sm" variant="outline">
+                            <Sparkles className="size-4" />
+                            {t('projectMemory.assistant')}
+                            <ChevronDown className="size-3.5" />
+                        </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-72">
+                        {tools.map(({ id, icon: Icon }) => (
+                            <DropdownMenuItem key={id} className="items-start gap-3" onSelect={() => setOpen(id)}>
+                                <Icon className="mt-0.5 size-4 shrink-0 text-[var(--text-muted)]" />
+                                <span className="min-w-0">
+                                    <span className="block font-medium">{t(`projectMemory.${id}.open`)}</span>
+                                    <span className="block text-xs text-[var(--text-muted)]">
+                                        {t(`projectMemory.${id}.openHint`)}
+                                    </span>
+                                </span>
+                            </DropdownMenuItem>
+                        ))}
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            )}
+            {canPropose && (
+                <Button type="button" size="sm" onClick={() => setOpen('decision')}>
+                    <Plus className="size-4" />
+                    {t('projectMemory.decision.open')}
+                </Button>
+            )}
+
+            {canPropose && <DecisionDialog path={path} {...dialog('decision')} />}
+            {canCreate && <DraftDialog path={path} projectId={projectId} aiEnabled={aiEnabled} {...dialog('draft')} />}
+            {sprints.length > 0 && <SprintDialog path={path} sprints={sprints} {...dialog('sprint')} />}
+        </>
     );
 }
 
-function DecisionForm({ path, copy }: { path: string; copy: MemoryCopy }) {
+interface DialogState {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+}
+
+function DecisionDialog({ path, open, onOpenChange }: DialogState & { path: string }) {
+    const { t } = useTranslation();
+    const form = useForm({ content: '', source_type: 'issue', source: '' });
+    const errors = form.errors as Record<string, string | undefined>;
+    const isIssue = form.data.source_type === 'issue';
+
+    function submit(event: React.FormEvent) {
+        event.preventDefault();
+        form.transform((data) => ({
+            content: data.content,
+            source_ref: `${data.source_type}:${data.source.trim()}`,
+        }));
+        form.post(path, {
+            preserveScroll: true,
+            onSuccess: () => {
+                form.reset();
+                onOpenChange(false);
+            },
+        });
+    }
+
     return (
-        <details className="rounded-lg border p-4">
-            <summary className="cursor-pointer text-sm font-semibold">{copy.newDecision}</summary>
-            <Form action={path} method="post" resetOnSuccess className="mt-3 space-y-3">
-                {({ errors, processing }) => (
-                    <>
-                        <div className="space-y-2">
-                            <Label htmlFor="memory-decision">{copy.decisionText}</Label>
-                            <Textarea id="memory-decision" name="content" required maxLength={8000} />
-                            {errors.content && (
-                                <p role="alert" className="text-destructive text-sm">
-                                    {errors.content}
-                                </p>
+        <Dialog open={open} onOpenChange={onOpenChange}>
+            <DialogContent className="sm:max-w-lg">
+                <DialogHeader>
+                    <DialogTitle>{t('projectMemory.decision.open')}</DialogTitle>
+                    <DialogDescription>{t('projectMemory.decision.description')}</DialogDescription>
+                </DialogHeader>
+                <form onSubmit={submit} className="space-y-4">
+                    <SettingsField
+                        id="memory-decision"
+                        label={t('projectMemory.decision.content')}
+                        error={errors.content ?? errors.project}
+                    >
+                        <Textarea
+                            id="memory-decision"
+                            rows={6}
+                            required
+                            maxLength={8000}
+                            value={form.data.content}
+                            onChange={(event) => form.setData('content', event.target.value)}
+                        />
+                    </SettingsField>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        <SettingsField id="memory-source-type" label={t('projectMemory.decision.sourceType')}>
+                            <Select
+                                value={form.data.source_type}
+                                onValueChange={(value) =>
+                                    form.setData({ ...form.data, source_type: value, source: '' })
+                                }
+                            >
+                                <SelectTrigger id="memory-source-type">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="issue">{t('projectMemory.decision.issue')}</SelectItem>
+                                    <SelectItem value="doc">{t('projectMemory.decision.document')}</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </SettingsField>
+                        <SettingsField
+                            id="memory-source"
+                            label={t(
+                                isIssue ? 'projectMemory.decision.issueKey' : 'projectMemory.decision.documentNumber',
                             )}
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="memory-source">{copy.source}</Label>
+                            hint={isIssue ? undefined : t('projectMemory.decision.documentHint')}
+                            error={errors.source_ref}
+                        >
                             <Input
                                 id="memory-source"
-                                name="source_ref"
                                 required
-                                maxLength={80}
-                                aria-describedby="memory-source-hint"
+                                maxLength={70}
+                                inputMode={isIssue ? 'text' : 'numeric'}
+                                placeholder={isIssue ? 'PROJ-42' : '123'}
+                                className="font-mono"
+                                value={form.data.source}
+                                onChange={(event) => form.setData('source', event.target.value)}
                             />
-                            <p id="memory-source-hint" className="text-muted-foreground text-sm">
-                                {copy.sourceHint}
-                            </p>
-                            {errors.source_ref && (
-                                <p role="alert" className="text-destructive text-sm">
-                                    {errors.source_ref}
-                                </p>
-                            )}
-                            {errors.project && (
-                                <p role="alert" className="text-destructive text-sm">
-                                    {errors.project}
-                                </p>
-                            )}
-                        </div>
-                        <Button size="sm" type="submit" disabled={processing}>
-                            {copy.submit}
+                        </SettingsField>
+                    </div>
+                    <DialogButtons>
+                        <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+                            {t('common.cancel')}
                         </Button>
-                    </>
-                )}
-            </Form>
-        </details>
+                        <Button
+                            type="submit"
+                            disabled={form.processing || !form.data.content.trim() || !form.data.source.trim()}
+                        >
+                            {form.processing ? t('common.saving') : t('projectMemory.decision.submit')}
+                        </Button>
+                    </DialogButtons>
+                </form>
+            </DialogContent>
+        </Dialog>
     );
 }
 
-function DraftForm({
+export function DialogButtons({ children }: { children: React.ReactNode }) {
+    return <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">{children}</div>;
+}
+
+function DraftDialog({
     path,
     projectId,
     aiEnabled,
-    copy,
-}: {
+    open,
+    onOpenChange,
+}: DialogState & {
     path: string;
     projectId: number;
     aiEnabled: boolean;
-    copy: MemoryCopy;
 }) {
+    const { t } = useTranslation();
     const [description, setDescription] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(false);
     const pending = useRef<AbortController | null>(null);
     const descriptionRevision = useRef(0);
     useEffect(() => () => pending.current?.abort(), []);
+
+    function changeOpen(next: boolean) {
+        if (!next) {
+            pending.current?.abort();
+            pending.current = null;
+            setBusy(false);
+            setError(false);
+        }
+        onOpenChange(next);
+    }
 
     async function prepare(useAi: boolean) {
         if (pending.current) return;
@@ -219,6 +264,7 @@ function DraftForm({
             if (!response.ok) throw new Error('Issue draft request failed');
             const data: { summary: string; description: string } = await response.json();
             if (controller.signal.aborted) return;
+            onOpenChange(false);
             openIssueCreate({
                 projectId,
                 lockProject: true,
@@ -238,154 +284,204 @@ function DraftForm({
         } catch {
             if (!controller.signal.aborted) setError(true);
         } finally {
-            pending.current = null;
-            if (!controller.signal.aborted) setBusy(false);
+            if (!controller.signal.aborted) {
+                pending.current = null;
+                setBusy(false);
+            }
         }
     }
 
     return (
-        <details className="rounded-lg border p-4">
-            <summary className="cursor-pointer text-sm font-semibold">{copy.draft}</summary>
-            <div className="mt-3 space-y-2" aria-busy={busy}>
-                <p id="memory-draft-hint" className="text-muted-foreground text-sm">
-                    {aiEnabled ? copy.aiHint : copy.manualHint}
-                </p>
-                <Label htmlFor="memory-draft">{copy.description}</Label>
-                <Textarea
-                    id="memory-draft"
-                    maxLength={4000}
-                    value={description}
-                    disabled={busy}
-                    aria-describedby="memory-draft-hint"
-                    onChange={(event) => {
-                        descriptionRevision.current += 1;
-                        setDescription(event.target.value);
-                    }}
-                />
-                {error && (
-                    <p role="alert" className="text-destructive text-sm">
-                        {copy.draftError}
-                    </p>
-                )}
-                <div className="flex flex-wrap gap-2">
-                    <Button size="sm" disabled={busy || !description.trim()} onClick={() => void prepare(aiEnabled)}>
-                        {aiEnabled ? copy.prepareWithAi : copy.prepare}
-                    </Button>
-                    {aiEnabled && (
+        <Dialog open={open} onOpenChange={changeOpen}>
+            <DialogContent className="sm:max-w-lg">
+                <DialogHeader>
+                    <DialogTitle>{t('projectMemory.draft.title')}</DialogTitle>
+                    <DialogDescription>
+                        {t(aiEnabled ? 'projectMemory.draft.aiHint' : 'projectMemory.draft.manualHint')}
+                    </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4" aria-busy={busy}>
+                    <SettingsField
+                        id="memory-draft"
+                        label={t('projectMemory.draft.description')}
+                        error={error ? t('projectMemory.draft.error') : undefined}
+                    >
+                        <Textarea
+                            id="memory-draft"
+                            rows={7}
+                            maxLength={4000}
+                            value={description}
+                            disabled={busy}
+                            onChange={(event) => {
+                                descriptionRevision.current += 1;
+                                setDescription(event.target.value);
+                            }}
+                        />
+                    </SettingsField>
+                    <DialogButtons>
+                        {aiEnabled && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                disabled={busy || !description.trim()}
+                                onClick={() => void prepare(false)}
+                            >
+                                {t('projectMemory.draft.useAsWritten')}
+                            </Button>
+                        )}
                         <Button
-                            size="sm"
-                            variant="outline"
+                            type="button"
                             disabled={busy || !description.trim()}
-                            onClick={() => void prepare(false)}
+                            onClick={() => void prepare(aiEnabled)}
                         >
-                            {copy.prepareWithoutAi}
+                            {aiEnabled && <Sparkles className="size-4" />}
+                            {busy
+                                ? t('common.loading')
+                                : t(aiEnabled ? 'projectMemory.draft.prepareWithAi' : 'projectMemory.draft.prepare')}
                         </Button>
-                    )}
+                    </DialogButtons>
                 </div>
-            </div>
-        </details>
+            </DialogContent>
+        </Dialog>
     );
 }
 
-function SprintSummary({ path, sprints, copy }: { path: string; sprints: SprintOption[]; copy: MemoryCopy }) {
-    const initial = sprints.find((sprint) => sprint.state === 'active')?.id ?? sprints[0].id;
-    const [selected, setSelected] = useState(String(initial));
+function SprintDialog({ path, sprints, open, onOpenChange }: DialogState & { path: string; sprints: SprintOption[] }) {
+    const { t } = useTranslation();
+    const [selected, setSelected] = useState(() =>
+        String((sprints.find((sprint) => sprint.state === 'active') ?? sprints[0]).id),
+    );
+    const [attempt, setAttempt] = useState(0);
     const [summary, setSummary] = useState<Summary>();
-    const [busy, setBusy] = useState(false);
     const [error, setError] = useState(false);
 
-    async function load() {
-        setBusy(true);
-        setError(false);
+    useEffect(() => {
+        if (!open) return;
+        const controller = new AbortController();
         setSummary(undefined);
-        try {
-            const response = await fetch(`${path}/sprints/${selected}`, {
-                headers: { Accept: 'application/json' },
+        setError(false);
+        fetch(`${path}/sprints/${selected}`, {
+            headers: { Accept: 'application/json' },
+            signal: controller.signal,
+        })
+            .then((response) => {
+                if (!response.ok) throw new Error('Sprint summary request failed');
+                return response.json();
+            })
+            .then((data: Summary) => {
+                if (!controller.signal.aborted) setSummary(data);
+            })
+            .catch(() => {
+                if (!controller.signal.aborted) setError(true);
             });
-            if (!response.ok) throw new Error('Sprint summary request failed');
-            setSummary(await response.json());
-        } catch {
-            setError(true);
-        } finally {
-            setBusy(false);
-        }
-    }
+        return () => controller.abort();
+    }, [open, path, selected, attempt]);
+
+    const closed = sprints.find((sprint) => String(sprint.id) === selected)?.state === 'closed';
 
     return (
-        <details className="rounded-lg border p-4 lg:col-span-2">
-            <summary className="cursor-pointer text-sm font-semibold">{copy.sprint}</summary>
-            <div className="mt-3 space-y-3" aria-busy={busy}>
-                <div className="flex flex-wrap items-center gap-2">
-                    <Label htmlFor="memory-sprint">{copy.choose}</Label>
-                    <Select
-                        disabled={busy}
-                        value={selected}
-                        onValueChange={(value) => {
-                            setSelected(value);
-                            setSummary(undefined);
-                            setError(false);
-                        }}
-                    >
-                        <SelectTrigger id="memory-sprint">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            {sprints.map((sprint) => (
-                                <SelectItem key={sprint.id} value={String(sprint.id)}>
-                                    {sprint.name} · {copy.sprintStates[sprint.state]}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                    <Button size="sm" disabled={busy} onClick={() => void load()}>
-                        {copy.load}
-                    </Button>
-                </div>
-                {error && (
-                    <p role="alert" className="text-destructive text-sm">
-                        {copy.sprintError}
-                    </p>
-                )}
-                {summary && (
-                    <div className="space-y-2" aria-live="polite">
-                        <p className="text-sm font-semibold">
-                            {copy.counts(summary.total, summary.done, summary.remaining)}
-                        </p>
-                        <p className="text-muted-foreground text-sm">{copy.snapshot}</p>
-                        {summary.risks.length > 0 ? (
-                            <ul className="space-y-2">
-                                {summary.risks.map((risk) => (
-                                    <li key={risk.key} className="rounded-md border p-3 text-sm">
-                                        <Link href={`${path}/issues/${risk.id}`} className="text-primary underline">
-                                            {risk.key}
-                                        </Link>
-                                        {' · '}
-                                        {risk.summary}
-                                        <p className="text-muted-foreground">
-                                            {risk.reasons.map((reason) => copy.reasons[reason]).join(' · ')}
-                                        </p>
-                                        {risk.blockers.map(([id, key]) => (
-                                            <Link
-                                                key={id}
-                                                href={`${path}/issues/${id}`}
-                                                className="text-primary mr-2 underline"
-                                            >
-                                                {key}
-                                            </Link>
-                                        ))}
-                                    </li>
+        <Dialog open={open} onOpenChange={onOpenChange}>
+            <DialogContent
+                className="sm:max-w-xl"
+                header={
+                    <DialogHeader>
+                        <DialogTitle>{t('projectMemory.sprint.title')}</DialogTitle>
+                        <DialogDescription>{t('projectMemory.sprint.description')}</DialogDescription>
+                    </DialogHeader>
+                }
+            >
+                <div className="space-y-5" aria-busy={!summary && !error}>
+                    <SettingsField id="memory-sprint" label={t('projectMemory.sprint.choose')}>
+                        <Select value={selected} onValueChange={setSelected}>
+                            <SelectTrigger id="memory-sprint">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {sprints.map((sprint) => (
+                                    <SelectItem key={sprint.id} value={String(sprint.id)}>
+                                        {sprint.name} · {t(`projectMemory.sprint.states.${sprint.state}`)}
+                                    </SelectItem>
                                 ))}
-                            </ul>
-                        ) : (
-                            <p className="text-sm">
-                                {sprints.find((sprint) => sprint.id === summary.sprint_id)?.state === 'closed'
-                                    ? copy.closed
-                                    : copy.noRisks}
-                            </p>
-                        )}
-                    </div>
-                )}
-            </div>
-        </details>
+                            </SelectContent>
+                        </Select>
+                    </SettingsField>
+                    {error ? (
+                        <SettingsNote tone="danger" role="alert">
+                            {t('projectMemory.sprint.error')}{' '}
+                            <button
+                                type="button"
+                                className="cursor-pointer font-medium underline"
+                                onClick={() => setAttempt((value) => value + 1)}
+                            >
+                                {t('projectMemory.sprint.retry')}
+                            </button>
+                        </SettingsNote>
+                    ) : !summary ? (
+                        <Skeleton className="h-28 w-full" />
+                    ) : (
+                        <div className="space-y-5" aria-live="polite">
+                            <dl className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] rounded-lg border border-[var(--border-default)]">
+                                {(['total', 'done', 'remaining'] as const).map((key) => (
+                                    <div key={key} className="px-4 py-3">
+                                        <dt className="text-xs text-[var(--text-muted)]">
+                                            {t(`projectMemory.sprint.${key}`)}
+                                        </dt>
+                                        <dd className="mt-1 text-xl font-semibold tabular-nums">{summary[key]}</dd>
+                                    </div>
+                                ))}
+                            </dl>
+                            <section>
+                                <h3 className="flex items-center gap-2 text-sm font-semibold">
+                                    {t('projectMemory.sprint.risks')}
+                                    {summary.risks.length > 0 && <Badge>{summary.risks.length}</Badge>}
+                                </h3>
+                                {summary.risks.length === 0 ? (
+                                    <p className="mt-1 text-sm text-[var(--text-muted)]">
+                                        {t(closed ? 'projectMemory.sprint.closed' : 'projectMemory.sprint.noRisks')}
+                                    </p>
+                                ) : (
+                                    <ul className="mt-1 divide-y divide-[var(--border-subtle)]">
+                                        {summary.risks.map((risk) => (
+                                            <li key={risk.key} className="space-y-1.5 py-3 text-sm">
+                                                <p className="wrap-anywhere">
+                                                    <Link
+                                                        href={`${path}/issues/${risk.id}`}
+                                                        className="mr-2 font-mono text-[13px] text-[var(--accent-fg)] hover:underline"
+                                                    >
+                                                        {risk.key}
+                                                    </Link>
+                                                    {risk.summary}
+                                                </p>
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    {risk.reasons.map((reason) => (
+                                                        <Badge key={reason} variant="warning">
+                                                            {t(`projectMemory.sprint.reasons.${reason}`)}
+                                                        </Badge>
+                                                    ))}
+                                                </div>
+                                                {risk.blockers.length > 0 && (
+                                                    <p className="flex flex-wrap gap-x-2 text-xs text-[var(--text-muted)]">
+                                                        {t('projectMemory.sprint.blockedBy')}
+                                                        {risk.blockers.map(([id, key]) => (
+                                                            <Link
+                                                                key={id}
+                                                                href={`${path}/issues/${id}`}
+                                                                className="font-mono text-[var(--accent-fg)] hover:underline"
+                                                            >
+                                                                {key}
+                                                            </Link>
+                                                        ))}
+                                                    </p>
+                                                )}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </section>
+                        </div>
+                    )}
+                </div>
+            </DialogContent>
+        </Dialog>
     );
 }

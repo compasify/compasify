@@ -207,6 +207,18 @@ pub fn routes(route: &mut Router) {
                     route
                         .post("/projects/{project}/docs/import", api_v1::docs::import_project)
                         .middleware(LimitBody::bytes(105 * 1024 * 1024));
+                    route.patch(
+                        "/projects/{project}/memories/{project_memory}",
+                        project_memories::update_entry,
+                    );
+                    route.delete(
+                        "/projects/{project}/memories/{project_memory}",
+                        project_memories::destroy_entry,
+                    );
+                    route.post(
+                        "/projects/{project}/memories/{project_memory}/approval",
+                        project_memories::approve_entry,
+                    );
                     route.post("/projects/{project}/forms", api_v1::forms::store);
                     route.patch("/projects/{project}/forms/{project_form}", api_v1::forms::update_form);
                     route.delete("/projects/{project}/forms/{project_form}", api_v1::forms::destroy);

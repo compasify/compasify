@@ -476,6 +476,7 @@ async fn create_organization_with_defaults_inner(
             ProjectPermission::ManageWatchers,
             ProjectPermission::LinkIssues,
             ProjectPermission::ViewInternalNotes,
+            ProjectPermission::CreateMemories,
         ];
         for perm in developer_perms {
             create!(PermissionSchemeGrant {
@@ -510,19 +511,21 @@ async fn create_organization_with_defaults_inner(
             .await?;
         }
 
-        create!(PermissionSchemeGrant {
-            permission_scheme_id: scheme.id,
-            permission: ProjectPermission::AdministerProjects,
-            grantee_type: GranteeType::ProjectLead,
-        })
-        .await?;
-
-        create!(PermissionSchemeGrant {
-            permission_scheme_id: scheme.id,
-            permission: ProjectPermission::BrowseProjects,
-            grantee_type: GranteeType::ProjectLead,
-        })
-        .await?;
+        for perm in [
+            ProjectPermission::AdministerProjects,
+            ProjectPermission::BrowseProjects,
+            ProjectPermission::CreateMemories,
+            ProjectPermission::EditMemories,
+            ProjectPermission::DeleteMemories,
+            ProjectPermission::ApproveMemories,
+        ] {
+            create!(PermissionSchemeGrant {
+                permission_scheme_id: scheme.id,
+                permission: perm,
+                grantee_type: GranteeType::ProjectLead,
+            })
+            .await?;
+        }
 
         ensure_organization_metadata_defaults(org.id).await?;
         crate::services::docs_spaces::ensure_default_workspace_space(org.id, owner_id).await?;

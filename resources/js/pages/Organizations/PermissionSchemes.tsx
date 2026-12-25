@@ -35,7 +35,7 @@ interface DraftGrant {
     grantee_id: number | null;
 }
 
-const PERMISSION_GROUPS: { id: 'project' | 'issues' | 'sprints' | 'comments'; keys: string[] }[] = [
+const PERMISSION_GROUPS: { id: 'project' | 'issues' | 'sprints' | 'comments' | 'memory'; keys: string[] }[] = [
     {
         id: 'project',
         keys: ['browse_projects', 'administer_projects'],
@@ -66,6 +66,10 @@ const PERMISSION_GROUPS: { id: 'project' | 'issues' | 'sprints' | 'comments'; ke
             'delete_all_comments',
             'manage_watchers',
         ],
+    },
+    {
+        id: 'memory',
+        keys: ['create_memories', 'edit_memories', 'delete_memories', 'approve_memories'],
     },
 ];
 

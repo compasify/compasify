@@ -514,6 +514,15 @@ fn issue_extras_paths() -> Value {
             "get":{"summary":"List approved, unexpired project memories", "parameters":[{"name":"q","in":"query","schema":{"type":"string","maxLength":200}},{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":100000000,"default":1}}], "responses":{"200":{"description":"Up to 100 matching entries ordered by last update then ID, newest first"}}},
             "post":{"summary":"Propose a project memory for review", "responses":{"201":{"description":"Pending proposal"}}}
         },
+        "/projects/{project}/memories/{project_memory}": {
+            "parameters": [{"name":"project", "in":"path", "required":true, "schema":{"type":"integer"}},{"name":"project_memory", "in":"path", "required":true, "schema":{"type":"integer"}}],
+            "patch":{"summary":"Change the text of a pending or approved memory, which returns it to review", "responses":{"200":{"description":"Pending memory"},"409":{"description":"expected_version is no longer current"}}},
+            "delete":{"summary":"Delete a project memory", "responses":{"200":{"description":"Memory deleted"}}}
+        },
+        "/projects/{project}/memories/{project_memory}/approval": {
+            "parameters": [{"name":"project", "in":"path", "required":true, "schema":{"type":"integer"}},{"name":"project_memory", "in":"path", "required":true, "schema":{"type":"integer"}}],
+            "post":{"summary":"Approve the pending memory at expected_version", "responses":{"200":{"description":"Approved memory"},"409":{"description":"expected_version is no longer current"}}}
+        },
         "/projects/{project}/context": {
             "parameters": [{"name":"project", "in":"path", "required":true, "schema":{"type":"integer"}}],
             "get":{"summary":"Read visible Docs tree and pinned project memories", "responses":{"200":{"description":"Up to 100 approved active pins with memories_total and memories_truncated. Page through /memories to find additional pins."}}}

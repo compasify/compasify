@@ -112,57 +112,12 @@ async fn assigned_agent_run_binds_lease_and_keeps_domain_execution_closed(app: A
     .await?;
     app.get(&context_path).token(token).await.assert_ok();
 
-    // Stored issue keys cannot prove identity, even to reviewers.
+    // A run reads any approved entry of its project, whatever the entry cites.
     update!(memory {
-        source_ref: format!("issue:{}", issue["key"].as_str().unwrap())
+        source_ref: "doc:999999999"
     })
     .await?;
-    app.get(&context_path).token(token).await.assert_not_found();
-    let hidden: Value = app.get(&run_path).token(token).await.assert_ok().json();
-    assert!(
-        hidden["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|e| e["event_kind"] != "memory_read")
-    );
-    let console: Value = app
-        .get(format!("/projects/{}/agent-runs?focus_run={}", project.id, run["id"]))
-        .acting_as(&owner)
-        .header("accept", "application/json")
-        .await
-        .assert_ok()
-        .json();
-    assert_eq!(console["events"], hidden["events"]);
-
-    // A readable page still needs the agent's explicit read:docs grant.
-    let page: Value = app
-        .post(format!("/projects/{}/docs", project.id))
-        .acting_as(&owner)
-        .json(json!({"title":"Run source","access":"private"}))
-        .await
-        .assert_created()
-        .json();
-    app.post(format!("/docs/{}/shares", page["id"]))
-        .acting_as(&owner)
-        .json(json!({"subject_type":"project_role","subject_id":role.id,"role":"viewer"}))
-        .await
-        .assert_ok();
-    update!(memory {
-        source_ref: format!("doc:{}", page["id"])
-    })
-    .await?;
-    app.get(&context_path).token(token).await.assert_not_found();
-    let hidden_doc: Value = app.get(&run_path).token(token).await.assert_ok().json();
-    assert_eq!(hidden_doc["events"], hidden["events"]);
-    let visible_doc: Value = app
-        .get(format!("/projects/{}/agent-runs?focus_run={}", project.id, run["id"]))
-        .acting_as(&owner)
-        .header("accept", "application/json")
-        .await
-        .assert_ok()
-        .json();
-    assert_eq!(visible_doc["events"][0]["reference_id"], memory.id);
+    app.get(&context_path).token(token).await.assert_ok();
 
     update!(memory {
         source_ref: "test",

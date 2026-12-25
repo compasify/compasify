@@ -864,7 +864,7 @@ async fn r4_cross_tenant_private_prompt_injection_and_memory_doc_source_isolatio
         .await
         .assert_status(422);
 
-    // Even if an approved ProjectMemory row exists pointing to doc:<priv_id>, member1's memory API omits it!
+    // An approved entry is readable by the whole project, but never carries the private page itself.
     create!(ProjectMemory {
         project_id: project1.id,
         author_id: Some(owner1.id),
@@ -886,11 +886,11 @@ async fn r4_cross_tenant_private_prompt_injection_and_memory_doc_source_isolatio
         .await
         .assert_ok()
         .json();
-    assert_eq!(
-        mem_list.as_array().unwrap().len(),
-        0,
-        "member1 must NOT see ProjectMemory backed by an inaccessible Private doc:<id>"
-    );
+    assert_eq!(mem_list.as_array().unwrap().len(), 1);
+    app.get(format!("/api/v1/docs/{priv_id}"))
+        .token(&member1_token)
+        .await
+        .assert_not_found();
 
     Ok(())
 }

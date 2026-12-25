@@ -90,7 +90,7 @@ async fn restrict_to(project: &mut Project, issue: &mut Issue, user: &User) -> l
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn decision_publication_rechecks_source_visibility(app: Application) -> laravel::Result<()> {
+async fn decisions_cite_a_visible_source_and_stay_readable_to_the_project(app: Application) -> laravel::Result<()> {
     let (owner, member, mut project) = workspace(&app).await?;
     let mut source = issue(&app, &owner, &project, "Source issue").await?;
     let path = format!("/projects/{}/memory", project.id);
@@ -128,7 +128,7 @@ async fn decision_publication_rechecks_source_visibility(app: Application) -> la
 
     let raw_token = format!("jc_test_{}", laravel::str::random(32));
     let hash = hex::encode(Sha256::digest(raw_token.as_bytes()));
-    let mut token = create!(PersonalApiToken {
+    create!(PersonalApiToken {
         user_id: member.id,
         name: "Project-only token",
         token_prefix: &raw_token[..12],
@@ -140,12 +140,6 @@ async fn decision_publication_rechecks_source_visibility(app: Application) -> la
     .await?;
     let published = format!("/api/v1/projects/{}/memories", project.id);
     let visible: Value = app.get(&published).token(&raw_token).await.assert_ok().json();
-    assert_eq!(visible, json!([]));
-    update!(token {
-        scopes: laravel::db::Json(vec!["read:projects".to_owned(), "read:issues".to_owned()])
-    })
-    .await?;
-    let visible: Value = app.get(&published).token(&raw_token).await.assert_ok().json();
     assert_eq!(visible[0]["id"], memory.id);
 
     restrict_to(&mut project, &mut source, &owner).await?;
@@ -153,13 +147,13 @@ async fn decision_publication_rechecks_source_visibility(app: Application) -> la
         .acting_as(&member)
         .await
         .assert_inertia()
-        .equals("total", 0)
-        .has_count("memories", 0);
+        .equals("total", 1)
+        .equals("sourceLinks", json!({}));
     app.get(&path)
         .acting_as(&owner)
         .await
         .assert_inertia()
-        .equals("total", 1);
+        .has_count("sourceLinks", 1);
     let denied: Value = app
         .post(&path)
         .acting_as(&member)
@@ -176,7 +170,7 @@ async fn decision_publication_rechecks_source_visibility(app: Application) -> la
         .json();
     assert_eq!(denied["errors"], unknown["errors"]);
     let visible: Value = app.get(&published).token(&raw_token).await.assert_ok().json();
-    assert_eq!(visible, json!([]));
+    assert_eq!(visible[0]["id"], memory.id);
     app.assert_database_count("project_memories", 1).await;
     Ok(())
 }
@@ -251,7 +245,7 @@ async fn keyed_memory_replays_reject_unparseable_bodies_and_recheck_permissions(
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn legacy_issue_keys_are_hidden_even_after_reuse_and_redirect(app: Application) -> laravel::Result<()> {
+async fn legacy_issue_keys_never_link_to_an_issue_that_reused_the_key(app: Application) -> laravel::Result<()> {
     let (owner, mut member, mut project) = workspace(&app).await?;
     let mut original = issue(&app, &owner, &project, "Old issue key").await?;
     let old_key = original.key.clone();
@@ -269,7 +263,7 @@ async fn legacy_issue_keys_are_hidden_even_after_reuse_and_redirect(app: Applica
     })
     .await?;
     let stable = format!("issue:{}", original.id);
-    let verified = create!(ProjectMemory {
+    create!(ProjectMemory {
         project_id: project.id,
         author_id: Some(owner.id),
         category: "architecture",
@@ -281,22 +275,12 @@ async fn legacy_issue_keys_are_hidden_even_after_reuse_and_redirect(app: Applica
         pinned: true,
     })
     .await?;
-    let pid = project.id as i64;
-    laravel::db::query!(
-        "INSERT INTO project_memories
-            (project_id, category, content, source_ref, confidence, version, state, pinned, created_at, updated_at)
-         SELECT {pid}, 'architecture', 'Unavailable source', 'issue:0invalid-' || number,
-            50, 1, 'approved', FALSE, NOW(), NOW()
-         FROM generate_series(1, 260) AS refs(number)"
-    )
-    .insert()
-    .await?;
     let path = format!("/projects/{}/memory", project.id);
     app.get(&path)
         .acting_as(&member)
         .await
         .assert_inertia()
-        .equals("total", 1);
+        .equals("total", 2);
     update!(original { key: "MEM-999" }).await?;
     let mut replacement = issue(&app, &owner, &project, "Reused key").await?;
     update!(replacement { key: &old_key }).await?;
@@ -304,13 +288,14 @@ async fn legacy_issue_keys_are_hidden_even_after_reuse_and_redirect(app: Applica
         .acting_as(&member)
         .await
         .assert_inertia()
-        .equals("total", 1)
-        .equals("memories.0.source_ref", &stable);
+        .equals("total", 2)
+        .has_count("sourceLinks", 1);
     app.get(format!("{path}?q=Legacy+source+note"))
         .acting_as(&owner)
         .await
         .assert_inertia()
-        .equals("total", 0);
+        .equals("total", 1)
+        .equals("sourceLinks", json!({}));
     let raw_token = format!("jc_test_{}", laravel::str::random(32));
     let hash = hex::encode(Sha256::digest(raw_token.as_bytes()));
     create!(PersonalApiToken {
@@ -331,16 +316,14 @@ async fn legacy_issue_keys_are_hidden_even_after_reuse_and_redirect(app: Applica
         .assert_ok()
         .json();
     let published = published.as_array().expect("published memories must be a JSON array");
-    assert_eq!(published.len(), 1);
-    assert_eq!(published[0]["id"], verified.id);
+    assert_eq!(published.len(), 2);
     let context: Value = app
         .get(format!("{api}/context"))
         .token(&raw_token)
         .await
         .assert_ok()
         .json();
-    assert_eq!(context["memories_total"], 1);
-    assert_eq!(context["memories"][0]["id"], verified.id);
+    assert_eq!(context["memories_total"], 2);
     create!(IssueKeyRedirect {
         organization_id: project.organization_id,
         old_key: &old_key,
@@ -352,7 +335,7 @@ async fn legacy_issue_keys_are_hidden_even_after_reuse_and_redirect(app: Applica
         .acting_as(&member)
         .await
         .assert_inertia()
-        .equals("total", 1)
+        .equals("total", 2)
         .equals(&format!("sourceLinks.{stable}"), &source_url);
     let other_org = create_organization_with_defaults(&member, "Other workspace", None).await?;
     update!(member {
@@ -380,9 +363,9 @@ async fn legacy_issue_keys_are_hidden_even_after_reuse_and_redirect(app: Applica
         .assert_not_found();
     app.patch(&path)
         .acting_as(&owner)
-        .json(json!({"memory_id":legacy.id,"expected_version":1,"action":"pin"}))
+        .json(json!({"memory_id":legacy.id,"expected_version":1,"action":"unpin"}))
         .await
-        .assert_not_found();
+        .assert_redirect();
     restrict_to(&mut project, &mut original, &owner).await?;
     app.get(&source_url).acting_as(&member).await.assert_not_found();
     Ok(())
@@ -447,7 +430,9 @@ async fn archived_project_memory_is_read_only(app: Application) -> laravel::Resu
         .acting_as(&owner)
         .await
         .assert_inertia()
-        .equals("canReview", false)
+        .equals("canApprove", false)
+        .equals("canEdit", false)
+        .equals("canDelete", false)
         .equals("canPropose", false)
         .equals("canCreate", false)
         .equals("total", 3);
@@ -457,7 +442,8 @@ async fn archived_project_memory_is_read_only(app: Application) -> laravel::Resu
         .acting_as(&member)
         .await
         .assert_inertia()
-        .equals("total", 2)
+        .equals("total", 3)
+        .has_count("sourceLinks", 2)
         .equals(&format!("sourceLinks.{shared_source}"), &shared_url);
     app.get(&shared_url)
         .acting_as(&member)
@@ -489,8 +475,7 @@ async fn archived_project_memory_is_read_only(app: Application) -> laravel::Resu
         .assert_ok()
         .json();
     let published = published.as_array().expect("published memories must be a JSON array");
-    assert_eq!(published.len(), 1);
-    assert_eq!(published[0]["source_ref"], shared_source);
+    assert_eq!(published.len(), 2);
     let context: Value = app
         .get(format!("{api}/context"))
         .token(&raw_token)
@@ -501,8 +486,7 @@ async fn archived_project_memory_is_read_only(app: Application) -> laravel::Resu
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0]["id"], shared_page);
     assert_eq!(pages[0]["url"], shared_url);
-    assert_eq!(context["memories_total"], 1);
-    assert_eq!(context["memories"][0]["source_ref"], shared_source);
+    assert_eq!(context["memories_total"], 2);
 
     app.patch(&path)
         .acting_as(&owner)
@@ -528,9 +512,7 @@ async fn archived_project_memory_is_read_only(app: Application) -> laravel::Resu
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn private_document_decisions_cannot_be_reviewed_by_an_admin_without_source_access(
-    app: Application,
-) -> laravel::Result<()> {
+async fn decisions_from_a_private_document_are_reviewed_without_opening_it(app: Application) -> laravel::Result<()> {
     let (owner, member, project) = workspace(&app).await?;
     let page: Value = app
         .post(format!("/projects/{}/docs", project.id))
@@ -549,29 +531,17 @@ async fn private_document_decisions_cannot_be_reviewed_by_an_admin_without_sourc
     let memory = ProjectMemory::first_where(ProjectMemory::project_id.eq(project.id))
         .await?
         .unwrap();
-    let review = json!({"memory_id":memory.id,"expected_version":1,"action":"approve"});
     app.get(&path)
         .acting_as(&owner)
         .await
         .assert_inertia()
-        .equals("total", 0);
+        .equals("total", 1)
+        .equals("sourceLinks", json!({}));
     app.patch(&path)
         .acting_as(&owner)
-        .json(review.clone())
+        .json(json!({"memory_id":memory.id,"expected_version":1,"action":"approve"}))
         .await
-        .assert_not_found();
-
-    app.post(format!("/docs/{page_id}/shares"))
-        .acting_as(&member)
-        .json(json!({"subject_type":"user","subject_id":owner.id,"role":"viewer"}))
-        .await
-        .assert_ok();
-    app.patch(&path).acting_as(&owner).json(review).await.assert_redirect();
-    app.get(&path)
-        .acting_as(&owner)
-        .await
-        .assert_inertia()
-        .equals("total", 1);
+        .assert_redirect();
     Ok(())
 }
 

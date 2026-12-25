@@ -1,11 +1,10 @@
-//! Current source visibility shared by Project Memory, Context Packs and run references.
+//! Whether a person may cite or open the issue or document behind a Project Memory entry.
 use std::collections::{HashMap, HashSet};
 
 use laravel::auth::Access;
-use laravel::db;
 use laravel::prelude::*;
 
-use crate::models::{Issue, IssuePolicy, Page, PagePolicy, PageScope, PersonalApiToken, Project, ProjectMemory, User};
+use crate::models::{Issue, IssuePolicy, Page, PagePolicy, PageScope, PersonalApiToken, Project, User};
 use crate::services::page_search::{DocsVisibility, project_ids_for_pages};
 use crate::services::permissions::IssueSecurityService;
 
@@ -95,8 +94,7 @@ fn issue_source(project_id: u64, issue_id: u64) -> ResolvedSource {
 }
 
 pub async fn visible_source(user: &User, project: &Project, source: &str) -> laravel::Result<Option<ResolvedSource>> {
-    let mut visibility = None;
-    Ok(resolve_sources(user, project, &[source.to_owned()], &mut visibility)
+    Ok(visible_sources(user, project, &[source.to_owned()])
         .await?
         .remove(source))
 }
@@ -104,41 +102,7 @@ pub async fn visible_source(user: &User, project: &Project, source: &str) -> lar
 pub async fn visible_sources(
     user: &User,
     project: &Project,
-    entries: &db::Builder<ProjectMemory>,
-    scopes: SourceScopes,
-) -> laravel::Result<HashMap<String, ResolvedSource>> {
-    let source = ProjectMemory::source_ref;
-    let condition = match (scopes.issues, scopes.docs) {
-        (false, false) => return Ok(HashMap::new()),
-        (true, false) => source.like("issue:%"),
-        (false, true) => source.like("doc:%"),
-        (true, true) => source.like("issue:%") | source.like("doc:%"),
-    };
-    const BATCH_SIZE: usize = 256;
-    let query = entries
-        .clone()
-        .filter(condition)
-        .distinct()
-        .order_by(source.asc())
-        .limit(BATCH_SIZE as u64);
-    let mut after = String::new();
-    let mut visibility = None;
-    let mut links = HashMap::new();
-    loop {
-        let batch: Vec<String> = query.clone().filter(source.gt(&after)).pluck(source).await?;
-        links.extend(resolve_sources(user, project, &batch, &mut visibility).await?);
-        if batch.len() < BATCH_SIZE {
-            return Ok(links);
-        }
-        after = batch.into_iter().last().unwrap_or_default();
-    }
-}
-
-async fn resolve_sources(
-    user: &User,
-    project: &Project,
     sources: &[String],
-    docs_visibility: &mut Option<DocsVisibility>,
 ) -> laravel::Result<HashMap<String, ResolvedSource>> {
     let mut links = HashMap::new();
     let doc_refs: Vec<_> = sources
@@ -146,10 +110,7 @@ async fn resolve_sources(
         .filter_map(|source| stable_id(source.strip_prefix("doc:")?).map(|id| (source, id)))
         .collect();
     if !doc_refs.is_empty() {
-        if docs_visibility.is_none() {
-            *docs_visibility = Some(DocsVisibility::for_project(user, project).await?);
-        }
-        let project_visibility = docs_visibility.as_ref().expect("visibility was loaded");
+        let project_visibility = DocsVisibility::for_project(user, project).await?;
         let ids: Vec<_> = doc_refs.iter().map(|(_, id)| *id).collect();
         let projects = project_ids_for_pages(&ids).await?;
         let pages = Page::query()

@@ -25,6 +25,10 @@ pub enum ProjectPermission {
     ManageWatchers,
     LinkIssues,
     ViewInternalNotes,
+    CreateMemories,
+    EditMemories,
+    DeleteMemories,
+    ApproveMemories,
     AdministerProjects,
 }
 
@@ -47,6 +51,10 @@ impl ProjectPermission {
         Self::ManageWatchers,
         Self::LinkIssues,
         Self::ViewInternalNotes,
+        Self::CreateMemories,
+        Self::EditMemories,
+        Self::DeleteMemories,
+        Self::ApproveMemories,
         Self::AdministerProjects,
     ];
 
@@ -69,6 +77,10 @@ impl ProjectPermission {
             Self::ManageWatchers => "manage_watchers",
             Self::LinkIssues => "link_issues",
             Self::ViewInternalNotes => "view_internal_notes",
+            Self::CreateMemories => "create_memories",
+            Self::EditMemories => "edit_memories",
+            Self::DeleteMemories => "delete_memories",
+            Self::ApproveMemories => "approve_memories",
             Self::AdministerProjects => "administer_projects",
         }
     }

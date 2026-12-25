@@ -92,10 +92,14 @@ pub fn tools() -> Value {
         ("document", "Read a native document", "page"),
         (
             "context",
-            "Read visible Docs and up to 100 pins; check memories_truncated and page through memories for more",
+            "Read a project's background before working on it: the documents you can see and up to 100 pinned memory entries. If memories_truncated is true, page through memories for more",
             "project",
         ),
-        ("memories", "List published project memories", "project"),
+        (
+            "memories",
+            "List a project's approved memory entries, such as decisions, conventions and lessons. q searches their text",
+            "project",
+        ),
         (
             "claim_work",
             "Request an advisory issue lease for lease_ttl seconds (1–3600). Competing claims are blocked, not issue writes. Use a fresh idempotency_key for each new claim, including after expiry or release. Reuse only for retries of that claim; replay returns the original lease and expiry.",
@@ -108,7 +112,7 @@ pub fn tools() -> Value {
         ),
         (
             "propose_memory",
-            "Submit for independent review; categories: architecture, conventions, runbook, domain_facts, lessons, active_context",
+            "Propose one fact or decision with its reason for project memory. It stays pending until someone with the approve memory permission approves it. Everyone in the project can read it. source_ref is issue:KEY, doc:ID or, except for a decision, a short text. confidence is a percentage",
             "project category content source_ref confidence",
         ),
     ] {
@@ -136,6 +140,15 @@ pub fn tools() -> Value {
                     "deal.won"
                 ]}),
                 "outcome" => json!({"type":"string","enum":["ack","retry"]}),
+                "category" => json!({"type":"string","enum":[
+                    "decision",
+                    "architecture",
+                    "conventions",
+                    "runbook",
+                    "domain_facts",
+                    "lessons",
+                    "active_context"
+                ]}),
                 "receipt" => json!({"type":"string","minLength":52,"maxLength":52}),
                 "lease_ttl" => json!({"type":"integer","minimum":if name == "heartbeat" {0} else {1},"maximum":3600}),
                 "confidence" => json!({"type":"integer","minimum":0,"maximum":100}),

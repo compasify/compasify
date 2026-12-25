@@ -282,7 +282,7 @@ async fn archived_projects_refuse_human_memory_proposals_before_replay(app: Appl
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn memory_requires_independent_review_and_current_version(app: Application) -> laravel::Result<()> {
+async fn memory_follows_permissions_and_the_current_version(app: Application) -> laravel::Result<()> {
     let (owner, member, _, _, project, owner_token, token, outsider) = setup_workspace(&app).await?;
     let path = format!("/api/v1/projects/{}/memories", project.id);
     let context = format!("/api/v1/projects/{}/context", project.id);
@@ -342,7 +342,7 @@ async fn memory_requires_independent_review_and_current_version(app: Application
         .acting_as(&owner)
         .json(json!({"memory_id":mine["id"],"action":"approve","expected_version":1}))
         .await
-        .assert_status(403);
+        .assert_redirect();
     let entry: Value = app
         .post(&path)
         .token(&token)
@@ -352,8 +352,28 @@ async fn memory_requires_independent_review_and_current_version(app: Application
         .json();
     let request =
         |action: &str, version: i32| json!({"memory_id":entry["id"],"action":action,"expected_version":version});
-    let pending: Value = app.get(&path).token(&token).await.assert_ok().json();
-    assert_eq!(pending, json!([]));
+    let published: Value = app.get(&path).token(&token).await.assert_ok().json();
+    assert_eq!(published.as_array().unwrap().len(), 1);
+    assert_eq!(published[0]["id"], mine["id"]);
+    for (action, version) in [("edit", 1), ("reject", 1), ("delete", 1)] {
+        app.patch(&review)
+            .acting_as(&member)
+            .json(json!({"memory_id":entry["id"],"action":action,"expected_version":version,"content":"Changed"}))
+            .await
+            .assert_status(403);
+    }
+    let entry_path = format!("{path}/{}", entry["id"]);
+    app.patch(&entry_path)
+        .token(&token)
+        .json(json!({"content":"Changed"}))
+        .await
+        .assert_status(403);
+    app.delete(&entry_path).token(&token).await.assert_status(403);
+    app.post(format!("{entry_path}/approval"))
+        .token(&token)
+        .json(json!({"expected_version":1}))
+        .await
+        .assert_status(403);
     app.patch(&review)
         .acting_as(&member)
         .json(request("approve", 1))
@@ -389,13 +409,18 @@ async fn memory_requires_independent_review_and_current_version(app: Application
     app.travel(2.hours());
     let expired: Value = app.get(&context).token(&token).await.assert_ok().json();
     assert_eq!(expired["memories"], json!([]));
+    app.delete(&entry_path).token(&owner_token).await.assert_ok();
+    app.delete(&entry_path).token(&owner_token).await.assert_not_found();
+    app.get(&review)
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .has_count("memories", 2);
     Ok(())
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn memory_admin_can_find_and_revoke_old_pins_without_disclosing_hidden_results(
-    app: Application,
-) -> laravel::Result<()> {
+async fn the_project_reads_every_entry_and_an_admin_can_delete_old_pins(app: Application) -> laravel::Result<()> {
     let (owner, member, outsider, _, project, _, token, _) = setup_workspace(&app).await?;
     let path = format!("/projects/{}/memory", project.id);
     let context = format!("/api/v1/projects/{}/context", project.id);
@@ -448,9 +473,9 @@ async fn memory_admin_can_find_and_revoke_old_pins_without_disclosing_hidden_res
         .acting_as(&member)
         .await
         .assert_inertia()
-        .equals("canReview", false)
-        .equals("total", 0)
-        .has_count("memories", 0);
+        .equals("canApprove", false)
+        .equals("canDelete", false)
+        .equals("total", 100);
     app.get(format!("{path}?q=50%25_READY"))
         .acting_as(&owner)
         .await
@@ -463,7 +488,7 @@ async fn memory_admin_can_find_and_revoke_old_pins_without_disclosing_hidden_res
         .assert_redirect_to(format!("{path}?q=runbook&page=5"));
     app.patch(format!("{path}?q=runbook&page=5"))
         .acting_as(&owner)
-        .json(json!({"action":"revoke", "memory_id":old_id, "expected_version":1}))
+        .json(json!({"action":"delete", "memory_id":old_id, "expected_version":1}))
         .await
         .assert_redirect_to(format!("{path}?q=runbook&page=5"));
     let pack: Value = app.get(&context).token(&token).await.assert_ok().json();

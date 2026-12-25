@@ -9,6 +9,7 @@ Living source of truth for Compasify's UI design system, reusable component conv
 - **Consult before UI work**: Read this file before building new screens or modifying existing UI. Match existing tokens, primitives, and patterns rather than introducing one-off styles.
 - **Generalize UI refinements**: Whenever a UI fix or polish pass establishes a reusable rule (spacing, overflow handling, modal scrolling, form ergonomics, badge semantics, dark-mode contrast, etc.), add or refine a concise rule here automatically—no need to ask the user unless the change conflicts with an existing standard or product decision.
 - **No hardcoded colors**: Use CSS custom properties (`var(--...)`) from `resources/css/app.css` so light mode, dark mode, and print styles stay in sync. Only use explicit hex values when a token does not exist (and promote recurring colors to tokens in `resources/css/app.css` + this file).
+- **No stock shadcn color classes**: `text-muted-foreground`, `text-destructive`, `text-primary`, `bg-muted` and the like are not defined here and silently fall back to the body text color. A bare `border` also draws in the text color. Always name the token: `text-[var(--text-muted)]`, `border border-[var(--border-default)]`.
 - **Keep it reusable**: Record generalizable rules and conventions, not one-off page-specific implementation trivia.
 
 ---
@@ -158,6 +159,7 @@ Always reuse primitives from `@/components/ui/*` (and `cn()` from `@/lib/utils`)
 Applies to system, organization, project and board settings, and to the Docs space settings dialog. Reference pages: Git & Webhooks (`GitConnectionsTab.tsx`) for lists, Organizations & access (`GeneralSystemSettings.tsx`) for switches.
 
 - **Shell**: The layout sets one content width (`max-w-5xl`); pages never set their own. Exactly one `h1`, drawn by `SettingsPageHeader` (icon matching the sidebar item, title, one-line subtitle, page-wide actions on the right). Pages in `SystemSettingsLayout` and `ProjectSettingsLayout` pass `title`/`subtitle` and get it for free. Space blocks with `space-y-6`.
+- **Tool pages opened from a settings section** (such as Project agents and the Agent Run Console) use the same settings layout with that section active. They start with the content: no "how it works" cards, and no number tiles that repeat the tab counts.
 - **Say it once**: A card never repeats the page title or subtitle. When the page has a single card, give the card no title, or a title that names its content ("Connected repositories"), with the count beside it. Explain a repeated option once in the card description, not on every row.
 - **Card**: `SettingsCard` with a `text-sm` title, optional count and `text-xs` description, and one action at the top right. No icons in card titles; icons belong in row tiles. Group related settings in one card instead of one card each.
 - **No boxes inside cards**: Content sits edge to edge and is separated by hairline dividers. Do not wrap a row, a switch or a sub-group in its own bordered or tinted panel. Sub-groups get a `text-xs font-semibold` caption, never uppercase.

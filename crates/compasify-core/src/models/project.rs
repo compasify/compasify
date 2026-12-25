@@ -318,6 +318,22 @@ impl ProjectPolicy {
         PermissionService::authorize_project(user, project, ProjectPermission::ViewInternalNotes).await
     }
 
+    pub async fn create_memories(user: &User, project: &Project) -> laravel::Result<Access> {
+        PermissionService::authorize_project(user, project, ProjectPermission::CreateMemories).await
+    }
+
+    pub async fn edit_memories(user: &User, project: &Project) -> laravel::Result<Access> {
+        PermissionService::authorize_project(user, project, ProjectPermission::EditMemories).await
+    }
+
+    pub async fn delete_memories(user: &User, project: &Project) -> laravel::Result<Access> {
+        PermissionService::authorize_project(user, project, ProjectPermission::DeleteMemories).await
+    }
+
+    pub async fn approve_memories(user: &User, project: &Project) -> laravel::Result<Access> {
+        PermissionService::authorize_project(user, project, ProjectPermission::ApproveMemories).await
+    }
+
     pub async fn administer(user: &User, project: &Project) -> laravel::Result<Access> {
         PermissionService::authorize_project(user, project, ProjectPermission::AdministerProjects).await
     }
