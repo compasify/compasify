@@ -477,7 +477,7 @@ async fn analytics_zero_results_stale_pages_and_retention_scheduler(app: Applica
         .await
         .assert_ok();
 
-    // RETA: old_draft (30d) -> PURGE/TRASH; home_draft (30d, home_page_id) -> KEEP;
+    // RETA: old_draft (30d) -> TRASH, restorable; home_draft (30d, home_page_id) -> KEEP;
     // verified_parent_draft (30d draft with verified child) -> KEEP; approved_old (30d approved) -> KEEP
     let old_draft_id = create_page(
         &app,
@@ -512,6 +512,36 @@ async fn analytics_zero_results_stale_pages_and_retention_scheduler(app: Applica
         .await
         .assert_ok();
 
+    // A subpage that was approved and then edited is a draft again; its parent must not take it to the trash
+    let reworked_parent_id = create_page(
+        &app,
+        &f.owner,
+        json!({ "space_key": "RETA", "title": "Draft Parent With Reworked Child" }),
+    )
+    .await;
+    let reworked_child_id = create_page(
+        &app,
+        &f.owner,
+        json!({ "space_key": "RETA", "parent_id": reworked_parent_id, "title": "Reworked Child" }),
+    )
+    .await;
+    app.post(format!("/docs/{reworked_child_id}/approvals"))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({ "reviewer_ids": [f.reviewer.id] }))
+        .await
+        .assert_status(201);
+    app.post(format!("/docs/{reworked_child_id}/approvals/decide"))
+        .acting_as(&f.reviewer)
+        .header("accept", "application/json")
+        .json(json!({ "decision": "approved", "comment": "ok" }))
+        .await
+        .assert_ok();
+    let reworked_child_i64 = reworked_child_id as i64;
+    db::query!("UPDATE pages SET approval_status = 'draft' WHERE id = {reworked_child_i64}")
+        .update()
+        .await?;
+
     // RETB (retention disabled): old trash & old draft -> MUST SURVIVE
     let other_trash_id = create_page(&app, &f.owner, json!({ "space_key": "RETB", "title": "RETB Trash" })).await;
     app.delete(format!("/docs/{other_trash_id}"))
@@ -521,7 +551,14 @@ async fn analytics_zero_results_stale_pages_and_retention_scheduler(app: Applica
         .assert_ok();
     let other_draft_id = create_page(&app, &f.owner, json!({ "space_key": "RETB", "title": "RETB Draft" })).await;
 
-    for pid in [old_draft_id, home_draft_id, parent_draft_id, other_draft_id] {
+    for pid in [
+        old_draft_id,
+        home_draft_id,
+        parent_draft_id,
+        reworked_parent_id,
+        reworked_child_id,
+        other_draft_id,
+    ] {
         let p = pid as i64;
         db::query!("UPDATE pages SET updated_at = NOW() - interval '30 days' WHERE id = {p}")
             .update()
@@ -559,8 +596,14 @@ async fn analytics_zero_results_stale_pages_and_retention_scheduler(app: Applica
         "purged page asset must be deleted"
     );
     assert!(
-        Page::find(old_draft_id).await?.is_none_or(|p| p.is_deleted()),
-        "expired draft in RETA must be trashed/purged"
+        Page::find(old_draft_id).await?.is_some_and(|p| p.is_deleted()),
+        "an untouched draft goes to the trash and is never deleted for good"
+    );
+    assert!(
+        AuditLog::query()
+            .filter(AuditLog::action.eq("retention.trashed_draft_page") & AuditLog::target_id.eq(old_draft_id as i64))
+            .exists()
+            .await?
     );
 
     // Preserved items
@@ -573,6 +616,12 @@ async fn analytics_zero_results_stale_pages_and_retention_scheduler(app: Applica
         Page::find(parent_draft_id).await?.is_some_and(|p| !p.is_deleted()),
         "draft parent of verified child must survive"
     );
+    for id in [reworked_parent_id, reworked_child_id] {
+        assert!(
+            Page::find(id).await?.is_some_and(|p| !p.is_deleted()),
+            "a page with an approved request, and its parent, must survive"
+        );
+    }
     assert!(
         Page::find(stale_page_id).await?.is_some_and(|p| !p.is_deleted()),
         "approved page must survive draft retention"

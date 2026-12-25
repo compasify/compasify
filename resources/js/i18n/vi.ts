@@ -6643,10 +6643,10 @@ export const vi: TranslationDict = {
         retention: {
             title: 'Chính sách lưu giữ không gian',
             description:
-                'Tự động dọn dẹp trang trong thùng rác quá hạn hoặc bản nháp cũ chưa xác thực. Trang chủ không gian và trang đã xác thực luôn được bảo vệ.',
+                'Tự động dọn thùng rác cũ và chuyển trang lâu không ai sửa vào thùng rác. Trang chủ không gian và trang đã xác thực luôn được giữ lại.',
             enableLabel: 'Bật tự động lưu giữ cho không gian này',
             trashDaysLabel: 'Xóa vĩnh viễn trang trong thùng rác sau (ngày)',
-            draftDaysLabel: 'Xóa bản nháp chưa xác thực không sửa sau (ngày)',
+            draftDaysLabel: 'Chuyển trang chưa duyệt, không ai sửa vào thùng rác sau (ngày)',
             archiveDaysLabel: 'Tự động lưu trữ trang cũ chưa xác thực sau (ngày)',
             daysPlaceholder: 'Để trống nếu không áp dụng',
             savePolicy: 'Lưu chính sách',

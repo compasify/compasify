@@ -6638,10 +6638,10 @@ export const en = {
         retention: {
             title: 'Space Retention Policy',
             description:
-                'Automatically purge expired trashed pages or stale untouched drafts. Space Home pages and verified pages are always protected.',
+                'Automatically empty old trash, and move pages nobody has edited for a long time to the trash. The Space Home page and verified pages are always kept.',
             enableLabel: 'Enable automated retention for this space',
             trashDaysLabel: 'Purge trashed pages after (days)',
-            draftDaysLabel: 'Purge untouched unverified drafts after (days)',
+            draftDaysLabel: 'Move untouched pages without approval to trash after (days)',
             archiveDaysLabel: 'Auto-archive stale unverified pages after (days)',
             daysPlaceholder: 'Leave empty to disable',
             savePolicy: 'Save retention policy',

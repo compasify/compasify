@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::events::PageVerifiedExpired;
 use crate::models::{Page, PageAsset, PageSpace, PageVerificationStatus, ProjectPage, SpaceRetentionPolicy, User};
 use crate::services::audit_logger::AuditLogger;
-use crate::services::{docs_approvals, docs_notifications, file_storage};
+use crate::services::{docs, docs_approvals, docs_notifications, file_storage};
 use crate::support::provenance::{self, ActorType};
 
 #[derive(db::FromRow)]
@@ -24,7 +24,7 @@ struct IdRow {
 pub struct RetentionRunSummary {
     pub spaces_processed: usize,
     pub purged_trash_pages: usize,
-    pub purged_draft_pages: usize,
+    pub trashed_draft_pages: usize,
     pub archived_stale_pages: usize,
 }
 
@@ -385,6 +385,8 @@ pub async fn run_retention_policies() -> laravel::Result<RetentionRunSummary> {
             }
         }
 
+        // Every page starts as a draft and many are never sent for approval, so a page that matches may be
+        // finished work. It goes to the trash, where people can still restore it.
         // Imported pages keep the dates of the system they came from, so their age here starts on arrival.
         if let Some(draft_days) = policy.draft_retention_days
             && draft_days > 0
@@ -427,6 +429,10 @@ pub async fn run_retention_policies() -> laravel::Result<RetentionRunSummary> {
                           OR dt.verification_status = 'verified'
                           OR dt.updated_at > {cutoff}
                           OR EXISTS (
+                              SELECT 1 FROM approval_requests ar
+                              WHERE ar.entity_type = 'page' AND ar.entity_id = dt.id AND ar.status = 'approved'
+                          )
+                          OR EXISTS (
                               SELECT 1 FROM pages imported
                               WHERE imported.id = dt.id AND imported.external_source IS NOT NULL
                                 AND (SELECT MIN(v.created_at) FROM page_versions v WHERE v.page_id = dt.id) > {cutoff}
@@ -438,10 +444,33 @@ pub async fn run_retention_policies() -> laravel::Result<RetentionRunSummary> {
             .select_as::<IdRow>()
             .await?;
 
-            let draft_ids: Vec<u64> = draft_rows.into_iter().map(|r| r.id as u64).collect();
-            if !draft_ids.is_empty() {
-                let purged = purge_pages_with_assets(&space, &draft_ids, "expired_draft").await?;
-                summary.purged_draft_pages += purged;
+            for row in draft_rows {
+                // Trashing a parent takes its subpages along, so a later row may already be there.
+                let page = Page::find_or_fail(row.id as u64).await?;
+                if page.is_deleted() {
+                    continue;
+                }
+                docs::soft_delete(&page).await?;
+                summary.trashed_draft_pages += 1;
+                let _ = AuditLogger::record(
+                    space.organization_id,
+                    None,
+                    "docs",
+                    "retention.trashed_draft_page",
+                    Some("page"),
+                    Some(page.id),
+                    format!(
+                        "Retention moved untouched page '{}' to the trash in space {}",
+                        page.title, space.key
+                    ),
+                    json!({
+                        "space_id": space.id,
+                        "space_key": space.key,
+                        "draft_retention_days": draft_days,
+                    }),
+                    None,
+                )
+                .await;
             }
         }
 
