@@ -7,7 +7,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { useDensity } from '@/hooks/useDensity';
 import { type TranslationKey, useTranslation } from '@/i18n';
-import type { BoardColumnDto, BoardIssueDto, ExtendedBoardCardLayout, StatusTimeStatDto } from '@/types/board';
+import type {
+    BoardColumnAxis,
+    BoardColumnDto,
+    BoardIssueDto,
+    ExtendedBoardCardLayout,
+    StatusTimeStatDto,
+} from '@/types/board';
 import {
     type BoardScrollMode,
     CARD_FIELDS,
@@ -73,6 +79,8 @@ export function BoardSidePanel({
     onScrollModeChange,
     compactCards,
     onCompactCardsChange,
+    columnAxis,
+    onColumnAxisChange,
     onResetView,
     onSelectIssue,
 }: {
@@ -92,6 +100,8 @@ export function BoardSidePanel({
     onScrollModeChange: (mode: BoardScrollMode) => void;
     compactCards?: boolean;
     onCompactCardsChange?: (compact: boolean) => void;
+    columnAxis: BoardColumnAxis;
+    onColumnAxisChange: (axis: BoardColumnAxis) => void;
     onResetView: () => void;
     onSelectIssue: (issue: BoardIssueDto) => void;
 }) {
@@ -141,6 +151,8 @@ export function BoardSidePanel({
                     onScrollModeChange={onScrollModeChange}
                     compactCards={compactCards}
                     onCompactCardsChange={onCompactCardsChange}
+                    columnAxis={columnAxis}
+                    onColumnAxisChange={onColumnAxisChange}
                     onReset={onResetView}
                 />
             )}
@@ -423,6 +435,14 @@ function Chip({ tone, children }: { tone: 'default' | 'danger' | 'warning'; chil
     );
 }
 
+const COLUMN_AXIS_LABELS: Record<BoardColumnAxis, TranslationKey> = {
+    status: 'planning.axisStatus',
+    assignee: 'planning.axisAssignee',
+    priority: 'planning.axisPriority',
+    fix_version: 'planning.axisFixVersion',
+    parent: 'planning.axisParent',
+};
+
 const HIDE_DONE_OPTIONS = [1, 3, 7, 14, 30];
 
 function ViewSettingsContent({
@@ -436,6 +456,8 @@ function ViewSettingsContent({
     onScrollModeChange,
     compactCards,
     onCompactCardsChange,
+    columnAxis,
+    onColumnAxisChange,
     onReset,
 }: {
     cardLayout: ExtendedBoardCardLayout;
@@ -448,6 +470,8 @@ function ViewSettingsContent({
     onScrollModeChange: (mode: BoardScrollMode) => void;
     compactCards?: boolean;
     onCompactCardsChange?: (compact: boolean) => void;
+    columnAxis: BoardColumnAxis;
+    onColumnAxisChange: (axis: BoardColumnAxis) => void;
     onReset: () => void;
 }) {
     const { t } = useTranslation();
@@ -456,6 +480,23 @@ function ViewSettingsContent({
 
     return (
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto pr-1 pb-6">
+            <section className="space-y-1.5">
+                <h3 className="pb-1 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                    {t('planning.columnAxis')}
+                </h3>
+                <Select value={columnAxis} onValueChange={(axis) => onColumnAxisChange(axis as BoardColumnAxis)}>
+                    <SelectTrigger className="h-8 text-xs" aria-label={t('planning.columnAxis')}>
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {(Object.keys(COLUMN_AXIS_LABELS) as BoardColumnAxis[]).map((axis) => (
+                            <SelectItem key={axis} value={axis}>
+                                {t(COLUMN_AXIS_LABELS[axis])}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+            </section>
             <section className="space-y-1">
                 <h3 className="pb-1 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                     {t('agile.board.viewSettingsFields')}

@@ -3388,6 +3388,7 @@ export const en = {
             moreActions: 'More board actions',
             configureColumns: 'Configure columns',
             manageWorkflows: 'Manage workflows',
+            quickFilters: 'Quick filters',
             manageQuickFilters: 'Manage quick filters',
             expandAllLanes: 'Expand all lanes',
             collapseAllLanes: 'Collapse all lanes',

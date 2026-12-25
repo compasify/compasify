@@ -3391,6 +3391,7 @@ export const vi: TranslationDict = {
             moreActions: 'Thao tác khác với bảng',
             configureColumns: 'Cấu hình cột',
             manageWorkflows: 'Quản lý quy trình',
+            quickFilters: 'Lọc nhanh',
             manageQuickFilters: 'Quản lý bộ lọc nhanh',
             expandAllLanes: 'Mở rộng tất cả nhóm',
             collapseAllLanes: 'Thu gọn tất cả nhóm',
@@ -8188,7 +8189,7 @@ export const vi: TranslationDict = {
         },
     },
     powerUx: {
-        sliceBy: 'Lọc nhanh',
+        sliceBy: 'Lọc theo thuộc tính',
         onHold: 'Tạm dừng',
         onHoldTooltip:
             'Đánh dấu công việc đang tạm dừng mà không đổi trạng thái hiện tại. Thẻ sẽ được tách vào nhóm Tạm dừng ngay trong cùng cột trên bảng.',

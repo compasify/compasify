@@ -1,5 +1,17 @@
 import { Link } from '@inertiajs/react';
-import { AlertCircle, Check, CheckCircle2, ListFilter, Search, UserRound, X, Pin, PinOff, Plus } from 'lucide-react';
+import {
+    AlertCircle,
+    Check,
+    CheckCircle2,
+    ListFilter,
+    Search,
+    UserRound,
+    X,
+    Pin,
+    PinOff,
+    Plus,
+    Zap,
+} from 'lucide-react';
 import { SavedFiltersPicker } from '@/components/projects/SavedFiltersPicker';
 import { TableGrouping } from '@/components/issues/TableGrouping';
 import { PanelRight, PanelsTopLeft, Maximize2 } from 'lucide-react';
@@ -117,6 +129,7 @@ export function BoardToolbar({
     hideAssignees = false,
     hideSecondary = false,
     hideGrouping = false,
+    collapseQuickFilters = false,
 }: {
     projectId: number;
     scope?: Scope;
@@ -146,6 +159,8 @@ export function BoardToolbar({
     hideAssignees?: boolean;
     hideSecondary?: boolean;
     hideGrouping?: boolean;
+    /** Lists the quick filters in one dropdown instead of a chip each. */
+    collapseQuickFilters?: boolean;
 }) {
     const { t } = useTranslation();
 
@@ -193,6 +208,7 @@ export function BoardToolbar({
     const overflowAssignees = assignees.slice(5);
 
     const activeCount = countActiveFilters(filters) + (jqlQuery.trim() ? 1 : 0);
+    const activeQuickFilterCount = quickFilters.filter((qf) => activeQuickFilterIds.includes(qf.id)).length;
     const anyFilter = hasAnyFilter(filters) || hasAdditionalConditions;
 
     const toggleAssignee = (id: number | 'none') =>
@@ -352,7 +368,7 @@ export function BoardToolbar({
                         />
                     )))}
 
-            {quickFilters.length > 0 && (
+            {quickFilters.length > 0 && !collapseQuickFilters && (
                 <div className="flex flex-wrap items-center gap-1.5" data-testid="board-quick-filters">
                     {quickFilters.map((qf) => {
                         const active = activeQuickFilterIds.includes(qf.id);
@@ -375,6 +391,38 @@ export function BoardToolbar({
                         );
                     })}
                 </div>
+            )}
+
+            {quickFilters.length > 0 && collapseQuickFilters && (
+                <Popover>
+                    <PopoverTrigger asChild>
+                        <button
+                            type="button"
+                            data-testid={`${scope}-quick-filters-btn`}
+                            className={`${toolbarButton} shrink-0 whitespace-nowrap ${activeQuickFilterCount > 0 ? activeButton : idleButton}`}
+                        >
+                            <Zap className="h-3.5 w-3.5" />
+                            {t('agile.board.quickFilters')}
+                            {activeQuickFilterCount > 0 && (
+                                <span className="rounded-full bg-[var(--accent-primary)] px-1.5 text-[11px] leading-4 text-white">
+                                    {activeQuickFilterCount}
+                                </span>
+                            )}
+                        </button>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="w-60 p-1.5">
+                        {quickFilters.map((qf) => (
+                            <OptionRow
+                                key={qf.id}
+                                checked={activeQuickFilterIds.includes(qf.id)}
+                                onToggle={() => onToggleQuickFilter?.(qf.id)}
+                                testId={`quick-filter-${qf.id}`}
+                            >
+                                {quickFilterLabel(qf, t)}
+                            </OptionRow>
+                        ))}
+                    </PopoverContent>
+                </Popover>
             )}
 
             {anyFilter && (

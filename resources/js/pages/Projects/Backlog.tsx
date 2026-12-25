@@ -44,7 +44,8 @@ import {
 } from 'lucide-react';
 import { type MouseEvent, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { matchesVersion, VersionFilter, useVersionSelection } from '@/components/boards/VersionFilter';
+import { ToolbarToggle } from '@/components/boards/ToolbarToggle';
+import { matchesVersion, useVersionSelection } from '@/components/boards/VersionFilter';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { IssueMenuButton, type IssueMove } from '@/components/issues/IssueActionMenu';
@@ -1264,6 +1265,12 @@ function BacklogView({
         ? completeSprintCounts.incomplete_count
         : completeTargetIssues.length - fallbackDoneCount;
 
+    const selectedVersionLabel =
+        version === 'all'
+            ? undefined
+            : version === 'none'
+              ? t('agile.backlog.withoutVersion')
+              : metadata.versions.find((v) => v.id === version)?.name;
     const canSelect = permissions.canEdit || permissions.canManageSprints;
     const canDrag = canSelect && !bulkBusy;
 
@@ -1280,6 +1287,7 @@ function BacklogView({
                         metadata={metadata}
                         filters={filters}
                         quickFilters={quickFilters}
+                        collapseQuickFilters
                         activeQuickFilterIds={activeQuickFilterIds}
                         jqlQuery={jqlQuery}
                         jqlError={jqlError}
@@ -1295,30 +1303,24 @@ function BacklogView({
                             }
                         }}
                     />
-                    <div className="flex items-center gap-2">
-                        <VersionFilter versions={metadata.versions} value={version} onChange={changeVersion} />
-                        <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setVersionPanelOpen((o) => !o)}
+                    <div className="ml-auto flex items-center gap-2">
+                        <ToolbarToggle
+                            icon={Tag}
+                            label={t('agile.releases.title')}
+                            value={selectedVersionLabel}
+                            active={versionPanelOpen}
                             aria-pressed={versionPanelOpen}
-                            className="gap-1.5 aria-pressed:bg-[var(--accent-subtle)] aria-pressed:text-[var(--accent-fg)]"
-                        >
-                            <Tag className="h-4 w-4" />
-                            <span>{t('agile.releases.title')}</span>
-                        </Button>
-                        <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setEpicPanelOpen((o) => !o)}
+                            onClick={() => setVersionPanelOpen((o) => !o)}
+                            data-testid="backlog-versions-toggle"
+                        />
+                        <ToolbarToggle
+                            icon={Layers}
+                            label={t('agile.backlog.epicsPanel')}
+                            active={epicPanelOpen}
                             aria-pressed={epicPanelOpen}
-                            className="gap-1.5 aria-pressed:bg-[var(--accent-subtle)] aria-pressed:text-[var(--accent-fg)]"
-                        >
-                            <Layers className="h-4 w-4" />
-                            <span>{t('agile.backlog.epicsPanel')}</span>
-                        </Button>
+                            onClick={() => setEpicPanelOpen((o) => !o)}
+                            data-testid="backlog-epics-toggle"
+                        />
                         {permissions.canManageSprints && (
                             <Button type="button" size="sm" onClick={createSprint} data-testid="create-sprint-btn">
                                 <Plus className="h-4 w-4" />

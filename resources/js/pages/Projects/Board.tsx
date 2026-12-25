@@ -43,6 +43,7 @@ import {
 } from '@/components/boards/boardView';
 import { KanbanBoard } from '@/components/boards/KanbanBoard';
 import { StandupBar, type StandupSpeakerId } from '@/components/boards/StandupBar';
+import { ToolbarToggle } from '@/components/boards/ToolbarToggle';
 import { matchesVersion, VersionFilter, type VersionSelection } from '@/components/boards/VersionFilter';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { IssuePreview, useIssueSelection } from '@/components/issues/ProjectIssuePreview';
@@ -68,6 +69,7 @@ import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { childIssueTypeId, issueTypesForProject } from '@/lib/project-issue-types';
 import type { SharedPageProps } from '@/types/auth';
 import type {
+    BoardColumnAxis,
     BoardColumnDto,
     BoardDto,
     BoardIssueDto,
@@ -105,9 +107,6 @@ function useIsLargeScreen(): boolean {
     }, []);
     return matches;
 }
-
-const iconToggle =
-    'flex h-7 w-7 items-center justify-center rounded-md border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] cursor-pointer';
 
 export default function ProjectBoard(props: Parameters<typeof BoardView>[0]) {
     const { url } = usePage();
@@ -199,9 +198,8 @@ function BoardView({
         refreshAttempt.current = attempt;
         router.reload();
     }, [pin, pinnedQuery, quickFilters, activeQuickFilterIds, jqlQuery, searchQuery, url]);
-    const [columnAxis, setColumnAxis] = useState<'status' | 'assignee' | 'fix_version' | 'priority' | 'parent'>(
-        board.column_axis ?? 'status',
-    );
+    const defaultColumnAxis: BoardColumnAxis = board.column_axis ?? 'status';
+    const [columnAxis, setColumnAxis] = useState(defaultColumnAxis);
     const [sliceOpen, setSliceOpen] = useState(false);
     const [sliceFilter, setSliceFilter] = useState<SliceFilterState>(EMPTY_SLICE_FILTER);
     const slicedIssues = useMemo(() => applySliceFilter(issues, sliceFilter), [issues, sliceFilter]);
@@ -475,6 +473,7 @@ function BoardView({
                         groupOptions={groupOptions}
                         onGroupByChange={view.setGroupBy}
                         quickFilters={quickFilters}
+                        collapseQuickFilters
                         activeQuickFilterIds={activeQuickFilterIds}
                         serverSearch={searchQuery}
                         hasVersionFilter={version !== 'all'}
@@ -490,17 +489,14 @@ function BoardView({
                         currentUserId={currentUserId}
                         trailing={
                             <>
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    variant={sliceOpen || hasActiveSlice(sliceFilter) ? 'secondary' : 'outline'}
-                                    className="h-7 gap-1 text-xs"
+                                <ToolbarToggle
+                                    icon={Filter}
+                                    label={t('powerUx.sliceBy')}
+                                    active={sliceOpen || hasActiveSlice(sliceFilter)}
+                                    aria-pressed={sliceOpen}
                                     onClick={() => setSliceOpen((v) => !v)}
                                     data-testid="board-slice-by-btn"
-                                >
-                                    <Filter className="h-3.5 w-3.5" />
-                                    <span>{t('powerUx.sliceBy')}</span>
-                                </Button>
+                                />
                                 <VersionFilter versions={metadata.versions} value={version} onChange={changeVersion} />
                                 {activeSprint && (
                                     <span
@@ -533,7 +529,6 @@ function BoardView({
                                     <Button
                                         type="button"
                                         size="sm"
-                                        className="h-7"
                                         onClick={() => setCompleteOpen(true)}
                                         data-testid="board-complete-sprint-btn"
                                     >
@@ -559,32 +554,13 @@ function BoardView({
                                         ))}
                                     </div>
                                 )}
-                                <Select
-                                    value={columnAxis}
-                                    onValueChange={(v) =>
-                                        setColumnAxis(
-                                            v as 'status' | 'assignee' | 'fix_version' | 'priority' | 'parent',
-                                        )
-                                    }
-                                >
-                                    <SelectTrigger className="h-7 w-32 text-xs" aria-label={t('planning.columnAxis')}>
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="status">{t('planning.axisStatus')}</SelectItem>
-                                        <SelectItem value="assignee">{t('planning.axisAssignee')}</SelectItem>
-                                        <SelectItem value="priority">{t('planning.axisPriority')}</SelectItem>
-                                        <SelectItem value="fix_version">{t('planning.axisFixVersion')}</SelectItem>
-                                        <SelectItem value="parent">{t('planning.axisParent')}</SelectItem>
-                                    </SelectContent>
-                                </Select>
                                 {projectBoards.length > 1 && (
                                     <Select
                                         value={String(board.id)}
                                         onValueChange={(id) => router.visit(`/projects/${project.id}/boards/${id}`)}
                                     >
                                         <SelectTrigger
-                                            className="h-7 w-36 text-xs"
+                                            className="h-8 w-36 text-xs"
                                             aria-label={t('planning.boardSwitcher')}
                                         >
                                             <SelectValue />
@@ -610,47 +586,29 @@ function BoardView({
                                     placement="board"
                                     onTriggered={() => router.reload()}
                                 />
-                                <button
-                                    type="button"
-                                    title={t('agile.board.insights')}
-                                    aria-label={t('agile.board.insights')}
+                                <ToolbarToggle
+                                    icon={ChartLine}
+                                    label={t('agile.board.insights')}
+                                    active={panel === 'insights'}
                                     aria-pressed={panel === 'insights'}
                                     onClick={() => togglePanel('insights')}
                                     data-testid="board-insights-btn"
-                                    className={`${iconToggle} ${
-                                        panel === 'insights'
-                                            ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                            : 'border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                                    }`}
-                                >
-                                    <ChartLine className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                    type="button"
-                                    title={t('agile.board.viewSettings')}
-                                    aria-label={t('agile.board.viewSettings')}
+                                />
+                                <ToolbarToggle
+                                    icon={SlidersHorizontal}
+                                    label={t('agile.board.viewSettings')}
+                                    active={panel === 'view' || columnAxis !== defaultColumnAxis}
                                     aria-pressed={panel === 'view'}
                                     onClick={() => togglePanel('view')}
                                     data-testid="board-view-settings-btn"
-                                    className={`${iconToggle} ${
-                                        panel === 'view'
-                                            ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                            : 'border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                                    }`}
-                                >
-                                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                                </button>
+                                />
                                 <DropdownMenu>
                                     <DropdownMenuTrigger asChild>
-                                        <button
-                                            type="button"
-                                            aria-label={t('agile.board.moreActions')}
-                                            title={t('agile.board.moreActions')}
+                                        <ToolbarToggle
+                                            icon={Ellipsis}
+                                            label={t('agile.board.moreActions')}
                                             data-testid="board-more-btn"
-                                            className={`${iconToggle} border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--accent-subtle)] data-[state=open]:text-[var(--accent-fg)]`}
-                                        >
-                                            <Ellipsis className="h-3.5 w-3.5" />
-                                        </button>
+                                        />
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent align="end" className="w-56">
                                         <DropdownMenuItem
@@ -842,7 +800,12 @@ function BoardView({
                             onScrollModeChange={view.setScrollMode}
                             compactCards={view.compactCards}
                             onCompactCardsChange={view.setCompactCards}
-                            onResetView={view.reset}
+                            columnAxis={columnAxis}
+                            onColumnAxisChange={setColumnAxis}
+                            onResetView={() => {
+                                view.reset();
+                                setColumnAxis(defaultColumnAxis);
+                            }}
                             onSelectIssue={selectIssue}
                         />
                     </div>
@@ -872,7 +835,12 @@ function BoardView({
                             onScrollModeChange={view.setScrollMode}
                             compactCards={view.compactCards}
                             onCompactCardsChange={view.setCompactCards}
-                            onResetView={view.reset}
+                            columnAxis={columnAxis}
+                            onColumnAxisChange={setColumnAxis}
+                            onResetView={() => {
+                                view.reset();
+                                setColumnAxis(defaultColumnAxis);
+                            }}
                             onSelectIssue={(iss) => {
                                 setPanel(null);
                                 selectIssue(iss);

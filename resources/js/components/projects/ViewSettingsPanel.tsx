@@ -1,5 +1,6 @@
 import { RotateCcw, SlidersHorizontal } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { ToolbarToggle } from '@/components/boards/ToolbarToggle';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useTranslation } from '@/i18n';
@@ -26,10 +27,11 @@ export function ViewSettingsPanel({
     return (
         <Popover>
             <PopoverTrigger asChild>
-                <Button type="button" variant="outline" size="sm" data-testid={testId} className="h-8 gap-1.5 text-xs">
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                    <span>{buttonLabel ?? t('agile.board.viewSettings')}</span>
-                </Button>
+                <ToolbarToggle
+                    icon={SlidersHorizontal}
+                    label={buttonLabel ?? t('agile.board.viewSettings')}
+                    data-testid={testId}
+                />
             </PopoverTrigger>
             <PopoverContent align="end" className={`${widthClass} p-0`}>
                 <div className="flex items-center justify-between border-b border-[var(--border-default)] px-3.5 py-2.5">
