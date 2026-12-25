@@ -31,7 +31,7 @@ Project memory holds this project's basic principles in short form. It supplemen
 ## Project Layout
 
 - `src/app.rs` — Application configuration (`Application::configure()`), migrations, auth, routing, and middleware.
-- `src/routes/` — Route definitions (`web.rs`, `api.rs`, `channels.rs`).
+- `src/routes/` — Route definitions (`web.rs`, `api.rs`, `channels.rs`). Web routes whose handler lives in a domain crate go in that crate's `src/http/routes.rs`, which `web.rs` mounts inside the right middleware group. Registering a handler compiles it, so routes kept in `web.rs` slow down the final, serial `compasify` build.
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.

@@ -1,0 +1,236 @@
+//! Web routes owned by this crate. Registering them here compiles their handlers with the crate,
+//! in parallel with the others, instead of all together in the application crate.
+
+use laravel::http::middleware::{LimitBody, PreventRequestForgery, Throttle, Timeout};
+use laravel::prelude::*;
+use laravel::time::ToSpan;
+
+use crate::http::handlers::{
+    page_ai, page_analytics, page_approval_reviewers, page_approvals, page_assets, page_change_requests, page_collab,
+    page_comments, page_databases, page_exports, page_freshness, page_imports, page_labels, page_macros, page_openapi,
+    page_public_links, page_spaces, page_synced_blocks, page_template_content, page_tree, page_versions, page_watchers,
+    space_approval_flow, space_git_sync, space_guests, workspace_trash,
+};
+
+/// Shared pages that anyone with the link can open.
+pub fn public(route: &mut Router) {
+    // Unauthenticated public shared Docs links
+    route.get("/public/docs/{token}", page_public_links::show);
+    route
+        .post("/public/docs/{token}/unlock", page_public_links::unlock)
+        .without_middleware::<PreventRequestForgery>();
+    route.get("/public/docs/{token}/pages/{page}", page_public_links::show_subpage);
+    route.get(
+        "/public/docs/{token}/assets/{page_asset}",
+        page_public_links::show_asset,
+    );
+}
+
+/// Spaces, pages and their tools for signed-in people, guests included.
+pub fn authenticated(route: &mut Router) {
+    route.get("/docs/spaces", page_spaces::index);
+    route.post("/docs/spaces", page_spaces::store);
+    route.get("/docs/spaces/{space}", page_spaces::show);
+    route.patch("/docs/spaces/{space}", page_spaces::update);
+    route.delete("/docs/spaces/{space}", page_spaces::destroy);
+    route.get("/docs/spaces/{space}/blog", page_spaces::blog_index);
+    route.get("/docs/spaces/{space}/permissions", page_spaces::permissions_index);
+    route.put("/docs/spaces/{space}/permissions", page_spaces::permissions_update);
+    route.get("/docs/spaces/{space}/publishing-impact", page_spaces::publishing_impact);
+    route.get("/docs/spaces/{space}/approval-flow", space_approval_flow::show);
+    route.put("/docs/spaces/{space}/approval-flow", space_approval_flow::update);
+    route.delete("/docs/spaces/{space}/approval-flow", space_approval_flow::destroy);
+    route.get("/docs/spaces/{space}/guests", space_guests::index);
+    route.post("/docs/spaces/{space}/guests", space_guests::store);
+    route.delete(
+        "/docs/spaces/{space}/guests/{space_guest_membership}",
+        space_guests::destroy,
+    );
+    route.get("/docs/spaces/{space}/retention", page_analytics::show_retention);
+    route.put("/docs/spaces/{space}/retention", page_analytics::update_retention);
+    route.post(
+        "/docs/comments/{page_comment}/reactions",
+        page_comments::toggle_reaction,
+    );
+    route.get("/docs/macros/excerpt", page_macros::excerpt);
+    route.get("/docs/macros/content-by-label", page_macros::content_by_label);
+    route.get("/docs/macros/properties-report", page_macros::properties_report);
+    route.get("/docs/spaces/{space}/databases", page_databases::index);
+    route.post("/docs/spaces/{space}/databases", page_databases::store);
+    route.get("/docs/databases/{page_database}", page_databases::show);
+    route.patch("/docs/databases/{page_database}", page_databases::update);
+    route.delete("/docs/databases/{page_database}", page_databases::destroy);
+    route.post("/docs/databases/{page_database}/views", page_databases::store_view);
+    route.post("/docs/databases/{page_database}/rows", page_databases::store_row);
+    route.patch("/docs/database-views/{page_database_view}", page_databases::update_view);
+    route.patch("/docs/database-rows/{page_database_row}", page_databases::update_row);
+    route.delete("/docs/database-rows/{page_database_row}", page_databases::destroy_row);
+    route.post(
+        "/docs/database-rows/{page_database_row}/expand",
+        page_databases::expand_row,
+    );
+    route.get("/docs/synced-blocks/{sync_group_id}", page_synced_blocks::show);
+    route.patch("/docs/synced-blocks/{sync_group_id}", page_synced_blocks::update);
+    route.get("/docs/spaces/{space}/git-sync", space_git_sync::show);
+    route.put("/docs/spaces/{space}/git-sync", space_git_sync::upsert);
+    route.delete("/docs/spaces/{space}/git-sync", space_git_sync::destroy);
+    route.post("/docs/spaces/{space}/git-sync/pull", space_git_sync::pull);
+    route.post("/docs/spaces/{space}/git-sync/push", space_git_sync::push);
+    route.get("/docs/spaces/{space}/git-sync/runs", space_git_sync::runs);
+    route.post("/docs/ai/rewrite", page_ai::rewrite).middleware((
+        Throttle::per_minute(30).bucket("ai-rewrite"),
+        Timeout::after(90.seconds()),
+    ));
+    route
+        .post("/docs/ai/ask", page_ai::ask)
+        .middleware((Throttle::per_minute(30).bucket("ai-docs"), Timeout::after(90.seconds())));
+    route
+        .post("/docs/ai/deflect", page_ai::kb_deflection)
+        .middleware((Throttle::per_minute(30).bucket("ai-docs"), Timeout::after(90.seconds())));
+    route
+        .post("/docs/{page}/ai/summarize", page_ai::summarize)
+        .middleware((Throttle::per_minute(30).bucket("ai-docs"), Timeout::after(90.seconds())));
+    route
+        .post("/docs/{page}/ai/summarize-diff", page_ai::summarize_diff)
+        .middleware((Throttle::per_minute(30).bucket("ai-docs"), Timeout::after(90.seconds())));
+    route
+        .post("/docs/{page}/ai/context-pack", page_ai::context_pack)
+        .middleware((Throttle::per_minute(30).bucket("ai-docs"), Timeout::after(90.seconds())));
+    route.post("/docs/{page}/template-content", page_template_content::store);
+    route.get("/docs/{page}/freshness", page_freshness::show);
+    route.post("/docs/{page}/freshness", page_freshness::store);
+    route.post("/docs/{page}/duplicate", page_tree::duplicate);
+    route.get("/docs/{page}/watchers", page_watchers::index);
+    route.post("/docs/{page}/watchers", page_watchers::store);
+    route.delete("/docs/{page}/watchers", page_watchers::destroy);
+    route.post("/docs/{page}/mute", page_watchers::mute);
+    route.delete("/docs/{page}/mute", page_watchers::unmute);
+    route.post(
+        "/docs/{page}/inline-tasks/{task_key}/toggle",
+        page_macros::toggle_inline_task,
+    );
+    route.get("/docs/{page}/versions", page_versions::index);
+    route.post("/docs/{page}/versions", page_versions::store);
+    route.get("/docs/{page}/versions/diff", page_versions::diff);
+    route.get("/docs/{page}/versions/{page_version}", page_versions::show);
+    route.patch("/docs/{page}/versions/{page_version}", page_versions::update);
+    route.post("/docs/{page}/versions/{page_version}/restore", page_versions::restore);
+    route.get("/docs/{page}/comments", page_comments::index);
+    route.post("/docs/{page}/comments", page_comments::store);
+    route.patch("/docs/{page}/comments/{page_comment}", page_comments::update);
+    route.delete("/docs/{page}/comments/{page_comment}", page_comments::destroy);
+    route.post("/docs/{page}/comments/{page_comment}/resolve", page_comments::resolve);
+    route.delete("/docs/{page}/comments/{page_comment}/resolve", page_comments::reopen);
+    route.get("/docs/{page}/assets", page_assets::index);
+    route.post("/docs/{page}/assets", page_assets::store);
+    route.get("/docs/{page}/assets/{page_asset}", page_assets::show);
+    route.delete("/docs/{page}/assets/{page_asset}", page_assets::destroy);
+    route.get("/docs/{page}/export", page_exports::export);
+    route.get("/docs/{page}/print", page_exports::print_view);
+    route.get("/docs/{page}/public-links", page_public_links::index);
+    route.post("/docs/{page}/public-links", page_public_links::store);
+    route.delete(
+        "/docs/{page}/public-links/{page_public_link}",
+        page_public_links::destroy,
+    );
+    route.get("/docs/{page}/approvals", page_approvals::index);
+    route.post("/docs/{page}/approvals", page_approvals::store);
+    route.post("/docs/{page}/approvals/decide", page_approvals::decide);
+    route.delete("/docs/{page}/approvals", page_approvals::destroy);
+    route.patch("/docs/{page}/approvals/approvers", page_approvals::update);
+    route.post("/docs/{page}/approvals/hand-over", page_approvals::hand_over);
+    route.get("/docs/{page}/approvals/reviewers", page_approval_reviewers::index);
+    route.post("/docs/{page}/verify", page_approvals::verify);
+    route.delete("/docs/{page}/verify", page_approvals::unverify);
+    route.post("/docs/{page}/synced-blocks", page_synced_blocks::store);
+    route
+        .post("/docs/{page}/openapi/inspect", page_openapi::inspect)
+        .middleware(Throttle::per_minute(20).bucket("docs-openapi-inspect"));
+    route.get("/docs/{page}/collab/state", page_collab::state);
+    route.post("/docs/{page}/collab/delta", page_collab::apply_delta);
+    route.post("/docs/{page}/collab/awareness", page_collab::awareness);
+    route.post("/docs/{page}/suggestions/propose", page_collab::propose_suggestion);
+    route.post("/docs/{page}/suggestions/decide", page_collab::decide_suggestion);
+    route.get("/docs/{page}/change-requests", page_change_requests::index);
+    route.post("/docs/{page}/change-requests", page_change_requests::store);
+    route.get(
+        "/docs/{page}/change-requests/{page_change_request}",
+        page_change_requests::show,
+    );
+    route.patch(
+        "/docs/{page}/change-requests/{page_change_request}",
+        page_change_requests::update,
+    );
+    route.get(
+        "/docs/{page}/change-requests/{page_change_request}/collab/state",
+        page_change_requests::collab_state,
+    );
+    route.post(
+        "/docs/{page}/change-requests/{page_change_request}/collab/delta",
+        page_change_requests::collab_delta,
+    );
+    route.post(
+        "/docs/{page}/change-requests/{page_change_request}/comments",
+        page_change_requests::store_comment,
+    );
+    route.post(
+        "/docs/{page}/change-requests/{page_change_request}/approve",
+        page_change_requests::approve,
+    );
+    route.post(
+        "/docs/{page}/change-requests/{page_change_request}/merge",
+        page_change_requests::merge,
+    );
+    route.post(
+        "/docs/{page}/change-requests/{page_change_request}/close",
+        page_change_requests::close,
+    );
+}
+
+/// AI settings of the whole system. Mount inside the group that blocks guests.
+pub fn system_settings(route: &mut Router) {
+    route.get("/admin/settings/ai", page_ai::system_show);
+    route.patch("/admin/settings/ai", page_ai::system_update);
+    route.post("/admin/settings/ai/test", page_ai::system_test);
+    route.post("/admin/settings/ai/models", page_ai::system_models);
+}
+
+/// AI settings of one organization. Mount inside the group that blocks guests.
+pub fn organization_settings(route: &mut Router) {
+    route.get("/organizations/settings/ai", page_ai::org_show);
+    route.patch("/organizations/settings/ai", page_ai::org_update);
+    route.post("/organizations/settings/ai/test", page_ai::org_test);
+    route.post("/organizations/settings/ai/models", page_ai::org_models);
+}
+
+/// Imports, trash, bulk actions, labels and analytics across spaces. Mount inside the group that blocks guests.
+pub fn workspace(route: &mut Router) {
+    route
+        .post("/docs/import/preview", page_imports::preview_workspace)
+        .middleware(LimitBody::bytes(105 * 1024 * 1024));
+    route
+        .post("/docs/import", page_imports::store_workspace)
+        .middleware(LimitBody::bytes(105 * 1024 * 1024));
+    route.get("/docs/import/{page_import_batch}", page_imports::show);
+    route.get("/docs/trash", workspace_trash::index);
+    route.post("/docs/trash/restore", workspace_trash::restore);
+    route.delete("/docs/trash/purge", workspace_trash::purge);
+    route.post("/docs/bulk/archive", page_tree::bulk_archive);
+    route.post("/docs/bulk/move", page_tree::bulk_move);
+    route.post("/docs/bulk/delete", page_tree::bulk_delete);
+    route.get("/docs/macros/inline-tasks", page_macros::inline_tasks);
+    route.get("/docs/labels", page_labels::index);
+    route.get("/docs/labels/{page_label}", page_labels::show);
+    route.get("/docs/analytics", page_analytics::index);
+    route.get("/docs/spaces/{space}/analytics", page_analytics::space_index);
+}
+
+/// Page imports into a project. Mount inside the group that blocks guests.
+pub fn project_imports(route: &mut Router) {
+    route
+        .post("/projects/{project}/docs/import/preview", page_imports::preview_project)
+        .middleware(LimitBody::bytes(105 * 1024 * 1024));
+    route
+        .post("/projects/{project}/docs/import", page_imports::store_project)
+        .middleware(LimitBody::bytes(105 * 1024 * 1024));
+}
