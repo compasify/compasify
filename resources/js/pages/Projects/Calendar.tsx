@@ -70,7 +70,7 @@ import {
     addDays,
     filtersToQueryParams,
     fitWeekLanes,
-    formatIsoDateUtc,
+    localToday,
     getReleaseMilestoneDate,
     hasCalendarFilterInQuery,
     isWeekendOnly,
@@ -547,7 +547,7 @@ function CalendarView({
 
     useEffect(() => {
         if (typeof window === 'undefined') return;
-        setTodayDate(formatIsoDateUtc(new Date()));
+        setTodayDate(localToday());
     }, []);
 
     const syncUrlWithState = useCallback((nextView: CalendarViewMode, nextDate: string, nextFilters: BoardFilters) => {
@@ -925,7 +925,7 @@ function CalendarView({
         const from = issue.start_date ?? issue.due_date;
         const moveTo = (date: string, source = from ?? undefined) =>
             void saveDates(issue, computeDroppedIssueDates(issue, date, source));
-        const today = formatIsoDateUtc(new Date());
+        const today = localToday();
         openMenu(event, issue, {
             boardHref: `/projects/${project.id}/board?q=${encodeURIComponent(issue.key)}`,
             extra: permissions.canEdit && (
@@ -1076,7 +1076,7 @@ function CalendarView({
                                 variant="outline"
                                 className="h-8"
                                 data-testid="calendar-today-btn"
-                                onClick={() => navigateCalendar(viewMode, todayDate || formatIsoDateUtc(new Date()))}
+                                onClick={() => navigateCalendar(viewMode, todayDate || localToday())}
                             >
                                 {t('views.calendar.today')}
                             </Button>

@@ -86,6 +86,11 @@ export function formatIsoDateUtc(date: Date): string {
     return `${y}-${m}-${d}`;
 }
 
+/** Today where the user is; the server only knows the UTC date. */
+export function localToday(now = new Date()): string {
+    return formatIsoDateUtc(new Date(now.getTime() - now.getTimezoneOffset() * 60_000));
+}
+
 export function addDays(dateStr: string, days: number): string {
     const dt = parseIsoDateUtc(dateStr);
     return formatIsoDateUtc(new Date(dt.getTime() + days * DAY_MS));

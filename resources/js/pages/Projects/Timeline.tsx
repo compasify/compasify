@@ -55,6 +55,7 @@ import { ProjectSearch, useProjectSearch } from '@/components/shell/ProjectSearc
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { buildJsonHeaders } from '@/lib/http';
 import { calculate } from '@/lib/views/planningEngine';
+import { localToday } from '@/lib/views/calendarUtils';
 import { timelineDaysOff } from '@/lib/views/portfolio';
 import {
     clickedDateRange,
@@ -126,11 +127,15 @@ export default function Timeline(props: Props) {
     return <TimelineView key={`${props.project.id}:${props.schedule.plan?.id ?? scope}`} {...props} />;
 }
 
-function TimelineView({ project, schedule, creationTypes = [], menu }: Props) {
+function TimelineView({ project, schedule: serverSchedule, creationTypes = [], menu }: Props) {
+    // The server's date first, so the first render matches the one it may have sent.
+    const [today, setToday] = useState(serverSchedule.today);
+    useEffect(() => setToday(localToday()), []);
+    const schedule = useMemo(() => ({ ...serverSchedule, today }), [serverSchedule, today]);
     const currentUserId = usePage<SharedPageProps>().props.auth?.user?.id ?? null;
     const { t } = useTranslation();
     const search = useProjectSearch();
-    const { plan, tasks, links, today } = schedule;
+    const { plan, tasks, links } = schedule;
     const base = `/projects/${project.id}`;
     const { pin, preferences, settings: viewSettings, save } = useProjectViewPreferences(project.id, 'timeline');
     const { save: saveProjectPreferences } = useProjectPreferences(project.id);
