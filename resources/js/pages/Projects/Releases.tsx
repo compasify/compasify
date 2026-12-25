@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { ProjectSearch, useProjectSearch } from '@/components/shell/ProjectSearch';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
@@ -170,6 +171,13 @@ export default function ProjectReleases({
                                         const donePct = total > 0 ? Math.round((v.done_count / total) * 100) : 0;
                                         const inProgPct =
                                             total > 0 ? Math.round((v.in_progress_count / total) * 100) : 0;
+                                        const progressLabel = [
+                                            t('ui.releaseDoneCount', { done: v.done_count, total: v.total_count }),
+                                            v.in_progress_count > 0 &&
+                                                t('ui.releaseInProgressCount', { count: v.in_progress_count }),
+                                        ]
+                                            .filter(Boolean)
+                                            .join(' · ');
                                         return (
                                             <tr key={v.id} className="hover:bg-[var(--bg-surface)]">
                                                 <td className="px-4 py-3">
@@ -211,26 +219,62 @@ export default function ProjectReleases({
                                                     </Badge>
                                                 </td>
                                                 <td className="px-4 py-3 min-w-[180px]">
-                                                    <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)] flex">
-                                                        <div
-                                                            className="h-full bg-[#1F845A]"
-                                                            style={{ width: `${donePct}%` }}
-                                                        />
-                                                        <div
-                                                            className="h-full bg-[#0C66E4]"
-                                                            style={{ width: `${inProgPct}%` }}
-                                                        />
-                                                    </div>
-                                                    <Link
-                                                        href={`/projects/${project.id}/issues?fix_version_id=${v.id}`}
-                                                        aria-label={`${t('agile.openInList')} — ${v.name}`}
-                                                        className="mt-1 block text-[11px] text-[var(--accent-fg)] hover:underline"
-                                                    >
-                                                        {t('ui.releaseDoneCount', {
-                                                            done: v.done_count,
-                                                            total: v.total_count,
-                                                        })}
-                                                    </Link>
+                                                    <Tooltip>
+                                                        <TooltipTrigger asChild>
+                                                            <Link
+                                                                href={`/projects/${project.id}/issues?fix_version_id=${v.id}`}
+                                                                aria-label={`${t('agile.openInList')} — ${v.name}: ${progressLabel}`}
+                                                                className="block text-[11px] text-[var(--accent-fg)] hover:underline"
+                                                                data-testid={`release-progress-${v.id}`}
+                                                            >
+                                                                <span className="flex h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                                                                    <span
+                                                                        className="h-full bg-[#1F845A]"
+                                                                        style={{ width: `${donePct}%` }}
+                                                                    />
+                                                                    <span
+                                                                        className="h-full bg-[#0C66E4]"
+                                                                        style={{ width: `${inProgPct}%` }}
+                                                                    />
+                                                                </span>
+                                                                <span className="mt-1 block">{progressLabel}</span>
+                                                            </Link>
+                                                        </TooltipTrigger>
+                                                        <TooltipContent>
+                                                            <ul className="space-y-1">
+                                                                {[
+                                                                    {
+                                                                        label: t('ui.statusDoneCount', {
+                                                                            count: v.done_count,
+                                                                        }),
+                                                                        color: 'bg-[#1F845A]',
+                                                                    },
+                                                                    {
+                                                                        label: t('ui.statusInProgressCount', {
+                                                                            count: v.in_progress_count,
+                                                                        }),
+                                                                        color: 'bg-[#0C66E4]',
+                                                                    },
+                                                                    {
+                                                                        label: t('ui.statusToDoCount', {
+                                                                            count: v.to_do_count,
+                                                                        }),
+                                                                        color: 'bg-[var(--bg-subtle)]',
+                                                                    },
+                                                                ].map(({ label, color }) => (
+                                                                    <li
+                                                                        key={label}
+                                                                        className="flex items-center gap-1.5"
+                                                                    >
+                                                                        <span
+                                                                            className={`h-2 w-2 rounded-full border border-[var(--border-default)] ${color}`}
+                                                                        />
+                                                                        {label}
+                                                                    </li>
+                                                                ))}
+                                                            </ul>
+                                                        </TooltipContent>
+                                                    </Tooltip>
                                                 </td>
                                                 <td className="px-4 py-3 text-xs text-[var(--text-muted)]">
                                                     {v.release_date ?? '—'}

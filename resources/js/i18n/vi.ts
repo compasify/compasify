@@ -4427,6 +4427,7 @@ export const vi: TranslationDict = {
         deleteScheme: 'Xóa sơ đồ',
         deleteRole: 'Xóa vai trò',
         releaseDoneCount: 'Đã xong {done} / {total}',
+        releaseInProgressCount: 'Đang làm {count}',
         statusToDoCount: 'Cần làm: {count}',
         statusInProgressCount: 'Đang thực hiện: {count}',
         statusDoneCount: 'Hoàn thành: {count}',

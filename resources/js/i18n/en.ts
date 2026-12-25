@@ -4423,6 +4423,7 @@ export const en = {
         deleteScheme: 'Delete scheme',
         deleteRole: 'Delete role',
         releaseDoneCount: '{done} / {total} done',
+        releaseInProgressCount: '{count} in progress',
         statusToDoCount: 'To Do: {count}',
         statusInProgressCount: 'In Progress: {count}',
         statusDoneCount: 'Done: {count}',
