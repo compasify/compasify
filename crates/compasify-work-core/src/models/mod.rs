@@ -22,6 +22,7 @@ mod recurring_task;
 mod security_scheme;
 mod sprint;
 mod triage;
+mod whiteboard_room;
 mod workflow;
 
 pub use ai_ubiquity::{
@@ -93,6 +94,7 @@ pub use security_scheme::{
 };
 pub use sprint::{ProjectCycleCadence, Sprint, SprintEvent, SprintEventType, SprintFactory, SprintPolicy, SprintState};
 pub use triage::ProjectTriageRule;
+pub use whiteboard_room::{WhiteboardComment, WhiteboardRoom, WhiteboardVersion, WhiteboardVote, WhiteboardVoting};
 pub use workflow::{
     FieldRuleMode, Workflow, WorkflowFactory, WorkflowFieldRule, WorkflowScheme, WorkflowSchemeEntry,
     WorkflowSchemeFactory, WorkflowStatus, WorkflowTransition, WorkflowTransitionFactory,

@@ -99,13 +99,13 @@ fn whiteboard(page: &Page) -> Value {
     let content = items
         .into_iter()
         .map(|item| {
-            let mut body = item["text"].as_str().unwrap_or_default().to_owned();
+            let mut body = super::docs::whiteboard_text(item);
             if let Some(key) = item["issue_key"].as_str() {
                 body = format!("{body}\n{key}");
             }
             let mut attrs = item.as_object().cloned().unwrap_or_default();
             // The text is in the paragraph; the linked issue is named there by its key.
-            for key in ["text", "issue_key", "linked_issue_id"] {
+            for key in ["text", "cells", "issue_key", "linked_issue_id", "by"] {
                 attrs.remove(key);
             }
             // Connectors name the items they join, so only those need theirs.

@@ -1,17 +1,22 @@
 import {
-    ArrowDownToLine,
-    ArrowUpToLine,
-    ClipboardPaste,
-    Copy,
-    ExternalLink,
-    ListPlus,
-    ListTodo,
+    Download,
+    Ellipsis,
+    Expand,
+    FileUp,
+    EyeOff,
+    Image as ImageIcon,
+    Keyboard,
+    LayoutTemplate,
+    Link,
     Maximize,
     Minus,
-    Pencil,
+    MousePointer2,
+    PanelBottomClose,
+    PanelBottomOpen,
     Plus,
-    StickyNote,
-    Trash2,
+    Presentation,
+    Search,
+    Shrink,
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -24,53 +29,126 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { echoIsConfigured } from '@laravel/echo-react';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
+import { type Arrangement, arrange, countUnits, type Guide, snap } from '@/lib/whiteboard/arrange';
 import {
     anchor,
     type Box,
     boxOf,
-    connectorPath,
+    connectorLine,
     copyElements,
     DEFAULT_SIZE,
+    extentOf,
     fitView,
     inPaintOrder,
+    MAX_ZOOM,
+    moved,
+    newGroup,
     newId,
     overlaps,
     type Point,
-    templateElements,
+    resized,
+    textLimit,
     toBoard,
+    unionBox,
     type View,
-    WHITEBOARD_COLORS,
     type WhiteboardColor,
     type WhiteboardElement,
-    type WhiteboardTemplate,
+    withEnd,
+    withGroups,
     withoutElements,
     withSectionContents,
     zoomAt,
 } from '@/lib/whiteboard/elements';
+import { pngOf, sectionsOf } from '@/lib/whiteboard/export';
+import { IMAGE_TYPES } from '@/lib/whiteboard/images';
+import { parseTable } from '@/lib/whiteboard/import';
+import { linkElement, webAddress } from '@/lib/whiteboard/links';
+import {
+    type Cell,
+    emptyCells,
+    MAX_COLUMNS,
+    MAX_ROWS,
+    tableFields,
+    tableOf,
+    textOf,
+    withCell,
+    withColumn,
+    withColumnWidth,
+    withoutColumn,
+    withoutRow,
+    withRow,
+} from '@/lib/whiteboard/table';
+import { templateElements, templateName } from '@/lib/whiteboard/templates';
 import type { WhiteboardState } from '@/lib/whiteboard/useWhiteboard';
 import type { Project } from '@/types/org';
 import type { WhiteboardIssue } from '@/types/whiteboard';
+import { TemplateDialog } from './TemplatePicker';
 import { ConvertNotesDialog } from './ConvertNotesDialog';
 import { findIssues, IssuePickerDialog } from './IssuePickerDialog';
-import { NOTE_COLORS, PEN_COLORS, strokePath, WhiteboardElementView } from './WhiteboardElementView';
-import { FLOATING_BAR, FloatingButton, type Tool, toolForKey, WhiteboardPalette } from './WhiteboardPalette';
+import { MAX_ELEMENTS, useBoardImport } from './useBoardImport';
+import {
+    type AskRoom,
+    CommentPins,
+    CommentsPanel,
+    CommentThread,
+    type OpenThread,
+    threadAt,
+} from './WhiteboardComments';
+import { ConnectorLabels, WhiteboardConnectors } from './WhiteboardConnectors';
+import { ExportDialog, ImportDialog, LinkDialog, ShortcutsDialog } from './WhiteboardDialogs';
+import { Stroke, WhiteboardElementView } from './WhiteboardElementView';
+import { WhiteboardSaveState, WhiteboardUndo } from './WhiteboardHistory';
+import { WhiteboardLive } from './WhiteboardLive';
+import { MENU_ICON, type OpenMenu, WhiteboardMenu } from './WhiteboardMenu';
+import {
+    Divider,
+    FLOATING_BAR,
+    FloatingButton,
+    floatingButton,
+    isShape,
+    type PenStyle,
+    type Tool,
+    toolForKey,
+    WhiteboardPalette,
+} from './WhiteboardPalette';
+import { type PanelName, WhiteboardPanel, WhiteboardRail } from './WhiteboardPanel';
+import { WhiteboardPresenter } from './WhiteboardPresenter';
+import { WhiteboardSearch } from './WhiteboardSearch';
+import { type SelectionActions, type TableChange, WhiteboardSelectionBar } from './WhiteboardSelectionBar';
+import { TimerChip, TimerPanel } from './WhiteboardTimer';
+import { VersionsPanel } from './WhiteboardVersions';
+import { VoteBadges, VotingPanel } from './WhiteboardVoting';
 
 type Corner = 'nw' | 'ne' | 'sw' | 'se';
 type Gesture =
     | { kind: 'pan'; start: Point; view: View }
-    | { kind: 'move'; start: Point; origins: Map<string, Point>; clicked: string; moved: boolean }
-    | { kind: 'resize'; id: string; corner: Corner; origin: Box; start: Point }
+    | { kind: 'pinch'; distance: number; middle: Point; view: View }
+    | {
+          kind: 'move';
+          start: Point;
+          origins: Map<string, WhiteboardElement>;
+          others: Box[];
+          clicked: string;
+          moved: boolean;
+          copy: boolean;
+      }
+    | { kind: 'resize'; origin: WhiteboardElement; corner: Corner; start: Point }
     | { kind: 'marquee'; start: Point; keep: Set<string> }
     | { kind: 'create'; id: string; start: Point; sized: boolean }
-    | { kind: 'connect'; from: string }
+    /** `grow` starts the next step where the connector is dropped, instead of leaving its end free. */
+    | { kind: 'connect'; from: string | Point; grow: boolean }
+    | { kind: 'column'; origin: WhiteboardElement; column: number; start: Point }
+    | { kind: 'end'; id: string; side: 'start' | 'end' }
+    | { kind: 'erase'; last: Point }
     | { kind: 'pen'; points: Point[] };
 
 const CLIPBOARD_TYPE = 'application/x-compasify-whiteboard';
 const MIN_SIZE = 40;
-const MENU_ICON = 'h-4 w-4 shrink-0 text-[var(--text-muted)]';
-const LAYOUTS = ['brainstorm', 'retro', 'flow'] as const;
+const SNAP_WITHIN = 6;
+const LAYOUTS = ['brainstorm', 'retro', 'flow', 'mind-map', 'kanban'];
 const NO_SELECTION: Set<string> = new Set();
 const viewKey = (boardKey: string) => `whiteboard-view-${boardKey}`;
 
@@ -83,7 +161,15 @@ function savedView(boardKey: string): View | null {
     }
 }
 
-const isText = (el: WhiteboardElement) => ['sticky', 'text', 'shape', 'section', 'connector'].includes(el.type);
+const LETTERED = ['sticky', 'text', 'shape', 'section', 'note', 'table'];
+const isText = (el: WhiteboardElement) => LETTERED.includes(el.type) || el.type === 'connector';
+const cellOf = (target: EventTarget | null): Cell | null => {
+    const at = (target as HTMLElement | null)
+        ?.closest<HTMLElement>('[data-cell]')
+        ?.dataset.cell?.split(',')
+        .map(Number);
+    return at ? { row: at[0], column: at[1] } : null;
+};
 const round = (point: Point): Point => ({ x: Math.round(point.x), y: Math.round(point.y) });
 
 export function WhiteboardCanvas({
@@ -93,6 +179,9 @@ export function WhiteboardCanvas({
     editable,
     issueProjects,
     onOpenIssue,
+    title,
+    address,
+    history = false,
 }: {
     /** Tells boards apart when remembering where someone was looking. */
     boardKey: string;
@@ -104,37 +193,80 @@ export function WhiteboardCanvas({
     editable: boolean;
     /** Shows an issue where the page around the board cannot. */
     onOpenIssue?: (issue: WhiteboardIssue) => void;
+    /** Names exported files and the full screen view. */
+    title: string;
+    /** The path of a link that opens this board. */
+    address: string;
+    /** Shows undo and the save state on the board, where no toolbar above it does. */
+    history?: boolean;
 }) {
-    const { t } = useTranslation();
-    const { elements, issues, preview, commit, change, undo, redo, toIssue, addIssue } = board;
+    const { t, locale } = useTranslation();
+    const { elements, issues, room, preview, commit, change, undo, redo, toIssue, addIssue } = board;
     const canvas = useRef<HTMLDivElement>(null);
     const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
     const viewRef = useRef(view);
-    const [tool, setTool] = useState<Tool>(editable ? 'select' : 'hand');
+    const [chosenTool, setTool] = useState<Tool>('select');
+    const [pens, setPens] = useState<Record<'pen' | 'marker', PenStyle>>({
+        pen: { color: 'gray', stroke: 2 },
+        marker: { color: 'yellow', stroke: 4 },
+    });
+    const [expanded, setExpanded] = useState(false);
+    const [presenting, setPresenting] = useState<number | null>(null);
+    const [laser, setLaser] = useState(false);
+    const [searching, setSearching] = useState(false);
+    const [dialog, setDialog] = useState<'export' | 'import' | 'shortcuts' | 'templates' | null>(null);
+    const [panel, setPanel] = useState<PanelName | null>(null);
+    const [thread, setThread] = useState<OpenThread | null>(null);
+    const [stamp, setStamp] = useState('👍');
+    const [bare, setBare] = useState(false);
+    const [showCursors, setShowCursors] = useState(true);
+    /** The link being written, or the element whose link is being changed. */
+    const [linking, setLinking] = useState<Point | WhiteboardElement | null>(null);
+    const [cell, setCell] = useState<Cell | null>(null);
+    const [guides, setGuides] = useState<Guide[]>([]);
+    const canEdit = editable && presenting === null;
+    const canComment = room.can_comment && presenting === null;
+    const tool: Tool = canEdit || (canComment && chosenTool === 'comment') ? chosenTool : 'hand';
     const [spaceHeld, setSpaceHeld] = useState(false);
     const [selection, setSelection] = useState<Set<string>>(NO_SELECTION);
     const [editing, setEditing] = useState<string | null>(null);
     const [marquee, setMarquee] = useState<Box | null>(null);
-    const [link, setLink] = useState<{ from: string; to: Box } | null>(null);
+    const [link, setLink] = useState<{ from: Box; to: Box; free: boolean } | null>(null);
     const [stroke, setStroke] = useState<Point[] | null>(null);
     const [active, setActive] = useState(false);
-    const [menu, setMenu] = useState<{ x: number; y: number; at: Point; onElement: boolean } | null>(null);
+    const [menu, setMenu] = useState<OpenMenu | null>(null);
     const [picking, setPicking] = useState<Point | null>(null);
     const [converting, setConverting] = useState(false);
     const [choosing, setChoosing] = useState(false);
     const gesture = useRef<Gesture | null>(null);
     const hit = useRef<string | null>(null);
+    const hitCell = useRef<Cell | null>(null);
+    const changingCell = useRef(false);
+    const sizeBefore = useRef<{ width: number; height: number } | null>(null);
     const pointer = useRef<Point | null>(null);
+    const touches = useRef(new Map<number, Point>());
+    const beforePresenting = useRef<{ view: View; expanded: boolean } | null>(null);
+    const imageInput = useRef<HTMLInputElement>(null);
+    const importBoard = useBoardImport();
 
     const byId = useMemo(() => new Map(elements.map((el) => [el.id, el])), [elements]);
+    const people = useMemo(() => new Map(room.people.map((person) => [person.id, person.name])), [room.people]);
     const painted = useMemo(() => inPaintOrder(elements), [elements]);
     const selected = elements.filter((el) => selection.has(el.id));
     const single = selected.length === 1 ? selected[0] : null;
+    const free = single && !single.locked ? single : null;
+    const units = countUnits(elements, selection);
+    const connectors = painted.flatMap((el) => {
+        const line = el.type === 'connector' && connectorLine(el, byId);
+        return line ? [{ el, line }] : [];
+    });
+    const slides = useMemo(() => sectionsOf(elements), [elements]);
 
     const moveView = useCallback(
-        (next: View) => {
+        (next: View, remember = true) => {
             viewRef.current = next;
             setView(next);
+            if (!remember) return;
             try {
                 localStorage.setItem(viewKey(boardKey), JSON.stringify(next));
             } catch {
@@ -148,7 +280,18 @@ export function WhiteboardCanvas({
         const rect = canvas.current?.getBoundingClientRect();
         return { width: rect?.width ?? 800, height: rect?.height ?? 600 };
     };
+    const show = (box: Box | null) => box && moveView(fitView(box, size().width, size().height));
     const fit = () => moveView(fitView(boxOf(elements), size().width, size().height));
+    const boxOfSelection = () =>
+        unionBox([
+            ...selected.flatMap((el) => extentOf(el) ?? []),
+            ...connectors
+                .filter(({ el }) => selection.has(el.id))
+                .flatMap(({ line }) => [
+                    { ...line.start, w: 0, h: 0 },
+                    { ...line.end, w: 0, h: 0 },
+                ]),
+        ]);
     const zoomBy = (zoom: number) => {
         const { width, height } = size();
         moveView(zoomAt(viewRef.current, { x: width / 2, y: height / 2 }, zoom));
@@ -171,6 +314,49 @@ export function WhiteboardCanvas({
         if (document.activeElement === document.body) focusCanvas();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [boardKey]);
+
+    const toggleExpanded = () => {
+        sizeBefore.current = size();
+        setExpanded(!expanded);
+        focusCanvas();
+    };
+    // What was in the middle stays there when the board grows or shrinks.
+    useLayoutEffect(() => {
+        const before = sizeBefore.current;
+        sizeBefore.current = null;
+        if (!before) return;
+        const { width, height } = size();
+        const now = viewRef.current;
+        moveView({ ...now, x: now.x + (width - before.width) / 2, y: now.y + (height - before.height) / 2 });
+    }, [expanded, moveView]);
+
+    const ask: AskRoom = async (method, path, body) => {
+        const res = await board.askRoom(method, path, body);
+        if (!res.ok) toast.error(res.error ?? t('errors.serverErrorTitle'));
+        return res.ok;
+    };
+    const report = (res: { ok: boolean; error: string | null }) => {
+        if (!res.ok) toast.error(res.error ?? t('errors.serverErrorTitle'));
+        return res.ok;
+    };
+    /** Brings a place to the middle without zooming out. */
+    const showAt = (box: Box) => {
+        const { width, height } = size();
+        const zoom = Math.max(0.75, viewRef.current.zoom);
+        moveView({ zoom, x: width / 2 - (box.x + box.w / 2) * zoom, y: height / 2 - (box.y + box.h / 2) * zoom });
+    };
+    const startComment = (at: Point) => {
+        const el = [...painted]
+            .reverse()
+            .find((item) => !item.hidden && item.type !== 'connector' && overlaps(item, { ...at, w: 0, h: 0 }));
+        setThread({
+            x: Math.round(at.x - (el?.x ?? 0)),
+            y: Math.round(at.y - (el?.y ?? 0)),
+            element_id: el?.id ?? null,
+        });
+        setSelection(NO_SELECTION);
+        setTool('select');
+    };
 
     // React listens to the wheel passively, which would let the browser zoom the page.
     useEffect(() => {
@@ -197,18 +383,67 @@ export function WhiteboardCanvas({
         return () => node.removeEventListener('wheel', onWheel);
     }, [moveView]);
 
+    const present = () => {
+        beforePresenting.current = { view: viewRef.current, expanded };
+        const first = slides.findIndex((section) => selection.has(section.id));
+        setSelection(NO_SELECTION);
+        setSearching(false);
+        setPanel(null);
+        setThread(null);
+        setExpanded(true);
+        setPresenting(Math.max(0, first));
+        // Without permission for the whole screen, the window is filled all the same.
+        void document.documentElement.requestFullscreen?.().catch(() => undefined);
+        focusCanvas();
+    };
+    const stopPresenting = useCallback(() => {
+        setPresenting(null);
+        setLaser(false);
+        const before = beforePresenting.current;
+        if (before) {
+            setExpanded(before.expanded);
+            moveView(before.view);
+        }
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    }, [moveView]);
+    const slide = presenting === null ? null : (slides[presenting] ?? null);
+    const slideBox = presenting === null ? null : slide ? extentOf(slide) : boxOf(elements);
+    const slideKey = slideBox && `${presenting} ${slideBox.x} ${slideBox.y} ${slideBox.w} ${slideBox.h}`;
+
+    // Keeps the current section filling the screen, also while the window is still growing.
+    useEffect(() => {
+        const node = canvas.current;
+        if (!slideKey || !node) return;
+        const [, x, y, w, h] = slideKey.split(' ').map(Number);
+        const observer = new ResizeObserver(() =>
+            moveView(fitView({ x, y, w, h }, node.clientWidth, node.clientHeight, 64, MAX_ZOOM), false),
+        );
+        observer.observe(node);
+        return () => observer.disconnect();
+    }, [slideKey, moveView]);
+
+    useEffect(() => {
+        if (presenting === null) return;
+        const onChange = () => !document.fullscreenElement && stopPresenting();
+        document.addEventListener('fullscreenchange', onChange);
+        return () => document.removeEventListener('fullscreenchange', onChange);
+    }, [presenting, stopPresenting]);
+
     const topZ = (list: WhiteboardElement[]) => Math.max(0, ...list.map((el) => el.z ?? 0));
 
     const insert = (added: WhiteboardElement[]) => {
         change((all) => {
             const z = topZ(all) + 1;
-            return [...all, ...added.map((el, i) => ({ ...el, z: z + i }))];
+            return [...all, ...inPaintOrder(added).map((el, i) => ({ ...el, z: z + i }))];
         });
         setSelection(new Set(added.map((el) => el.id)));
     };
 
-    const makeAt = (kind: Exclude<Tool, 'select' | 'hand' | 'connector' | 'pen'>, at: Point): WhiteboardElement => {
-        const type = kind === 'sticky' || kind === 'text' || kind === 'section' ? kind : 'shape';
+    const makeAt = (
+        kind: Exclude<Tool, 'select' | 'hand' | 'connector' | 'pen' | 'marker' | 'eraser' | 'comment'>,
+        at: Point,
+    ): WhiteboardElement => {
+        const type = isShape(kind) ? 'shape' : kind;
         return {
             id: newId(type),
             type,
@@ -216,8 +451,10 @@ export function WhiteboardCanvas({
             ...round(at),
             text: '',
             ...(type === 'sticky' && { color: 'yellow' as const }),
-            ...(type === 'shape' && { shape: kind as 'rect' | 'ellipse' | 'diamond', color: 'blue' as const }),
+            ...(isShape(kind) && { shape: kind, color: 'blue' as const }),
             ...(type === 'section' && { color: 'gray' as const }),
+            ...(type === 'table' && { text: undefined, head: true, ...tableFields(emptyCells(3, 3)) }),
+            ...(type === 'stamp' && { text: stamp }),
         };
     };
     const centered = (el: WhiteboardElement): WhiteboardElement => ({
@@ -225,10 +462,58 @@ export function WhiteboardCanvas({
         ...round({ x: el.x - el.w / 2, y: el.y - el.h / 2 }),
     });
 
-    const startFrom = (template: WhiteboardTemplate) => {
-        const start = templateElements(template, (key) => t(`whiteboardHub.templateText.${key}`));
-        change((all) => [...all, ...start]);
-        moveView(fitView(boxOf(start), size().width, size().height));
+    /** Puts a template on the board, beside whatever is there already. */
+    const startFrom = (template: string) => {
+        const made = templateElements(template, locale);
+        if (elements.length + made.length > MAX_ELEMENTS) {
+            toast.error(t('whiteboardHub.import.tooMany', { count: MAX_ELEMENTS }));
+            return;
+        }
+        const from = boxOf(made);
+        const taken = boxOf(elements);
+        const placed =
+            from && taken
+                ? made.map((el) =>
+                      moved(el, Math.round(taken.x + taken.w + 160 - from.x), Math.round(taken.y - from.y)),
+                  )
+                : made;
+        change((all) => {
+            const z = topZ(all) + 1;
+            return [...all, ...placed.map((el) => ({ ...el, z: z + (el.z ?? 0) }))];
+        });
+        setSelection(NO_SELECTION);
+        show(boxOf(placed));
+        focusCanvas();
+    };
+
+    const saveLink = (href: string, name: string) => {
+        if (!linking) return;
+        if ('id' in linking) {
+            change((all) => all.map((el) => (el.id === linking.id ? { ...el, href, text: name } : el)));
+        } else insert([linkElement(href, name, linking)]);
+    };
+    const openLink = (el: WhiteboardElement) => {
+        const address = webAddress(el.href);
+        if (address) window.open(address, '_blank', 'noopener,noreferrer');
+    };
+
+    const editTable = (how: TableChange, at?: Cell | null) => {
+        if (single?.type !== 'table' || single.locked) return;
+        const { rows, columns } = tableOf(single);
+        const row = at?.row ?? rows.length - 1;
+        const column = at?.column ?? columns.length - 1;
+        const edits: Record<TableChange, (el: WhiteboardElement) => WhiteboardElement> = {
+            addRow: (el) => withRow(el, rows.length),
+            addColumn: (el) => withColumn(el, columns.length),
+            head: (el) => ({ ...el, head: el.head ? undefined : true }),
+            rowAbove: (el) => withRow(el, row),
+            rowBelow: (el) => withRow(el, row + 1),
+            columnBefore: (el) => withColumn(el, column),
+            columnAfter: (el) => withColumn(el, column + 1),
+            removeRow: (el) => withoutRow(el, row),
+            removeColumn: (el) => withoutColumn(el, column),
+        };
+        change((all) => all.map((el) => (el.id === single.id ? edits[how](el) : el)));
         focusCanvas();
     };
 
@@ -256,8 +541,9 @@ export function WhiteboardCanvas({
     };
 
     const remove = () => {
-        if (selection.size === 0) return;
-        change((all) => withoutElements(all, selection));
+        const ids = new Set(selected.filter((el) => !el.locked).map((el) => el.id));
+        if (ids.size === 0) return;
+        change((all) => withoutElements(all, ids));
         setSelection(NO_SELECTION);
         setEditing(null);
         focusCanvas();
@@ -266,21 +552,67 @@ export function WhiteboardCanvas({
     /** The selection with the contents of its sections and the connectors between them. */
     const selectedGroup = () => {
         const ids = withSectionContents(elements, selection);
+        const comes = (id: string | undefined, end: Point | undefined) => Boolean(end) || ids.has(id ?? '');
         return elements.filter(
-            (el) => ids.has(el.id) || (el.type === 'connector' && ids.has(el.from ?? '') && ids.has(el.to ?? '')),
+            (el) => ids.has(el.id) || (el.type === 'connector' && comes(el.from, el.start) && comes(el.to, el.end)),
         );
     };
     const duplicate = () => {
-        const copies = copyElements(selectedGroup(), { x: 24, y: 24 });
+        const copies = copyElements(selectedGroup(), { x: 24, y: 24 }).map((el) => ({ ...el, locked: undefined }));
         if (copies.length > 0) insert(copies);
     };
+    const restyle = (edit: (el: WhiteboardElement) => WhiteboardElement) =>
+        change((all) => all.map((el) => (selection.has(el.id) && !el.locked ? edit(el) : el)));
     const paint = (color: WhiteboardColor) =>
-        change((all) => all.map((el) => (selection.has(el.id) && el.type !== 'issue' ? { ...el, color } : el)));
+        restyle((el) => (['issue', 'image', 'stamp', 'link'].includes(el.type) ? el : { ...el, color }));
     const restack = (toFront: boolean) =>
         change((all) => {
             const z = toFront ? topZ(all) + 1 : Math.min(0, ...all.map((el) => el.z ?? 0)) - 1;
-            return all.map((el) => (selection.has(el.id) ? { ...el, z } : el));
+            return all.map((el) => (selection.has(el.id) && !el.locked ? { ...el, z } : el));
         });
+    const lock = (locked: boolean) => {
+        change((all) => all.map((el) => (selection.has(el.id) ? { ...el, locked: locked || undefined } : el)));
+        focusCanvas();
+    };
+
+    const takeFiles = async (files: File[], at: Point) => {
+        const wait = toast.loading(t('whiteboardHub.import.running'));
+        try {
+            const { pictures, board: imported } = await importBoard(files, at);
+            const box = boxOf(imported);
+            const placed = [
+                ...(box
+                    ? imported.map((el) => moved(el, at.x - box.x - box.w / 2, at.y - box.y - box.h / 2))
+                    : imported),
+                ...pictures,
+            ];
+            if (placed.length === 0) return;
+            if (elements.length + placed.length > MAX_ELEMENTS) {
+                toast.error(t('whiteboardHub.import.tooMany', { count: MAX_ELEMENTS }));
+                return;
+            }
+            insert(placed);
+            if (imported.length > 0) {
+                show(boxOf(placed));
+                toast.success(t('whiteboardHub.import.done', { count: imported.length }));
+            }
+        } finally {
+            toast.dismiss(wait);
+            focusCanvas();
+        }
+    };
+
+    const copyImage = async () => {
+        const group = selectedGroup();
+        const source = { title, issues, elements: group.length > 0 ? group : elements };
+        try {
+            // Handed over as a promise: Safari only allows the clipboard right after the click.
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngOf(source, 2, true) })]);
+            toast.success(t('whiteboardHub.imageCopied'));
+        } catch {
+            toast.error(t('whiteboardHub.export.failed'));
+        }
+    };
 
     const convertible =
         issueProjects.length > 0
@@ -308,12 +640,16 @@ export function WhiteboardCanvas({
     };
 
     const openIssue = (el: WhiteboardElement) => {
+        if (el.type === 'link') return openLink(el);
         const issue = issues.get(el.linked_issue_id ?? 0);
         if (issue && onOpenIssue) onOpenIssue(issue);
         else if (issue) openIssuePreview({ id: issue.id, fullUrl: `/browse/${issue.key}` });
     };
 
     const stopEditing = useCallback(() => {
+        // Leaving a cell for the next one is not the end of the edit.
+        if (changingCell.current) return;
+        setCell(null);
         setEditing(null);
         commit();
         // Hand the keyboard back to the board, unless the click that ended the edit went elsewhere.
@@ -326,10 +662,36 @@ export function WhiteboardCanvas({
             preview((all) => all.map((el) => (el.id === id ? { ...el, text, h: Math.max(el.h, height) } : el))),
         [preview],
     );
-    const edit = (el: WhiteboardElement) => {
-        if (!editable) return;
-        if (el.type === 'issue') openIssue(el);
+    const onCell = useCallback(
+        (id: string, at: Cell, text: string, height: number) =>
+            preview((all) => all.map((el) => (el.id === id ? withCell(el, at, text, height) : el))),
+        [preview],
+    );
+    const onCellMove = useCallback(
+        (id: string, at: Cell, step: 1 | -1) => {
+            const table = board.elementOf(id);
+            if (!table) return;
+            const { rows, columns } = tableOf(table);
+            const next = at.row * columns.length + at.column + step;
+            if (next < 0) return;
+            const row = Math.floor(next / columns.length);
+            if (row >= rows.length) {
+                if (rows.length >= MAX_ROWS) return;
+                preview((all) => all.map((el) => (el.id === id ? withRow(el, rows.length) : el)));
+            }
+            changingCell.current = true;
+            setCell({ row, column: next % columns.length });
+            window.setTimeout(() => {
+                changingCell.current = false;
+            });
+        },
+        [board.elementOf, preview],
+    );
+    const edit = (el: WhiteboardElement, at?: Cell | null) => {
+        if (!canEdit || el.locked) return;
+        if (el.type === 'issue' || el.type === 'link') openIssue(el);
         else if (isText(el)) {
+            if (el.type === 'table') setCell(at ?? { row: 0, column: 0 });
             setSelection(new Set([el.id]));
             setEditing(el.id);
         }
@@ -348,7 +710,36 @@ export function WhiteboardCanvas({
         return byId.get(node?.closest<HTMLElement>('[data-element]')?.dataset.element ?? '');
     };
 
+    const attachable = (el: WhiteboardElement | undefined) =>
+        el && !['connector', 'section', 'stamp'].includes(el.type) ? el : undefined;
+
+    const eraseAt = (event: { clientX: number; clientY: number }) => {
+        const el = elementAt(event);
+        if (el && !el.locked && el.type !== 'section') preview((all) => withoutElements(all, new Set([el.id])));
+    };
+
+    const pinchOf = () => {
+        const [a, b] = [...touches.current.values()];
+        return { distance: Math.hypot(a.x - b.x, a.y - b.y), middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+    };
+
+    /** Lets go of whatever the first finger began when a second one turns it into zooming. */
+    const startPinch = () => {
+        const now = gesture.current;
+        if (now?.kind === 'create') preview((all) => withoutElements(all, new Set([now.id])));
+        commit();
+        setStroke(null);
+        setMarquee(null);
+        setLink(null);
+        setGuides([]);
+        gesture.current = { kind: 'pinch', ...pinchOf(), view: viewRef.current };
+    };
+
     const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+        if (event.pointerType === 'touch') {
+            touches.current.set(event.pointerId, onScreen(event));
+            if (touches.current.size === 2) return startPinch();
+        }
         if (event.button === 2 || gesture.current) return;
         focusCanvas();
         const start = onScreen(event);
@@ -356,29 +747,57 @@ export function WhiteboardCanvas({
         const target = event.target as HTMLElement;
         const el = byId.get(target.closest<HTMLElement>('[data-element]')?.dataset.element ?? '');
         hit.current = el?.id ?? null;
+        hitCell.current = cellOf(target);
+        setThread(null);
+        if (tool === 'comment' && event.button === 0) {
+            event.preventDefault();
+            startComment(at);
+            return;
+        }
         event.currentTarget.setPointerCapture(event.pointerId);
         // Prevents text selection; the focus was already moved above.
         event.preventDefault();
         setActive(true);
 
-        const emptyTouch = event.pointerType === 'touch' && tool === 'select' && !el;
+        const emptyTouch = event.pointerType === 'touch' && tool === 'select' && (!el || el.locked);
         if (tool === 'hand' || spaceHeld || event.button === 1 || emptyTouch) {
-            if (emptyTouch) setSelection(NO_SELECTION);
+            if (emptyTouch) setSelection(el ? new Set([el.id]) : NO_SELECTION);
             gesture.current = { kind: 'pan', start, view: viewRef.current };
             return;
         }
-        if (tool === 'pen') {
+        if (tool === 'pen' || tool === 'marker') {
             gesture.current = { kind: 'pen', points: [at] };
             setStroke([at]);
             return;
         }
-        const linkFrom = target.dataset.link ?? (tool === 'connector' && el?.type !== 'connector' ? el?.id : undefined);
-        if (linkFrom) {
-            gesture.current = { kind: 'connect', from: linkFrom };
+        if (tool === 'eraser') {
+            gesture.current = { kind: 'erase', last: { x: event.clientX, y: event.clientY } };
+            eraseAt(event);
             return;
         }
-        if (tool === 'connector') return;
-        if (tool !== 'select') {
+        if (tool === 'stamp') {
+            const on = attachable(el)?.id;
+            const mark = { ...centered(makeAt('stamp', at)), ...(on && { on }) };
+            change((all) => [...all, { ...mark, z: topZ(all) + 1 }]);
+            setActive(false);
+            return;
+        }
+        const column = target.dataset.column;
+        if (column && free) {
+            gesture.current = { kind: 'column', origin: free, column: Number(column), start: at };
+            return;
+        }
+        const end = target.dataset.end as 'start' | 'end' | undefined;
+        if (end && free) {
+            gesture.current = { kind: 'end', id: free.id, side: end };
+            return;
+        }
+        if (target.dataset.link || tool === 'connector') {
+            const from = target.dataset.link ?? attachable(el)?.id ?? round(at);
+            gesture.current = { kind: 'connect', from, grow: Boolean(target.dataset.link) };
+            return;
+        }
+        if (tool !== 'select' && tool !== 'comment') {
             const made = makeAt(tool, at);
             preview((all) => [...all, { ...made, z: topZ(all) + 1 }]);
             setSelection(new Set([made.id]));
@@ -386,29 +805,38 @@ export function WhiteboardCanvas({
             return;
         }
         const corner = target.dataset.corner as Corner | undefined;
-        if (corner && single) {
-            gesture.current = { kind: 'resize', id: single.id, corner, start: at, origin: { ...single } };
+        if (corner && free) {
+            gesture.current = { kind: 'resize', corner, start: at, origin: free };
             return;
         }
-        if (!el) {
+        if (!el || el.locked) {
             const keep = event.shiftKey ? selection : NO_SELECTION;
-            setSelection(keep);
+            setSelection(el && !event.shiftKey ? new Set([el.id]) : keep);
             gesture.current = { kind: 'marquee', start: at, keep };
             return;
         }
+        const clicked = withGroups(elements, new Set([el.id]));
         let ids = selection;
         if (event.shiftKey) {
             ids = new Set(selection);
-            if (!ids.delete(el.id)) ids.add(el.id);
-        } else if (!selection.has(el.id)) ids = new Set([el.id]);
+            for (const id of clicked) {
+                if (selection.has(el.id)) ids.delete(id);
+                else ids.add(id);
+            }
+        } else if (!selection.has(el.id)) ids = clicked;
         setSelection(ids);
         const moving = withSectionContents(elements, ids);
+        const { width, height } = size();
+        const corners = [toBoard({ x: 0, y: 0 }, viewRef.current), toBoard({ x: width, y: height }, viewRef.current)];
+        const visible = { ...corners[0], w: corners[1].x - corners[0].x, h: corners[1].y - corners[0].y };
         gesture.current = {
             kind: 'move',
             start: at,
             clicked: event.shiftKey ? '' : el.id,
             moved: false,
-            origins: new Map(elements.filter((e) => moving.has(e.id)).map((e) => [e.id, { x: e.x, y: e.y }])),
+            copy: event.altKey,
+            origins: new Map(elements.filter((e) => moving.has(e.id) && !e.locked).map((e) => [e.id, e])),
+            others: elements.filter((e) => e.type !== 'connector' && !moving.has(e.id) && overlaps(visible, e)),
         };
     };
 
@@ -416,35 +844,72 @@ export function WhiteboardCanvas({
         const screen = onScreen(event);
         const at = toBoard(screen, viewRef.current);
         pointer.current = at;
+        if (touches.current.has(event.pointerId)) touches.current.set(event.pointerId, screen);
         const now = gesture.current;
         if (!now) return;
-        if (now.kind === 'pan') {
-            moveView({
+        if (now.kind === 'pinch') {
+            if (touches.current.size < 2) return;
+            const { distance, middle } = pinchOf();
+            const moving = {
                 ...now.view,
-                x: now.view.x + screen.x - now.start.x,
-                y: now.view.y + screen.y - now.start.y,
-            });
+                x: now.view.x + middle.x - now.middle.x,
+                y: now.view.y + middle.y - now.middle.y,
+            };
+            moveView(zoomAt(moving, middle, now.view.zoom * (distance / Math.max(now.distance, 1))));
+        } else if (now.kind === 'pan') {
+            moveView(
+                { ...now.view, x: now.view.x + screen.x - now.start.x, y: now.view.y + screen.y - now.start.y },
+                presenting === null,
+            );
         } else if (now.kind === 'move') {
-            const dx = at.x - now.start.x;
-            const dy = at.y - now.start.y;
+            let dx = at.x - now.start.x;
+            let dy = at.y - now.start.y;
             if (!now.moved && Math.hypot(dx, dy) * viewRef.current.zoom < 4) return;
+            if (!now.moved && now.copy) {
+                const copies = copyElements([...now.origins.values()], { x: 0, y: 0 });
+                now.origins = new Map(copies.map((el) => [el.id, el]));
+                preview((all) => [...all, ...copies.map((el, i) => ({ ...el, z: topZ(all) + 1 + i }))]);
+                setSelection(new Set(copies.map((el) => el.id)));
+            }
             now.moved = true;
+            const box = boxOf([...now.origins.values()]);
+            if (box && !event.ctrlKey && !event.metaKey) {
+                const near = snap(
+                    { ...box, x: box.x + dx, y: box.y + dy },
+                    now.others,
+                    SNAP_WITHIN / viewRef.current.zoom,
+                );
+                dx += near.dx;
+                dy += near.dy;
+                setGuides(near.guides);
+            } else setGuides([]);
             preview((all) =>
                 all.map((el) => {
                     const origin = now.origins.get(el.id);
-                    if (!origin || el.type === 'connector') return el;
-                    return { ...el, ...round({ x: origin.x + dx, y: origin.y + dy }) };
+                    return origin ? { ...moved(origin, dx, dy), z: el.z } : el;
                 }),
             );
         } else if (now.kind === 'resize') {
             const dx = at.x - now.start.x;
             const dy = at.y - now.start.y;
             const { origin, corner } = now;
-            const w = Math.max(MIN_SIZE, Math.round(origin.w + (corner.endsWith('e') ? dx : -dx)));
-            const h = Math.max(MIN_SIZE, Math.round(origin.h + (corner.startsWith('s') ? dy : -dy)));
+            const least = origin.type === 'draw' ? 4 : ['image', 'stamp'].includes(origin.type) ? 20 : MIN_SIZE;
+            let w = Math.max(least, Math.round(origin.w + (corner.endsWith('e') ? dx : -dx)));
+            let h = Math.max(least, Math.round(origin.h + (corner.startsWith('s') ? dy : -dy)));
+            // Pictures keep their proportions; Shift does the opposite of what is usual for the element.
+            if ((origin.type === 'image') !== event.shiftKey) {
+                const factor = Math.max(w / origin.w, h / origin.h);
+                w = Math.round(origin.w * factor);
+                h = Math.round(origin.h * factor);
+            }
             const x = corner.endsWith('e') ? origin.x : origin.x + origin.w - w;
             const y = corner.startsWith('s') ? origin.y : origin.y + origin.h - h;
-            preview((all) => all.map((el) => (el.id === now.id ? { ...el, x, y, w, h } : el)));
+            preview((all) => all.map((el) => (el.id === origin.id ? resized(origin, { x, y, w, h }) : el)));
+        } else if (now.kind === 'column') {
+            const width = tableOf(now.origin).columns[now.column] + at.x - now.start.x;
+            preview((all) =>
+                all.map((el) => (el.id === now.origin.id ? withColumnWidth(now.origin, now.column, width) : el)),
+            );
         } else if (now.kind === 'create') {
             const box = {
                 x: Math.round(Math.min(at.x, now.start.x)),
@@ -456,7 +921,7 @@ export function WhiteboardCanvas({
             now.sized = true;
             const w = Math.max(MIN_SIZE, box.w);
             const h = Math.max(MIN_SIZE, box.h);
-            preview((all) => all.map((el) => (el.id === now.id ? { ...el, ...box, w, h } : el)));
+            preview((all) => all.map((el) => (el.id === now.id ? resized(el, { ...box, w, h }) : el)));
         } else if (now.kind === 'marquee') {
             const box = {
                 x: Math.min(at.x, now.start.x),
@@ -464,13 +929,36 @@ export function WhiteboardCanvas({
                 w: Math.abs(at.x - now.start.x),
                 h: Math.abs(at.y - now.start.y),
             };
+            if (Math.max(box.w, box.h) * viewRef.current.zoom < 4) return;
             setMarquee(box);
-            const inside = elements.filter((el) => el.type !== 'connector' && overlaps(box, el)).map((el) => el.id);
-            setSelection(new Set([...now.keep, ...inside]));
+            const inside = elements.filter((el) => {
+                const extent = !el.locked && extentOf(el);
+                return extent && overlaps(box, extent);
+            });
+            setSelection(withGroups(elements, new Set([...now.keep, ...inside.map((el) => el.id)])));
         } else if (now.kind === 'connect') {
-            const over = elementAt(event);
-            const to = over && over.id !== now.from && over.type !== 'connector' ? over : { ...at, w: 0, h: 0 };
-            setLink({ from: now.from, to });
+            const from = typeof now.from === 'string' ? byId.get(now.from) : { ...now.from, w: 0, h: 0 };
+            const over = attachable(elementAt(event));
+            if (from) {
+                const to = over && over.id !== now.from ? over : { ...at, w: 0, h: 0 };
+                setLink({ from, to, free: typeof now.from !== 'string' });
+            }
+        } else if (now.kind === 'end') {
+            const over = attachable(elementAt(event));
+            preview((all) =>
+                all.map((el) => {
+                    if (el.id !== now.id) return el;
+                    const other = now.side === 'start' ? el.to : el.from;
+                    return withEnd(el, now.side, over && over.id !== other ? over.id : at);
+                }),
+            );
+        } else if (now.kind === 'erase') {
+            const [dx, dy] = [event.clientX - now.last.x, event.clientY - now.last.y];
+            const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 8));
+            for (let i = 1; i <= steps; i++) {
+                eraseAt({ clientX: now.last.x + (dx * i) / steps, clientY: now.last.y + (dy * i) / steps });
+            }
+            now.last = { x: event.clientX, y: event.clientY };
         } else {
             const last = now.points[now.points.length - 1];
             if (Math.hypot(at.x - last.x, at.y - last.y) * viewRef.current.zoom < 2) return;
@@ -479,36 +967,53 @@ export function WhiteboardCanvas({
         }
     };
 
-    const finishConnector = (from: string, event: React.PointerEvent) => {
-        const over = elementAt(event);
-        const origin = byId.get(from);
-        if (over && over.type !== 'connector' && over.id !== from && over.type !== 'section') {
-            connect(from, over.id);
-            return;
-        }
-        if (over?.id === from || !origin || !link) return;
-        // Dropped on empty space: carry on with the next step right there.
+    const finishConnector = (from: string | Point, grow: boolean, event: React.PointerEvent) => {
+        const over = attachable(elementAt(event));
         const at = toBoard(onScreen(event), viewRef.current);
-        const kind = origin.type === 'shape' ? (origin.shape ?? 'rect') : 'sticky';
-        const node = centered({ ...makeAt(kind, at), ...(origin.color && { color: origin.color }) });
-        change((all) => [
-            ...all,
-            { ...node, z: topZ(all) + 1 },
-            { id: newId('connector'), type: 'connector', x: 0, y: 0, w: 0, h: 0, from, to: node.id },
+        if (typeof from === 'string') {
+            if (over && over.id !== from) return connect(from, over.id);
+            const origin = byId.get(from);
+            if (over || !origin || !link) return;
+            if (grow) {
+                // Dropped on empty space: carry on with the next step right there.
+                const kind = origin.type === 'shape' ? (origin.shape ?? 'rect') : 'sticky';
+                const node = centered({ ...makeAt(kind, at), ...(origin.color && { color: origin.color }) });
+                change((all) => [
+                    ...all,
+                    { ...node, z: topZ(all) + 1 },
+                    { id: newId('connector'), type: 'connector', x: 0, y: 0, w: 0, h: 0, from, to: node.id },
+                ]);
+                setSelection(new Set([node.id]));
+                setEditing(node.id);
+                return;
+            }
+        } else if (Math.hypot(at.x - from.x, at.y - from.y) * viewRef.current.zoom < 8) return;
+        insert([
+            {
+                id: newId('connector'),
+                type: 'connector',
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 0,
+                ...(typeof from === 'string' ? { from } : { start: from }),
+                ...(over ? { to: over.id } : { end: round(at) }),
+            },
         ]);
-        setSelection(new Set([node.id]));
-        setEditing(node.id);
     };
 
     const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+        touches.current.delete(event.pointerId);
         const now = gesture.current;
+        if (now?.kind === 'pinch' && touches.current.size > 0) return;
         gesture.current = null;
         setActive(false);
         if (!now) return;
         if (now.kind === 'move') {
+            setGuides([]);
             if (now.moved) commit();
-            else if (now.clicked) setSelection(new Set([now.clicked]));
-        } else if (now.kind === 'resize') {
+            else if (now.clicked) setSelection(withGroups(elements, new Set([now.clicked])));
+        } else if (now.kind === 'resize' || now.kind === 'column' || now.kind === 'end' || now.kind === 'erase') {
             commit();
         } else if (now.kind === 'create') {
             if (!now.sized) {
@@ -516,11 +1021,12 @@ export function WhiteboardCanvas({
             }
             commit();
             setTool('select');
+            setCell({ row: 0, column: 0 });
             setEditing(now.id);
         } else if (now.kind === 'marquee') {
             setMarquee(null);
         } else if (now.kind === 'connect') {
-            finishConnector(now.from, event);
+            finishConnector(now.from, now.grow, event);
             setLink(null);
             setTool('select');
         } else if (now.kind === 'pen') {
@@ -536,38 +1042,39 @@ export function WhiteboardCanvas({
                     ...round({ x, y }),
                     w: Math.max(4, Math.round(w)),
                     h: Math.max(4, Math.round(h)),
-                    color: 'gray',
+                    ...penStyle,
                     points: now.points.map((p) => [Math.round(p.x - x), Math.round(p.y - y)]),
                 };
                 change((all) => [...all, { ...mark, z: topZ(all) + 1 }]);
             }
-        } else if (now.kind === 'pan' && !editable && hit.current) {
-            const moved = Math.hypot(onScreen(event).x - now.start.x, onScreen(event).y - now.start.y);
+        } else if (now.kind === 'pan' && !canEdit && hit.current) {
+            const distance = Math.hypot(onScreen(event).x - now.start.x, onScreen(event).y - now.start.y);
             const el = byId.get(hit.current);
-            if (el && moved < 4) openIssue(el);
+            if (el && distance < 4) openIssue(el);
         }
     };
 
     const onDoubleClick = (event: React.MouseEvent) => {
-        if (!editable || tool !== 'select') return;
+        if (!canEdit || tool !== 'select') return;
         const el = byId.get(hit.current ?? '');
-        if (el) edit(el);
+        if (el) edit(el, hitCell.current);
         else addSticky(toBoard(onScreen(event), viewRef.current));
     };
 
     const onContextMenu = (event: React.MouseEvent) => {
         event.preventDefault();
-        if (!editable) return;
+        if (!canEdit) return;
         const el = byId.get(
             (event.target as HTMLElement).closest<HTMLElement>('[data-element]')?.dataset.element ?? '',
         );
-        if (el && !selection.has(el.id)) setSelection(new Set([el.id]));
+        if (el && !selection.has(el.id)) setSelection(withGroups(elements, new Set([el.id])));
         if (!el) setSelection(NO_SELECTION);
         setMenu({
             x: event.clientX,
             y: event.clientY,
             at: toBoard(onScreen(event), viewRef.current),
             onElement: Boolean(el),
+            cell: cellOf(event.target) ?? undefined,
         });
     };
 
@@ -580,19 +1087,57 @@ export function WhiteboardCanvas({
             event.stopPropagation();
             action();
         };
+        if (presenting !== null) {
+            if (event.key === 'Escape') return run(stopPresenting);
+            if (key === 'k') return run(() => setLaser(!laser));
+            const step =
+                [' ', 'ArrowRight', 'ArrowDown', 'PageDown', 'Enter'].includes(event.key) && !event.shiftKey
+                    ? 1
+                    : [' ', 'ArrowLeft', 'ArrowUp', 'PageUp'].includes(event.key)
+                      ? -1
+                      : 0;
+            if (step) run(() => setPresenting(Math.max(0, Math.min(slides.length - 1, presenting + step))));
+            return;
+        }
         if (event.key === ' ') return run(() => setSpaceHeld(true));
+        if (mod && key === 'f') return run(() => setSearching(true));
+        if (mod && event.key === '.') return run(() => setBare(!bare));
+        if (event.key === 'Escape' && (thread || tool === 'comment')) {
+            return run(() => {
+                setThread(null);
+                setTool('select');
+            });
+        }
+        if (event.key === 'Escape' && panel && selection.size === 0 && tool === (canEdit ? 'select' : 'hand')) {
+            return run(() => setPanel(null));
+        }
         if (!mod && !event.altKey) {
+            if (event.key === '?') return run(() => setDialog('shortcuts'));
+            if (key === 'f' && !event.shiftKey) return run(toggleExpanded);
+            if (key === 'c' && !event.shiftKey && canComment) return run(() => setTool('comment'));
+            if (event.code === 'Digit2' && event.shiftKey) return run(() => show(boxOfSelection()));
+            if (event.key === 'Escape' && expanded && selection.size === 0 && tool !== 'connector') {
+                if (tool === 'select' || tool === 'hand') return run(toggleExpanded);
+            }
             if (event.key === '+' || event.key === '=') return run(() => zoomBy(viewRef.current.zoom * 1.25));
             if (event.key === '-') return run(() => zoomBy(viewRef.current.zoom / 1.25));
             if (event.key === '0') return run(() => zoomBy(1));
             if (event.code === 'Digit1' && event.shiftKey) return run(fit);
         }
-        if (!editable) return;
+        if (!canEdit) return;
         if (mod) {
             if (key === 'z') return run(event.shiftKey ? redo : undo);
             if (key === 'y') return run(redo);
             if (key === 'd') return run(duplicate);
-            if (key === 'a') return run(() => setSelection(new Set(elements.map((el) => el.id))));
+            if (key === 'a')
+                return run(() => setSelection(new Set(elements.filter((el) => !el.locked).map((el) => el.id))));
+            if (key === 'g') return run(event.shiftKey ? actions.ungroup : actions.group);
+            if (key === 'l' && event.shiftKey) return run(() => lock(selected.some((el) => !el.locked)));
+            if (key === 'b')
+                return run(() => {
+                    const bold = selected.every((el) => el.bold) ? undefined : true;
+                    restyle((el) => (isText(el) && el.type !== 'connector' ? { ...el, bold } : el));
+                });
             return;
         }
         if (event.altKey) return;
@@ -604,6 +1149,8 @@ export function WhiteboardCanvas({
             });
         }
         if (event.key === 'Delete' || event.key === 'Backspace') return run(remove);
+        if (event.key === ']' && selection.size > 0) return run(() => restack(true));
+        if (event.key === '[' && selection.size > 0) return run(() => restack(false));
         if (event.key === 'Enter' && single) return run(() => edit(single));
         const arrows: Record<string, [number, number]> = {
             ArrowLeft: [-1, 0],
@@ -617,11 +1164,7 @@ export function WhiteboardCanvas({
             const ids = withSectionContents(elements, selection);
             return run(() =>
                 change((all) =>
-                    all.map((el) =>
-                        ids.has(el.id) && el.type !== 'connector'
-                            ? { ...el, x: el.x + arrow[0] * by, y: el.y + arrow[1] * by }
-                            : el,
-                    ),
+                    all.map((el) => (ids.has(el.id) && !el.locked ? moved(el, arrow[0] * by, arrow[1] * by) : el)),
                 ),
             );
         }
@@ -636,8 +1179,11 @@ export function WhiteboardCanvas({
         event.preventDefault();
         const group = selectedGroup();
         event.clipboardData.setData(CLIPBOARD_TYPE, JSON.stringify(group));
-        event.clipboardData.setData('text/plain', group.flatMap((el) => el.text || el.issue_key || []).join('\n'));
-        if (cut && editable) remove();
+        event.clipboardData.setData(
+            'text/plain',
+            group.flatMap((el) => textOf(el) || el.href || el.issue_key || []).join('\n'),
+        );
+        if (cut && canEdit) remove();
     };
 
     const pasteText = async (text: string, at: Point) => {
@@ -646,7 +1192,19 @@ export function WhiteboardCanvas({
             const issue = (await findIssues(key))?.find((found) => found.key === key);
             if (issue) return placeIssues([issue], at);
         }
-        insert([centered({ ...makeAt('sticky', at), text: text.slice(0, 2000) })]);
+        const address = webAddress(text);
+        if (address) return insert([linkElement(address, '', at)]);
+        // Cells copied from a spreadsheet stay a table.
+        if (text.includes('\t')) {
+            const cells = parseTable(text)
+                .slice(0, MAX_ROWS)
+                .map((row) => row.slice(0, MAX_COLUMNS).map((value) => value.slice(0, 2000)));
+            if (cells.length > 0) insert([centered({ ...makeAt('table', at), ...tableFields(cells) })]);
+            return;
+        }
+        // More than a sticky note can show goes on a sheet of paper.
+        const type = text.length > 400 ? 'note' : 'sticky';
+        insert([centered({ ...makeAt(type, at), text: text.slice(0, textLimit(type)) })]);
     };
 
     const pasteData = (own: string, text: string, at: Point) => {
@@ -659,13 +1217,13 @@ export function WhiteboardCanvas({
     };
 
     const onPaste = (event: React.ClipboardEvent) => {
-        if (!editable || event.target !== event.currentTarget) return;
+        if (!canEdit || event.target !== event.currentTarget) return;
         event.preventDefault();
-        pasteData(
-            event.clipboardData.getData(CLIPBOARD_TYPE),
-            event.clipboardData.getData('text/plain'),
-            pointer.current ?? center(),
-        );
+        const at = pointer.current ?? center();
+        const text = event.clipboardData.getData('text/plain');
+        const files = [...event.clipboardData.files];
+        if (files.length > 0 && !text.trim()) void takeFiles(files, at);
+        else pasteData(event.clipboardData.getData(CLIPBOARD_TYPE), text, at);
     };
 
     const chooseTool = (next: Tool) => {
@@ -678,33 +1236,84 @@ export function WhiteboardCanvas({
             key={el.id}
             element={el}
             issue={issues.get(el.linked_issue_id ?? 0)}
+            author={el.by && (el.signed || el.hidden) ? people.get(el.by) : undefined}
             selected={selection.has(el.id)}
             editing={editing === el.id}
-            editable={editable}
+            cell={editing === el.id ? cell : null}
+            editable={canEdit}
             onText={onText}
+            onCell={onCell}
+            onCellMove={onCellMove}
             onDone={stopEditing}
         />
     );
 
-    const connectors = painted.flatMap((el) => {
-        const from = byId.get(el.from ?? '');
-        const to = byId.get(el.to ?? '');
-        return el.type === 'connector' && from && to ? [{ el, ...connectorPath(from, to) }] : [];
-    });
-    const linkFrom = link && byId.get(link.from);
+    const penStyle =
+        tool === 'marker' ? { ...pens.marker, marker: true } : { color: pens.pen.color, stroke: pens.pen.stroke };
+    const can = {
+        edit: Boolean(free && (isText(free) || free.type === 'link')),
+        openIssue: Boolean(single && issues.has(single.linked_issue_id ?? 0)),
+        convert: convertible.length > 0,
+        converting,
+    };
+    const actions: SelectionActions & { restack: (toFront: boolean) => void } = {
+        style: (patch) =>
+            restyle((el) => {
+                const next = { ...el };
+                const text = LETTERED.includes(el.type);
+                const line = el.type === 'connector' || el.type === 'draw';
+                if ('size' in patch && text) next.size = patch.size;
+                if ('bold' in patch && text) next.bold = patch.bold;
+                if ('align' in patch && text && el.type !== 'section') next.align = patch.align;
+                if ('stroke' in patch && line) next.stroke = patch.stroke;
+                if ('dash' in patch && (el.type === 'connector' || el.type === 'shape')) next.dash = patch.dash;
+                if ('signed' in patch && el.type === 'sticky') next.signed = patch.signed;
+                if ('hollow' in patch && el.type === 'shape') next.hollow = patch.hollow;
+                if ('route' in patch && el.type === 'connector') next.route = patch.route;
+                if ('arrows' in patch && el.type === 'connector') next.arrows = patch.arrows;
+                return next;
+            }),
+        paint: (color) => {
+            paint(color);
+            focusCanvas();
+        },
+        arrange: (how: Arrangement) => change((all) => arrange(all, selection, how)),
+        group: () => {
+            const group = newGroup();
+            if (units > 1) restyle((el) => ({ ...el, group }));
+            focusCanvas();
+        },
+        ungroup: () => {
+            restyle((el) => (el.group ? { ...el, group: undefined } : el));
+            focusCanvas();
+        },
+        lock,
+        convert,
+        openIssue: () => single && openIssue(single),
+        openLink: () => single && openLink(single),
+        table: (how) => editTable(how, menu?.cell),
+        edit: () => {
+            if (single?.type === 'link') setLinking(single);
+            else if (single) edit(single, menu?.cell);
+        },
+        duplicate,
+        remove,
+        restack,
+        focusCanvas,
+    };
 
-    const box = boxOf(selected);
+    const box = boxOfSelection();
+    const toolbarAbove = Boolean(box && box.y * view.zoom + view.y > 70);
     const toolbarAt = box && {
-        left: Math.min(Math.max((box.x + box.w / 2) * view.zoom + view.x, 150), Math.max(150, size().width - 150)),
+        left: (box.x + box.w / 2) * view.zoom + view.x,
         // Above the selection, or below it when there is no room.
         top: Math.max(
             12,
-            box.y * view.zoom + view.y > 70
+            toolbarAbove
                 ? box.y * view.zoom + view.y - 66
                 : Math.min((box.y + box.h) * view.zoom + view.y + 28, size().height - 110),
         ),
     };
-    const colorable = selected.some((el) => el.type !== 'issue' && el.type !== 'connector' && el.type !== 'text');
     const cursor =
         tool === 'hand' || spaceHeld
             ? active
@@ -713,6 +1322,47 @@ export function WhiteboardCanvas({
             : tool === 'select'
               ? 'cursor-default'
               : 'cursor-crosshair **:cursor-crosshair';
+    const threadPlace = thread && ('id' in thread ? room.comments.find((comment) => comment.id === thread.id) : thread);
+    const threadPoint = threadPlace && threadAt(threadPlace, byId);
+    const threadStyle = {
+        left: Math.max(
+            12,
+            Math.min(
+                (threadPoint ? threadPoint.x * view.zoom + view.x : 0) + 36,
+                size().width - 332 - (panel ? 330 : 0),
+            ),
+        ),
+        top: Math.max(12, Math.min((threadPoint ? threadPoint.y * view.zoom + view.y : 0) - 28, size().height - 300)),
+    };
+    const showThread = (comment: { id: number; x: number; y: number; element_id: string | null }) => {
+        const at = threadAt(comment, byId);
+        if (at) showAt({ ...at, w: 0, h: 0 });
+        setThread({ id: comment.id });
+    };
+    const showElement = (el: WhiteboardElement) => {
+        const at = extentOf(el) ?? connectors.find((item) => item.el.id === el.id)?.line.middle;
+        if (!at) return;
+        showAt({ w: 0, h: 0, ...at });
+        setSelection(new Set([el.id]));
+    };
+    const nameOf = (id: string) => {
+        const el = byId.get(id);
+        if (!el) return null;
+        const issue = issues.get(el.linked_issue_id ?? 0);
+        const type = el.type === 'image' ? t('whiteboardHub.image') : t('whiteboardHub.untitledItem');
+        return textOf(el).trim().split('\n')[0] || (issue ? `${issue.key} ${issue.summary}` : (el.issue_key ?? type));
+    };
+    const copyAddress = async () => {
+        try {
+            await navigator.clipboard.writeText(new URL(address, window.location.origin).href);
+            toast.success(t('whiteboardHub.linkCopied'));
+        } catch {
+            toast.error(t('common.copyFailed'));
+        }
+    };
+    const setPrivate = async (isPrivate: boolean) => report(await board.setPrivate(isPrivate));
+    const showVotes = room.voting && presenting === null && (!room.voting.ended || panel === 'voting');
+    const chrome = presenting === null && !bare;
     const closeMenu = () => setMenu(null);
     const closePicker = () => {
         setPicking(null);
@@ -724,9 +1374,19 @@ export function WhiteboardCanvas({
         if (text?.trim()) void pasteText(text.trim(), at);
         else toast.info(t('whiteboardHub.pasteHint'));
     };
+    const closeDialog = () => {
+        setDialog(null);
+        window.setTimeout(focusCanvas, 50);
+    };
 
     return (
-        <div className="@container relative min-h-0 flex-1 overflow-hidden rounded-lg border border-[var(--border-default)]">
+        <div
+            className={cn(
+                '@container overflow-hidden border-[var(--border-default)]',
+                expanded ? 'fixed inset-0 z-50' : 'relative min-h-0 flex-1 rounded-lg border',
+            )}
+            data-testid="whiteboard"
+        >
             <div
                 ref={canvas}
                 role="application"
@@ -754,139 +1414,115 @@ export function WhiteboardCanvas({
                 onCopy={(event) => onCopy(event)}
                 onCut={(event) => onCopy(event, true)}
                 onPaste={onPaste}
+                onDragOver={(event) => {
+                    if (canEdit && event.dataTransfer.types.includes('Files')) event.preventDefault();
+                }}
+                onDrop={(event) => {
+                    if (!canEdit || event.dataTransfer.files.length === 0) return;
+                    event.preventDefault();
+                    void takeFiles([...event.dataTransfer.files], toBoard(onScreen(event), viewRef.current));
+                }}
             >
                 <div
                     className="absolute top-0 left-0 origin-top-left"
                     style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}
                 >
                     {painted.filter((el) => el.type === 'section').map(renderElement)}
-                    <svg className="pointer-events-none absolute top-0 left-0 h-px w-px overflow-visible">
-                        <defs>
-                            <marker
-                                id="whiteboard-arrow"
-                                viewBox="0 0 10 10"
-                                refX="9"
-                                refY="5"
-                                markerWidth="7"
-                                markerHeight="7"
-                                orient="auto-start-reverse"
-                            >
-                                <path d="M 0 0 L 10 5 L 0 10 z" className="fill-[var(--text-muted)]" />
-                            </marker>
-                        </defs>
-                        {connectors.map(({ el, d }) => (
-                            <g key={el.id} data-element={el.id} data-testid="whiteboard-connector">
-                                <path
-                                    d={d}
-                                    fill="none"
-                                    stroke="transparent"
-                                    strokeWidth={14}
-                                    className="cursor-pointer"
-                                    style={{ pointerEvents: 'stroke' }}
-                                />
-                                <path
-                                    d={d}
-                                    fill="none"
-                                    strokeWidth={selection.has(el.id) ? 3 : 2}
-                                    markerEnd="url(#whiteboard-arrow)"
-                                    className={
-                                        selection.has(el.id)
-                                            ? 'stroke-[var(--accent-primary)]'
-                                            : 'stroke-[var(--text-muted)]'
-                                    }
-                                />
-                            </g>
-                        ))}
-                        {link && linkFrom && (
-                            <path
-                                d={connectorPath(linkFrom, link.to).d}
-                                fill="none"
-                                strokeWidth={2}
-                                strokeDasharray="6 4"
-                                markerEnd="url(#whiteboard-arrow)"
-                                className="stroke-[var(--accent-primary)]"
-                            />
-                        )}
-                    </svg>
-                    {connectors
-                        .filter(({ el }) => el.text || editing === el.id)
-                        .map(({ el, middle }) => (
-                            <div
-                                key={el.id}
-                                data-element={el.id}
-                                style={{ left: middle.x, top: middle.y }}
-                                className="absolute w-max max-w-40 -translate-x-1/2 -translate-y-1/2 rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-center text-xs text-[var(--text-secondary)] shadow-2xs"
-                            >
-                                {editing === el.id ? (
-                                    <input
-                                        autoFocus
-                                        value={el.text ?? ''}
-                                        maxLength={80}
-                                        aria-label={t('whiteboardHub.connectorLabel')}
-                                        placeholder={t('whiteboardHub.connectorLabel')}
-                                        className="w-28 bg-transparent text-center outline-none"
-                                        onChange={(event) => onText(el.id, event.target.value, 0)}
-                                        onBlur={stopEditing}
-                                        onPointerDown={(event) => event.stopPropagation()}
-                                        onKeyDown={(event) => {
-                                            event.stopPropagation();
-                                            if (event.key === 'Enter' || event.key === 'Escape') {
-                                                event.preventDefault();
-                                                stopEditing();
-                                            }
-                                        }}
-                                    />
-                                ) : (
-                                    el.text
-                                )}
-                            </div>
-                        ))}
+                    <WhiteboardConnectors connectors={connectors} selection={selection} link={link} />
+                    <ConnectorLabels connectors={connectors} editing={editing} onText={onText} onDone={stopEditing} />
                     {painted.filter((el) => el.type !== 'section' && el.type !== 'connector').map(renderElement)}
                     {stroke && (
                         <svg className="pointer-events-none absolute top-0 left-0 h-px w-px overflow-visible">
-                            <path
-                                d={strokePath(stroke.map((p) => [p.x, p.y]))}
-                                fill="none"
-                                strokeWidth={3}
-                                strokeLinecap="round"
-                                className={PEN_COLORS.gray}
+                            <Stroke
+                                element={{
+                                    id: 'stroke',
+                                    type: 'draw',
+                                    x: 0,
+                                    y: 0,
+                                    w: 0,
+                                    h: 0,
+                                    ...penStyle,
+                                    points: stroke.map((p) => [p.x, p.y]),
+                                }}
                             />
                         </svg>
                     )}
-                    {editable &&
+                    {guides.map((guide) => (
+                        <div
+                            key={guide.axis}
+                            className="pointer-events-none absolute bg-pink-500"
+                            style={
+                                guide.axis === 'x'
+                                    ? {
+                                          left: guide.at,
+                                          top: guide.from,
+                                          width: 1 / view.zoom,
+                                          height: guide.to - guide.from,
+                                      }
+                                    : {
+                                          left: guide.from,
+                                          top: guide.at,
+                                          width: guide.to - guide.from,
+                                          height: 1 / view.zoom,
+                                      }
+                            }
+                        />
+                    ))}
+                    {canEdit &&
                         tool === 'select' &&
-                        single &&
-                        single.type !== 'connector' &&
+                        free?.type === 'connector' &&
+                        !editing &&
+                        connectors
+                            .filter(({ el }) => el.id === free.id)
+                            .flatMap(({ line }) =>
+                                (['start', 'end'] as const).map((side) => (
+                                    <span
+                                        key={side}
+                                        data-end={side}
+                                        title={t('whiteboardHub.dragEnd')}
+                                        className="absolute cursor-crosshair rounded-full border-2 border-[var(--accent-primary)] bg-[var(--bg-elevated)]"
+                                        style={{
+                                            width: 14 / view.zoom,
+                                            height: 14 / view.zoom,
+                                            left: line[side].x - 7 / view.zoom,
+                                            top: line[side].y - 7 / view.zoom,
+                                        }}
+                                    />
+                                )),
+                            )}
+                    {canEdit &&
+                        tool === 'select' &&
+                        free &&
+                        free.type !== 'connector' &&
                         !editing &&
                         gesture.current?.kind !== 'move' && (
                             <>
-                                {single.type !== 'draw' &&
-                                    (['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
-                                        <span
-                                            key={corner}
-                                            data-corner={corner}
-                                            className={cn(
-                                                'absolute rounded-xs border-2 border-[var(--accent-primary)] bg-[var(--bg-elevated)]',
-                                                corner === 'nw' || corner === 'se'
-                                                    ? 'cursor-nwse-resize'
-                                                    : 'cursor-nesw-resize',
-                                            )}
-                                            style={{
-                                                width: 10 / view.zoom,
-                                                height: 10 / view.zoom,
-                                                left: single.x + (corner.endsWith('e') ? single.w : 0) - 5 / view.zoom,
-                                                top: single.y + (corner.startsWith('s') ? single.h : 0) - 5 / view.zoom,
-                                            }}
-                                        />
-                                    ))}
-                                {single.type !== 'section' &&
+                                {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+                                    <span
+                                        key={corner}
+                                        data-corner={corner}
+                                        className={cn(
+                                            'absolute rounded-xs border-2 border-[var(--accent-primary)] bg-[var(--bg-elevated)]',
+                                            corner === 'nw' || corner === 'se'
+                                                ? 'cursor-nwse-resize'
+                                                : 'cursor-nesw-resize',
+                                        )}
+                                        style={{
+                                            width: 10 / view.zoom,
+                                            height: 10 / view.zoom,
+                                            left: free.x + (corner.endsWith('e') ? free.w : 0) - 5 / view.zoom,
+                                            top: free.y + (corner.startsWith('s') ? free.h : 0) - 5 / view.zoom,
+                                        }}
+                                    />
+                                ))}
+                                {free.type !== 'section' &&
                                     (['top', 'right', 'bottom', 'left'] as const).map((side) => {
-                                        const at = anchor(single, side);
+                                        const at = anchor(free, side);
                                         const off = 16 / view.zoom;
                                         return (
                                             <span
                                                 key={side}
-                                                data-link={single.id}
+                                                data-link={free.id}
                                                 title={t('whiteboardHub.dragToConnect')}
                                                 className="absolute cursor-crosshair rounded-full border-2 border-[var(--bg-elevated)] bg-[var(--accent-primary)] opacity-70 hover:opacity-100"
                                                 style={{
@@ -906,6 +1542,35 @@ export function WhiteboardCanvas({
                                     })}
                             </>
                         )}
+                    {canEdit &&
+                        tool === 'select' &&
+                        free?.type === 'table' &&
+                        !editing &&
+                        tableOf(free).columns.map((_, i, widths) => {
+                            const at = widths.slice(0, i + 1).reduce((all, width) => all + width, 0);
+                            return (
+                                <span
+                                    key={i}
+                                    data-column={i}
+                                    title={t('whiteboardHub.table.dragColumn')}
+                                    className="absolute cursor-col-resize hover:bg-[var(--accent-primary)]/40"
+                                    style={{
+                                        left: free.x + at - 4 / view.zoom,
+                                        top: free.y + 8 / view.zoom,
+                                        width: 8 / view.zoom,
+                                        height: Math.max(0, free.h - 16 / view.zoom),
+                                    }}
+                                />
+                            );
+                        })}
+                    {showVotes && room.voting && (
+                        <VoteBadges
+                            voting={room.voting}
+                            elements={painted}
+                            canVote={room.can_comment || room.can_edit}
+                            ask={ask}
+                        />
+                    )}
                     {marquee && (
                         <div
                             className="pointer-events-none absolute border border-[var(--accent-primary)] bg-[var(--accent-primary)]/10"
@@ -913,12 +1578,13 @@ export function WhiteboardCanvas({
                         />
                     )}
                 </div>
+                {chrome && <CommentPins room={room} byId={byId} view={view} open={thread} onOpen={setThread} />}
             </div>
 
             {elements.length === 0 && !stroke && (
                 <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 pb-20 text-center text-sm text-[var(--text-muted)]">
-                    {t(editable ? 'whiteboardHub.blankHint' : 'whiteboardHub.blankReadOnly')}
-                    {editable && (
+                    {t(canEdit ? 'whiteboardHub.blankHint' : 'whiteboardHub.blankReadOnly')}
+                    {canEdit && (
                         <div className="pointer-events-auto flex flex-wrap justify-center gap-2">
                             {LAYOUTS.map((template) => (
                                 <Button
@@ -926,231 +1592,394 @@ export function WhiteboardCanvas({
                                     type="button"
                                     size="sm"
                                     variant="outline"
-                                    title={t(`whiteboardHub.templateHints.${template}`)}
                                     onClick={() => startFrom(template)}
                                 >
-                                    {t(`whiteboardHub.templates.${template}`)}
+                                    {templateName(template, locale)}
                                 </Button>
                             ))}
+                            <Button type="button" size="sm" onClick={() => setDialog('templates')}>
+                                {t('whiteboardHub.templates.all')}
+                            </Button>
                         </div>
                     )}
                 </div>
             )}
 
-            {editable && toolbarAt && !active && !editing && !menu && (
-                <div
-                    role="toolbar"
-                    aria-label={t('whiteboardHub.selectionTools')}
-                    className={cn(FLOATING_BAR, 'absolute z-10 -translate-x-1/2')}
+            {canEdit && toolbarAt && !active && !editing && !menu && (
+                <WhiteboardSelectionBar
+                    selected={selected}
+                    units={units}
+                    can={can}
+                    actions={actions}
+                    above={toolbarAbove}
                     style={toolbarAt}
-                    data-testid="whiteboard-selection-toolbar"
+                />
+            )}
+
+            {canEdit && !bare && (
+                <WhiteboardPalette
+                    tool={tool}
+                    onTool={chooseTool}
+                    pen={tool === 'marker' ? pens.marker : pens.pen}
+                    onPen={(style) => {
+                        setPens({ ...pens, [tool === 'marker' ? 'marker' : 'pen']: style });
+                        focusCanvas();
+                    }}
+                    onAddIssues={() => setPicking(center())}
+                    stamp={stamp}
+                    onStamp={(emoji) => {
+                        setStamp(emoji);
+                        chooseTool('stamp');
+                    }}
+                    onAddImage={() => imageInput.current?.click()}
+                    onAddLink={() => setLinking(center())}
+                    onTemplates={() => setDialog('templates')}
+                    onImport={() => setDialog('import')}
+                />
+            )}
+            <input
+                ref={imageInput}
+                type="file"
+                hidden
+                multiple
+                accept={IMAGE_TYPES.join(',')}
+                onChange={(event) => {
+                    const files = [...(event.target.files ?? [])];
+                    event.target.value = '';
+                    if (files.length > 0) void takeFiles(files, center());
+                }}
+                data-testid="whiteboard-image-input"
+            />
+
+            {(expanded || (history && editable)) && chrome && (
+                <div
+                    className={cn(FLOATING_BAR, 'absolute top-3 left-3 z-10 gap-1 px-2.5 @max-[480px]:top-20')}
+                    data-testid="whiteboard-history"
                 >
-                    {colorable &&
-                        WHITEBOARD_COLORS.map((color) => (
-                            <button
-                                key={color}
-                                type="button"
-                                title={t(`whiteboardHub.color.${color}`)}
-                                aria-label={t(`whiteboardHub.color.${color}`)}
-                                aria-pressed={selected.every((el) => el.color === color)}
-                                onClick={() => {
-                                    paint(color);
-                                    focusCanvas();
-                                }}
-                                className={cn(
-                                    'mx-0.5 h-5 w-5 shrink-0 cursor-pointer rounded-full border-2',
-                                    NOTE_COLORS[color],
-                                    selected.every((el) => el.color === color) &&
-                                        'outline-2 outline-offset-1 outline-[var(--accent-primary)]',
-                                )}
-                            />
-                        ))}
-                    {colorable && <span className="mx-1 h-5 w-px bg-[var(--border-default)]" />}
-                    {convertible.length > 0 && (
-                        <FloatingButton
-                            icon={ListTodo}
-                            label={t('whiteboardHub.convertSticky')}
-                            disabled={converting}
-                            onClick={() => convert()}
-                            data-testid="whiteboard-convert"
-                        />
+                    {expanded && (
+                        <span className="flex h-8 max-w-64 items-center text-sm font-semibold @max-[640px]:hidden">
+                            <span className="truncate">{title}</span>
+                        </span>
                     )}
-                    {single && issues.has(single.linked_issue_id ?? 0) && (
-                        <FloatingButton
-                            icon={ExternalLink}
-                            label={t('whiteboardHub.openIssue')}
-                            onClick={() => openIssue(single)}
-                        />
+                    {editable && (
+                        <>
+                            <WhiteboardUndo board={board} floating />
+                            <WhiteboardSaveState board={board} />
+                        </>
                     )}
-                    {single && isText(single) && (
-                        <FloatingButton
-                            icon={Pencil}
-                            label={t('whiteboardHub.editText')}
-                            shortcut="Enter"
-                            onClick={() => edit(single)}
-                        />
-                    )}
-                    {selected.some((el) => el.type !== 'connector') && (
-                        <FloatingButton
-                            icon={Copy}
-                            label={t('whiteboardHub.duplicate')}
-                            shortcut="Ctrl+D"
-                            onClick={duplicate}
-                        />
-                    )}
-                    <FloatingButton
-                        icon={Trash2}
-                        label={t('common.delete')}
-                        shortcut="Del"
-                        className="text-[var(--danger-fg)]"
-                        onClick={remove}
-                    />
                 </div>
             )}
 
-            {editable && !toolbarAt && single?.type === 'connector' && !editing && (
-                <div className={cn(FLOATING_BAR, 'absolute top-3 left-1/2 z-10 -translate-x-1/2')}>
-                    <FloatingButton
-                        icon={Pencil}
-                        side="bottom"
-                        label={t('whiteboardHub.connectorLabel')}
-                        shortcut="Enter"
-                        onClick={() => edit(single)}
-                    />
-                    <FloatingButton
-                        icon={Trash2}
-                        side="bottom"
-                        label={t('common.delete')}
-                        shortcut="Del"
-                        className="text-[var(--danger-fg)]"
-                        onClick={remove}
-                    />
-                </div>
-            )}
-
-            {editable && <WhiteboardPalette tool={tool} onTool={chooseTool} onAddIssues={() => setPicking(center())} />}
-
-            <div
-                className={cn(
-                    FLOATING_BAR,
-                    'absolute right-3 bottom-3 z-10 @max-[780px]:top-3 @max-[780px]:bottom-auto',
+            <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-col items-center gap-2 *:pointer-events-auto @max-[960px]:top-16 @max-[480px]:top-36">
+                {room.is_private && presenting === null && (
+                    <div
+                        className={cn(FLOATING_BAR, 'max-w-lg gap-2 px-3 py-1.5 text-xs')}
+                        role="status"
+                        data-testid="whiteboard-private-banner"
+                    >
+                        <EyeOff className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                        <span>{t('whiteboardHub.private.on')}</span>
+                        {editable && (
+                            <Button type="button" size="sm" variant="outline" onClick={() => void setPrivate(false)}>
+                                {t('whiteboardHub.private.end')}
+                            </Button>
+                        )}
+                    </div>
                 )}
-            >
-                <FloatingButton
-                    icon={Minus}
-                    label={t('whiteboardHub.zoomOut')}
-                    shortcut="-"
-                    onClick={() => zoomBy(view.zoom / 1.25)}
-                />
-                <button
-                    type="button"
-                    title={t('whiteboardHub.zoomReset')}
-                    onClick={() => zoomBy(1)}
-                    className="h-8 w-12 cursor-pointer rounded-md text-xs text-[var(--text-secondary)] tabular-nums hover:bg-[var(--bg-hover)]"
-                    data-testid="whiteboard-zoom"
-                >
-                    {Math.round(view.zoom * 100)}%
-                </button>
-                <FloatingButton
-                    icon={Plus}
-                    label={t('whiteboardHub.zoomIn')}
-                    shortcut="+"
-                    onClick={() => zoomBy(view.zoom * 1.25)}
-                />
-                <FloatingButton icon={Maximize} label={t('whiteboardHub.fit')} shortcut="Shift+1" onClick={fit} />
+                {room.timer && <TimerChip timer={room.timer} onOpen={() => setPanel('timer')} />}
+                {searching && (
+                    <WhiteboardSearch
+                        elements={elements}
+                        issues={issues}
+                        onShow={showElement}
+                        onClose={() => {
+                            setSearching(false);
+                            focusCanvas();
+                        }}
+                    />
+                )}
             </div>
+            {presenting === null && echoIsConfigured() && (
+                <WhiteboardLive
+                    roomId={room.id}
+                    me={room.me}
+                    canvas={canvas}
+                    view={view}
+                    viewRef={viewRef}
+                    showCursors={showCursors}
+                    onChanged={board.onChanged}
+                    onShow={(at) => showAt({ ...at, w: 0, h: 0 })}
+                    className="absolute top-3 right-3 z-10 @max-[960px]:top-16"
+                />
+            )}
+            {chrome && (panel || selection.size === 0 || size().width > 640) && (
+                <WhiteboardRail
+                    room={room}
+                    editable={editable}
+                    open={panel}
+                    onOpen={(name) => {
+                        setPanel(name);
+                        if (!name) focusCanvas();
+                    }}
+                    onPrivate={() => void setPrivate(!room.is_private)}
+                />
+            )}
+            {chrome && panel && (
+                <WhiteboardPanel
+                    name={panel}
+                    onClose={() => {
+                        setPanel(null);
+                        focusCanvas();
+                    }}
+                >
+                    {panel === 'comments' && (
+                        <CommentsPanel
+                            room={room}
+                            byId={byId}
+                            onOpen={showThread}
+                            onAdd={() => chooseTool('comment')}
+                        />
+                    )}
+                    {panel === 'timer' && <TimerPanel timer={room.timer} editable={editable} ask={ask} />}
+                    {panel === 'voting' && (
+                        <VotingPanel
+                            room={room}
+                            editable={editable}
+                            ask={ask}
+                            nameOf={nameOf}
+                            onShow={(id) => {
+                                const el = byId.get(id);
+                                if (el) showElement(el);
+                            }}
+                        />
+                    )}
+                    {panel === 'versions' && (
+                        <VersionsPanel
+                            key={room.is_private ? 'private' : 'open'}
+                            roomId={room.id}
+                            issues={issues}
+                            canRestore={editable && !room.is_private}
+                            onRestore={async (id) => {
+                                const ok = report(await board.restore(id));
+                                if (ok) {
+                                    setSelection(NO_SELECTION);
+                                    setPanel(null);
+                                    toast.success(t('whiteboardHub.versions.restored'));
+                                }
+                                return ok;
+                            }}
+                        />
+                    )}
+                </WhiteboardPanel>
+            )}
+            {thread && threadPlace && presenting === null && (
+                <CommentThread
+                    key={'id' in thread ? thread.id : 'new'}
+                    room={room}
+                    open={thread}
+                    ask={ask}
+                    style={threadStyle}
+                    onClose={() => {
+                        setThread(null);
+                        focusCanvas();
+                    }}
+                />
+            )}
+            {bare && presenting === null && (
+                <div className={cn(FLOATING_BAR, 'absolute right-3 bottom-3 z-10')}>
+                    <FloatingButton
+                        icon={PanelBottomOpen}
+                        label={t('whiteboardHub.showTools')}
+                        shortcut="Ctrl+."
+                        onClick={() => {
+                            setBare(false);
+                            focusCanvas();
+                        }}
+                        data-testid="whiteboard-show-tools"
+                    />
+                </div>
+            )}
 
-            {menu && (
-                <DropdownMenu open onOpenChange={(open) => !open && closeMenu()}>
-                    <DropdownMenuTrigger asChild>
+            {presenting === null ? (
+                !bare && (
+                    <div
+                        className={cn(
+                            FLOATING_BAR,
+                            'absolute right-3 bottom-3 z-10 @max-[960px]:top-3 @max-[960px]:bottom-auto',
+                        )}
+                    >
+                        <FloatingButton
+                            icon={Minus}
+                            label={t('whiteboardHub.zoomOut')}
+                            shortcut="-"
+                            className="max-sm:hidden"
+                            onClick={() => zoomBy(view.zoom / 1.25)}
+                        />
                         <button
                             type="button"
-                            aria-hidden="true"
-                            tabIndex={-1}
-                            className="pointer-events-none fixed size-px opacity-0"
-                            style={{ left: menu.x, top: menu.y }}
+                            title={t('whiteboardHub.zoomReset')}
+                            onClick={() => zoomBy(1)}
+                            className="h-8 w-12 cursor-pointer rounded-md text-xs text-[var(--text-secondary)] tabular-nums hover:bg-[var(--bg-hover)]"
+                            data-testid="whiteboard-zoom"
+                        >
+                            {Math.round(view.zoom * 100)}%
+                        </button>
+                        <FloatingButton
+                            icon={Plus}
+                            label={t('whiteboardHub.zoomIn')}
+                            shortcut="+"
+                            className="max-sm:hidden"
+                            onClick={() => zoomBy(view.zoom * 1.25)}
                         />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                        side="right"
-                        align="start"
-                        sideOffset={2}
-                        collisionPadding={8}
-                        className="w-60"
-                        data-testid="whiteboard-menu"
-                        onContextMenu={(event) => event.preventDefault()}
-                        onCloseAutoFocus={(event) => {
-                            event.preventDefault();
-                            if (!editing) focusCanvas();
-                        }}
-                    >
-                        {menu.onElement ? (
-                            <>
-                                {single && isText(single) && (
-                                    <DropdownMenuItem onSelect={() => edit(single)}>
-                                        <Pencil className={MENU_ICON} />
-                                        {t('whiteboardHub.editText')}
+                        <FloatingButton
+                            icon={Maximize}
+                            label={t('whiteboardHub.fit')}
+                            shortcut="Shift+1"
+                            onClick={fit}
+                        />
+                        <Divider />
+                        <FloatingButton
+                            icon={Presentation}
+                            label={t('whiteboardHub.present.start')}
+                            disabled={elements.length === 0}
+                            onClick={present}
+                            data-testid="whiteboard-present"
+                        />
+                        <FloatingButton
+                            icon={expanded ? Shrink : Expand}
+                            label={t(expanded ? 'whiteboardHub.leaveFullscreen' : 'whiteboardHub.fullscreen')}
+                            shortcut="F"
+                            onClick={toggleExpanded}
+                            data-testid="whiteboard-fullscreen"
+                        />
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <button
+                                    type="button"
+                                    title={t('whiteboardHub.more')}
+                                    aria-label={t('whiteboardHub.more')}
+                                    className={floatingButton()}
+                                    data-testid="whiteboard-more"
+                                >
+                                    <Ellipsis className="h-4 w-4" />
+                                </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                                align="end"
+                                className="w-56"
+                                onCloseAutoFocus={(event) => {
+                                    event.preventDefault();
+                                    if (!searching && !dialog) focusCanvas();
+                                }}
+                            >
+                                <DropdownMenuItem onSelect={() => setSearching(true)}>
+                                    <Search className={MENU_ICON} />
+                                    {t('whiteboardHub.find')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => void copyAddress()}>
+                                    <Link className={MENU_ICON} />
+                                    {t('whiteboardHub.copyLink')}
+                                </DropdownMenuItem>
+                                {editable && (
+                                    <DropdownMenuItem onSelect={() => setDialog('templates')}>
+                                        <LayoutTemplate className={MENU_ICON} />
+                                        {t('whiteboardHub.templates.title')}
                                     </DropdownMenuItem>
-                                )}
-                                {single && issues.has(single.linked_issue_id ?? 0) && (
-                                    <DropdownMenuItem onSelect={() => openIssue(single)}>
-                                        <ExternalLink className={MENU_ICON} />
-                                        {t('whiteboardHub.openIssue')}
-                                    </DropdownMenuItem>
-                                )}
-                                {convertible.length > 0 && (
-                                    <DropdownMenuItem disabled={converting} onSelect={() => convert()}>
-                                        <ListTodo className={MENU_ICON} />
-                                        {t('whiteboardHub.convertSticky')}
-                                    </DropdownMenuItem>
-                                )}
-                                {selected.some((el) => el.type !== 'connector') && (
-                                    <>
-                                        <DropdownMenuItem onSelect={duplicate}>
-                                            <Copy className={MENU_ICON} />
-                                            {t('whiteboardHub.duplicate')}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuSeparator />
-                                        <DropdownMenuItem onSelect={() => restack(true)}>
-                                            <ArrowUpToLine className={MENU_ICON} />
-                                            {t('whiteboardHub.toFront')}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem onSelect={() => restack(false)}>
-                                            <ArrowDownToLine className={MENU_ICON} />
-                                            {t('whiteboardHub.toBack')}
-                                        </DropdownMenuItem>
-                                    </>
                                 )}
                                 <DropdownMenuSeparator />
-                                <DropdownMenuItem className="text-[var(--danger-fg)]" onSelect={remove}>
-                                    <Trash2 className="h-4 w-4 shrink-0" />
-                                    {t('common.delete')}
+                                <DropdownMenuItem
+                                    disabled={elements.length === 0}
+                                    onSelect={() => setDialog('export')}
+                                    data-testid="whiteboard-export-open"
+                                >
+                                    <Download className={MENU_ICON} />
+                                    {t('whiteboardHub.export.title')}
                                 </DropdownMenuItem>
-                            </>
-                        ) : (
-                            <>
-                                <DropdownMenuItem onSelect={() => addSticky(menu.at)}>
-                                    <StickyNote className={MENU_ICON} />
-                                    {t('whiteboardHub.addSticky')}
+                                <DropdownMenuItem disabled={elements.length === 0} onSelect={() => void copyImage()}>
+                                    <ImageIcon className={MENU_ICON} />
+                                    {t('whiteboardHub.copyImage')}
                                 </DropdownMenuItem>
-                                <DropdownMenuItem onSelect={() => setPicking(menu.at)}>
-                                    <ListPlus className={MENU_ICON} />
-                                    {t('whiteboardHub.addIssues')}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onSelect={() => void pasteFromMenu(menu.at)}>
-                                    <ClipboardPaste className={MENU_ICON} />
-                                    {t('whiteboardHub.paste')}
-                                </DropdownMenuItem>
+                                {editable && (
+                                    <DropdownMenuItem
+                                        onSelect={() => setDialog('import')}
+                                        data-testid="whiteboard-import-open"
+                                    >
+                                        <FileUp className={MENU_ICON} />
+                                        {t('whiteboardHub.import.title')}
+                                    </DropdownMenuItem>
+                                )}
                                 <DropdownMenuSeparator />
-                                <DropdownMenuItem onSelect={fit}>
-                                    <Maximize className={MENU_ICON} />
-                                    {t('whiteboardHub.fit')}
+                                <DropdownMenuItem onSelect={() => setBare(true)} data-testid="whiteboard-hide-tools">
+                                    <PanelBottomClose className={MENU_ICON} />
+                                    {t('whiteboardHub.hideTools')}
                                 </DropdownMenuItem>
-                            </>
-                        )}
-                    </DropdownMenuContent>
-                </DropdownMenu>
+                                <DropdownMenuItem onSelect={() => setShowCursors(!showCursors)}>
+                                    <MousePointer2 className={MENU_ICON} />
+                                    {t(showCursors ? 'whiteboardHub.live.hide' : 'whiteboardHub.live.show')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => setDialog('shortcuts')}>
+                                    <Keyboard className={MENU_ICON} />
+                                    {t('whiteboardHub.shortcuts')}
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    </div>
+                )
+            ) : (
+                <WhiteboardPresenter
+                    index={presenting}
+                    count={Math.max(1, slides.length)}
+                    title={slide?.text ?? title}
+                    laser={laser}
+                    onLaser={(on) => {
+                        setLaser(on);
+                        focusCanvas();
+                    }}
+                    onGo={(index) => {
+                        setPresenting(index);
+                        focusCanvas();
+                    }}
+                    onExit={stopPresenting}
+                />
             )}
+
+            {menu && (
+                <WhiteboardMenu
+                    menu={menu}
+                    selected={selected}
+                    units={units}
+                    can={can}
+                    actions={actions}
+                    onAddSticky={addSticky}
+                    onAddIssues={setPicking}
+                    onComment={canComment ? startComment : undefined}
+                    onTemplates={() => setDialog('templates')}
+                    onPaste={(at) => void pasteFromMenu(at)}
+                    onImport={() => setDialog('import')}
+                    onFit={fit}
+                    onCopyImage={() => void copyImage()}
+                    onClose={closeMenu}
+                    onClosed={() => !editing && !dialog && !linking && !thread && focusCanvas()}
+                />
+            )}
+            {dialog === 'export' && (
+                <ExportDialog source={{ title, elements, issues }} selection={selection} onClose={closeDialog} />
+            )}
+            {dialog === 'import' && (
+                <ImportDialog onFiles={(files) => void takeFiles(files, center())} onClose={closeDialog} />
+            )}
+            {dialog === 'templates' && <TemplateDialog onPick={startFrom} onClose={closeDialog} />}
+            {linking && (
+                <LinkDialog
+                    initial={'id' in linking ? linking : null}
+                    onSave={saveLink}
+                    onClose={() => {
+                        setLinking(null);
+                        window.setTimeout(focusCanvas, 50);
+                    }}
+                />
+            )}
+            {dialog === 'shortcuts' && <ShortcutsDialog editable={editable} onClose={closeDialog} />}
 
             {choosing && (
                 <ConvertNotesDialog

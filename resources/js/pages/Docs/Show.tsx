@@ -2289,6 +2289,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                     <DocsWhiteboard
                                         key={page.id}
                                         pageId={page.id}
+                                        title={page.title}
                                         editable={effectiveCanEdit}
                                         project={docs.project ?? null}
                                         onSaved={(saved) => setPage((prev) => ({ ...prev, ...saved.page }))}

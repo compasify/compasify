@@ -38,6 +38,7 @@ pub use compasify_work_core::models::{
     ResourceBooking, RollupProgressMode, SamlProvider, ScheduleCommitBatch, ScheduleCommitSource,
     ScheduleConstraintType, ScheduleImportRun, ScheduleTaskType, SchedulingMode, ScimToken, ScoringModel,
     ServicePortal, ServiceQueue, ServiceRequestType, SiemStream, SlaPolicy, TimeBasis, TimesheetPeriod, UserPasskey,
-    VersionSharingScope, Whiteboard, WorkItemShare, WorkflowFieldRule, WorklogTimer, WorkspaceSemanticIndex,
-    compute_business_minutes, compute_local_embedding, cosine_similarity, prorate_hourly_cents,
+    VersionSharingScope, Whiteboard, WhiteboardComment, WhiteboardRoom, WhiteboardVersion, WhiteboardVote,
+    WhiteboardVoting, WorkItemShare, WorkflowFieldRule, WorklogTimer, WorkspaceSemanticIndex, compute_business_minutes,
+    compute_local_embedding, cosine_similarity, prorate_hourly_cents,
 };

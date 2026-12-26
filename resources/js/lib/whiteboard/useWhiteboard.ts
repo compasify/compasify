@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '@/lib/http';
-import type { WhiteboardIssue, WhiteboardPayload } from '@/types/whiteboard';
+import type { WhiteboardIssue, WhiteboardPayload, WhiteboardRoom, WhiteboardRoomPayload } from '@/types/whiteboard';
 import { applyChanges, type Changes, diffElements, readElements, type WhiteboardElement } from './elements';
 
 const SAVE_DELAY = 500;
@@ -9,6 +9,16 @@ const RETRY_AFTER = 5_000;
 const HISTORY_LIMIT = 100;
 
 export type SaveState = 'saved' | 'saving' | 'error';
+
+/** The room by the clock of this browser. The end of a timer stays put when only the rounding differs. */
+function roomOf(payload: WhiteboardRoomPayload, known?: WhiteboardRoom): WhiteboardRoom {
+    const { timer } = payload;
+    if (!timer) return { ...payload, timer: null };
+    const before = known?.timer?.endsAt ?? null;
+    let endsAt = timer.running ? Date.now() + timer.seconds * 1000 : null;
+    if (before !== null && (endsAt === null ? timer.seconds === 0 : Math.abs(endsAt - before) < 1500)) endsAt = before;
+    return { ...payload, timer: { seconds: timer.seconds, endsAt } };
+}
 
 /**
  * The elements of one board, kept at `endpoint` by a project or a docs page: edits show at once and are saved shortly after. When someone else saved
@@ -22,10 +32,13 @@ export function useWhiteboard(
 ) {
     const [elements, setElements] = useState(() => readElements(initial.whiteboard.elements_json));
     const [issues, setIssues] = useState(() => new Map(initial.issues.map((issue) => [issue.id, issue])));
+    const [room, setRoom] = useState(() => roomOf(initial.room));
     const [saveState, setSaveState] = useState<SaveState>('saved');
     const [error, setError] = useState<string | null>(null);
     const [history, setHistory] = useState({ undo: 0, redo: 0 });
 
+    const me = initial.room.me;
+    const roomUrl = `/whiteboard-rooms/${initial.room.id}`;
     const current = useRef(elements);
     const base = useRef(elements);
     const version = useRef(initial.whiteboard.version);
@@ -56,9 +69,17 @@ export function useWhiteboard(
         [show],
     );
 
-    const showIssues = useCallback((list: WhiteboardIssue[]) => {
-        if (mounted.current) setIssues(new Map(list.map((issue) => [issue.id, issue])));
+    const showRoom = useCallback((payload: WhiteboardRoomPayload) => {
+        if (mounted.current) setRoom((known) => roomOf(payload, known));
     }, []);
+
+    const showAround = useCallback(
+        (payload: WhiteboardPayload) => {
+            if (mounted.current) setIssues(new Map(payload.issues.map((issue) => [issue.id, issue])));
+            showRoom(payload.room);
+        },
+        [showRoom],
+    );
 
     /** Saves everything up to now. Resolves to false when the server could not be reached or refused. */
     const flush = useCallback((): Promise<boolean> => {
@@ -76,7 +97,7 @@ export function useWhiteboard(
                 if (res.ok && res.data) {
                     base.current = sent;
                     version.current = res.data.whiteboard.version;
-                    showIssues(res.data.issues);
+                    showAround(res.data);
                     if (mounted.current) saved.current?.(res.data);
                     return true;
                 }
@@ -102,7 +123,7 @@ export function useWhiteboard(
         });
         saving.current = job;
         return job;
-    }, [endpoint, isDirty, showIssues, takeOver]);
+    }, [endpoint, isDirty, showAround, takeOver]);
 
     const scheduleSave = useCallback(() => {
         setSaveState('saving');
@@ -114,9 +135,9 @@ export function useWhiteboard(
     const preview = useCallback(
         (change: (elements: WhiteboardElement[]) => WhiteboardElement[]) => {
             const before = current.current;
-            const next = change(before);
-            const after = new Map(next.map((el) => [el.id, el]));
             const old = new Map(before.map((el) => [el.id, el]));
+            const next = change(before).map((el) => (old.has(el.id) || el.by ? el : { ...el, by: me }));
+            const after = new Map(next.map((el) => [el.id, el]));
             for (const el of before) {
                 if (after.get(el.id) !== el && !touched.current.has(el.id)) touched.current.set(el.id, el);
             }
@@ -125,7 +146,7 @@ export function useWhiteboard(
             }
             show(next);
         },
-        [show],
+        [me, show],
     );
 
     const countHistory = () => setHistory({ undo: undoStack.current.length, redo: redoStack.current.length });
@@ -182,36 +203,80 @@ export function useWhiteboard(
             );
             if (!res.ok || !res.data) return { error: res.error };
             takeOver(res.data);
-            showIssues(res.data.issues);
+            showAround(res.data);
             saved.current?.(res.data);
             return { key: res.data.issue.key };
         },
-        [endpoint, flush, showIssues, takeOver],
+        [endpoint, flush, showAround, takeOver],
     );
+
+    /** Comments, votes and the timer: small requests that answer with the whole room. */
+    const askRoom = useCallback(
+        async (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown) => {
+            const res = await apiRequest<WhiteboardRoomPayload>(`${roomUrl}${path}`, { method, body });
+            if (res.ok && res.data) showRoom(res.data);
+            return res;
+        },
+        [roomUrl, showRoom],
+    );
+
+    /** Requests that change the elements on the server: they start from what is saved, and bring the board back. */
+    const askBoard = useCallback(
+        async (
+            method: 'POST' | 'PUT',
+            path: string,
+            body?: unknown,
+        ): Promise<{ ok: boolean; error: string | null }> => {
+            if (!(await flush())) return { ok: false, error: null };
+            const res = await apiRequest<WhiteboardPayload>(`${roomUrl}${path}`, { method, body });
+            if (!res.ok || !res.data) return { ok: false, error: res.error };
+            takeOver(res.data);
+            showAround(res.data);
+            saved.current?.(res.data);
+            return { ok: true, error: null };
+        },
+        [flush, roomUrl, showAround, takeOver],
+    );
+    const setPrivate = useCallback(
+        (isPrivate: boolean) => askBoard('PUT', '/private', { is_private: isPrivate }),
+        [askBoard],
+    );
+    const restore = useCallback((id: number) => askBoard('POST', `/versions/${id}/restore`), [askBoard]);
+
+    /** The element as it is now, also between two renders. */
+    const elementOf = useCallback((id: string) => current.current.find((el) => el.id === id), []);
 
     const addIssue = useCallback((issue: WhiteboardIssue) => {
         setIssues((known) => new Map(known).set(issue.id, issue));
     }, []);
 
     // Bring in what other people did, and how the linked issues stand.
+    const refresh = useCallback(async () => {
+        if (document.hidden || saving.current || touched.current.size > 0 || isDirty()) return;
+        const res = await apiRequest<WhiteboardPayload>(endpoint);
+        if (!mounted.current || !res.ok || !res.data || saving.current) return;
+        if (res.data.whiteboard.version > version.current) takeOver(res.data);
+        if (!isDirty()) showAround(res.data);
+    }, [endpoint, isDirty, showAround, takeOver]);
+
+    /** Someone else changed the board, or only what surrounds it when there is no version. */
+    const onChanged = useCallback(
+        (newer: number | null) => {
+            if (newer === null) void askRoom('GET', '');
+            else if (newer > version.current) void refresh();
+        },
+        [askRoom, refresh],
+    );
+
     useEffect(() => {
-        let active = true;
-        const refresh = async () => {
-            if (document.hidden || saving.current || touched.current.size > 0 || isDirty()) return;
-            const res = await apiRequest<WhiteboardPayload>(endpoint);
-            if (!active || !res.ok || !res.data || saving.current) return;
-            if (res.data.whiteboard.version > version.current) takeOver(res.data);
-            if (!isDirty()) showIssues(res.data.issues);
-        };
         const poll = window.setInterval(() => void refresh(), REFRESH_EVERY);
         const onFocus = () => void refresh();
         window.addEventListener('focus', onFocus);
         return () => {
-            active = false;
             window.clearInterval(poll);
             window.removeEventListener('focus', onFocus);
         };
-    }, [endpoint, isDirty, showIssues, takeOver]);
+    }, [refresh]);
 
     useEffect(() => {
         mounted.current = true;
@@ -229,6 +294,7 @@ export function useWhiteboard(
     return {
         elements,
         issues,
+        room,
         saveState,
         error,
         canUndo: history.undo > 0,
@@ -240,7 +306,12 @@ export function useWhiteboard(
         redo,
         toIssue,
         addIssue,
+        elementOf,
         flush,
+        askRoom,
+        setPrivate,
+        restore,
+        onChanged,
     };
 }
 

@@ -2755,3 +2755,15 @@ fn system_templates() -> Vec<SystemTemplate> {
         ),
     ]
 }
+
+/// What an item on a whiteboard says; a table gives a line for every row.
+pub fn whiteboard_text(item: &Value) -> String {
+    let Some(rows) = item["cells"].as_array() else {
+        return item["text"].as_str().unwrap_or_default().to_owned();
+    };
+    rows.iter()
+        .filter_map(Value::as_array)
+        .map(|row| row.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" | "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}

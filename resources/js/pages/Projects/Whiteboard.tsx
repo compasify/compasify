@@ -1,5 +1,5 @@
 import { Head, router } from '@inertiajs/react';
-import { Check, ChevronDown, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, Copy, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
@@ -15,18 +15,18 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { TemplatePicker } from '@/components/whiteboard/TemplatePicker';
 import { WhiteboardCanvas } from '@/components/whiteboard/WhiteboardCanvas';
 import { WhiteboardSaveState, WhiteboardUndo } from '@/components/whiteboard/WhiteboardHistory';
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { apiRequest } from '@/lib/http';
 import { cn } from '@/lib/utils';
-import { templateElements, type WhiteboardTemplate } from '@/lib/whiteboard/elements';
+import { copyElements } from '@/lib/whiteboard/elements';
+import { templateElements, templateName } from '@/lib/whiteboard/templates';
 import { useWhiteboard } from '@/lib/whiteboard/useWhiteboard';
 import type { Project } from '@/types/org';
 import type { WhiteboardPayload, WhiteboardSummary } from '@/types/whiteboard';
-
-const TEMPLATES: WhiteboardTemplate[] = ['blank', 'brainstorm', 'retro', 'flow'];
 
 interface Props {
     project: Project;
@@ -94,6 +94,14 @@ function OpenBoard({
         }
     };
 
+    const duplicate = async () => {
+        const name = t('whiteboardHub.copyOf', { title: title.slice(0, 140) });
+        const visible = board.elements.filter((el) => !el.hidden);
+        const res = await createBoard(project, name, copyElements(visible, { x: 0, y: 0 }));
+        if (res.ok && res.data) openBoard(project, res.data.whiteboard.id);
+        else toast.error(res.error ?? t('errors.serverErrorTitle'));
+    };
+
     return (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -146,6 +154,13 @@ function OpenBoard({
                                     <Pencil className="h-4 w-4" />
                                     {t('whiteboardHub.rename')}
                                 </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    onSelect={() => void duplicate()}
+                                    data-testid="whiteboard-duplicate-board"
+                                >
+                                    <Copy className="h-4 w-4" />
+                                    {t('whiteboardHub.duplicateBoard')}
+                                </DropdownMenuItem>
                                 {canDelete && (
                                     <>
                                         <DropdownMenuSeparator />
@@ -165,6 +180,8 @@ function OpenBoard({
             </div>
             <WhiteboardCanvas
                 boardKey={`/whiteboards/${id}`}
+                title={title}
+                address={`/projects/${project.id}/whiteboards?board=${id}`}
                 projectId={project.id}
                 board={board}
                 editable={canEdit}
@@ -185,23 +202,26 @@ function OpenBoard({
     );
 }
 
+const createBoard = (project: Project, title: string, elements: unknown[]) =>
+    apiRequest<{ whiteboard: { id: number } }>(`/projects/${project.id}/whiteboards`, {
+        method: 'POST',
+        body: { title, elements_json: elements },
+    });
+
 function CreateDialog({ project, onClose }: { project: Project; onClose: () => void }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const [title, setTitle] = useState('');
-    const [template, setTemplate] = useState<WhiteboardTemplate>('blank');
+    const [template, setTemplate] = useState('');
     const [busy, setBusy] = useState(false);
+
+    // A board made from a template can keep its name.
+    const name = title.trim() || templateName(template, locale);
 
     const create = async (event: React.FormEvent) => {
         event.preventDefault();
-        if (!title.trim() || busy) return;
+        if (!name || busy) return;
         setBusy(true);
-        const res = await apiRequest<{ whiteboard: { id: number } }>(`/projects/${project.id}/whiteboards`, {
-            method: 'POST',
-            body: {
-                title: title.trim(),
-                elements_json: templateElements(template, (key) => t(`whiteboardHub.templateText.${key}`)),
-            },
-        });
+        const res = await createBoard(project, name, templateElements(template, locale));
         if (res.ok && res.data) {
             onClose();
             openBoard(project, res.data.whiteboard.id);
@@ -213,57 +233,30 @@ function CreateDialog({ project, onClose }: { project: Project; onClose: () => v
 
     return (
         <Dialog open onOpenChange={(open) => !open && onClose()}>
-            <DialogContent className="max-w-lg">
+            <DialogContent className="flex h-[85dvh] max-w-5xl flex-col">
                 <DialogHeader>
                     <DialogTitle>{t('whiteboardHub.newBoard')}</DialogTitle>
                     <DialogDescription>{t('whiteboardHub.newBoardHint')}</DialogDescription>
                 </DialogHeader>
-                <form onSubmit={(event) => void create(event)} className="space-y-4">
+                <form onSubmit={(event) => void create(event)} className="flex min-h-0 flex-1 flex-col gap-4">
                     <div className="space-y-1.5">
                         <Label htmlFor="whiteboard-title">{t('whiteboardHub.boardTitlePlaceholder')}</Label>
                         <Input
                             id="whiteboard-title"
                             autoFocus
-                            required
                             maxLength={160}
                             value={title}
+                            placeholder={templateName(template, locale)}
                             onChange={(event) => setTitle(event.target.value)}
                             data-testid="whiteboard-title-input"
                         />
                     </div>
-                    <div
-                        role="radiogroup"
-                        aria-label={t('whiteboardHub.template')}
-                        className="grid gap-2 sm:grid-cols-2"
-                    >
-                        {TEMPLATES.map((item) => (
-                            <button
-                                key={item}
-                                type="button"
-                                role="radio"
-                                aria-checked={template === item}
-                                onClick={() => setTemplate(item)}
-                                className={cn(
-                                    'cursor-pointer rounded-lg border p-3 text-left',
-                                    template === item
-                                        ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]'
-                                        : 'border-[var(--border-default)] hover:bg-[var(--bg-hover)]',
-                                )}
-                            >
-                                <span className="block text-sm font-medium">
-                                    {t(`whiteboardHub.templates.${item}`)}
-                                </span>
-                                <span className="mt-0.5 block text-xs text-[var(--text-muted)]">
-                                    {t(`whiteboardHub.templateHints.${item}`)}
-                                </span>
-                            </button>
-                        ))}
-                    </div>
+                    <TemplatePicker blank value={template} onPick={setTemplate} className="flex-1" />
                     <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                         <Button type="button" variant="ghost" onClick={onClose}>
                             {t('common.cancel')}
                         </Button>
-                        <Button type="submit" disabled={busy || !title.trim()}>
+                        <Button type="submit" disabled={busy || !name}>
                             {t('whiteboardHub.newBoard')}
                         </Button>
                     </div>

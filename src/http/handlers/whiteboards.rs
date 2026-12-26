@@ -10,7 +10,12 @@ use serde_json::{Value, json};
 
 use crate::actions::issues::create::{CreateIssueParams, create_user_issue};
 use crate::http::handlers::page_issue_links::log_page_issue;
-use crate::models::{Issue, IssueType, Page, PageContentType, PagePolicy, Project, ProjectPolicy, User, Whiteboard};
+use crate::http::handlers::whiteboard_rooms::{
+    announce, incoming_elements, keep_version, room_payload, visible_elements,
+};
+use crate::models::{
+    Issue, IssueType, Page, PageContentType, PagePolicy, Project, ProjectPolicy, User, Whiteboard, WhiteboardRoom,
+};
 use crate::services::docs;
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::permissions::PermissionService;
@@ -79,13 +84,13 @@ fn checked_elements(elements: Value) -> laravel::Result<Value> {
 
 /// A whiteboard of a project or of a docs page. Both behave the same; they differ in where the items
 /// are kept and in who may see and change them.
-enum Board {
+pub(super) enum Board {
     Project(Whiteboard),
     Page(Page),
 }
 
 impl Board {
-    fn organization_id(&self) -> u64 {
+    pub(super) fn organization_id(&self) -> u64 {
         match self {
             Self::Project(board) => board.organization_id,
             Self::Page(page) => page.organization_id,
@@ -99,7 +104,7 @@ impl Board {
         }
     }
 
-    fn elements(&self) -> &[Value] {
+    pub(super) fn elements(&self) -> &[Value] {
         let elements = match self {
             Self::Project(board) => Some(&board.elements_json),
             Self::Page(page) => page.properties.get("whiteboard"),
@@ -107,7 +112,7 @@ impl Board {
         elements.and_then(Value::as_array).map_or(&[], Vec::as_slice)
     }
 
-    fn version(&self) -> i32 {
+    pub(super) fn version(&self) -> i32 {
         match self {
             Self::Project(board) => board.version,
             Self::Page(page) => page
@@ -155,7 +160,8 @@ impl Board {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(|el| el.get("text").and_then(Value::as_str))
+                    .filter(|el| el["type"] != "stamp")
+                    .map(docs::whiteboard_text)
                     .filter(|text| !text.trim().is_empty())
                     .collect::<Vec<_>>()
                     .join("\n");
@@ -176,40 +182,100 @@ impl Board {
         Ok(())
     }
 
-    /// Stores what `change` makes of the current items, if anything. Returns the stored board and
-    /// whether it changed.
+    /// Stores what `change` makes of the current items, if it accepts them. Returns the stored board and
+    /// whether it did.
     async fn edit(
         &self,
         user: &User,
-        change: impl Fn(&Self) -> Option<Value> + Send + Sync,
+        change: impl Fn(&Self, &mut WhiteboardRoom) -> Option<Vec<Value>> + Send + Sync,
     ) -> laravel::Result<(Self, bool)> {
-        let (mut board, changed) = db::transaction(async |_| {
+        let room_id = self.room().await?.id;
+        let (mut board, accepted, rewritten) = db::transaction(async |_| {
             let mut board = self.locked().await?;
-            let Some(elements) = change(&board) else {
-                return Ok((board, false));
+            let mut room = WhiteboardRoom::query()
+                .filter(WhiteboardRoom::id.eq(room_id))
+                .lock_for_update()
+                .first()
+                .await?
+                .or_abort(404)?;
+            let before = board.elements().to_vec();
+            // Changed on a copy, as saving only writes what differs from the loaded room.
+            let mut next = room.clone();
+            let Some(elements) = change(&board, &mut next) else {
+                return Ok((board, false, false));
             };
-            board.store(elements, user).await?;
-            Ok((board, true))
+            let private_changed = next.private_items != room.private_items;
+            update!(room {
+                is_private: next.is_private,
+                private_by_id: next.private_by_id,
+                private_items: next.private_items,
+            })
+            .await?;
+            let rewritten = elements != before;
+            if rewritten {
+                keep_version(&room, &before, &elements, user).await?;
+            }
+            // Private items count too: the same person may have the board open twice.
+            if rewritten || private_changed {
+                board.store(Value::Array(elements), user).await?;
+            }
+            Ok((board, true, rewritten))
         })
         .await?;
-        if changed && let Self::Page(page) = &mut board {
+        if rewritten && let Self::Page(page) = &mut board {
             docs::on_page_content_or_title_changed(page, user.id).await?;
         }
-        Ok((board, changed))
+        Ok((board, accepted))
+    }
+
+    /// Starts a private round, or ends it and puts what was added during it on the board.
+    pub(super) async fn set_private(&self, user: &User, is_private: bool) -> laravel::Result<Self> {
+        let (board, _) = self
+            .edit(user, |board, room| {
+                if room.is_private == is_private {
+                    return None;
+                }
+                let elements = board
+                    .elements()
+                    .iter()
+                    .map(|el| {
+                        let full = el["id"].as_str().and_then(|id| room.private_items.get(id));
+                        let mut el = full.unwrap_or(el).clone();
+                        if let Some(fields) = el.as_object_mut() {
+                            fields.remove("private");
+                        }
+                        el
+                    })
+                    .collect();
+                room.is_private = is_private;
+                room.private_by_id = is_private.then_some(user.id);
+                room.private_items = json!({});
+                Some(elements)
+            })
+            .await?;
+        Ok(board)
+    }
+
+    pub(super) async fn replace_all(&self, user: &User, elements: Vec<Value>) -> laravel::Result<Self> {
+        Ok(self
+            .edit(user, |_, room| (!room.is_private).then(|| elements.clone()))
+            .await?
+            .0)
     }
 
     /// The board with the current state of the issues on it that this person may see.
-    async fn payload(&self, user: &User) -> laravel::Result<Value> {
-        let ids: Vec<u64> = self
-            .elements()
+    pub(super) async fn payload(&self, user: &User) -> laravel::Result<Value> {
+        let rights = self.rights(user).await?;
+        let room = self.room().await?;
+        let elements = visible_elements(self.elements(), &room, user);
+        let ids: Vec<u64> = elements
             .iter()
             .filter_map(|el| el.get("linked_issue_id").and_then(Value::as_u64))
             .collect::<HashSet<_>>()
             .into_iter()
             .collect();
         // Older docs boards only kept the key of an issue made from a note.
-        let keys: Vec<String> = self
-            .elements()
+        let keys: Vec<String> = elements
             .iter()
             .filter(|el| el.get("linked_issue_id").is_none())
             .filter_map(|el| el.get("issue_key").and_then(Value::as_str).map(str::to_owned))
@@ -232,11 +298,9 @@ impl Board {
                 .await?;
             issues = IssueSecurityService::filter_visible_issues(user, self.organization_id(), found).await?;
         }
-        let elements: Vec<Value> = self
-            .elements()
-            .iter()
-            .map(|el| {
-                let mut el = el.clone();
+        let elements: Vec<Value> = elements
+            .into_iter()
+            .map(|mut el| {
                 if el.get("linked_issue_id").is_none()
                     && let Some(issue) = issues.iter().find(|issue| el["issue_key"] == issue.key.as_str())
                 {
@@ -267,6 +331,7 @@ impl Board {
                 "elements_json": elements,
             },
             "issues": issues,
+            "room": room_payload(&room, self, user, rights).await?,
         });
         if let Self::Page(page) = self {
             payload["page"] = json!({
@@ -282,12 +347,19 @@ impl Board {
     async fn save_response(&self, elements: Value, version: Option<i32>, user: &User) -> laravel::Result<Response> {
         let elements = checked_elements(elements)?;
         let (board, saved) = self
-            .edit(user, |board| {
-                version
-                    .is_none_or(|version| version == board.version())
-                    .then(|| elements.clone())
+            .edit(user, |board, room| {
+                if version.is_some_and(|version| version != board.version()) {
+                    return None;
+                }
+                let incoming = elements.as_array().cloned().unwrap_or_default();
+                let (elements, private_items) = incoming_elements(incoming, board.elements(), room, user);
+                room.private_items = private_items;
+                Some(elements)
             })
             .await?;
+        if saved {
+            announce(&board.room().await?, Some(board.version())).await;
+        }
         let status = if saved { StatusCode::OK } else { StatusCode::CONFLICT };
         Ok((status, Json(board.payload(user).await?)).into_response())
     }
@@ -302,6 +374,9 @@ impl Board {
         user.authorize(ProjectPolicy::create_issues, &project).await?;
         let is_note = |el: &Value| el.get("id").and_then(Value::as_str) == Some(input.sticky_id.as_str());
         let note = self.elements().iter().find(|el| is_note(el)).cloned().or_abort(404)?;
+        if note.get("private").is_some_and(|private| private == true) {
+            invalid!(sticky_id => "End private mode before turning this note into an issue.");
+        }
         if note.get("linked_issue_id").is_some_and(Value::is_u64) || note.get("issue_key").is_some_and(Value::is_string)
         {
             return Err(laravel::abort_with(409, "This note already has an issue."));
@@ -345,19 +420,31 @@ impl Board {
         }
 
         let (board, _) = self
-            .edit(user, |board| {
+            .edit(user, |board, _| {
                 let mut elements = board.elements().to_vec();
                 for el in elements.iter_mut().filter(|el| is_note(el)) {
                     el["linked_issue_id"] = json!(issue.id);
                     el["issue_key"] = json!(issue.key);
                 }
-                Some(Value::Array(elements))
+                Some(elements)
             })
             .await?;
+        announce(&board.room().await?, Some(board.version())).await;
         let mut payload = board.payload(user).await?;
         payload["issue"] = json!(issue);
         Ok(Created(payload))
     }
+}
+
+/// Whether this person may open the board a room belongs to.
+pub async fn can_view_room(user: &User, room: &WhiteboardRoom) -> laravel::Result<bool> {
+    Ok(match Board::of_room(room).await? {
+        Board::Project(board) => {
+            let project = Project::find_or_fail(board.project_id).await?;
+            user.can(ProjectPolicy::browse, &project).await?
+        }
+        Board::Page(page) => !page.is_deleted() && user.can(PagePolicy::view, &page).await?,
+    })
 }
 
 /// The page as a board, once its content type is known to be one.

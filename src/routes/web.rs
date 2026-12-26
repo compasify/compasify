@@ -9,7 +9,8 @@ use crate::http::handlers::{
     invitation_accepts, invitations, issue_attachments, issue_drafts, issue_previews, issues, itsm_portal, mentions,
     onboarding_checklists, organization_logos, organization_switches, organizations, page_issue_links, pages,
     permission_schemes, profile, profile_locales, project_templates, project_views, projects, quick_search, releases,
-    setup, sprints, system_branding_assets, system_settings, system_test_mail, teams, trash, welcome, whiteboards,
+    setup, sprints, system_branding_assets, system_settings, system_test_mail, teams, trash, welcome, whiteboard_rooms,
+    whiteboards,
 };
 use crate::http::middleware::block_guest_workspace_routes;
 
@@ -444,6 +445,51 @@ pub fn routes(route: &mut Router) {
         route.post(
             "/docs/{page}/whiteboard/sticky-to-issue",
             whiteboards::page_sticky_to_issue,
+        );
+        route.get("/whiteboard-rooms/{whiteboard_room}", whiteboard_rooms::show);
+        route.post(
+            "/whiteboard-rooms/{whiteboard_room}/comments",
+            whiteboard_rooms::store_comment,
+        );
+        route.patch(
+            "/whiteboard-rooms/{whiteboard_room}/comments/{whiteboard_comment}",
+            whiteboard_rooms::update_comment,
+        );
+        route.delete(
+            "/whiteboard-rooms/{whiteboard_room}/comments/{whiteboard_comment}",
+            whiteboard_rooms::destroy_comment,
+        );
+        route.put(
+            "/whiteboard-rooms/{whiteboard_room}/timer",
+            whiteboard_rooms::update_timer,
+        );
+        route.put(
+            "/whiteboard-rooms/{whiteboard_room}/private",
+            whiteboard_rooms::update_private,
+        );
+        route.post(
+            "/whiteboard-rooms/{whiteboard_room}/votings",
+            whiteboard_rooms::store_voting,
+        );
+        route.put(
+            "/whiteboard-rooms/{whiteboard_room}/votings/{whiteboard_voting}/votes",
+            whiteboard_rooms::vote,
+        );
+        route.post(
+            "/whiteboard-rooms/{whiteboard_room}/votings/{whiteboard_voting}/end",
+            whiteboard_rooms::end_voting,
+        );
+        route.get(
+            "/whiteboard-rooms/{whiteboard_room}/versions",
+            whiteboard_rooms::versions,
+        );
+        route.get(
+            "/whiteboard-rooms/{whiteboard_room}/versions/{whiteboard_version}",
+            whiteboard_rooms::version,
+        );
+        route.post(
+            "/whiteboard-rooms/{whiteboard_room}/versions/{whiteboard_version}/restore",
+            whiteboard_rooms::restore_version,
         );
         route.post("/approvals/preview", approval_previews::store);
         route.get("/docs/{page}/preview", page_issue_links::page_preview);

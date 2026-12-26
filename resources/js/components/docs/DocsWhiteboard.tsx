@@ -3,11 +3,8 @@ import { EmptyState } from '@/components/empty/EmptyState';
 import { IssuePreview } from '@/components/issues/ProjectIssuePreview';
 import { Skeleton } from '@/components/ui/skeleton';
 import { WhiteboardCanvas } from '@/components/whiteboard/WhiteboardCanvas';
-import { WhiteboardSaveState, WhiteboardUndo } from '@/components/whiteboard/WhiteboardHistory';
-import { FLOATING_BAR } from '@/components/whiteboard/WhiteboardPalette';
 import { useTranslation } from '@/i18n';
 import { apiRequest } from '@/lib/http';
-import { cn } from '@/lib/utils';
 import { useWhiteboard } from '@/lib/whiteboard/useWhiteboard';
 import type { Project } from '@/types/org';
 import type { WhiteboardIssue, WhiteboardPayload } from '@/types/whiteboard';
@@ -15,6 +12,7 @@ import type { WhiteboardIssue, WhiteboardPayload } from '@/types/whiteboard';
 interface Props {
     pageId: number;
     editable: boolean;
+    title: string;
     /** The project of the page's space, whose layout already shows issues beside the page. */
     project: Project | null;
     onSaved: (payload: WhiteboardPayload) => void;
@@ -55,7 +53,7 @@ export function DocsWhiteboard(props: Props) {
     return <Skeleton className="min-h-0 w-full flex-1 rounded-lg" />;
 }
 
-function OpenBoard({ pageId, editable, project, onSaved, payload }: Props & { payload: WhiteboardPayload }) {
+function OpenBoard({ pageId, editable, title, project, onSaved, payload }: Props & { payload: WhiteboardPayload }) {
     const endpoint = `/docs/${pageId}/whiteboard`;
     const board = useWhiteboard(payload, editable, endpoint, onSaved);
     const [projects, setProjects] = useState<Project[]>([]);
@@ -74,14 +72,11 @@ function OpenBoard({ pageId, editable, project, onSaved, payload }: Props & { pa
 
     return (
         <div className="relative mt-3 flex min-h-0 flex-1 flex-col" data-testid="docs-whiteboard">
-            {editable && (
-                <div className={cn(FLOATING_BAR, 'absolute top-3 left-3 z-10 gap-1 pr-2.5 max-sm:top-20')}>
-                    <WhiteboardUndo board={board} floating />
-                    <WhiteboardSaveState board={board} />
-                </div>
-            )}
             <WhiteboardCanvas
                 boardKey={endpoint}
+                title={title}
+                address={window.location.pathname}
+                history
                 projectId={project?.id ?? null}
                 issueProjects={projects}
                 board={board}

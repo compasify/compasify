@@ -6,13 +6,13 @@ import {
     diffElements,
     fitView,
     readElements,
-    templateElements,
     toBoard,
     type WhiteboardElement,
     withoutElements,
     withSectionContents,
     zoomAt,
 } from '../elements';
+import { TEMPLATES, templateElements } from '../templates';
 
 const el = (id: string, values: Partial<WhiteboardElement> = {}): WhiteboardElement => ({
     id,
@@ -113,10 +113,42 @@ describe('whiteboard elements', () => {
     });
 
     it('starts templates with connectors that point at real elements', () => {
-        const flow = templateElements('flow', (key) => key);
+        const flow = templateElements('flow', 'en');
         const ids = new Set(flow.map((e) => e.id));
         const connectors = flow.filter((e) => e.type === 'connector');
         expect(connectors.length).toBeGreaterThan(0);
         expect(connectors.every((c) => ids.has(c.from ?? '') && ids.has(c.to ?? ''))).toBe(true);
+    });
+
+    it('moves, copies and removes stamps with what they were put on', () => {
+        const board = [el('a'), el('mark', { type: 'stamp', on: 'a', x: 90 }), el('loose', { type: 'stamp', x: 500 })];
+        expect([...withSectionContents(board, new Set(['a']))].sort()).toEqual(['a', 'mark']);
+        expect(withoutElements(board, new Set(['a'])).map((e) => e.id)).toEqual(['loose']);
+        const [note, mark] = copyElements(board.slice(0, 2), { x: 10, y: 0 });
+        expect(mark.on).toBe(note.id);
+        expect(copyElements([board[1]], { x: 0, y: 0 })[0].on).toBeUndefined();
+    });
+
+    it('leaves the author of a copy to whoever makes it', () => {
+        const [copy] = copyElements([el('a', { by: 7, private: true })], { x: 0, y: 0 });
+        expect(copy.by).toBeUndefined();
+        expect(copy.private).toBeUndefined();
+    });
+
+    it('keeps other people away from what they cannot see', () => {
+        expect(readElements([{ id: 'a', type: 'sticky', x: 0, y: 0, hidden: true }])[0].locked).toBe(true);
+    });
+
+    it.each(TEMPLATES.map((template) => template.id))('lays out the %s template', (id) => {
+        for (const locale of ['vi', 'en']) {
+            const made = templateElements(id, locale);
+            const ids = new Set(made.map((e) => e.id));
+            expect(made.length).toBeGreaterThan(0);
+            expect(ids.size).toBe(made.length);
+            for (const line of made.filter((e) => e.type === 'connector')) {
+                expect(line.start || ids.has(line.from ?? '')).toBeTruthy();
+                expect(line.end || ids.has(line.to ?? '')).toBeTruthy();
+            }
+        }
     });
 });

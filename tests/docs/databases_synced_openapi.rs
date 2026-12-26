@@ -1538,6 +1538,22 @@ async fn docs_whiteboards_save_by_version_and_other_property_edits_leave_them_al
         Some("Launch checklist\nInvite the testers")
     );
 
+    // Comments on the board follow who may see and comment on the page.
+    let opened = app
+        .get(url.clone())
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .await;
+    let room = format!("/whiteboard-rooms/{}", opened.json()["room"]["id"]);
+    let comment = |user: &User| {
+        app.post(format!("{room}/comments"))
+            .acting_as(user)
+            .header("accept", "application/json")
+            .json(json!({ "body": "Who tests this?", "element_id": "a" }))
+    };
+    comment(&f.owner).await.assert_status(201);
+    comment(&f.stranger).await.assert_status(404);
+
     let convert = |body: Value| {
         app.post(format!("{url}/sticky-to-issue"))
             .acting_as(&f.owner)
