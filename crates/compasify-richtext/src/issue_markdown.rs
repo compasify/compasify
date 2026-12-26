@@ -88,6 +88,14 @@ fn supported_nodes(mut node: Value) -> Vec<Value> {
             })],
             None => Vec::new(),
         },
+        "drawioBlock" => match node["attrs"]["xml"].as_str().filter(|xml| !xml.is_empty()) {
+            Some(xml) => vec![json!({
+                "type": "codeBlock",
+                "attrs": { "language": "drawio" },
+                "content": [{ "type": "text", "text": xml }]
+            })],
+            None => Vec::new(),
+        },
         "dateInline" => match node["attrs"]["date"].as_str() {
             Some(date) => vec![json!({ "type": "text", "text": date })],
             None => Vec::new(),

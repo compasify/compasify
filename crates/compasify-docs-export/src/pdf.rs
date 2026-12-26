@@ -860,6 +860,10 @@ impl<'a> DocCollector<'a> {
                     self.push_framed_code("code_block", label.as_deref(), &code, x, width, false);
                 }
             }
+            "drawioBlock" => {
+                let title = attr(node, "title").unwrap_or_default();
+                self.push_framed_code("mermaid_block", Some("draw.io Diagram"), &title, x, width, true);
+            }
             "mermaidBlock" => {
                 let code = attr(node, "code").unwrap_or_default();
                 let kind_hint = code

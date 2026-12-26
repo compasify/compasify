@@ -6,6 +6,7 @@ use scraper::{Html, Node};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::drawio;
 use crate::macro_context::MacroRenderContext;
 
 pub const MAX_HTML_DEPTH: usize = 64;
@@ -318,6 +319,14 @@ fn collect_text(node: &Value, out: &mut String) {
             return;
         }
         "anchor" => return,
+        "drawioBlock" => {
+            let (title, xml) = drawio_attrs(node);
+            out.push_str(&drawio::searchable_text(&title, &xml));
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            return;
+        }
         "mermaidBlock" => {
             if let Some(code) = attr_str(node, "code") {
                 out.push_str(&code);
@@ -870,6 +879,14 @@ pub fn agent_document(doc: &Value) -> Value {
                 if let Some(date) = attr_str(node, "date") {
                     out.push(json!({"type": "text", "text": date}));
                 }
+            }
+            "drawioBlock" => {
+                let (title, xml) = drawio_attrs(node);
+                let labels = drawio::searchable_text(&title, &xml);
+                out.push(json!({
+                    "type": "codeBlock",
+                    "content": [{ "type": "text", "text": format!("[draw.io diagram]\n{labels}") }]
+                }));
             }
             "mermaidBlock" => {
                 let code = attr_str(node, "code").unwrap_or_default();
@@ -1771,6 +1788,10 @@ fn sanitize_node(node: &Value, allow_placeholders: bool) -> Option<Value> {
                 "attrs": { "latex": latex },
             }))
         }
+        "drawioBlock" => {
+            let (title, raw_xml) = drawio_attrs(node);
+            Some(drawio::block(&title, &drawio::parse_xml(&raw_xml).unwrap_or_default()))
+        }
         "mermaidBlock" => {
             let code = attrs
                 .and_then(|a| a.get("code"))
@@ -2436,6 +2457,23 @@ pub fn is_safe_mark(mark: &Value) -> bool {
     sanitize_mark(mark, false).is_some()
 }
 
+fn drawio_attrs(node: &Value) -> (String, String) {
+    (
+        attr_str(node, "title")
+            .map(|t| drawio::clean_title(&t))
+            .unwrap_or_default(),
+        attr_str(node, "xml").unwrap_or_default(),
+    )
+}
+
+/// An empty fence is a diagram that has not been chosen yet; anything else must be a readable diagram.
+fn drawio_fence_xml(raw: &str) -> Option<String> {
+    if raw.trim().is_empty() {
+        return Some(String::new());
+    }
+    drawio::parse_xml(raw).ok()
+}
+
 fn truncate_chars(s: &str, max_chars: usize) -> String {
     if s.chars().count() <= max_chars {
         s.to_owned()
@@ -3050,6 +3088,14 @@ fn html_node(node: &Value, ctx: &RenderContext<'_>, cursor: &mut usize, out: &mu
             }
             out.push_str(&html_escape(&raw_text(node)));
             out.push_str("</code></pre>");
+        }
+        "drawioBlock" => {
+            let (title, xml) = drawio_attrs(node);
+            out.push_str(&format!(
+                "<pre class=\"drawio-block\" data-drawio=\"true\" data-title=\"{}\"><code>{}</code></pre>",
+                html_escape(&title),
+                html_escape(&xml)
+            ));
         }
         "mermaidBlock" => {
             let code = attr_str(node, "code").unwrap_or_default();
@@ -3886,6 +3932,16 @@ fn md_block(node: &Value, ctx: &RenderContext<'_>) -> Option<String> {
                 fenced
             } else {
                 format!("<!-- code:{} -->\n{fenced}", Value::Object(meta))
+            }
+        }
+        "drawioBlock" => {
+            let (title, xml) = drawio_attrs(node);
+            let fence = if xml.contains("```") { "~~~~" } else { "```" };
+            let fenced = format!("{fence}drawio\n{xml}\n{fence}");
+            if title.is_empty() {
+                fenced
+            } else {
+                format!("<!-- code:{} -->\n{fenced}", json!({ "filename": title }))
             }
         }
         "mermaidBlock" => {
@@ -5200,7 +5256,16 @@ fn parse_pulldown_markdown(md: &str, state: &mut ParseState<'_>) -> Vec<Value> {
                         pending_callout_tone = None;
                         let code_meta = pending_code_meta.take();
                         let trimmed = text.strip_suffix('\n').unwrap_or(&text);
-                        if language.as_deref().is_some_and(|l| l.eq_ignore_ascii_case("mermaid")) {
+                        if language.as_deref().is_some_and(|l| l.eq_ignore_ascii_case("drawio"))
+                            && let Some(xml) = drawio_fence_xml(trimmed)
+                        {
+                            let title = code_meta
+                                .as_ref()
+                                .and_then(|meta| meta.get("filename"))
+                                .and_then(Value::as_str)
+                                .unwrap_or_default();
+                            push_block(&mut stack, &mut top_blocks, drawio::block(title, &xml));
+                        } else if language.as_deref().is_some_and(|l| l.eq_ignore_ascii_case("mermaid")) {
                             push_block(
                                 &mut stack,
                                 &mut top_blocks,
@@ -6503,6 +6568,12 @@ fn walk_html_block_node(
                     if !trimmed.is_empty() {
                         blocks.push(json!({ "type": "mathBlock", "attrs": { "latex": trimmed } }));
                     }
+                    return;
+                }
+                if el.attr("data-drawio").is_some()
+                    && let Some(xml) = drawio_fence_xml(&raw)
+                {
+                    blocks.push(drawio::block(el.attr("data-title").unwrap_or_default(), &xml));
                     return;
                 }
                 if is_mermaid_block {
@@ -7886,6 +7957,28 @@ Hidden **item**
         assert!(!agent_str.contains("sec_1-ok"));
         assert!(agent_str.contains("2026-12-20"));
         assert!(agent_str.contains("\"language\":\"mermaid\""));
+    }
+
+    #[test]
+    fn roundtrips_drawio_diagrams() {
+        let ctx = ImportLinkContext::default();
+        let xml = "<mxfile>\n\n  <diagram name=\"A\"><mxGraphModel/></diagram>\n</mxfile>";
+        let doc = sanitize_doc_for_page(&json!({ "type": "doc", "content": [
+            { "type": "drawioBlock", "attrs": { "title": "Net --> map", "xml": xml, "evil": 1 } },
+            { "type": "drawioBlock", "attrs": { "title": "", "xml": "" } },
+            { "type": "drawioBlock", "attrs": { "title": "Bad", "xml": "<script>alert(1)</script>" } },
+        ] }));
+        assert_eq!(doc["content"][0]["attrs"]["xml"], xml);
+        assert!(doc["content"][0]["attrs"].get("evil").is_none());
+        assert_eq!(doc["content"][2]["attrs"]["xml"], "");
+
+        let md = to_markdown_roundtrip(&doc, true, &HashMap::new());
+        assert_eq!(markdown_to_doc(&md, &ctx).doc, doc, "{md}");
+        let html = to_clean_html("", &doc, true, &HashMap::new());
+        assert_eq!(html_to_doc(&html, &ctx).doc["content"][0], doc["content"][0], "{html}");
+
+        let not_a_diagram = markdown_to_doc("```drawio\nhello\n```\n", &ctx);
+        assert_eq!(not_a_diagram.doc["content"][0]["type"], "codeBlock");
     }
 
     #[test]

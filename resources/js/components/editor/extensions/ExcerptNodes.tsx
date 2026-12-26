@@ -24,6 +24,7 @@ import { FootnoteDefinitionCard, FootnoteReferencePill } from './FootnoteNodes';
 import { layoutColumnsGridClass, normalizeColumnsCount } from './LayoutColumnsNode';
 import { MathBlockCard, MathInlinePill } from './MathNodes';
 import { MediaEmbedBlock } from './MediaEmbedNode';
+import { RenderedDrawioBlock } from '@/components/docs/DrawioDiagram';
 import { MermaidDiagramView } from './MermaidBlockNode';
 import { normalizeBadgeColor, StatusBadgePill } from './StatusBadgeNode';
 import { DocPageIcon } from '@/components/icons/DocsIcons';
@@ -144,6 +145,8 @@ function renderExcerptAst(node: TipTapNode, idx: number): ReactNode {
                 </pre>
             );
         }
+        case 'drawioBlock':
+            return <RenderedDrawioBlock key={idx} attrs={node.attrs} />;
         case 'mermaidBlock': {
             const code = typeof node.attrs?.code === 'string' ? node.attrs.code : '';
             return <MermaidDiagramView key={idx} code={code} />;

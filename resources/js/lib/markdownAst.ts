@@ -1,4 +1,5 @@
 import type { Node as PmNode, Slice } from '@tiptap/pm/model';
+import { drawioBlockFromFence } from '@/lib/drawio';
 import type { StatusBadgeColor, TipTapDoc } from '@/types/docs';
 
 export interface TipTapMark {
@@ -165,6 +166,7 @@ const PRESERVED_NODE_TYPES = new Set([
     'horizontalRule',
     'codeBlock',
     'mermaidBlock',
+    'drawioBlock',
     'layoutColumns',
     'layoutColumn',
     'tabsBlock',
@@ -1250,7 +1252,10 @@ function parseBlocks(lines: string[], depth = 0): TipTapNode[] {
                 i++;
             }
             const text = codeLines.join('\n');
-            if (language && language.toLowerCase() === 'mermaid') {
+            const drawio = language?.toLowerCase() === 'drawio' ? drawioBlockFromFence(text, codeMeta?.filename) : null;
+            if (drawio) {
+                blocks.push(drawio);
+            } else if (language && language.toLowerCase() === 'mermaid') {
                 blocks.push({
                     type: 'mermaidBlock',
                     attrs: { code: text.slice(0, 32768), view_mode: 'preview' },
@@ -1801,6 +1806,13 @@ function serializeBlock(node: TipTapNode, clean: boolean): string {
             }
             return fenced;
         }
+        case 'drawioBlock': {
+            const xml = strAttr(node.attrs, 'xml');
+            const title = strAttr(node.attrs, 'title');
+            const fence = xml.includes('```') ? '~~~~' : '```';
+            const fenced = `${fence}drawio\n${xml}\n${fence}`;
+            return !clean && title ? `<!-- code:${JSON.stringify({ filename: title })} -->\n${fenced}` : fenced;
+        }
         case 'mermaidBlock': {
             const code = strAttr(node.attrs, 'code');
             const fence = code.includes('```') ? '````' : '```';
@@ -2107,6 +2119,10 @@ function domNodeToTipTap(el: Element): TipTapNode[] {
         const cls = codeEl?.getAttribute('class') ?? '';
         const langMatch = cls.match(/language-([A-Za-z0-9_+.-]+)/);
         const text = (codeEl ?? el).textContent ?? '';
+        const drawio = el.hasAttribute('data-drawio')
+            ? drawioBlockFromFence(text, el.getAttribute('data-title'))
+            : null;
+        if (drawio) return [drawio];
         if (el.hasAttribute('data-mermaid') || langMatch?.[1]?.toLowerCase() === 'mermaid') {
             return [{ type: 'mermaidBlock', attrs: { code: text.slice(0, 32768), view_mode: 'preview' } }];
         }
