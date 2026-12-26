@@ -25,6 +25,7 @@ import {
     Folder,
     FolderInput,
     Home,
+    PanelLeftClose,
     Link2,
     Lock,
     MoreHorizontal,
@@ -428,6 +429,7 @@ export function PageTreeSidebar({
     onCreatePage,
     onOpenSpaceSettings,
     onCreateSpace,
+    onHide,
 }: {
     space: DocsSpace;
     spaces?: PageSpaceDto[];
@@ -438,6 +440,7 @@ export function PageTreeSidebar({
     onCreatePage: (parentId: number | null, options?: SidebarCreateOptions) => void;
     onOpenSpaceSettings?: () => void;
     onCreateSpace?: () => void;
+    onHide: () => void;
 }) {
     const { t } = useTranslation();
     const { props: pageProps } = usePage<SharedPageProps>();
@@ -903,6 +906,18 @@ export function PageTreeSidebar({
                             </DropdownMenuContent>
                         </DropdownMenu>
                     )}
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 shrink-0 max-md:hidden"
+                        title={t('docs.tree.hide')}
+                        aria-label={t('docs.tree.hide')}
+                        onClick={onHide}
+                        data-testid="docs-tree-hide"
+                    >
+                        <PanelLeftClose className="h-3.5 w-3.5" />
+                    </Button>
                 </div>
                 <div className="relative">
                     <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />

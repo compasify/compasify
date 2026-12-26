@@ -5771,6 +5771,8 @@ export const vi: TranslationDict = {
             filterPrivate: 'Riêng tư',
             filterFavorites: 'Yêu thích',
             filterArchived: 'Đã lưu trữ',
+            hide: 'Ẩn cây tài liệu',
+            show: 'Hiện cây tài liệu',
             empty: 'Không tìm thấy trang nào.',
             addSubPage: 'Thêm trang con',
             dropToRoot: 'Thả vào đây để chuyển lên cấp cao nhất',

@@ -1,15 +1,27 @@
 import { usePage } from '@inertiajs/react';
+import { ChevronRight } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { AiEnabledContext } from '@/components/editor/extensions/DocEditorContext';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
+import { cn } from '@/lib/utils';
 import type { DocsSpace, PageContentType, PageSpaceDto, PageTreeItem } from '@/types/docs';
 import type { SharedPageProps } from '@/types/auth';
 import type { Project } from '@/types/org';
 import { PageTreeSidebar } from './PageTreeSidebar';
 import { showUnsentDropped } from './unsentDroppedToast';
+
+const TREE_HIDDEN_KEY = 'compasify.docs.tree.hidden';
+
+function storedTreeHidden() {
+    try {
+        return localStorage.getItem(TREE_HIDDEN_KEY) === 'true';
+    } catch {
+        return false;
+    }
+}
 
 export function DocsLayout({
     space,
@@ -42,7 +54,17 @@ export function DocsLayout({
     children: ReactNode;
 }) {
     const { t } = useTranslation();
+    /** Phones show the tree on demand; wider screens show it unless the reader hid it. */
     const [showTree, setShowTree] = useState(false);
+    const [treeHidden, setTreeHidden] = useState(storedTreeHidden);
+    const hideTree = (hidden: boolean) => {
+        setTreeHidden(hidden);
+        try {
+            localStorage.setItem(TREE_HIDDEN_KEY, String(hidden));
+        } catch {
+            // Without storage the choice lasts until the next page.
+        }
+    };
     const userId = usePage<SharedPageProps>().props.auth?.user?.id ?? null;
 
     useEffect(() => {
@@ -59,7 +81,7 @@ export function DocsLayout({
         resolvedProject ?? (space.scope === 'project' && space.project ? (space.project as unknown as Project) : null);
 
     const docsWorkspace = (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)] md:flex-row">
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)] md:flex-row">
             <div
                 className="border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 md:hidden"
                 data-print-hidden
@@ -77,7 +99,11 @@ export function DocsLayout({
             </div>
             <div
                 id="docs-layout-tree"
-                className={showTree ? 'flex shrink-0 flex-col md:h-full' : 'hidden md:flex md:h-full md:shrink-0'}
+                className={cn(
+                    'shrink-0 flex-col md:h-full',
+                    showTree ? 'flex' : 'hidden',
+                    treeHidden ? 'md:hidden' : 'md:flex',
+                )}
             >
                 <PageTreeSidebar
                     space={space}
@@ -89,8 +115,24 @@ export function DocsLayout({
                     onCreatePage={onCreatePage}
                     onOpenSpaceSettings={onOpenSpaceSettings}
                     onCreateSpace={onCreateSpace}
+                    onHide={() => hideTree(true)}
                 />
             </div>
+            {treeHidden && (
+                <button
+                    type="button"
+                    title={t('docs.tree.show')}
+                    aria-label={t('docs.tree.show')}
+                    aria-controls="docs-layout-tree"
+                    aria-expanded={false}
+                    onClick={() => hideTree(false)}
+                    className="absolute top-1/2 left-0 z-20 hidden h-14 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-r-md border border-l-0 border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] shadow-sm hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] md:flex"
+                    data-testid="docs-tree-show"
+                    data-print-hidden
+                >
+                    <ChevronRight className="h-4 w-4" />
+                </button>
+            )}
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 <AiEnabledContext.Provider value={aiEnabled}>{children}</AiEnabledContext.Provider>
             </div>

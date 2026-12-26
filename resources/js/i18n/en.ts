@@ -5766,6 +5766,8 @@ export const en = {
             filterPrivate: 'Private',
             filterFavorites: 'Favorites',
             filterArchived: 'Archived',
+            hide: 'Hide page tree',
+            show: 'Show page tree',
             empty: 'No pages found.',
             addSubPage: 'Add sub-page',
             dropToRoot: 'Drop here to move to the top level',
