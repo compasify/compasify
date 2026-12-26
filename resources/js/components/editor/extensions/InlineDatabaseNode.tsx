@@ -1,7 +1,7 @@
 import { usePage } from '@inertiajs/react';
 import { mergeAttributes, Node, type NodeViewProps, NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react';
 import { Database, Plus, Settings2, Trash2 } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useContext, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type { PageDatabaseDto } from '@/components/docs/InlineDatabaseView';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useTranslation } from '@/i18n';
 import { docsRequest } from '@/lib/docsApi';
 import type { PageSpaceDto } from '@/types/docs';
-import { useDocEditorContext } from './DocEditorContext';
+import { EditableContext, useDocEditorContext } from './DocEditorContext';
 
 const LazyInlineDatabaseView = lazy(() =>
     import('@/components/docs/InlineDatabaseView').then((m) => ({ default: m.InlineDatabaseView })),
@@ -20,6 +20,7 @@ const LazyInlineDatabaseView = lazy(() =>
 function InlineDatabaseNodeView({ node, updateAttributes, editor, deleteNode }: NodeViewProps) {
     const { t } = useTranslation();
     const { pageId } = useDocEditorContext();
+    const editable = useContext(EditableContext) ?? editor.isEditable;
     const pageProps = usePage<{ docs?: { space?: { id?: number; key?: string; name?: string } } }>().props;
     const defaultSpaceKey = pageProps?.docs?.space?.key ?? '';
 
@@ -41,7 +42,7 @@ function InlineDatabaseNodeView({ node, updateAttributes, editor, deleteNode }: 
     }, [defaultSpaceKey, selectedSpaceKey]);
 
     const loadSpacesAndDatabases = useCallback(async () => {
-        if (!pickerOpen || !editor.isEditable) return;
+        if (!pickerOpen || !editable) return;
         let spaceKey = selectedSpaceKey || defaultSpaceKey;
         if (!spaceKey) {
             const spacesRes = await docsRequest<{ spaces?: PageSpaceDto[] }>('GET', '/docs/spaces');
@@ -65,7 +66,7 @@ function InlineDatabaseNodeView({ node, updateAttributes, editor, deleteNode }: 
                 setExistingDbs(dbRes.data.databases);
             }
         }
-    }, [pickerOpen, editor.isEditable, selectedSpaceKey, defaultSpaceKey, spaces.length]);
+    }, [pickerOpen, editable, selectedSpaceKey, defaultSpaceKey, spaces.length]);
 
     useEffect(() => {
         void loadSpacesAndDatabases();
@@ -85,6 +86,8 @@ function InlineDatabaseNodeView({ node, updateAttributes, editor, deleteNode }: 
             {
                 title,
                 source_page_id: pageId,
+                // Without columns the table opens on its templates.
+                columns_schema: [],
             },
         );
         setCreating(false);
@@ -101,7 +104,7 @@ function InlineDatabaseNodeView({ node, updateAttributes, editor, deleteNode }: 
         }
     };
 
-    const actions = editor.isEditable ? (
+    const actions = editable ? (
         <div className="flex items-center gap-0.5">
             <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
                 <PopoverTrigger asChild>
@@ -231,9 +234,9 @@ function InlineDatabaseNodeView({ node, updateAttributes, editor, deleteNode }: 
                 <LazyInlineDatabaseView
                     databaseId={databaseId}
                     viewId={viewId}
-                    isEditable={editor.isEditable}
+                    isEditable={editable}
                     onViewChange={(nextViewId) => {
-                        if (editor.isEditable) {
+                        if (editable) {
                             updateAttributes({ view_id: nextViewId });
                         }
                     }}

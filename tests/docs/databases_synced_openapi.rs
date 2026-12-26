@@ -1685,3 +1685,296 @@ async fn database_relations_feed_rollups_and_formulas(app: Application) -> larav
         .assert_status(422);
     Ok(())
 }
+
+#[laravel::test]
+async fn database_columns_and_views_can_be_renamed_and_deleted(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    app.post("/docs/spaces")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({ "key": "TBL", "name": "Tables", "kind": "workspace" }))
+        .await
+        .assert_status(201);
+    let page = create_page(
+        &app,
+        &f.owner,
+        json!({ "space_key": "TBL", "content_type": "database", "title": "Suppliers" }),
+    )
+    .await;
+    let page_id = page["id"].as_u64().unwrap();
+    let db_id = Page::find_or_fail(page_id).await?.properties["database_id"]
+        .as_u64()
+        .expect("database of the page");
+    let show = |view: Option<u64>| {
+        let app = &app;
+        let owner = &f.owner;
+        async move {
+            let query = view.map(|id| format!("?view_id={id}")).unwrap_or_default();
+            app.get(format!("/docs/databases/{db_id}{query}"))
+                .acting_as(owner)
+                .header("accept", "application/json")
+                .await
+                .assert_ok()
+                .json()
+        }
+    };
+    let save = |body: Value| {
+        app.patch(format!("/docs/databases/{db_id}"))
+            .acting_as(&f.owner)
+            .header("accept", "application/json")
+            .json(body)
+    };
+
+    // A new page has no columns yet and goes by the page's title.
+    let fresh = show(None).await;
+    assert_eq!(fresh["database"]["columns_schema"], json!([]));
+    app.patch(format!("/docs/{page_id}"))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({ "title": "Our suppliers" }))
+        .await
+        .assert_ok();
+    assert_eq!(show(None).await["database"]["title"], "Our suppliers");
+
+    let name = json!({ "id": "name", "name": "Name", "type": "text" });
+    let note = json!({ "id": "note", "name": "Note", "type": "text" });
+    let state = |options: Value| json!({ "id": "state", "name": "State", "type": "status", "options": options });
+    save(json!({ "columns_schema": [name, state(json!(["Trial", "Active"])), note] }))
+        .await
+        .assert_ok();
+    for cells in [
+        json!({ "name": "Acme", "state": "Trial", "note": "private" }),
+        json!({ "name": "Globex", "state": "Active" }),
+    ] {
+        app.post(format!("/docs/databases/{db_id}/rows"))
+            .acting_as(&f.owner)
+            .header("accept", "application/json")
+            .json(json!({ "cells": cells }))
+            .await
+            .assert_status(201);
+    }
+    let first_view = fresh["view"]["id"].as_u64().unwrap();
+    let view: Value = app
+        .post(format!("/docs/databases/{db_id}/views"))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({
+            "name": "Trials",
+            "filters": [{ "column_id": "state", "op": "eq", "value": "Trial" }],
+            "sorts": [{ "column_id": "note", "direction": "asc" }],
+            "visible_column_ids": ["name", "note"]
+        }))
+        .await
+        .assert_status(201)
+        .json();
+    let view_id = view["view"]["id"].as_u64().unwrap();
+
+    let calculate = |calculations: Value| {
+        app.patch(format!("/docs/database-views/{view_id}"))
+            .acting_as(&f.owner)
+            .header("accept", "application/json")
+            .json(json!({ "calculations": calculations }))
+    };
+    calculate(json!({ "name": "filled", "note": "percent_empty", "gone": "sum" }))
+        .await
+        .assert_ok();
+    assert_eq!(
+        show(Some(view_id)).await["view"]["calculations"],
+        json!({ "name": "filled", "note": "percent_empty" })
+    );
+    calculate(json!({ "name": "guess" })).await.assert_status(422);
+
+    // The two options swap names, "Note" goes away and "Owner" is new.
+    save(json!({
+        "columns_schema": [name, state(json!(["Active", "Trial"])), { "id": "owner", "name": "Owner", "type": "person" }],
+        "option_renames": { "state": { "Trial": "Active", "Active": "Trial" } }
+    }))
+    .await
+    .assert_ok();
+    let all = show(Some(first_view)).await;
+    assert_eq!(all["rows"][0]["cells"], json!({ "name": "Acme", "state": "Active" }));
+    assert_eq!(all["rows"][1]["cells"], json!({ "name": "Globex", "state": "Trial" }));
+    let shown = show(Some(view_id)).await;
+    assert_eq!(shown["view"]["visible_column_ids"], json!(["name", "owner"]));
+    assert_eq!(shown["view"]["sorts"], json!([]));
+    assert_eq!(shown["view"]["calculations"], json!({ "name": "filled" }));
+    assert_eq!(shown["view"]["filters"][0]["value"], "Active");
+    assert_eq!(shown["rows"].as_array().unwrap().len(), 1);
+
+    // A deleted view gives way to the first one, and the last view stays.
+    let delete_view = |id: u64, user: &User| {
+        app.delete(format!("/docs/database-views/{id}"))
+            .acting_as(user)
+            .header("accept", "application/json")
+    };
+    assert!(delete_view(view_id, &f.stranger).await.status().is_client_error());
+    delete_view(view_id, &f.owner).await.assert_ok();
+    assert_eq!(show(Some(view_id)).await["view"]["id"], first_view);
+    delete_view(first_view, &f.owner).await.assert_status(422);
+    Ok(())
+}
+
+#[laravel::test]
+async fn database_rows_move_copy_and_clear_and_columns_change_type(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    app.post("/docs/spaces")
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({ "key": "ROW", "name": "Rows", "kind": "workspace" }))
+        .await
+        .assert_status(201);
+    let page = create_page(
+        &app,
+        &f.owner,
+        json!({ "space_key": "ROW", "content_type": "database", "title": "Things" }),
+    )
+    .await;
+    let db_id = Page::find_or_fail(page["id"].as_u64().unwrap()).await?.properties["database_id"]
+        .as_u64()
+        .expect("database of the page");
+    let show = || async {
+        let shown: Value = app
+            .get(format!("/docs/databases/{db_id}"))
+            .acting_as(&f.owner)
+            .header("accept", "application/json")
+            .await
+            .assert_ok()
+            .json();
+        shown
+    };
+    let names = |shown: &Value| -> Vec<String> {
+        shown["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["cells"]["name"].as_str().unwrap_or("-").to_owned())
+            .collect()
+    };
+    let save = |body: Value| {
+        app.patch(format!("/docs/databases/{db_id}"))
+            .acting_as(&f.owner)
+            .header("accept", "application/json")
+            .json(body)
+    };
+    let batch = |user: &User, body: Value| {
+        app.post(format!("/docs/databases/{db_id}/rows/batch"))
+            .acting_as(user)
+            .header("accept", "application/json")
+            .json(body)
+    };
+
+    let name = json!({ "id": "name", "name": "Name", "type": "text" });
+    let column = |id: &str, kind: &str| json!({ "id": id, "name": id, "type": kind });
+    save(json!({ "columns_schema": [name, column("size", "text"), column("who", "person")] }))
+        .await
+        .assert_ok();
+    let mut ids = Vec::new();
+    for (label, size) in [("a", "12"), ("b", "big"), ("c", "1.5")] {
+        let row: Value = app
+            .post(format!("/docs/databases/{db_id}/rows"))
+            .acting_as(&f.owner)
+            .header("accept", "application/json")
+            .json(json!({ "cells": { "name": label, "size": size, "who": f.owner.id } }))
+            .await
+            .assert_status(201)
+            .json();
+        ids.push(row["row"]["id"].as_u64().unwrap());
+    }
+
+    batch(
+        &f.owner,
+        json!({ "action": "move", "row_ids": [ids[2]], "anchor_id": ids[0], "place": "before" }),
+    )
+    .await
+    .assert_ok();
+    assert_eq!(names(&show().await), ["c", "a", "b"]);
+    batch(
+        &f.owner,
+        json!({ "action": "insert", "anchor_id": ids[0], "place": "after" }),
+    )
+    .await
+    .assert_ok();
+    assert_eq!(names(&show().await), ["c", "a", "-", "b"]);
+    batch(&f.owner, json!({ "action": "duplicate", "row_ids": [ids[0], ids[2]] }))
+        .await
+        .assert_ok();
+    assert_eq!(names(&show().await), ["c", "a", "c", "a", "-", "b"]);
+
+    // Swapping two rows again and again uses up the gaps between them; the order still holds.
+    for _ in 0..40 {
+        for (row, anchor) in [(ids[1], ids[2]), (ids[0], ids[2])] {
+            batch(
+                &f.owner,
+                json!({ "action": "move", "row_ids": [row], "anchor_id": anchor, "place": "after" }),
+            )
+            .await
+            .assert_ok();
+        }
+    }
+    assert_eq!(names(&show().await), ["c", "a", "b", "c", "a", "-"]);
+
+    // Values that fit the new type stay; the others go. A copied column keeps its own values.
+    save(json!({
+        "columns_schema": [name, column("size", "text"), column("copy", "text"), column("who", "person")],
+        "column_copies": { "copy": "size" }
+    }))
+    .await
+    .assert_ok();
+    save(json!({
+        "columns_schema": [name, column("size", "number"), column("copy", "select"), column("who", "text")]
+    }))
+    .await
+    .assert_ok();
+    let shown = show().await;
+    assert_eq!(
+        shown["rows"][0]["cells"],
+        json!({ "name": "c", "size": 1.5, "copy": "1.5", "who": f.owner.name })
+    );
+    assert_eq!(shown["rows"][2]["cells"]["size"], Value::Null);
+    assert_eq!(shown["rows"][2]["cells"]["copy"], "big");
+    assert_eq!(
+        shown["database"]["columns_schema"][2]["options"],
+        json!(["1.5", "12", "big"])
+    );
+
+    let view_id = shown["view"]["id"].as_u64().unwrap();
+    app.patch(format!("/docs/database-views/{view_id}"))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .json(json!({ "frozen_column_id": "size" }))
+        .await
+        .assert_ok();
+    assert_eq!(show().await["view"]["frozen_column_id"], "size");
+
+    batch(&f.owner, json!({ "action": "clear", "column_id": "size" }))
+        .await
+        .assert_ok();
+    batch(&f.owner, json!({ "action": "clear", "row_ids": [ids[1]] }))
+        .await
+        .assert_ok();
+    let cleared = show().await;
+    assert_eq!(names(&cleared), ["c", "a", "-", "c", "a", "-"]);
+    assert_eq!(cleared["rows"][0]["cells"].get("size"), None);
+    batch(&f.owner, json!({ "action": "delete", "row_ids": [ids[0], ids[1]] }))
+        .await
+        .assert_ok();
+    assert_eq!(names(&show().await), ["c", "c", "a", "-"]);
+    save(json!({ "columns_schema": [name] })).await.assert_ok();
+    assert_eq!(show().await["view"]["frozen_column_id"], Value::Null);
+
+    batch(
+        &f.owner,
+        json!({ "action": "move", "row_ids": [ids[2]], "anchor_id": ids[0] }),
+    )
+    .await
+    .assert_status(422);
+    batch(&f.owner, json!({ "action": "delete" })).await.assert_status(422);
+    assert!(
+        batch(&f.stranger, json!({ "action": "delete", "row_ids": [ids[2]] }))
+            .await
+            .status()
+            .is_client_error()
+    );
+    assert_eq!(names(&show().await).len(), 4);
+    Ok(())
+}

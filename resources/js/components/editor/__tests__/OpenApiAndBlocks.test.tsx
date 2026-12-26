@@ -145,7 +145,7 @@ describe('OpenApiInspector, InlineDatabase, and SyncedBlock Rendering', () => {
             </TooltipProvider>,
         );
         expect(internalHtml).toContain('data-testid="doc-inline-database"');
-        expect(internalHtml).toContain('Database #14');
+        expect(internalHtml).toContain('docs.createTypes.database #14');
         expect(internalHtml).toContain('Shared SLA clause');
         expect(internalHtml).toContain('data-restricted="true"');
         expect(internalHtml).toContain('[Restricted Block]');
@@ -154,7 +154,7 @@ describe('OpenApiInspector, InlineDatabase, and SyncedBlock Rendering', () => {
         expect(internalHtml).toContain('Internal Billing Spec');
 
         const publicHtml = renderToStaticMarkup(<PublicDocRenderer doc={doc} />);
-        expect(publicHtml).not.toContain('Database #14');
+        expect(publicHtml).not.toContain('docs.createTypes.database #14');
         expect(publicHtml).not.toContain('Shared SLA clause');
         expect(publicHtml).not.toContain('Should not show');
         expect(publicHtml).not.toContain('https://internal.corp/secret.yaml');

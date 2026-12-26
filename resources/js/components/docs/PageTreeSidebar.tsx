@@ -1,3 +1,4 @@
+import { DataTableMenuLabel } from '@/components/docs/DataTableMenuLabel';
 import {
     DndContext,
     type DragEndEvent,
@@ -302,7 +303,7 @@ function TreeRow({
                                     </TooltipTrigger>
                                     <TooltipContent>{t('docs.tree.addSubPage')}</TooltipContent>
                                 </Tooltip>
-                                <DropdownMenuContent align="start" className="w-48">
+                                <DropdownMenuContent align="start" className="w-60">
                                     <DropdownMenuItem onSelect={() => onCreateChild(node.id, { contentType: 'page' })}>
                                         <DocsLineIcon className="h-3.5 w-3.5" />
                                         {t('docs.createTypes.page')}
@@ -311,7 +312,7 @@ function TreeRow({
                                         onSelect={() => onCreateChild(node.id, { contentType: 'database' })}
                                     >
                                         <Database className="h-3.5 w-3.5" />
-                                        {t('docs.createTypes.database')}
+                                        <DataTableMenuLabel />
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                         onSelect={() => onCreateChild(node.id, { contentType: 'whiteboard' })}
@@ -1045,7 +1046,7 @@ export function PageTreeSidebar({
                                     </TooltipTrigger>
                                     <TooltipContent>{t('docs.createTypes.createButton')}</TooltipContent>
                                 </Tooltip>
-                                <DropdownMenuContent align="end" className="w-48">
+                                <DropdownMenuContent align="end" className="w-60">
                                     <DropdownMenuItem
                                         onSelect={() => onCreatePage(null, { contentType: 'page' })}
                                         data-testid="page-tree-create-page"
@@ -1058,7 +1059,7 @@ export function PageTreeSidebar({
                                         data-testid="page-tree-create-database"
                                     >
                                         <Database className="h-3.5 w-3.5" />
-                                        {t('docs.createTypes.database')}
+                                        <DataTableMenuLabel />
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                         onSelect={() => onCreatePage(null, { contentType: 'whiteboard' })}

@@ -1044,6 +1044,11 @@ function RenderedPageEmbed({ pageId, title }: { pageId: number; title: string })
     return <PageEmbedCard href={pageUrlFor(pageId)} title={title} />;
 }
 
+function RenderedDataTableName({ id }: { id: number | null }) {
+    const { t } = useTranslation();
+    return `${t('docs.createTypes.database')}${id ? ` #${id}` : ''}`;
+}
+
 function RenderedToc() {
     const { t } = useTranslation();
     const doc = useContext(RendererDocContext);
@@ -1607,7 +1612,7 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
                     data-testid="doc-inline-database"
                     className="inline-database my-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]"
                 >
-                    {dbId ? `Database #${dbId}` : 'Database'}
+                    <RenderedDataTableName id={dbId} />
                 </div>
             );
         }

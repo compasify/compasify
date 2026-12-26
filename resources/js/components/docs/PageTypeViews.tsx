@@ -1,3 +1,4 @@
+import { DataTableMenuLabel } from '@/components/docs/DataTableMenuLabel';
 import { isUntitled } from '@/lib/docsApi';
 import { Link } from '@inertiajs/react';
 import { Clock, Database, ExternalLink, Folder, Link2, Plus, PenTool } from 'lucide-react';
@@ -39,14 +40,14 @@ export function FolderView({
                     {t('docs.folder.createInside')}
                 </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuContent align="end" className="w-60">
                 <DropdownMenuItem onSelect={() => onCreateChild(folderId, { contentType: 'page' })}>
                     <DocsLineIcon className="h-3.5 w-3.5" />
                     {t('docs.createTypes.page')}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => onCreateChild(folderId, { contentType: 'database' })}>
                     <Database className="h-3.5 w-3.5" />
-                    {t('docs.createTypes.database')}
+                    <DataTableMenuLabel />
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => onCreateChild(folderId, { contentType: 'whiteboard' })}>
                     <PenTool className="h-3.5 w-3.5" />

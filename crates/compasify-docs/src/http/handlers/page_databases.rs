@@ -25,6 +25,25 @@ const MAX_COLUMNS: usize = 50;
 const MAX_OPTIONS: usize = 50;
 const MAX_FILTERS: usize = 20;
 const MAX_SORTS: usize = 5;
+/// What a column's footer can show; the browser works the figure out from the rows it shows.
+const CALCULATIONS: [&str; 16] = [
+    "entries",
+    "percent_empty",
+    "filled",
+    "empty",
+    "unique",
+    "percent_filled",
+    "sum",
+    "average",
+    "median",
+    "min",
+    "max",
+    "earliest",
+    "latest",
+    "checked",
+    "unchecked",
+    "percent_checked",
+];
 
 #[laravel::query]
 pub struct ShowDatabaseQuery {
@@ -51,6 +70,10 @@ pub struct UpdateDatabaseInput {
     #[validate(max_length(2000))]
     pub description: Sometimes<Option<String>>,
     pub columns_schema: Sometimes<Value>,
+    /// Renamed options as `{ column_id: { old: new } }`, so rows and filters keep pointing at them.
+    pub option_renames: Option<Value>,
+    /// New columns that start with another column's values, as `{ new_id: old_id }`.
+    pub column_copies: Option<HashMap<String, String>>,
 }
 
 #[laravel::input]
@@ -79,6 +102,9 @@ pub struct UpdateDatabaseViewInput {
     pub filters: Sometimes<Value>,
     pub sorts: Sometimes<Value>,
     pub visible_column_ids: Sometimes<Value>,
+    pub calculations: Sometimes<Value>,
+    #[validate(max_length(64))]
+    pub frozen_column_id: Sometimes<Option<String>>,
 }
 
 #[laravel::input]
@@ -170,13 +196,14 @@ pub async fn index(
     let mut visible = Vec::new();
     for db_row in dbs {
         if PageDatabasePolicy::view(&user, &db_row).await? == Access::allow() {
-            visible.push(database_summary_dto(&db_row));
+            visible.push(shown_database_dto(&db_row).await?);
         }
     }
 
     Ok(Json(json!({ "databases": visible })))
 }
 
+/// A new database page starts without columns, so its first editor picks a template or a blank table.
 pub async fn create_default_database_for_page(
     organization_id: u64,
     space_id: u64,
@@ -192,9 +219,6 @@ pub async fn create_default_database_for_page(
             trimmed.chars().take(200).collect()
         }
     };
-    let cols = default_columns();
-    let columns_json = serde_json::to_value(&cols).unwrap_or_else(|_| json!([]));
-    let visible_ids: Vec<String> = cols.iter().map(|c| c.id.clone()).collect();
 
     let database = db::transaction(async |_| {
         let database = create!(PageDatabase {
@@ -203,7 +227,7 @@ pub async fn create_default_database_for_page(
             source_page_id: Some(page_id),
             title: &clean_title,
             description: None::<&str>,
-            columns_schema: columns_json.clone(),
+            columns_schema: json!([]),
             created_by_id: actor_id,
             updated_by_id: Some(actor_id),
         })
@@ -218,7 +242,8 @@ pub async fn create_default_database_for_page(
             group_by_column_id: None::<&str>,
             filters: json!([]),
             sorts: json!([]),
-            visible_column_ids: json!(visible_ids),
+            visible_column_ids: json!([]),
+            calculations: json!({}),
             created_by_id: actor_id,
         })
         .await?;
@@ -313,6 +338,7 @@ pub async fn store(
             filters: json!([]),
             sorts: json!([]),
             visible_column_ids: json!(visible_ids),
+            calculations: json!({}),
             created_by_id: actor_id,
         })
         .await?;
@@ -360,10 +386,10 @@ pub async fn show(
         .get()
         .await?;
 
-    let active_view = if let Some(vid) = query.view_id {
-        views.iter().find(|v| v.id == vid).cloned().or_abort(404)?
-    } else if let Some(first) = views.first() {
-        first.clone()
+    // A page can still name a view that was deleted; it then shows the first one.
+    let requested = query.view_id.and_then(|vid| views.iter().find(|v| v.id == vid));
+    let active_view = if let Some(view) = requested.or(views.first()) {
+        view.clone()
     } else {
         create!(PageDatabaseView {
             organization_id: page_database.organization_id,
@@ -374,6 +400,7 @@ pub async fn show(
             filters: json!([]),
             sorts: json!([]),
             visible_column_ids: json!([]),
+            calculations: json!({}),
             created_by_id: page_database.created_by_id,
         })
         .await?
@@ -433,12 +460,21 @@ pub async fn update(
     }
 
     if let Sometimes::Present(raw_schema) = form.columns_schema {
+        let before = parse_columns_from_value(&page_database.columns_schema);
         let cols = parse_columns_schema(&raw_schema)?;
         ensure_linkable(&user, page_database.organization_id, &cols).await?;
-        let schema_json = serde_json::to_value(&cols).unwrap_or_else(|_| json!([]));
-        update!(page_database {
-            columns_schema: schema_json,
-            updated_by_id: Some(user.id),
+        let renames = parse_option_renames(form.option_renames.as_ref(), &cols);
+        let copies = form.column_copies.unwrap_or_default();
+        page_database = db::transaction(async |_| {
+            let mut database = page_database.clone();
+            let mut cols = cols.clone();
+            follow_column_changes(&database, &before, &mut cols, &renames, &copies).await?;
+            update!(database {
+                columns_schema: serde_json::to_value(&cols).unwrap_or_else(|_| json!([])),
+                updated_by_id: Some(user.id),
+            })
+            .await?;
+            Ok(database)
         })
         .await?;
     }
@@ -530,6 +566,7 @@ pub async fn store_view(
         filters,
         sorts,
         visible_column_ids,
+        calculations: json!({}),
         created_by_id: user.id,
     })
     .await?;
@@ -590,8 +627,42 @@ pub async fn update_view(
         update!(page_database_view { visible_column_ids }).await?;
     }
 
+    if let Sometimes::Present(raw_calculations) = form.calculations {
+        let calculations = sanitize_calculations(&raw_calculations, &col_ids)?;
+        update!(page_database_view { calculations }).await?;
+    }
+
+    if let Sometimes::Present(frozen) = form.frozen_column_id {
+        let frozen = frozen.filter(|id| col_ids.contains(id.as_str()));
+        update!(page_database_view {
+            frozen_column_id: frozen.as_deref()
+        })
+        .await?;
+    }
+
     broadcast_database_updated(database.space_id, database.id, user.id, "view_updated").await;
     Ok(Json(json!({ "view": view_dto(&page_database_view) })))
+}
+
+pub async fn destroy_view(
+    Authenticated(user): Authenticated<User>,
+    page_database_view: PageDatabaseView,
+) -> laravel::Result<Json<Value>> {
+    let database = PageDatabase::find(page_database_view.database_id)
+        .await?
+        .or_abort(404)?;
+    user.authorize(PageDatabasePolicy::update, &database).await?;
+    let views = PageDatabaseView::query()
+        .filter(PageDatabaseView::database_id.eq(database.id))
+        .count()
+        .await?;
+    if views <= 1 {
+        invalid!(view => "A table needs at least one view.");
+    }
+    let view_id = page_database_view.id;
+    page_database_view.delete().await?;
+    broadcast_database_updated(database.space_id, database.id, user.id, "view_deleted").await;
+    Ok(Json(json!({ "deleted": true, "id": view_id })))
 }
 
 pub async fn store_row(
@@ -729,10 +800,14 @@ pub async fn expand_row(Authenticated(user): Authenticated<User>, request: Reque
                 if !sp.is_deleted()
                     && sp.moved_to_page_id.is_none()
                     && sp.organization_id == database.organization_id
-                    && sp.content_type == PageContentType::Page
                     && sp.resolve_space().await?.as_ref().map(|s| s.id) == Some(space.id) =>
             {
-                Some(sp.id)
+                match sp.content_type {
+                    PageContentType::Page => Some(sp.id),
+                    // A database page holds no sub-pages, so the row's page goes next to it.
+                    PageContentType::Database => sp.parent_id,
+                    _ => None,
+                }
             }
             _ => None,
         },
@@ -803,7 +878,7 @@ pub async fn expand_row(Authenticated(user): Authenticated<User>, request: Reque
     })))
 }
 
-async fn broadcast_database_updated(space_id: u64, database_id: u64, actor_id: u64, action: &str) {
+pub(super) async fn broadcast_database_updated(space_id: u64, database_id: u64, actor_id: u64, action: &str) {
     let _ = broadcast::event(PageDatabaseUpdated {
         space_id,
         database_id,
@@ -812,6 +887,211 @@ async fn broadcast_database_updated(space_id: u64, database_id: u64, actor_id: u
     })
     .to_others()
     .await;
+}
+
+type OptionRenames = HashMap<String, HashMap<String, String>>;
+
+/// Keeps only renames whose new name is an option of that column.
+fn parse_option_renames(raw: Option<&Value>, cols: &[ColumnDef]) -> OptionRenames {
+    let mut renames: OptionRenames = raw
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
+    renames.retain(|id, names| {
+        let options = cols.iter().find(|c| &c.id == id).map(|c| c.options.as_slice());
+        names.retain(|old, new| old != new && options.is_some_and(|options| options.contains(new)));
+        !names.is_empty()
+    });
+    renames
+}
+
+fn rename_option(renames: &OptionRenames, column_id: &str, value: &mut Value) -> bool {
+    let renamed = value
+        .as_str()
+        .and_then(|old| renames.get(column_id).and_then(|names| names.get(old)))
+        .cloned();
+    match renamed {
+        Some(new) => {
+            *value = Value::String(new);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Brings rows and views in line after the columns change: cells of a deleted column go away, renamed
+/// options are renamed everywhere, and a new column shows in views that list their columns.
+async fn follow_column_changes(
+    database: &PageDatabase,
+    before: &[ColumnDef],
+    after: &mut [ColumnDef],
+    renames: &OptionRenames,
+    copies: &HashMap<String, String>,
+) -> laravel::Result<()> {
+    let old_types: HashMap<&str, PageDatabaseColumnType> = before.iter().map(|c| (c.id.as_str(), c.col_type)).collect();
+    let new_ids: HashSet<String> = after.iter().map(|c| c.id.clone()).collect();
+    let added: Vec<String> = after
+        .iter()
+        .map(|c| c.id.clone())
+        .filter(|id| !old_types.contains_key(id.as_str()))
+        .collect();
+    let removed: Vec<&str> = old_types.keys().copied().filter(|id| !new_ids.contains(*id)).collect();
+    let copies: Vec<(&String, &String)> = copies
+        .iter()
+        .filter(|(new, old)| {
+            let new_type = after.iter().find(|c| &c.id == *new).map(|c| c.col_type);
+            added.contains(new) && new_type.is_some() && new_type == old_types.get(old.as_str()).copied()
+        })
+        .collect();
+    let retyped: HashMap<String, PageDatabaseColumnType> = after
+        .iter()
+        .filter_map(|c| {
+            let old = *old_types.get(c.id.as_str())?;
+            (old != c.col_type).then(|| (c.id.clone(), old))
+        })
+        .collect();
+    if added.is_empty() && removed.is_empty() && renames.is_empty() && retyped.is_empty() {
+        return Ok(());
+    }
+
+    if !removed.is_empty() || !renames.is_empty() || !copies.is_empty() || !retyped.is_empty() {
+        let rows = PageDatabaseEntry::query()
+            .filter(PageDatabaseEntry::database_id.eq(database.id))
+            .order_by(PageDatabaseEntry::sort_order.asc())
+            .get()
+            .await?;
+        let names = person_names(&rows, &retyped).await?;
+        for mut row in rows {
+            let Some(mut cells) = row.cells.as_object().cloned() else {
+                continue;
+            };
+            let mut changed = false;
+            for (new, old) in &copies {
+                if let Some(value) = cells.get(*old).cloned() {
+                    cells.insert((*new).clone(), value);
+                    changed = true;
+                }
+            }
+            for id in &removed {
+                changed |= cells.remove(*id).is_some();
+            }
+            for id in renames.keys() {
+                if let Some(value) = cells.get_mut(id) {
+                    changed |= rename_option(renames, id, value);
+                }
+            }
+            for col in after.iter_mut() {
+                let Some(from) = retyped.get(&col.id) else { continue };
+                let Some(value) = cells.remove(&col.id) else { continue };
+                let converted = convert_cell(*from, col, &value, &names);
+                if !converted.is_null() {
+                    cells.insert(col.id.clone(), converted);
+                }
+                changed = true;
+            }
+            if changed {
+                update!(row {
+                    cells: Value::Object(cells)
+                })
+                .await?;
+            }
+        }
+    }
+
+    let views = PageDatabaseView::query()
+        .filter(PageDatabaseView::database_id.eq(database.id))
+        .get()
+        .await?;
+    for mut view in views {
+        let mut visible: Vec<String> = serde_json::from_value(view.visible_column_ids.clone()).unwrap_or_default();
+        // An empty list already means every column.
+        if !visible.is_empty() {
+            visible.retain(|id| new_ids.contains(id.as_str()));
+            visible.extend(added.iter().cloned());
+        }
+        let mut filters: Vec<ViewFilter> = serde_json::from_value(view.filters.clone()).unwrap_or_default();
+        // A comparison made for the old type means nothing for the new one.
+        filters.retain(|f| new_ids.contains(f.column_id.as_str()) && !retyped.contains_key(&f.column_id));
+        for filter in &mut filters {
+            rename_option(renames, &filter.column_id, &mut filter.value);
+        }
+        let mut sorts: Vec<ViewSort> = serde_json::from_value(view.sorts.clone()).unwrap_or_default();
+        sorts.retain(|s| new_ids.contains(s.column_id.as_str()));
+        let group_by = view
+            .group_by_column_id
+            .clone()
+            .filter(|id| new_ids.contains(id.as_str()));
+        let mut calculations = view.calculations.as_object().cloned().unwrap_or_default();
+        calculations.retain(|id, _| new_ids.contains(id.as_str()));
+        let frozen = view.frozen_column_id.clone().filter(|id| new_ids.contains(id.as_str()));
+        update!(view {
+            frozen_column_id: frozen.as_deref(),
+            calculations: Value::Object(calculations),
+            visible_column_ids: json!(visible),
+            filters: json!(filters),
+            sorts: json!(sorts),
+            group_by_column_id: group_by.as_deref(),
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+/// Names of the people in columns that stop being person columns.
+async fn person_names(
+    rows: &[PageDatabaseEntry],
+    retyped: &HashMap<String, PageDatabaseColumnType>,
+) -> laravel::Result<HashMap<u64, String>> {
+    let ids: HashSet<u64> = retyped
+        .iter()
+        .filter(|(_, from)| **from == PageDatabaseColumnType::Person)
+        .flat_map(|(id, _)| rows.iter().filter_map(|row| row.cells.get(id.as_str())?.as_u64()))
+        .collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let users = User::find_many(ids.into_iter().collect::<Vec<_>>()).await?;
+    Ok(users.into_iter().map(|u| (u.id, u.name)).collect())
+}
+
+/// A cell's value after its column changes type; null when it does not fit the new one.
+/// Values that become options are added to the column's list.
+fn convert_cell(
+    from: PageDatabaseColumnType,
+    to: &mut ColumnDef,
+    value: &Value,
+    names: &HashMap<u64, String>,
+) -> Value {
+    use PageDatabaseColumnType as Type;
+    let text = match value {
+        Value::String(s) => s.trim().to_owned(),
+        Value::Bool(true) => "✓".to_owned(),
+        Value::Number(_) if from == Type::Person => value
+            .as_u64()
+            .and_then(|id| names.get(&id).cloned())
+            .unwrap_or_default(),
+        // Whole numbers are stored as floats; written out they lose the ".0".
+        Value::Number(n) => n.as_f64().map(|n| n.to_string()).unwrap_or_default(),
+        _ => String::new(),
+    };
+    if text.is_empty() {
+        return Value::Null;
+    }
+    let candidate = match to.col_type {
+        Type::Checkbox => {
+            let yes = ["✓", "true", "yes", "x", "1", "có"].contains(&text.to_lowercase().as_str());
+            return if yes { Value::Bool(true) } else { Value::Null };
+        }
+        Type::Select | Type::Status => {
+            let option: String = text.chars().take(64).collect();
+            if !to.options.contains(&option) && to.options.len() < MAX_OPTIONS {
+                to.options.push(option.clone());
+            }
+            return Value::String(option);
+        }
+        Type::Person | Type::Relation | Type::Rollup | Type::Formula => return Value::Null,
+        Type::Text | Type::Number | Type::Date | Type::IssueLink => Value::String(text),
+    };
+    validate_cell_value(to, &candidate).unwrap_or(Value::Null)
 }
 
 fn default_columns() -> Vec<ColumnDef> {
@@ -1384,6 +1664,22 @@ fn sanitize_visible_columns(raw: &Value, col_ids: &HashSet<&str>) -> laravel::Re
     Ok(json!(out))
 }
 
+fn sanitize_calculations(raw: &Value, col_ids: &HashSet<&str>) -> laravel::Result<Value> {
+    let Some(chosen) = raw.as_object() else {
+        invalid!(calculations => "Calculations must be an object of column IDs.");
+    };
+    let mut out = serde_json::Map::new();
+    for (id, kind) in chosen {
+        if !kind.as_str().is_some_and(|k| CALCULATIONS.contains(&k)) {
+            invalid!(calculations => "Unknown calculation.");
+        }
+        if col_ids.contains(id.as_str()) {
+            out.insert(id.clone(), kind.clone());
+        }
+    }
+    Ok(Value::Object(out))
+}
+
 fn apply_view_filters_and_sorts(
     rows: &[PageDatabaseEntry],
     cols: &[ColumnDef],
@@ -1534,6 +1830,7 @@ async fn resolve_row_person_users(
     organization_id: u64,
     cols: &[ColumnDef],
     rows: &[PageDatabaseEntry],
+    view: &PageDatabaseView,
 ) -> laravel::Result<HashMap<u64, Value>> {
     let person_cols: HashSet<&str> = cols
         .iter()
@@ -1556,6 +1853,14 @@ async fn resolve_row_person_users(
             }
         }
     }
+    // People named by the view's filters, who may be on none of the rows it shows.
+    let filters: Vec<ViewFilter> = serde_json::from_value(view.filters.clone()).unwrap_or_default();
+    user_ids.extend(
+        filters
+            .iter()
+            .filter(|f| person_cols.contains(f.column_id.as_str()))
+            .filter_map(|f| f.value.as_u64()),
+    );
     if user_ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -1598,10 +1903,10 @@ async fn build_database_show_payload(
     let cols = parse_columns_from_value(&db.columns_schema);
     let can_edit = PageDatabasePolicy::update(user, db).await? == Access::allow();
     let issue_previews = resolve_row_issue_previews(user, db.organization_id, rows).await?;
-    let person_users = resolve_row_person_users(user, db.organization_id, &cols, rows).await?;
+    let person_users = resolve_row_person_users(user, db.organization_id, &cols, rows, active_view).await?;
 
     Ok(json!({
-        "database": database_summary_dto(db),
+        "database": shown_database_dto(db).await?,
         "view": view_dto(active_view),
         "views": views.iter().map(view_dto).collect::<Vec<_>>(),
         "rows": rows.iter().map(row_dto).collect::<Vec<_>>(),
@@ -1633,6 +1938,21 @@ fn derive_row_page_title(explicit: Option<&str>, cells: &Value, cols: &[ColumnDe
     "Untitled Row".to_owned()
 }
 
+/// A database that is a page of its own goes by the page's title, which is the one people edit.
+async fn shown_database_dto(db: &PageDatabase) -> laravel::Result<Value> {
+    let page = match db.source_page_id {
+        Some(id) => Page::find(id).await?,
+        None => None,
+    };
+    let mut dto = database_summary_dto(db);
+    let page = page.filter(|page| page.content_type == PageContentType::Database);
+    dto["is_page"] = json!(page.is_some());
+    if let Some(page) = page {
+        dto["title"] = json!(page.title);
+    }
+    Ok(dto)
+}
+
 fn database_summary_dto(db: &PageDatabase) -> Value {
     json!({
         "id": db.id,
@@ -1660,6 +1980,8 @@ fn view_dto(view: &PageDatabaseView) -> Value {
         "filters": view.filters,
         "sorts": view.sorts,
         "visible_column_ids": view.visible_column_ids,
+        "calculations": view.calculations,
+        "frozen_column_id": view.frozen_column_id,
         "created_at": view.created_at,
         "updated_at": view.updated_at,
     })

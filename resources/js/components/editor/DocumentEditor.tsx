@@ -78,6 +78,7 @@ import { useTranslation } from '@/i18n';
 import { docsUpload } from '@/lib/docsApi';
 import { looksLikeMarkdown, markdownToTipTap, normalizeDocContent, tipTapSliceToMarkdown } from '@/lib/markdownAst';
 import type { IssueSearchItem, PageAssetDto, PageTreeItem, TipTapDoc } from '@/types/docs';
+import { EditableContext } from './extensions/DocEditorContext';
 import { AnchorNode } from './extensions/AnchorNode';
 import { EditorAiMenu, EditorVoiceButton } from './EditorAssistControls';
 import { BlockDragHandleExtension } from './extensions/BlockDragHandleExtension';
@@ -1986,14 +1987,16 @@ export function DocumentEditor({
             </BubbleMenu>
 
             {/* An empty page keeps its starting actions right under the first line. */}
-            <EditorContent
-                editor={editor}
-                className={
-                    editable && state?.empty && emptyState
-                        ? '[&_.tiptap-prose]:min-h-0 [&_.tiptap-prose]:pb-4'
-                        : undefined
-                }
-            />
+            <EditableContext.Provider value={editable}>
+                <EditorContent
+                    editor={editor}
+                    className={
+                        editable && state?.empty && emptyState
+                            ? '[&_.tiptap-prose]:min-h-0 [&_.tiptap-prose]:pb-4'
+                            : undefined
+                    }
+                />
+            </EditableContext.Provider>
             {editable && state?.empty && emptyState?.(editor)}
             <ContainerPageLinkPreview containerRef={editorContainerRef} />
 

@@ -140,6 +140,11 @@ pub struct PageDatabaseView {
     pub sorts: Value,
     #[default]
     pub visible_column_ids: Value,
+    /// What the footer shows under each column, as `{ column_id: calculation }`.
+    #[default]
+    pub calculations: Value,
+    /// This column and those before it stay put when the table scrolls sideways.
+    pub frozen_column_id: Option<String>,
     pub created_by_id: u64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -312,6 +317,7 @@ impl PageDatabaseViewFactory {
             filters: json!([]),
             sorts: json!([]),
             visible_column_ids: json!([]),
+            calculations: json!({}),
         })
     }
 }

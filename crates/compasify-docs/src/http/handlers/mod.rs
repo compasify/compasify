@@ -7,6 +7,7 @@ pub mod page_assets;
 pub mod page_change_requests;
 pub mod page_collab;
 pub mod page_comments;
+pub mod page_database_rows;
 pub mod page_databases;
 pub mod page_exports;
 pub mod page_freshness;

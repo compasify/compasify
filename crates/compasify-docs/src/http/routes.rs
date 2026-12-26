@@ -7,9 +7,9 @@ use laravel::time::ToSpan;
 
 use crate::http::handlers::{
     page_ai, page_analytics, page_approval_reviewers, page_approvals, page_assets, page_change_requests, page_collab,
-    page_comments, page_databases, page_exports, page_freshness, page_imports, page_labels, page_macros, page_openapi,
-    page_public_links, page_spaces, page_synced_blocks, page_template_content, page_tree, page_versions, page_watchers,
-    pages, space_approval_flow, space_git_sync, space_guests, workspace_trash,
+    page_comments, page_database_rows, page_databases, page_exports, page_freshness, page_imports, page_labels,
+    page_macros, page_openapi, page_public_links, page_spaces, page_synced_blocks, page_template_content, page_tree,
+    page_versions, page_watchers, pages, space_approval_flow, space_git_sync, space_guests, workspace_trash,
 };
 
 /// Shared pages that anyone with the link can open.
@@ -62,7 +62,12 @@ pub fn authenticated(route: &mut Router) {
     route.delete("/docs/databases/{page_database}", page_databases::destroy);
     route.post("/docs/databases/{page_database}/views", page_databases::store_view);
     route.post("/docs/databases/{page_database}/rows", page_databases::store_row);
+    route.post("/docs/databases/{page_database}/rows/batch", page_database_rows::batch);
     route.patch("/docs/database-views/{page_database_view}", page_databases::update_view);
+    route.delete(
+        "/docs/database-views/{page_database_view}",
+        page_databases::destroy_view,
+    );
     route.patch("/docs/database-rows/{page_database_row}", page_databases::update_row);
     route.delete("/docs/database-rows/{page_database_row}", page_databases::destroy_row);
     route.post(

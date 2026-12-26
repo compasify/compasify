@@ -2,7 +2,9 @@ import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
+import { titleColumn } from '@/lib/databaseColumns';
 import { coverImage, dayNumber, dayString, monthWeeks, timelineSpans } from '@/lib/databaseViews';
+import { ROW_DRAG_TYPE } from '@/components/docs/DatabaseTable';
 import type { DatabaseColumnDef, PageDatabaseRowDto } from './InlineDatabaseView';
 
 interface LayoutProps {
@@ -175,12 +177,14 @@ export function DatabaseGallery({
     title,
     columns,
     cellLabel,
+    actions,
 }: LayoutProps & {
     columns: DatabaseColumnDef[];
     cellLabel: (column: DatabaseColumnDef, value: unknown) => string;
+    actions: (row: PageDatabaseRowDto) => ReactNode;
 }) {
     const { t } = useTranslation();
-    const titleColumn = columns.find((c) => c.type === 'text') ?? columns[0];
+    const nameColumn = titleColumn(columns);
 
     return (
         <div className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="inline-database-gallery">
@@ -198,22 +202,160 @@ export function DatabaseGallery({
                             <div className="h-2 bg-[var(--bg-subtle)]" />
                         )}
                         <div className="space-y-1 p-2.5">
-                            <div className="font-medium">{title(row)}</div>
-                            {columns
-                                .filter((c) => c.id !== titleColumn?.id)
-                                .map((column) => {
-                                    const label = cellLabel(column, row.cells?.[column.id]);
-                                    if (!label || label === cover) return null;
-                                    return (
-                                        <div key={column.id} className="truncate text-[11px] text-[var(--text-muted)]">
-                                            {column.name}: <span className="text-[var(--text-primary)]">{label}</span>
-                                        </div>
-                                    );
-                                })}
+                            <div className="flex items-start justify-between gap-1 font-medium">
+                                <span className="pt-1">{title(row)}</span>
+                                <span className="shrink-0">{actions(row)}</span>
+                            </div>
+                            <RowDetails
+                                row={row}
+                                columns={columns.filter((c) => c.id !== nameColumn?.id)}
+                                cellLabel={cellLabel}
+                                skip={cover}
+                            />
                         </div>
                     </div>
                 );
             })}
         </div>
     );
+}
+
+export function DatabaseBoard({
+    rows,
+    title,
+    columns,
+    groupColumn,
+    cellLabel,
+    actions,
+    onMove,
+    onAdd,
+}: LayoutProps & {
+    columns: DatabaseColumnDef[];
+    groupColumn: DatabaseColumnDef | null;
+    cellLabel: (column: DatabaseColumnDef, value: unknown) => string;
+    actions: (row: PageDatabaseRowDto) => ReactNode;
+    onMove?: (rowId: number, value: string | null) => void;
+    onAdd?: (value: string) => void;
+}) {
+    const { t } = useTranslation();
+    const [dragged, setDragged] = useState<number | null>(null);
+    const [over, setOver] = useState<string | null>(null);
+    if (!groupColumn) {
+        return <p className="p-4 text-xs text-[var(--text-muted)]">{t('docs.database.needsStatusColumn')}</p>;
+    }
+
+    const groups = new Map<string, PageDatabaseRowDto[]>((groupColumn.options ?? []).map((option) => [option, []]));
+    for (const row of rows) {
+        const value = row.cells?.[groupColumn.id];
+        const key = typeof value === 'string' ? value : '';
+        groups.set(key, [...(groups.get(key) ?? []), row]);
+    }
+    const nameColumn = titleColumn(columns);
+    const details = columns.filter((c) => c.id !== nameColumn?.id && c.id !== groupColumn.id);
+
+    return (
+        <div className="flex gap-3 overflow-x-auto p-3" data-testid="inline-database-board">
+            {[...groups].map(([value, groupRows]) => (
+                <div
+                    key={value}
+                    className={`w-64 shrink-0 rounded-md p-2 ${over === value ? 'bg-[var(--accent-subtle)]' : 'bg-[var(--bg-subtle)]'}`}
+                    onDragOver={(e) => {
+                        if (dragged === null) return;
+                        e.preventDefault();
+                        setOver(value);
+                    }}
+                    onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null);
+                    }}
+                    onDrop={(e) => {
+                        e.preventDefault();
+                        if (dragged !== null && !groupRows.some((row) => row.id === dragged)) {
+                            onMove?.(dragged, value || null);
+                        }
+                        setDragged(null);
+                        setOver(null);
+                    }}
+                >
+                    <div className="mb-2 flex items-center gap-2 px-1 text-xs font-semibold">
+                        <span className="truncate">{value || t('docs.database.ungrouped')}</span>
+                        <span className="font-normal text-[var(--text-muted)]">{groupRows.length}</span>
+                    </div>
+                    <div className="space-y-2">
+                        {groupRows.map((row) => (
+                            <div
+                                key={row.id}
+                                draggable={Boolean(onMove)}
+                                onDragStart={(e) => {
+                                    e.stopPropagation();
+                                    e.dataTransfer.effectAllowed = 'move';
+                                    // Firefox starts no drag without data.
+                                    e.dataTransfer.setData(ROW_DRAG_TYPE, String(row.id));
+                                    setDragged(row.id);
+                                }}
+                                onDragEnd={() => {
+                                    setDragged(null);
+                                    setOver(null);
+                                }}
+                                className={`space-y-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5 text-xs hover:border-[var(--border-strong)] ${onMove ? 'cursor-grab' : ''} ${dragged === row.id ? 'opacity-50' : ''}`}
+                            >
+                                <div className="flex items-start justify-between gap-1 font-medium">
+                                    <span className="line-clamp-2 pt-1">{title(row)}</span>
+                                    <span className="shrink-0">{actions(row)}</span>
+                                </div>
+                                <RowDetails row={row} columns={details} cellLabel={cellLabel} />
+                                {/* Moves a card without dragging, for keyboards and touch screens. */}
+                                {onMove && (
+                                    <select
+                                        value={value}
+                                        aria-label={groupColumn.name}
+                                        onChange={(e) => onMove(row.id, e.target.value || null)}
+                                        className="h-7 w-full cursor-pointer rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 text-[11px] text-[var(--text-secondary)]"
+                                    >
+                                        <option value="">{t('docs.database.ungrouped')}</option>
+                                        {[...groups.keys()].filter(Boolean).map((option) => (
+                                            <option key={option} value={option}>
+                                                {option}
+                                            </option>
+                                        ))}
+                                    </select>
+                                )}
+                            </div>
+                        ))}
+                        {onAdd && (
+                            <button
+                                type="button"
+                                onClick={() => onAdd(value)}
+                                className="flex w-full cursor-pointer items-center gap-1.5 rounded px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                            >
+                                <Plus className="h-3.5 w-3.5" />
+                                {t('docs.database.addRow')}
+                            </button>
+                        )}
+                    </div>
+                </div>
+            ))}
+        </div>
+    );
+}
+
+function RowDetails({
+    row,
+    columns,
+    cellLabel,
+    skip,
+}: {
+    row: PageDatabaseRowDto;
+    columns: DatabaseColumnDef[];
+    cellLabel: (column: DatabaseColumnDef, value: unknown) => string;
+    skip?: string | null;
+}) {
+    return columns.map((column) => {
+        const label = cellLabel(column, row.cells?.[column.id]);
+        if (!label || label === skip) return null;
+        return (
+            <div key={column.id} className="truncate text-[11px] text-[var(--text-muted)]">
+                {column.name}: <span className="text-[var(--text-primary)]">{label}</span>
+            </div>
+        );
+    });
 }

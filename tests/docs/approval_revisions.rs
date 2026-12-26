@@ -1034,6 +1034,12 @@ async fn pages_that_keep_their_content_elsewhere_are_sent_as_they_are_shown(app:
     let database = Page::find_or_fail(table).await?.properties["database_id"]
         .as_u64()
         .expect("database of the page");
+    app.patch(format!("/docs/databases/{database}"))
+        .acting_as(&f.author)
+        .header("accept", "application/json")
+        .json(json!({ "columns_schema": [{ "id": "title", "name": "Title", "type": "text" }] }))
+        .await
+        .assert_ok();
     let add_row = |title: &str| {
         app.post(format!("/docs/databases/{database}/rows"))
             .acting_as(&f.author)

@@ -1,3 +1,4 @@
+import { DataTableMenuLabel } from '@/components/docs/DataTableMenuLabel';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     PenTool,
@@ -239,7 +240,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                             {t('docs.index.create')}
                         </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-52">
+                    <DropdownMenuContent align="end" className="w-60">
                         <DropdownMenuItem onSelect={() => void createPage()} data-testid="docs-create-blank">
                             <DocsLineIcon className="h-3.5 w-3.5" />
                             {t('docs.createTypes.page')}
@@ -250,7 +251,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => void createPage({ contentType: 'database' })}>
                             <Database className="h-3.5 w-3.5" />
-                            {t('docs.createTypes.database')}
+                            <DataTableMenuLabel />
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => void createPage({ contentType: 'whiteboard' })}>
                             <PenTool className="h-3.5 w-3.5" />
@@ -286,7 +287,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                             <MoreHorizontal className="h-4 w-4" />
                         </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-52">
+                    <DropdownMenuContent align="end" className="w-60">
                         {hasAiAction && (
                             <DropdownMenuItem
                                 onSelect={() => setAiDrawerOpen(true)}

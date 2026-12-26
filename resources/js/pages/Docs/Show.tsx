@@ -121,6 +121,18 @@ const COLLAB_SETTLE_DELAY = 1000;
 
 type BlockedState = { kind: 'locked' | 'denied' | 'validation' | 'error'; message?: string | null };
 
+/** The view of a table page is kept in the address, so a reload or a shared link opens the same one. */
+function shownDatabaseView(): number | null {
+    if (typeof window === 'undefined') return null;
+    return Number(new URLSearchParams(window.location.search).get('view')) || null;
+}
+
+function showDatabaseView(id: number) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('view', String(id));
+    window.history.replaceState(window.history.state, '', url);
+}
+
 function newAnchorId(): string {
     if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
     return `a-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -306,7 +318,8 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         page.view_props?.page_width === 'wide' ||
         page.view_props?.page_width === 'max'
             ? page.view_props.page_width
-            : page.view_props?.full_width === false
+            : // New pages are stored narrow; a data table starts wide until someone picks a width.
+              page.view_props?.full_width === false && contentType !== 'database'
               ? 'narrow'
               : 'max';
     const fullWidth = pageWidth === 'max';
@@ -2280,7 +2293,11 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                     <div className="mt-6" data-testid="doc-database-view">
                                         {databaseId ? (
                                             <InlineDatabaseView
+                                                key={databaseId}
+                                                asPage
                                                 databaseId={databaseId}
+                                                viewId={shownDatabaseView()}
+                                                onViewChange={showDatabaseView}
                                                 isEditable={effectiveEditable}
                                             />
                                         ) : (

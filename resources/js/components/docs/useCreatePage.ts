@@ -32,7 +32,9 @@ export function useCreatePage(space: DocsSpace) {
         if (options.templateInputs && Object.keys(options.templateInputs).length > 0) {
             body.template_inputs = options.templateInputs;
         }
-        if (options.title) body.title = options.title;
+        // The server only knows an English name for a new data table.
+        const title = options.title ?? (options.contentType === 'database' ? t('docs.database.defaultTitle') : null);
+        if (title) body.title = title;
         if (options.iconEmoji) body.icon_emoji = options.iconEmoji;
         if (options.contentJson) body.content_json = options.contentJson;
         if (options.contentType) body.content_type = options.contentType;

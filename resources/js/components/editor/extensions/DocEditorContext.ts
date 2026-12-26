@@ -23,3 +23,9 @@ export function useDocEditorContext(): DocEditorContextValue {
 
 /** Whether AI is set up here; an editor that is not told otherwise follows it. */
 export const AiEnabledContext = createContext(true);
+
+/**
+ * Whether the page is being edited. Blocks are not redrawn when an open page switches from viewing to
+ * editing, so one that looks different in each reads it from here. Null outside a page editor.
+ */
+export const EditableContext = createContext<boolean | null>(null);
