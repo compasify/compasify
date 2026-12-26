@@ -434,6 +434,11 @@ export interface ProjectFormDto {
     public_enabled: boolean;
     route_to_inbox: boolean;
     is_active: boolean;
+    allowed_email_domains?: string[];
+    blueprint_id?: number | null;
+    blueprint_launch_date_field?: string | null;
+    branding_config?: Record<string, unknown>;
+    branching_rules?: unknown[];
     confirmation_message: string | null;
     submission_count?: number;
     created_at: string;

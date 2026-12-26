@@ -97,10 +97,17 @@ export function FormRenderer({
                         );
                         return Boolean(custom && (channel !== 'public' || !isPeopleField(custom.field_type)));
                     }
+                    // Nothing to choose from yet, so asking would only show an empty question.
+                    if (!field.required && field.field_key === 'component_ids' && !metadata.components?.length) {
+                        return false;
+                    }
+                    if (!field.required && field.field_key === 'fix_version_ids' && !metadata.versions?.length) {
+                        return false;
+                    }
                     return channel !== 'public' || field.field_key !== 'assignee_id';
                 })
                 .sort((a, b) => a.order - b.order),
-        [fieldsConfig, channel, metadata.customFields],
+        [fieldsConfig, channel, metadata.customFields, metadata.components, metadata.versions],
     );
 
     const [values, setValues] = useState<Record<string, unknown>>(() => buildInitialValues(configurableFields));
@@ -602,8 +609,13 @@ export function FormRenderer({
 
             <form onSubmit={handleSubmit} className="space-y-4">
                 {visibleFields.map((field) => (
-                    <div key={field.id || field.field_key} className="space-y-1.5">
-                        <Label className="flex items-center gap-1 text-sm">
+                    <div
+                        key={field.id || field.field_key}
+                        role="group"
+                        aria-labelledby={`form-question-${field.field_key}`}
+                        className="space-y-1.5"
+                    >
+                        <Label id={`form-question-${field.field_key}`} className="flex items-center gap-1 text-sm">
                             <span>{field.label}</span>
                             {field.required && <span className="text-[var(--danger-fg)]">*</span>}
                         </Label>
