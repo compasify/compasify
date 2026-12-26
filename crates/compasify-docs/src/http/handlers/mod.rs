@@ -17,6 +17,7 @@ pub mod page_macros;
 pub mod page_openapi;
 pub mod page_public_links;
 pub mod page_spaces;
+pub mod page_spreadsheets;
 pub mod page_synced_blocks;
 pub mod page_template_content;
 pub mod page_tree;

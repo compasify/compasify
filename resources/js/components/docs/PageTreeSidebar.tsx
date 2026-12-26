@@ -23,6 +23,7 @@ import {
     Database,
     ExternalLink,
     EyeOff,
+    FileSpreadsheet,
     Folder,
     FolderInput,
     Home,
@@ -90,6 +91,7 @@ function canHaveChildren(node: PageTreeItem): boolean {
     return (
         node.content_type !== 'database' &&
         node.content_type !== 'whiteboard' &&
+        node.content_type !== 'spreadsheet' &&
         node.content_type !== 'smart_link' &&
         node.content_type !== 'blog_post'
     );
@@ -315,6 +317,12 @@ function TreeRow({
                                     >
                                         <Database className="h-3.5 w-3.5" />
                                         <DataTableMenuLabel />
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onSelect={() => onCreateChild(node.id, { contentType: 'spreadsheet' })}
+                                    >
+                                        <FileSpreadsheet className="h-3.5 w-3.5" />
+                                        <DataTableMenuLabel type="spreadsheet" />
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                         onSelect={() => onCreateChild(node.id, { contentType: 'whiteboard' })}
@@ -1064,6 +1072,12 @@ export function PageTreeSidebar({
                                     >
                                         <Database className="h-3.5 w-3.5" />
                                         <DataTableMenuLabel />
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onSelect={() => onCreatePage(null, { contentType: 'spreadsheet' })}
+                                    >
+                                        <FileSpreadsheet className="h-3.5 w-3.5" />
+                                        <DataTableMenuLabel type="spreadsheet" />
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                         onSelect={() => onCreatePage(null, { contentType: 'whiteboard' })}

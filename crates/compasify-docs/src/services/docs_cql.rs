@@ -1495,11 +1495,11 @@ impl<'a> CqlCompiler<'a> {
                     let norm = v.trim().to_ascii_lowercase();
                     if !matches!(
                         norm.as_str(),
-                        "page" | "blog_post" | "folder" | "database" | "smart_link" | "whiteboard"
+                        "page" | "blog_post" | "folder" | "database" | "smart_link" | "whiteboard" | "spreadsheet"
                     ) {
                         return Err(CqlError {
                             message: format!(
-                                "Invalid content type '{v}'. Expected 'page', 'blog_post', 'folder', 'database', or 'smart_link'."
+                                "Invalid content type '{v}'. Expected 'page', 'blog_post', 'folder', 'database', 'smart_link', 'whiteboard', or 'spreadsheet'."
                             ),
                             position,
                         }

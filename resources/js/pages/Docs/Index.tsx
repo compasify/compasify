@@ -3,6 +3,7 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     PenTool,
     Database,
+    FileSpreadsheet,
     Folder,
     type LucideIcon,
     PenLine,
@@ -252,6 +253,10 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                         <DropdownMenuItem onSelect={() => void createPage({ contentType: 'database' })}>
                             <Database className="h-3.5 w-3.5" />
                             <DataTableMenuLabel />
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => void createPage({ contentType: 'spreadsheet' })}>
+                            <FileSpreadsheet className="h-3.5 w-3.5" />
+                            <DataTableMenuLabel type="spreadsheet" />
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => void createPage({ contentType: 'whiteboard' })}>
                             <PenTool className="h-3.5 w-3.5" />

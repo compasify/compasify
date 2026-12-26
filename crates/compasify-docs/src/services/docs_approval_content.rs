@@ -1,5 +1,5 @@
 //! What reviewers are asked to read on a page. Pages written in the editor show their text; a
-//! whiteboard, a database and a Smart Link keep their content elsewhere, so it is laid out here as
+//! whiteboard, a spreadsheet, a database and a Smart Link keep their content elsewhere, so it is laid out here as
 //! a document that can be kept as the sent version, read, compared and fingerprinted.
 
 use std::collections::{HashMap, HashSet};
@@ -10,17 +10,22 @@ use serde_json::{Value, json};
 use crate::models::{
     Page, PageContentType, PageDatabase, PageDatabaseEntry, PageDatabasePolicy, PageVersion, PageVersionReason, User,
 };
+use crate::services::docs_spreadsheets;
 
 pub fn keeps_content_elsewhere(content_type: PageContentType) -> bool {
     matches!(
         content_type,
-        PageContentType::Whiteboard | PageContentType::Database | PageContentType::SmartLink
+        PageContentType::Whiteboard
+            | PageContentType::Database
+            | PageContentType::SmartLink
+            | PageContentType::Spreadsheet
     )
 }
 
 pub async fn reviewed_document(page: &Page) -> laravel::Result<Value> {
     Ok(match page.content_type {
         PageContentType::Whiteboard => whiteboard(page),
+        PageContentType::Spreadsheet => spreadsheet(page).await?,
         PageContentType::SmartLink => smart_link(page),
         PageContentType::Database => database(page).await?,
         PageContentType::Page | PageContentType::BlogPost | PageContentType::Folder => page.content_json.clone(),
@@ -118,6 +123,29 @@ fn whiteboard(page: &Page) -> Value {
         })
         .collect();
     document(content)
+}
+
+/// A paragraph for every row that says something, with the address, value and formula of its cells.
+async fn spreadsheet(page: &Page) -> laravel::Result<Value> {
+    let found = docs_spreadsheets::of_page(page).await?;
+    let mut content = Vec::new();
+    for sheet in found
+        .iter()
+        .flat_map(|found| docs_spreadsheets::sheets(&found.workbook))
+    {
+        content.push(json!({ "type": "heading", "attrs": { "level": 2 }, "content": [text(sheet.name)] }));
+        for row in sheet.cells.chunk_by(|a, b| a.row == b.row) {
+            let cells: Vec<String> = row
+                .iter()
+                .map(|cell| match cell.formula {
+                    Some(formula) => format!("{}: {} ({formula})", cell.address(), cell.text),
+                    None => format!("{}: {}", cell.address(), cell.text),
+                })
+                .collect();
+            content.push(paragraph(&cells.join("\n")));
+        }
+    }
+    Ok(document(content))
 }
 
 fn smart_link(page: &Page) -> Value {

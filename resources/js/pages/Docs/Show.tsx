@@ -53,6 +53,7 @@ import { applyAiRewrite } from '@/components/editor/EditorAssistControls';
 import { FreshnessBanner } from '@/components/docs/FreshnessBanner';
 import { MeetingNotesDialog } from '@/components/docs/MeetingNotesDialog';
 import { PageIssueDraftsDialog } from '@/components/docs/PageIssueDraftsDialog';
+import { DocsSpreadsheet } from '@/components/docs/DocsSpreadsheet';
 import { DocsWhiteboard } from '@/components/docs/DocsWhiteboard';
 import { SidePagePane } from '@/components/docs/SidePagePane';
 import { DocumentEditor, type DocumentEditorSelection } from '@/components/editor/DocumentEditor';
@@ -204,7 +205,9 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [watchBusy, setWatchBusy] = useState(false);
     const [orgLabels, setOrgLabels] = useState(docs.orgLabels);
 
-    const [paneTab, setPaneTabState] = useState<PaneTab>(docs.page.content_type === 'whiteboard' ? 'info' : 'outline');
+    const [paneTab, setPaneTabState] = useState<PaneTab>(
+        docs.page.content_type === 'whiteboard' || docs.page.content_type === 'spreadsheet' ? 'info' : 'outline',
+    );
     const [paneOpen, setPaneOpen] = useState(Boolean(docs.page.view_props?.show_outline));
     const [commentsOpen, setCommentsOpen] = useState(false);
     const [pendingAnchor, setPendingAnchor] = useState<PendingAnchor | null>(null);
@@ -1722,6 +1725,8 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const pendingPublish = approval?.publish && !approval.publish.published_at ? approval.publish : null;
     const databaseId = typeof page.properties?.database_id === 'number' ? page.properties.database_id : null;
     const isWhiteboard = contentType === 'whiteboard';
+    /** The content takes the whole page and scrolls by itself. */
+    const fillsPage = isWhiteboard || contentType === 'spreadsheet';
     const smartLinkUrl = typeof page.properties?.external_url === 'string' ? page.properties.external_url : '';
 
     // A whiteboard fills the page, so the header floats on it.
@@ -1766,13 +1771,13 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 setNamedVersionForm({ name: '', note: '', notifyWatchers: true });
                 setNamedVersionOpen(true);
             }}
-            collabStatus={collabStatus}
+            collabStatus={contentType === 'spreadsheet' ? undefined : collabStatus}
             editorMode={editorMode}
             pendingSuggestionsCount={suggestions.length}
             changeRequestCount={changeRequestCount}
             isGuest={isGuest}
             floating={isWhiteboard}
-            onTitleChange={isWhiteboard && effectiveEditable ? handleTitleChange : undefined}
+            onTitleChange={fillsPage && effectiveEditable ? handleTitleChange : undefined}
             onOpenComments={() => setCommentsOpen(true)}
             onMove={() => setMoveOpen(true)}
             onDuplicate={() => {
@@ -1845,11 +1850,11 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                         )}
 
                         <div
-                            className={`min-h-0 flex-1 overflow-y-auto scrollbar-thin max-sm:has-[[data-testid=doc-editor-toolbar]]:pb-14 ${isWhiteboard ? 'flex flex-col' : ''}`}
+                            className={`min-h-0 flex-1 overflow-y-auto scrollbar-thin max-sm:has-[[data-testid=doc-editor-toolbar]]:pb-14 ${fillsPage ? 'flex flex-col' : ''}`}
                         >
                             <div
                                 className={
-                                    isWhiteboard ? 'space-y-2 px-3 py-2 empty:hidden' : `${contentWidth} space-y-2 pt-2`
+                                    fillsPage ? 'space-y-2 px-3 py-2 empty:hidden' : `${contentWidth} space-y-2 pt-2`
                                 }
                                 data-print-hidden
                             >
@@ -2161,7 +2166,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                 )}
                             </div>
 
-                            {!isWhiteboard && (
+                            {!fillsPage && (
                                 <PageBannerTitle
                                     pageId={page.id}
                                     title={title}
@@ -2240,7 +2245,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             )}
 
                             <div
-                                className={`${isWhiteboard ? 'flex min-h-[420px] w-full flex-1 flex-col' : `${contentWidth} pb-24`} ${
+                                className={`${fillsPage ? 'flex min-h-[420px] w-full flex-1 flex-col' : `${contentWidth} pb-24`} ${
                                     compactDensity
                                         ? 'text-[13.5px] leading-snug [&_.doc-prose]:text-[13.5px] [&_.doc-prose]:leading-relaxed'
                                         : ''
@@ -2324,6 +2329,15 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                         editable={effectiveCanEdit}
                                         project={docs.project ?? null}
                                         onSaved={(saved) => setPage((prev) => ({ ...prev, ...saved.page }))}
+                                    />
+                                ) : contentType === 'spreadsheet' ? (
+                                    <DocsSpreadsheet
+                                        key={page.id}
+                                        pageId={page.id}
+                                        title={title}
+                                        editable={effectiveCanEdit}
+                                        onSaved={(saved) => setPage((prev) => ({ ...prev, ...saved }))}
+                                        onStatusChange={setSyncStatus}
                                     />
                                 ) : contentType === 'smart_link' ? (
                                     <SmartLinkView
@@ -2469,7 +2483,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                 )}
                             </div>
                         </div>
-                        {!focusMode && !isWhiteboard && (
+                        {!focusMode && !fillsPage && (
                             <PageFloatingControls
                                 paneOpen={paneOpen}
                                 paneTab={paneTab}

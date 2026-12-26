@@ -19,6 +19,7 @@ pub mod docs_notifications;
 pub mod docs_permissions;
 pub mod docs_publishing;
 pub mod docs_spaces;
+pub mod docs_spreadsheets;
 pub mod docs_template_locale;
 pub mod docs_templates;
 pub mod page_ai;

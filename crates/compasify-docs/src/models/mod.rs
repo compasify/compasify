@@ -5,6 +5,7 @@ mod page_embedding;
 mod page_governance;
 mod page_import;
 mod page_space;
+mod page_spreadsheet;
 mod page_synced_block;
 mod space_git_sync;
 
@@ -42,5 +43,6 @@ pub use page_space::{
     PageSpacePolicy, PublicLinkRateLimit, SpaceGuestMembership, SpaceGuestMembershipFactory, SpaceGuestRole,
     SpacePermission, SpacePermissionFactory, SpacePermissionSubjectType,
 };
+pub use page_spreadsheet::PageSpreadsheet;
 pub use page_synced_block::*;
 pub use space_git_sync::*;

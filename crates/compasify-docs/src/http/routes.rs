@@ -8,7 +8,7 @@ use laravel::time::ToSpan;
 use crate::http::handlers::{
     page_ai, page_analytics, page_approval_reviewers, page_approvals, page_assets, page_change_requests, page_collab,
     page_comments, page_database_rows, page_databases, page_exports, page_freshness, page_imports, page_labels,
-    page_macros, page_openapi, page_public_links, page_spaces, page_synced_blocks, page_template_content, page_tree,
+    page_macros, page_openapi, page_public_links, page_spaces, page_spreadsheets, page_synced_blocks, page_template_content, page_tree,
     page_versions, page_watchers, pages, space_approval_flow, space_git_sync, space_guests, workspace_trash,
 };
 
@@ -114,6 +114,10 @@ pub fn authenticated(route: &mut Router) {
         "/docs/{page}/inline-tasks/{task_key}/toggle",
         page_macros::toggle_inline_task,
     );
+    route.get("/docs/{page}/spreadsheet", page_spreadsheets::show);
+    route
+        .patch("/docs/{page}/spreadsheet", page_spreadsheets::update)
+        .middleware(LimitBody::bytes(20 * 1024 * 1024));
     route.get("/docs/{page}/versions", page_versions::index);
     route.post("/docs/{page}/versions", page_versions::store);
     route.get("/docs/{page}/versions/diff", page_versions::diff);

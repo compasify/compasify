@@ -116,8 +116,8 @@ export function cleanElements(raw: unknown[], keepIssues: boolean): WhiteboardEl
     });
 }
 
-/** Splits comma, semicolon or tab separated text, with quoted cells, into rows. */
-export function parseTable(source: string): string[][] {
+/** Splits comma, semicolon or tab separated text, with quoted cells, into rows. Empty rows go unless `keepEmpty`. */
+export function parseTable(source: string, keepEmpty = false): string[][] {
     const text = source.replace(/^\uFEFF/, '');
     const firstLine = text.slice(0, text.search(/\r?\n|$/));
     const count = (mark: string) => firstLine.split(mark).length;
@@ -147,7 +147,7 @@ export function parseTable(source: string): string[][] {
         } else if (char !== '\r') cell += char;
     }
     endCell();
-    return rows.filter((row) => row.some(Boolean));
+    return keepEmpty ? rows : rows.filter((row) => row.some(Boolean));
 }
 
 /** A note for every row, laid out as a grid. A table with a "text" column gives only that column. */

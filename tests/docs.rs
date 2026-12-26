@@ -57,6 +57,8 @@ mod public_links_and_guests;
 mod semantic_ai_rag;
 #[path = "docs/spaces_and_permissions.rs"]
 mod spaces_and_permissions;
+#[path = "docs/spreadsheets.rs"]
+mod spreadsheets;
 #[path = "docs/version_diff_and_trash.rs"]
 mod version_diff_and_trash;
 #[path = "docs/vietnamese_cql_search.rs"]

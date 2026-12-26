@@ -6,6 +6,7 @@ const VI: Record<string, string> = {
     'This comment no longer exists.': 'Bình luận này không còn nữa.',
     'A vote is already running on this whiteboard.': 'Bảng trắng này đang có một cuộc bỏ phiếu.',
     'This vote has ended.': 'Cuộc bỏ phiếu này đã kết thúc.',
+    'This page is not a spreadsheet.': 'Trang này không phải bảng tính.',
     'This item is no longer on the whiteboard.': 'Mục này không còn trên bảng trắng.',
     'You have no votes left.': 'Bạn đã dùng hết phiếu.',
     'End private mode before restoring a version.': 'Hãy tắt chế độ riêng tư trước khi khôi phục phiên bản.',
