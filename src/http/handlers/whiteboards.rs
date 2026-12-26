@@ -2,8 +2,7 @@ use std::collections::HashSet;
 
 use laravel::db;
 use laravel::http::{Created, Response, StatusCode};
-use laravel::inertia::{self, props};
-use laravel::model::{create, update};
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde_json::{Value, json};
@@ -14,7 +13,7 @@ use crate::http::handlers::whiteboard_rooms::{
     announce, incoming_elements, keep_version, room_payload, visible_elements,
 };
 use crate::models::{
-    Issue, IssueType, Page, PageContentType, PagePolicy, Project, ProjectPolicy, User, Whiteboard, WhiteboardRoom,
+    Issue, IssueType, Page, PageContentType, PagePolicy, Project, ProjectPolicy, User, WhiteboardRoom,
 };
 use crate::services::docs;
 use crate::services::issue_security::IssueSecurityService;
@@ -22,31 +21,6 @@ use crate::services::permissions::PermissionService;
 use crate::services::tiptap;
 
 const MAX_ELEMENTS: usize = 2000;
-
-#[laravel::query]
-pub struct WhiteboardIndexQuery {
-    pub board: Option<u64>,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct StoreWhiteboardInput {
-    #[validate(required, max_length(160))]
-    pub title: String,
-    #[serde(default)]
-    pub elements_json: Value,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct UpdateWhiteboardInput {
-    #[validate(max_length(160))]
-    pub title: Option<String>,
-    #[serde(default)]
-    pub elements_json: Value,
-    /// The version the elements were edited from; a save over a newer one is refused.
-    pub version: Option<i32>,
-}
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -62,7 +36,7 @@ pub struct StickyToIssueInput {
     pub sticky_id: String,
     #[validate(required, max_length(255))]
     pub text: String,
-    /// Where to create the issue; a project's own board always uses that project.
+    /// Where to create the issue, for a page that belongs to no project.
     pub project_id: Option<u64>,
 }
 
@@ -82,103 +56,70 @@ fn checked_elements(elements: Value) -> laravel::Result<Value> {
     Ok(elements)
 }
 
-/// A whiteboard of a project or of a docs page. Both behave the same; they differ in where the items
-/// are kept and in who may see and change them.
-pub(super) enum Board {
-    Project(Whiteboard),
-    Page(Page),
-}
+/// A docs page as a whiteboard. Its items are kept in the page's properties.
+pub(super) struct Board(pub(super) Page);
 
 impl Board {
     pub(super) fn organization_id(&self) -> u64 {
-        match self {
-            Self::Project(board) => board.organization_id,
-            Self::Page(page) => page.organization_id,
-        }
+        self.0.organization_id
     }
 
     fn title(&self) -> &str {
-        match self {
-            Self::Project(board) => &board.title,
-            Self::Page(page) => &page.title,
-        }
+        &self.0.title
     }
 
     pub(super) fn elements(&self) -> &[Value] {
-        let elements = match self {
-            Self::Project(board) => Some(&board.elements_json),
-            Self::Page(page) => page.properties.get("whiteboard"),
-        };
-        elements.and_then(Value::as_array).map_or(&[], Vec::as_slice)
+        self.0
+            .properties
+            .get("whiteboard")
+            .and_then(Value::as_array)
+            .map_or(&[], Vec::as_slice)
     }
 
     pub(super) fn version(&self) -> i32 {
-        match self {
-            Self::Project(board) => board.version,
-            Self::Page(page) => page
-                .properties
-                .get("whiteboard_version")
-                .and_then(Value::as_i64)
-                .map_or(1, |version| version as i32),
-        }
+        self.0
+            .properties
+            .get("whiteboard_version")
+            .and_then(Value::as_i64)
+            .map_or(1, |version| version as i32)
     }
 
     async fn locked(&self) -> laravel::Result<Self> {
-        Ok(match self {
-            Self::Project(board) => Self::Project(
-                Whiteboard::query()
-                    .filter(Whiteboard::id.eq(board.id))
-                    .lock_for_update()
-                    .first()
-                    .await?
-                    .or_abort(404)?,
-            ),
-            Self::Page(page) => Self::Page(
-                Page::query()
-                    .filter(Page::id.eq(page.id))
-                    .lock_for_update()
-                    .first()
-                    .await?
-                    .or_abort(404)?,
-            ),
-        })
+        Ok(Self(
+            Page::query()
+                .filter(Page::id.eq(self.0.id))
+                .lock_for_update()
+                .first()
+                .await?
+                .or_abort(404)?,
+        ))
     }
 
     async fn store(&mut self, elements: Value, user: &User) -> laravel::Result<()> {
         let version = self.version() + 1;
-        match self {
-            Self::Project(board) => {
-                update!(board {
-                    elements_json: elements,
-                    version
-                })
-                .await?;
-            }
-            Self::Page(page) => {
-                // Kept as page text so search and Ask AI find what the board says.
-                let text = elements
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|el| el["type"] != "stamp")
-                    .map(docs::whiteboard_text)
-                    .filter(|text| !text.trim().is_empty())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let mut properties = page.properties.clone();
-                if !properties.is_object() {
-                    properties = json!({});
-                }
-                properties["whiteboard"] = elements;
-                properties["whiteboard_version"] = json!(version);
-                update!(page {
-                    properties,
-                    content_stripped: Some(text),
-                    updated_by_id: Some(user.id),
-                })
-                .await?;
-            }
+        let page = &mut self.0;
+        // Kept as page text so search and Ask AI find what the board says.
+        let text = elements
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|el| el["type"] != "stamp")
+            .map(docs::whiteboard_text)
+            .filter(|text| !text.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut properties = page.properties.clone();
+        if !properties.is_object() {
+            properties = json!({});
         }
+        properties["whiteboard"] = elements;
+        properties["whiteboard_version"] = json!(version);
+        update!(page {
+            properties,
+            content_stripped: Some(text),
+            updated_by_id: Some(user.id),
+        })
+        .await?;
         Ok(())
     }
 
@@ -222,8 +163,8 @@ impl Board {
             Ok((board, true, rewritten))
         })
         .await?;
-        if rewritten && let Self::Page(page) = &mut board {
-            docs::on_page_content_or_title_changed(page, user.id).await?;
+        if rewritten {
+            docs::on_page_content_or_title_changed(&mut board.0, user.id).await?;
         }
         Ok((board, accepted))
     }
@@ -323,24 +264,21 @@ impl Board {
                 })
             })
             .collect();
-        let mut payload = json!({
+        Ok(json!({
             "whiteboard": {
-                "id": match self { Self::Project(board) => board.id, Self::Page(page) => page.id },
+                "id": self.0.id,
                 "title": self.title(),
                 "version": self.version(),
                 "elements_json": elements,
             },
             "issues": issues,
             "room": room_payload(&room, self, user, rights).await?,
-        });
-        if let Self::Page(page) = self {
-            payload["page"] = json!({
-                "approval_status": page.approval_status,
-                "edited_after_approval": page.edited_after_approval,
-                "updated_at": page.updated_at,
-            });
-        }
-        Ok(payload)
+            "page": {
+                "approval_status": self.0.approval_status,
+                "edited_after_approval": self.0.edited_after_approval,
+                "updated_at": self.0.updated_at,
+            },
+        }))
     }
 
     /// Replaces the items, unless they were edited from an older version than the stored one.
@@ -415,9 +353,7 @@ impl Board {
             automation_depth: 0,
         })
         .await?;
-        if let Self::Page(page) = self {
-            log_page_issue(page, &issue, user).await?;
-        }
+        log_page_issue(&self.0, &issue, user).await?;
 
         let (board, _) = self
             .edit(user, |board, _| {
@@ -438,13 +374,8 @@ impl Board {
 
 /// Whether this person may open the board a room belongs to.
 pub async fn can_view_room(user: &User, room: &WhiteboardRoom) -> laravel::Result<bool> {
-    Ok(match Board::of_room(room).await? {
-        Board::Project(board) => {
-            let project = Project::find_or_fail(board.project_id).await?;
-            user.can(ProjectPolicy::browse, &project).await?
-        }
-        Board::Page(page) => !page.is_deleted() && user.can(PagePolicy::view, &page).await?,
-    })
+    let Board(page) = Board::of_room(room).await?;
+    Ok(!page.is_deleted() && user.can(PagePolicy::view, &page).await?)
 }
 
 /// The page as a board, once its content type is known to be one.
@@ -452,138 +383,15 @@ fn page_board(page: Page) -> laravel::Result<Board> {
     if page.content_type != PageContentType::Whiteboard {
         invalid!(whiteboard => "This page is not a whiteboard.");
     }
-    Ok(Board::Page(page))
+    Ok(Board(page))
 }
 
-/// Whoever made the board, and project administrators, may delete it.
-async fn can_delete(user: &User, project: &Project, board: &Whiteboard) -> laravel::Result<bool> {
-    Ok(user.can(ProjectPolicy::edit_issues, project).await?
-        && (board.created_by == Some(user.id) || user.can(ProjectPolicy::administer, project).await?))
-}
-
-pub async fn index(
-    Authenticated(user): Authenticated<User>,
-    project: Project,
-    Query(query): Query<WhiteboardIndexQuery>,
-) -> laravel::Result<Response> {
-    user.authorize(ProjectPolicy::browse, &project).await?;
-    let boards = Whiteboard::query()
-        .filter(Whiteboard::project_id.eq(project.id))
-        .order_by(Whiteboard::updated_at.desc())
-        .get()
-        .await?;
-    let can_edit = user.can(ProjectPolicy::edit_issues, &project).await?;
-    let can_create_issues = user.can(ProjectPolicy::create_issues, &project).await?;
-
-    let mut list = Vec::with_capacity(boards.len());
-    for board in &boards {
-        list.push(json!({
-            "id": board.id,
-            "title": board.title,
-            "updated_at": board.updated_at,
-            "can_delete": can_delete(&user, &project, board).await?,
-        }));
-    }
-    let open = query
-        .board
-        .and_then(|id| boards.iter().find(|b| b.id == id))
-        .or(boards.first());
-    let board = match open {
-        Some(board) => Some(Board::Project(board.clone()).payload(&user).await?),
-        None => None,
-    };
-
-    Ok(inertia::render(
-        "Projects/Whiteboard",
-        props! {
-            "project" => project,
-            "whiteboards" => list,
-            "board" => board,
-            "canEdit" => can_edit,
-            "canCreateIssues" => can_create_issues,
-        },
-    )
-    .into_response())
-}
-
-pub async fn show(Authenticated(user): Authenticated<User>, whiteboard: Whiteboard) -> laravel::Result<Json<Value>> {
-    let project = Project::find_or_fail(whiteboard.project_id).await?;
-    user.authorize(ProjectPolicy::browse, &project).await?;
-    Ok(Json(Board::Project(whiteboard).payload(&user).await?))
-}
-
-pub async fn store(
-    Authenticated(user): Authenticated<User>,
-    project: Project,
-    Valid(input): Valid<StoreWhiteboardInput>,
-) -> laravel::Result<Created<Value>> {
-    user.authorize(ProjectPolicy::edit_issues, &project).await?;
-    let elements = match input.elements_json {
-        Value::Null => json!([]),
-        elements => checked_elements(elements)?,
-    };
-    let board = create!(Whiteboard {
-        organization_id: project.organization_id,
-        project_id: project.id,
-        title: input.title.trim(),
-        elements_json: elements,
-        viewport_json: json!({}),
-        version: 1,
-        created_by: Some(user.id),
-    })
-    .await?;
-    Ok(Created(json!({ "whiteboard": board })))
-}
-
-pub async fn update(
-    Authenticated(user): Authenticated<User>,
-    mut whiteboard: Whiteboard,
-    Valid(input): Valid<UpdateWhiteboardInput>,
-) -> laravel::Result<Response> {
-    let project = Project::find_or_fail(whiteboard.project_id).await?;
-    user.authorize(ProjectPolicy::edit_issues, &project).await?;
-    if let Some(title) = input.title.as_deref().map(str::trim) {
-        if title.is_empty() {
-            invalid!(title => "Title is required.");
-        }
-        update!(whiteboard { title }).await?;
-    }
-    let board = Board::Project(whiteboard);
-    if input.elements_json.is_array() {
-        return board.save_response(input.elements_json, input.version, &user).await;
-    }
-    Ok(Json(board.payload(&user).await?).into_response())
-}
-
-pub async fn destroy(Authenticated(user): Authenticated<User>, whiteboard: Whiteboard) -> laravel::Result<Json<Value>> {
-    let project = Project::find_or_fail(whiteboard.project_id).await?;
-    user.authorize(ProjectPolicy::browse, &project).await?;
-    if !can_delete(&user, &project, &whiteboard).await? {
-        return Err(laravel::abort_with(
-            403,
-            "Only the person who created this whiteboard or a project administrator can delete it.",
-        ));
-    }
-    whiteboard.delete().await?;
-    Ok(Json(json!({ "deleted": true })))
-}
-
-pub async fn sticky_to_issue(
-    Authenticated(user): Authenticated<User>,
-    whiteboard: Whiteboard,
-    Valid(input): Valid<StickyToIssueInput>,
-) -> laravel::Result<Created<Value>> {
-    let project = Project::find_or_fail(whiteboard.project_id).await?;
-    user.authorize(ProjectPolicy::edit_issues, &project).await?;
-    Board::Project(whiteboard).note_to_issue(&user, project, input).await
-}
-
-pub async fn show_page(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Json<Value>> {
+pub async fn show(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Json<Value>> {
     user.authorize(PagePolicy::view, &page).await?;
     Ok(Json(page_board(page)?.payload(&user).await?))
 }
 
-pub async fn update_page(
+pub async fn update(
     Authenticated(user): Authenticated<User>,
     page: Page,
     Valid(input): Valid<UpdatePageBoardInput>,
@@ -594,7 +402,7 @@ pub async fn update_page(
         .await
 }
 
-pub async fn page_sticky_to_issue(
+pub async fn sticky_to_issue(
     Authenticated(user): Authenticated<User>,
     page: Page,
     Valid(input): Valid<StickyToIssueInput>,

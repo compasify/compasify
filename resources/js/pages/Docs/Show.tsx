@@ -192,7 +192,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [watchBusy, setWatchBusy] = useState(false);
     const [orgLabels, setOrgLabels] = useState(docs.orgLabels);
 
-    const [paneTab, setPaneTabState] = useState<PaneTab>('outline');
+    const [paneTab, setPaneTabState] = useState<PaneTab>(docs.page.content_type === 'whiteboard' ? 'info' : 'outline');
     const [paneOpen, setPaneOpen] = useState(Boolean(docs.page.view_props?.show_outline));
     const [commentsOpen, setCommentsOpen] = useState(false);
     const [pendingAnchor, setPendingAnchor] = useState<PendingAnchor | null>(null);
@@ -1418,7 +1418,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const watchIncludeSubpages = Boolean(currentWatcher?.include_subpages);
 
     const openComments = comments.filter((c) => !c.parent_comment_id && !c.resolved_at).length;
-    const isWide = contentType === 'whiteboard' || pageWidth === 'max' || viewMode === 'split' || focusMode;
+    const isWide = pageWidth === 'max' || viewMode === 'split' || focusMode;
     const contentWidth = isWide
         ? 'max-w-none px-4 sm:px-8'
         : pageWidth === 'wide'
@@ -1703,6 +1703,93 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const isWhiteboard = contentType === 'whiteboard';
     const smartLinkUrl = typeof page.properties?.external_url === 'string' ? page.properties.external_url : '';
 
+    // A whiteboard fills the page, so the header floats on it.
+    const header = (
+        <PageHeader
+            space={space}
+            page={page}
+            tree={tree}
+            title={title}
+            syncStatus={visibleSyncStatus}
+            currentUserId={currentUserId}
+            permissions={permissions}
+            commentCount={openComments}
+            paneOpen={paneOpen}
+            fullWidth={fullWidth}
+            viewMode={viewMode}
+            focusMode={focusMode}
+            watchers={watchers}
+            isWatching={isWatching}
+            watchIncludeSubpages={watchIncludeSubpages}
+            isMuted={muted}
+            watchBusy={watchBusy}
+            onViewModeChange={isRichDoc ? handleViewModeChange : undefined}
+            onToggleFocusMode={() => setFocusMode((prev) => !prev)}
+            onTogglePane={togglePane}
+            onToggleFavorite={() => void toggleFavorite()}
+            onToggleLock={() => void toggleLock()}
+            onShare={() => setShareOpen(true)}
+            onOpenApprovals={() => setApprovalsOpen(true)}
+            onOpenChangeRequests={() => setChangeRequestsOpen(true)}
+            onOpenAiAssistant={!isGuest && docs.aiEnabled !== false ? () => setAiDrawerOpen(true) : undefined}
+            publishBusy={publishBusy}
+            publishNeedsApproval={publishNeedsApproval && !latestApproved}
+            isEditing={isEditing}
+            canSuggest={canSuggest}
+            onEnterEdit={isRichDoc && effectiveCanEdit ? enterEditMode : undefined}
+            onEditorModeChange={
+                isRichDoc && (effectiveCanEdit || canSuggest) ? (mode) => void handleEditorModeChange(mode) : undefined
+            }
+            onPublishUpdate={(notify) => void handlePublishUpdate(notify)}
+            onOpenNamedVersion={() => {
+                setNamedVersionForm({ name: '', note: '', notifyWatchers: true });
+                setNamedVersionOpen(true);
+            }}
+            collabStatus={collabStatus}
+            editorMode={editorMode}
+            pendingSuggestionsCount={suggestions.length}
+            changeRequestCount={changeRequestCount}
+            isGuest={isGuest}
+            floating={isWhiteboard}
+            onTitleChange={isWhiteboard && effectiveEditable ? handleTitleChange : undefined}
+            onOpenComments={() => setCommentsOpen(true)}
+            onMove={() => setMoveOpen(true)}
+            onDuplicate={() => {
+                setDuplicateTitle(t('docs.conflict.copyTitle', { title: title || t('docs.untitled') }));
+                setDuplicateSubpages(false);
+                setDuplicateOpen(true);
+            }}
+            onWatchChange={(watching, includeSubpages) => void handleWatchChange(watching, includeSubpages)}
+            onToggleMute={() => void handleToggleMute()}
+            onToggleArchive={() => void toggleArchive()}
+            onDelete={() => setDeleteOpen(true)}
+            onSaveTemplate={() => {
+                setTemplateForm({ name: title, description: '', category: '' });
+                setTemplateOpen(true);
+            }}
+            onExport={() => setExportOpen(true)}
+            onOpenSideBySide={() => setSidePane({ pageId: null })}
+            onMeetingNotes={
+                effectiveCanEdit && docs.aiEnabled && viewMode === 'rich' ? () => setMeetingOpen(true) : undefined
+            }
+            onIssueDrafts={
+                effectiveCanEdit && docs.aiEnabled && viewMode === 'rich' ? () => setIssueDraftsOpen(true) : undefined
+            }
+            onToggleFullWidth={() => {
+                const nextWidth: PageWidthMode = fullWidth ? 'narrow' : 'max';
+                void patchMeta({
+                    view_props: {
+                        ...page.view_props,
+                        page_width: nextWidth,
+                        full_width: nextWidth === 'max',
+                    },
+                });
+            }}
+            onCopyLink={() => void copyLink()}
+            onCopyMarkdown={() => void handleCopyMarkdown()}
+        />
+    );
+
     return (
         <DocsLayout
             space={space}
@@ -1724,97 +1811,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                         className="doc-print-root relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
                         data-testid="doc-show"
                     >
-                        <PageHeader
-                            space={space}
-                            page={page}
-                            tree={tree}
-                            title={title}
-                            syncStatus={visibleSyncStatus}
-                            currentUserId={currentUserId}
-                            permissions={permissions}
-                            commentCount={openComments}
-                            paneOpen={paneOpen}
-                            fullWidth={fullWidth}
-                            viewMode={viewMode}
-                            focusMode={focusMode}
-                            watchers={watchers}
-                            isWatching={isWatching}
-                            watchIncludeSubpages={watchIncludeSubpages}
-                            isMuted={muted}
-                            watchBusy={watchBusy}
-                            onViewModeChange={handleViewModeChange}
-                            onToggleFocusMode={() => setFocusMode((prev) => !prev)}
-                            onTogglePane={togglePane}
-                            onToggleFavorite={() => void toggleFavorite()}
-                            onToggleLock={() => void toggleLock()}
-                            onShare={() => setShareOpen(true)}
-                            onOpenApprovals={() => setApprovalsOpen(true)}
-                            onOpenChangeRequests={() => setChangeRequestsOpen(true)}
-                            onOpenAiAssistant={
-                                !isGuest && docs.aiEnabled !== false ? () => setAiDrawerOpen(true) : undefined
-                            }
-                            publishBusy={publishBusy}
-                            publishNeedsApproval={publishNeedsApproval && !latestApproved}
-                            isEditing={isEditing}
-                            canSuggest={canSuggest}
-                            onEnterEdit={isRichDoc && effectiveCanEdit ? enterEditMode : undefined}
-                            onEditorModeChange={
-                                isRichDoc && (effectiveCanEdit || canSuggest)
-                                    ? (mode) => void handleEditorModeChange(mode)
-                                    : undefined
-                            }
-                            onPublishUpdate={(notify) => void handlePublishUpdate(notify)}
-                            onOpenNamedVersion={() => {
-                                setNamedVersionForm({ name: '', note: '', notifyWatchers: true });
-                                setNamedVersionOpen(true);
-                            }}
-                            collabStatus={collabStatus}
-                            editorMode={editorMode}
-                            pendingSuggestionsCount={suggestions.length}
-                            changeRequestCount={changeRequestCount}
-                            isGuest={isGuest}
-                            onOpenComments={() => setCommentsOpen(true)}
-                            onMove={() => setMoveOpen(true)}
-                            onDuplicate={() => {
-                                setDuplicateTitle(t('docs.conflict.copyTitle', { title: title || t('docs.untitled') }));
-                                setDuplicateSubpages(false);
-                                setDuplicateOpen(true);
-                            }}
-                            onWatchChange={(watching, includeSubpages) =>
-                                void handleWatchChange(watching, includeSubpages)
-                            }
-                            onToggleMute={() => void handleToggleMute()}
-                            onToggleArchive={() => void toggleArchive()}
-                            onDelete={() => setDeleteOpen(true)}
-                            onSaveTemplate={() => {
-                                setTemplateForm({ name: title, description: '', category: '' });
-                                setTemplateOpen(true);
-                            }}
-                            onExport={() => setExportOpen(true)}
-                            onOpenSideBySide={() => setSidePane({ pageId: null })}
-                            onMeetingNotes={
-                                effectiveCanEdit && docs.aiEnabled && viewMode === 'rich'
-                                    ? () => setMeetingOpen(true)
-                                    : undefined
-                            }
-                            onIssueDrafts={
-                                effectiveCanEdit && docs.aiEnabled && viewMode === 'rich'
-                                    ? () => setIssueDraftsOpen(true)
-                                    : undefined
-                            }
-                            onToggleFullWidth={() => {
-                                const nextWidth: PageWidthMode = fullWidth ? 'narrow' : 'max';
-                                void patchMeta({
-                                    view_props: {
-                                        ...page.view_props,
-                                        page_width: nextWidth,
-                                        full_width: nextWidth === 'max',
-                                    },
-                                });
-                            }}
-                            onCopyLink={() => void copyLink()}
-                            onCopyMarkdown={() => void handleCopyMarkdown()}
-                        />
+                        {!isWhiteboard && header}
 
                         {isRichDoc && effectiveEditable && viewMode !== 'source' && toolbarPinned && (
                             <div
@@ -1828,7 +1825,12 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                         <div
                             className={`min-h-0 flex-1 overflow-y-auto scrollbar-thin max-sm:has-[[data-testid=doc-editor-toolbar]]:pb-14 ${isWhiteboard ? 'flex flex-col' : ''}`}
                         >
-                            <div className={`${contentWidth} space-y-2 pt-2`} data-print-hidden>
+                            <div
+                                className={
+                                    isWhiteboard ? 'space-y-2 px-3 py-2 empty:hidden' : `${contentWidth} space-y-2 pt-2`
+                                }
+                                data-print-hidden
+                            >
                                 {conflict && (
                                     <div
                                         className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--danger-fg)]/40 bg-[var(--danger-bg)] px-3 py-2 text-sm text-[var(--danger-fg)]"
@@ -2137,84 +2139,86 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                 )}
                             </div>
 
-                            <PageBannerTitle
-                                pageId={page.id}
-                                title={title}
-                                iconEmoji={page.icon_emoji}
-                                coverColor={page.cover_color}
-                                coverImageUrl={page.view_props?.cover_image_url ?? null}
-                                coverWidth={page.view_props?.cover_width ?? 'full'}
-                                coverPosition={page.view_props?.cover_position ?? 50}
-                                editable={effectiveEditable}
-                                contentWidthClass={contentWidth}
-                                titleAlign={titleAlign}
-                                pageWidth={pageWidth}
-                                bannerStatus={bannerStatus}
-                                compactDensity={compactDensity}
-                                owner={page.owner}
-                                updatedAt={page.updated_at}
-                                readingTimeSeconds={stats.reading_time_seconds}
-                                analyticsUrl={!isGuest ? docsAnalyticsUrl(space) : null}
-                                onTitleChange={handleTitleChange}
-                                onIconChange={(emoji) => void patchMeta({ icon_emoji: emoji })}
-                                onCoverChange={(color) =>
-                                    void patchMeta({
-                                        cover_color: color,
-                                        view_props: { ...page.view_props, cover_image_url: null },
-                                    })
-                                }
-                                onCoverImageChange={(url) =>
-                                    void patchMeta({
-                                        cover_color: null,
-                                        view_props: {
-                                            ...page.view_props,
-                                            cover_image_url: url,
-                                            cover_position: 50,
-                                        },
-                                    })
-                                }
-                                onCoverWidthChange={(width) =>
-                                    void patchMeta({
-                                        view_props: { ...page.view_props, cover_width: width },
-                                    })
-                                }
-                                onCoverPositionChange={(position) =>
-                                    void patchMeta({
-                                        view_props: { ...page.view_props, cover_position: position },
-                                    })
-                                }
-                                onAssetUploaded={(asset) =>
-                                    setAssets((prev) => [asset, ...prev.filter((a) => a.id !== asset.id)])
-                                }
-                                onTitleAlignChange={(align) =>
-                                    void patchMeta({ view_props: { ...page.view_props, title_align: align } })
-                                }
-                                onPageWidthChange={(nextWidth) =>
-                                    void patchMeta({
-                                        view_props: {
-                                            ...page.view_props,
-                                            page_width: nextWidth,
-                                            full_width: nextWidth === 'max',
-                                        },
-                                    })
-                                }
-                                onBannerStatusChange={(nextStatus) =>
-                                    void patchMeta({
-                                        view_props: { ...page.view_props, banner_status: nextStatus },
-                                    })
-                                }
-                                onCompactDensityChange={(nextCompact) =>
-                                    void patchMeta({
-                                        view_props: { ...page.view_props, compact_density: nextCompact },
-                                    })
-                                }
-                                onStartApproval={() => setApprovalsOpen(true)}
-                                onOpenInfo={() => setPaneTab('info')}
-                                onOpenHistory={() => setPaneTab('versions')}
-                            />
+                            {!isWhiteboard && (
+                                <PageBannerTitle
+                                    pageId={page.id}
+                                    title={title}
+                                    iconEmoji={page.icon_emoji}
+                                    coverColor={page.cover_color}
+                                    coverImageUrl={page.view_props?.cover_image_url ?? null}
+                                    coverWidth={page.view_props?.cover_width ?? 'full'}
+                                    coverPosition={page.view_props?.cover_position ?? 50}
+                                    editable={effectiveEditable}
+                                    contentWidthClass={contentWidth}
+                                    titleAlign={titleAlign}
+                                    pageWidth={pageWidth}
+                                    bannerStatus={bannerStatus}
+                                    compactDensity={compactDensity}
+                                    owner={page.owner}
+                                    updatedAt={page.updated_at}
+                                    readingTimeSeconds={stats.reading_time_seconds}
+                                    analyticsUrl={!isGuest ? docsAnalyticsUrl(space) : null}
+                                    onTitleChange={handleTitleChange}
+                                    onIconChange={(emoji) => void patchMeta({ icon_emoji: emoji })}
+                                    onCoverChange={(color) =>
+                                        void patchMeta({
+                                            cover_color: color,
+                                            view_props: { ...page.view_props, cover_image_url: null },
+                                        })
+                                    }
+                                    onCoverImageChange={(url) =>
+                                        void patchMeta({
+                                            cover_color: null,
+                                            view_props: {
+                                                ...page.view_props,
+                                                cover_image_url: url,
+                                                cover_position: 50,
+                                            },
+                                        })
+                                    }
+                                    onCoverWidthChange={(width) =>
+                                        void patchMeta({
+                                            view_props: { ...page.view_props, cover_width: width },
+                                        })
+                                    }
+                                    onCoverPositionChange={(position) =>
+                                        void patchMeta({
+                                            view_props: { ...page.view_props, cover_position: position },
+                                        })
+                                    }
+                                    onAssetUploaded={(asset) =>
+                                        setAssets((prev) => [asset, ...prev.filter((a) => a.id !== asset.id)])
+                                    }
+                                    onTitleAlignChange={(align) =>
+                                        void patchMeta({ view_props: { ...page.view_props, title_align: align } })
+                                    }
+                                    onPageWidthChange={(nextWidth) =>
+                                        void patchMeta({
+                                            view_props: {
+                                                ...page.view_props,
+                                                page_width: nextWidth,
+                                                full_width: nextWidth === 'max',
+                                            },
+                                        })
+                                    }
+                                    onBannerStatusChange={(nextStatus) =>
+                                        void patchMeta({
+                                            view_props: { ...page.view_props, banner_status: nextStatus },
+                                        })
+                                    }
+                                    onCompactDensityChange={(nextCompact) =>
+                                        void patchMeta({
+                                            view_props: { ...page.view_props, compact_density: nextCompact },
+                                        })
+                                    }
+                                    onStartApproval={() => setApprovalsOpen(true)}
+                                    onOpenInfo={() => setPaneTab('info')}
+                                    onOpenHistory={() => setPaneTab('versions')}
+                                />
+                            )}
 
                             <div
-                                className={`${contentWidth} ${isWhiteboard ? `flex min-h-[420px] w-full flex-1 flex-col pb-4 ${focusMode ? '' : 'sm:pr-18'}` : 'pb-24'} ${
+                                className={`${isWhiteboard ? 'flex min-h-[420px] w-full flex-1 flex-col' : `${contentWidth} pb-24`} ${
                                     compactDensity
                                         ? 'text-[13.5px] leading-snug [&_.doc-prose]:text-[13.5px] [&_.doc-prose]:leading-relaxed'
                                         : ''
@@ -2290,6 +2294,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                         key={page.id}
                                         pageId={page.id}
                                         title={page.title}
+                                        header={header}
                                         editable={effectiveCanEdit}
                                         project={docs.project ?? null}
                                         onSaved={(saved) => setPage((prev) => ({ ...prev, ...saved.page }))}
@@ -2438,7 +2443,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                 )}
                             </div>
                         </div>
-                        {!focusMode && (
+                        {!focusMode && !isWhiteboard && (
                             <PageFloatingControls
                                 paneOpen={paneOpen}
                                 paneTab={paneTab}

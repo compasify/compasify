@@ -473,7 +473,7 @@ async fn project_views_config_and_r2_guard_work(app: Application) -> laravel::Re
         .await
         .assert_forbidden();
 
-    for unknown in ["plan", "unsupported-view"] {
+    for unknown in ["plan", "whiteboard"] {
         app.patch(format!("/projects/{}/views", f.project.id))
             .acting_as(&f.owner)
             .json(json!({ "enabled_views": ["board", unknown] }))
@@ -490,8 +490,7 @@ async fn project_views_config_and_r2_guard_work(app: Application) -> laravel::Re
         "plans",
         "capacity",
         "financials",
-        "governance",
-        "whiteboard"
+        "governance"
     ]);
     app.patch(format!("/projects/{}/views", f.project.id))
         .acting_as(&f.owner)
@@ -531,16 +530,6 @@ async fn project_views_config_and_r2_guard_work(app: Application) -> laravel::Re
     // Reviewers are searched on demand, so the page no longer carries the member list.
     assert!(gov_page.page().props.get("members").is_none());
     assert!(gov_page.page().props["approvals"].is_array());
-
-    let wb_page = app
-        .get(format!("/projects/{}/whiteboards", f.project.id))
-        .acting_as(&f.owner)
-        .await
-        .assert_ok()
-        .assert_inertia();
-    wb_page.component("Projects/Whiteboard");
-    assert_eq!(wb_page.page().props["project"]["key"], "VWS");
-    assert_eq!(wb_page.page().props["canEdit"], true);
 
     // Reject empty enabled_views
     app.patch(format!("/projects/{}/views", f.project.id))

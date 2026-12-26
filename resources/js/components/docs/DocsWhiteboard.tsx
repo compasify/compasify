@@ -13,6 +13,8 @@ interface Props {
     pageId: number;
     editable: boolean;
     title: string;
+    /** The bars of the page, which float on the board. */
+    header: React.ReactNode;
     /** The project of the page's space, whose layout already shows issues beside the page. */
     project: Project | null;
     onSaved: (payload: WhiteboardPayload) => void;
@@ -41,19 +43,42 @@ export function DocsWhiteboard(props: Props) {
     if (payload) return <OpenBoard {...props} payload={payload} />;
     if (error !== null) {
         return (
-            <EmptyState
-                variant="board"
-                title={t('errors.serverErrorTitle')}
-                description={error}
-                actionLabel={t('docs.blocked.retry')}
-                onAction={() => setAttempt(attempt + 1)}
-            />
+            <WithoutBoard header={props.header}>
+                <EmptyState
+                    variant="board"
+                    title={t('errors.serverErrorTitle')}
+                    description={error}
+                    actionLabel={t('docs.blocked.retry')}
+                    onAction={() => setAttempt(attempt + 1)}
+                />
+            </WithoutBoard>
         );
     }
-    return <Skeleton className="min-h-0 w-full flex-1 rounded-lg" />;
+    return (
+        <WithoutBoard header={props.header}>
+            <Skeleton className="min-h-0 w-full flex-1 rounded-none" />
+        </WithoutBoard>
+    );
 }
 
-function OpenBoard({ pageId, editable, title, project, onSaved, payload }: Props & { payload: WhiteboardPayload }) {
+function WithoutBoard({ header, children }: { header: React.ReactNode; children: React.ReactNode }) {
+    return (
+        <div className="@container relative flex min-h-0 flex-1 flex-col">
+            <div className="absolute inset-x-3 top-3 z-10 flex">{header}</div>
+            {children}
+        </div>
+    );
+}
+
+function OpenBoard({
+    pageId,
+    editable,
+    title,
+    header,
+    project,
+    onSaved,
+    payload,
+}: Props & { payload: WhiteboardPayload }) {
     const endpoint = `/docs/${pageId}/whiteboard`;
     const board = useWhiteboard(payload, editable, endpoint, onSaved);
     const [projects, setProjects] = useState<Project[]>([]);
@@ -71,12 +96,13 @@ function OpenBoard({ pageId, editable, title, project, onSaved, payload }: Props
     }, [editable]);
 
     return (
-        <div className="relative mt-3 flex min-h-0 flex-1 flex-col" data-testid="docs-whiteboard">
+        <div className="relative flex min-h-0 flex-1 flex-col" data-testid="docs-whiteboard">
             <WhiteboardCanvas
                 boardKey={endpoint}
                 title={title}
                 address={window.location.pathname}
-                history
+                header={header}
+                wideHeader
                 projectId={project?.id ?? null}
                 issueProjects={projects}
                 board={board}

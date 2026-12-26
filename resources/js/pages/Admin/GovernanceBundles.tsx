@@ -42,7 +42,6 @@ const BUNDLE_VIEW_KEYS = [
     'discovery',
     'financials',
     'governance',
-    'whiteboard',
 ] as const;
 
 type BundleViewKey = (typeof BUNDLE_VIEW_KEYS)[number];

@@ -170,6 +170,8 @@ const cellOf = (target: EventTarget | null): Cell | null => {
         .map(Number);
     return at ? { row: at[0], column: at[1] } : null;
 };
+/** What follows the selection stays clear of the header. */
+const BELOW_HEADER = 64;
 const round = (point: Point): Point => ({ x: Math.round(point.x), y: Math.round(point.y) });
 
 export function WhiteboardCanvas({
@@ -181,7 +183,8 @@ export function WhiteboardCanvas({
     onOpenIssue,
     title,
     address,
-    history = false,
+    header,
+    wideHeader = false,
 }: {
     /** Tells boards apart when remembering where someone was looking. */
     boardKey: string;
@@ -193,12 +196,14 @@ export function WhiteboardCanvas({
     editable: boolean;
     /** Shows an issue where the page around the board cannot. */
     onOpenIssue?: (issue: WhiteboardIssue) => void;
-    /** Names exported files and the full screen view. */
+    /** Names exported files. */
     title: string;
     /** The path of a link that opens this board. */
     address: string;
-    /** Shows undo and the save state on the board, where no toolbar above it does. */
-    history?: boolean;
+    /** Floats along the top of the board, which leaves no room for a page header above it. */
+    header: React.ReactNode;
+    /** Whether the header reaches the right edge, so that what floats there moves below it. */
+    wideHeader?: boolean;
 }) {
     const { t, locale } = useTranslation();
     const { elements, issues, room, preview, commit, change, undo, redo, toIssue, addIssue } = board;
@@ -1303,12 +1308,12 @@ export function WhiteboardCanvas({
     };
 
     const box = boxOfSelection();
-    const toolbarAbove = Boolean(box && box.y * view.zoom + view.y > 70);
+    const toolbarAbove = Boolean(box && box.y * view.zoom + view.y > 66 + BELOW_HEADER);
     const toolbarAt = box && {
         left: (box.x + box.w / 2) * view.zoom + view.x,
         // Above the selection, or below it when there is no room.
         top: Math.max(
-            12,
+            BELOW_HEADER,
             toolbarAbove
                 ? box.y * view.zoom + view.y - 66
                 : Math.min((box.y + box.h) * view.zoom + view.y + 28, size().height - 110),
@@ -1332,7 +1337,10 @@ export function WhiteboardCanvas({
                 size().width - 332 - (panel ? 330 : 0),
             ),
         ),
-        top: Math.max(12, Math.min((threadPoint ? threadPoint.y * view.zoom + view.y : 0) - 28, size().height - 300)),
+        top: Math.max(
+            BELOW_HEADER,
+            Math.min((threadPoint ? threadPoint.y * view.zoom + view.y : 0) - 28, size().height - 300),
+        ),
     };
     const showThread = (comment: { id: number; x: number; y: number; element_id: string | null }) => {
         const at = threadAt(comment, byId);
@@ -1381,10 +1389,7 @@ export function WhiteboardCanvas({
 
     return (
         <div
-            className={cn(
-                '@container overflow-hidden border-[var(--border-default)]',
-                expanded ? 'fixed inset-0 z-50' : 'relative min-h-0 flex-1 rounded-lg border',
-            )}
+            className={cn('@container overflow-hidden', expanded ? 'fixed inset-0 z-50' : 'relative min-h-0 flex-1')}
             data-testid="whiteboard"
         >
             <div
@@ -1651,26 +1656,25 @@ export function WhiteboardCanvas({
                 data-testid="whiteboard-image-input"
             />
 
-            {(expanded || (history && editable)) && chrome && (
+            {chrome && (
+                <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex items-start gap-2 *:pointer-events-auto">
+                    {header}
+                </div>
+            )}
+            {chrome && editable && (
                 <div
-                    className={cn(FLOATING_BAR, 'absolute top-3 left-3 z-10 gap-1 px-2.5 @max-[480px]:top-20')}
+                    className={cn(
+                        FLOATING_BAR,
+                        'absolute bottom-3 left-3 z-10 pr-2.5 @max-[1080px]:top-16 @max-[1080px]:bottom-auto',
+                    )}
                     data-testid="whiteboard-history"
                 >
-                    {expanded && (
-                        <span className="flex h-8 max-w-64 items-center text-sm font-semibold @max-[640px]:hidden">
-                            <span className="truncate">{title}</span>
-                        </span>
-                    )}
-                    {editable && (
-                        <>
-                            <WhiteboardUndo board={board} floating />
-                            <WhiteboardSaveState board={board} />
-                        </>
-                    )}
+                    <WhiteboardUndo board={board} />
+                    <WhiteboardSaveState board={board} />
                 </div>
             )}
 
-            <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-col items-center gap-2 *:pointer-events-auto @max-[960px]:top-16 @max-[480px]:top-36">
+            <div className="pointer-events-none absolute inset-x-3 top-16 z-10 flex flex-col items-center gap-2 *:pointer-events-auto @max-[1080px]:top-28">
                 {room.is_private && presenting === null && (
                     <div
                         className={cn(FLOATING_BAR, 'max-w-lg gap-2 px-3 py-1.5 text-xs')}
@@ -1709,7 +1713,10 @@ export function WhiteboardCanvas({
                     showCursors={showCursors}
                     onChanged={board.onChanged}
                     onShow={(at) => showAt({ ...at, w: 0, h: 0 })}
-                    className="absolute top-3 right-3 z-10 @max-[960px]:top-16"
+                    className={cn(
+                        'absolute right-3 z-10 @max-[640px]:top-28',
+                        wideHeader ? 'top-16 @max-[1080px]:top-28' : 'top-3 @max-[1080px]:top-16',
+                    )}
                 />
             )}
             {chrome && (panel || selection.size === 0 || size().width > 640) && (
@@ -1805,7 +1812,8 @@ export function WhiteboardCanvas({
                     <div
                         className={cn(
                             FLOATING_BAR,
-                            'absolute right-3 bottom-3 z-10 @max-[960px]:top-3 @max-[960px]:bottom-auto',
+                            'absolute right-3 bottom-3 z-10 @max-[1080px]:bottom-auto @max-[640px]:top-16',
+                            wideHeader ? '@max-[1080px]:top-16' : '@max-[1080px]:top-3',
                         )}
                     >
                         <FloatingButton
@@ -1819,7 +1827,7 @@ export function WhiteboardCanvas({
                             type="button"
                             title={t('whiteboardHub.zoomReset')}
                             onClick={() => zoomBy(1)}
-                            className="h-8 w-12 cursor-pointer rounded-md text-xs text-[var(--text-secondary)] tabular-nums hover:bg-[var(--bg-hover)]"
+                            className="h-8 w-12 max-sm:hidden cursor-pointer rounded-md text-xs text-[var(--text-secondary)] tabular-nums hover:bg-[var(--bg-hover)]"
                             data-testid="whiteboard-zoom"
                         >
                             {Math.round(view.zoom * 100)}%

@@ -17,7 +17,6 @@ import {
     ListTodo,
     Package,
     Paperclip,
-    PenTool,
     Rocket,
     ShieldCheck,
     Tag,
@@ -44,7 +43,6 @@ export type ProjectViewKey =
     | 'health'
     | 'financials'
     | 'governance'
-    | 'whiteboard'
     | 'goals'
     | 'forms'
     | 'releases'
@@ -141,12 +139,6 @@ export const ALL_PROJECT_VIEWS: readonly ProjectViewDefinition[] = [
         defaultLabelKey: 'projects.views.governance',
         icon: ShieldCheck,
         href: (id) => `/projects/${id}/governance`,
-    },
-    {
-        key: 'whiteboard',
-        defaultLabelKey: 'projects.views.whiteboard',
-        icon: PenTool,
-        href: (id) => `/projects/${id}/whiteboards`,
     },
     { key: 'goals', defaultLabelKey: 'projects.views.goals', icon: Target, href: (id) => `/projects/${id}/goals` },
     {

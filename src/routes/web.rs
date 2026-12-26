@@ -363,7 +363,7 @@ pub fn routes(route: &mut Router) {
             );
             route.post("/issues/{issue}/cloud-links", enterprise_compliance::store_cloud_link);
 
-            // Workspace Semantic AI, AI Studio Guardrails, Agent Fleet v2, Whiteboards & PWA Offline Sync
+            // Workspace Semantic AI, AI Studio Guardrails, Agent Fleet v2 & PWA Offline Sync
             route.post("/ai/semantic/index", ai_ubiquity::index_semantic_entity);
             route.post("/ai/semantic/search", ai_ubiquity::semantic_search);
             route
@@ -390,15 +390,6 @@ pub fn routes(route: &mut Router) {
             route.post(
                 "/projects/{project}/agentic-workflows",
                 ai_ubiquity::store_agentic_workflow,
-            );
-            route.get("/projects/{project}/whiteboards", whiteboards::index);
-            route.post("/projects/{project}/whiteboards", whiteboards::store);
-            route.get("/whiteboards/{whiteboard}", whiteboards::show);
-            route.patch("/whiteboards/{whiteboard}", whiteboards::update);
-            route.delete("/whiteboards/{whiteboard}", whiteboards::destroy);
-            route.post(
-                "/whiteboards/{whiteboard}/sticky-to-issue",
-                whiteboards::sticky_to_issue,
             );
             route.post("/offline/sync", ai_ubiquity::replay_offline_sync);
 
@@ -440,12 +431,9 @@ pub fn routes(route: &mut Router) {
                 Timeout::after(90.seconds()),
             ));
         route.post("/docs/{page}/convert-to-issue", page_issue_links::convert_to_issue);
-        route.get("/docs/{page}/whiteboard", whiteboards::show_page);
-        route.patch("/docs/{page}/whiteboard", whiteboards::update_page);
-        route.post(
-            "/docs/{page}/whiteboard/sticky-to-issue",
-            whiteboards::page_sticky_to_issue,
-        );
+        route.get("/docs/{page}/whiteboard", whiteboards::show);
+        route.patch("/docs/{page}/whiteboard", whiteboards::update);
+        route.post("/docs/{page}/whiteboard/sticky-to-issue", whiteboards::sticky_to_issue);
         route.get("/whiteboard-rooms/{whiteboard_room}", whiteboard_rooms::show);
         route.post(
             "/whiteboard-rooms/{whiteboard_room}/comments",

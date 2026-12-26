@@ -20,7 +20,6 @@ import {
     Lightbulb,
     ListChecks,
     ListTodo,
-    PenTool,
     Plus,
     Scale,
     Settings,
@@ -85,7 +84,6 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
               { href: `${base}/discovery`, icon: Lightbulb, label: t('workspaceNav.projectDiscovery') },
               { href: `${base}/financials`, icon: DollarSign, label: t('workspaceNav.projectFinancials') },
               { href: `${base}/governance`, icon: Scale, label: t('workspaceNav.projectGovernance') },
-              { href: `${base}/whiteboards`, icon: PenTool, label: t('workspaceNav.projectWhiteboards') },
               { href: `${base}/board/settings`, icon: SlidersHorizontal, label: t('agile.board.boardSettings') },
               {
                   href: `/organizations/workflows?project_id=${project.id}`,

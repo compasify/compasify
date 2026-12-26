@@ -11,8 +11,8 @@ use serde_json::{Map, Value, json};
 use super::whiteboards::Board;
 use crate::events::WhiteboardChanged;
 use crate::models::{
-    Page, PageCommentPolicy, PagePolicy, Project, ProjectPolicy, User, Whiteboard, WhiteboardComment, WhiteboardRoom,
-    WhiteboardVersion, WhiteboardVote, WhiteboardVoting,
+    Page, PageCommentPolicy, PagePolicy, User, WhiteboardComment, WhiteboardRoom, WhiteboardVersion, WhiteboardVote,
+    WhiteboardVoting,
 };
 
 const MAX_VERSIONS: u64 = 100;
@@ -77,7 +77,7 @@ pub struct PrivateInput {
     pub is_private: bool,
 }
 
-/// What a person may do on a board, following the rules of the project or page it belongs to.
+/// What a person may do on a board, following the rules of its page.
 #[derive(Clone, Copy)]
 pub(super) struct Rights {
     pub edit: bool,
@@ -87,10 +87,7 @@ pub(super) struct Rights {
 
 impl Board {
     pub(super) async fn of_room(room: &WhiteboardRoom) -> laravel::Result<Self> {
-        if let Some(id) = room.whiteboard_id {
-            return Ok(Self::Project(Whiteboard::find_or_fail(id).await?));
-        }
-        Ok(Self::Page(Page::find_or_fail(room.page_id.or_abort(404)?).await?))
+        Ok(Self(Page::find_or_fail(room.page_id).await?))
     }
 
     /// The room of this board, made the first time someone needs it.
@@ -99,13 +96,10 @@ impl Board {
             return Ok(room);
         }
         let organization = self.organization_id() as i64;
-        let (board, page) = match self {
-            Self::Project(board) => (Some(board.id as i64), None),
-            Self::Page(page) => (None, Some(page.id as i64)),
-        };
+        let page = self.0.id as i64;
         db::query!(
-            "INSERT INTO whiteboard_rooms (organization_id, whiteboard_id, page_id)
-             VALUES ({organization}, {board}, {page}) ON CONFLICT DO NOTHING"
+            "INSERT INTO whiteboard_rooms (organization_id, page_id)
+             VALUES ({organization}, {page}) ON CONFLICT DO NOTHING"
         )
         .statement()
         .await?;
@@ -113,38 +107,20 @@ impl Board {
     }
 
     async fn find_room(&self) -> laravel::Result<Option<WhiteboardRoom>> {
-        let query = WhiteboardRoom::query();
-        Ok(match self {
-            Self::Project(board) => query.filter(WhiteboardRoom::whiteboard_id.eq(board.id)),
-            Self::Page(page) => query.filter(WhiteboardRoom::page_id.eq(page.id)),
-        }
-        .first()
-        .await?)
+        WhiteboardRoom::first_where(WhiteboardRoom::page_id.eq(self.0.id)).await
     }
 
     /// Refuses people who may not see the board, then says what else they may do.
     pub(super) async fn rights(&self, user: &User) -> laravel::Result<Rights> {
-        Ok(match self {
-            Self::Project(board) => {
-                let project = Project::find_or_fail(board.project_id).await?;
-                user.authorize(ProjectPolicy::browse, &project).await?;
-                Rights {
-                    edit: user.can(ProjectPolicy::edit_issues, &project).await?,
-                    comment: user.can(ProjectPolicy::add_comments, &project).await?,
-                    manage: user.can(ProjectPolicy::administer, &project).await?,
-                }
-            }
-            Self::Page(page) => {
-                if page.is_deleted() {
-                    return Err(laravel::abort(404));
-                }
-                user.authorize(PagePolicy::view, page).await?;
-                Rights {
-                    edit: user.can(PagePolicy::update, page).await?,
-                    comment: user.can(PageCommentPolicy::create, page).await?,
-                    manage: user.can(PagePolicy::manage_access, page).await?,
-                }
-            }
+        let page = &self.0;
+        if page.is_deleted() {
+            return Err(laravel::abort(404));
+        }
+        user.authorize(PagePolicy::view, page).await?;
+        Ok(Rights {
+            edit: user.can(PagePolicy::update, page).await?,
+            comment: user.can(PageCommentPolicy::create, page).await?,
+            manage: user.can(PagePolicy::manage_access, page).await?,
         })
     }
 }

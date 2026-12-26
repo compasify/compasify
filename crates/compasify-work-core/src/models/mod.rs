@@ -27,7 +27,7 @@ mod workflow;
 
 pub use ai_ubiquity::{
     AgentSession, AgenticMarkdownWorkflow, AiAutofillResult, ExternalMcpServer, OfflineSyncReceipt, ProjectAiBudget,
-    Whiteboard, WorkspaceSemanticIndex, compute_local_embedding, cosine_similarity,
+    WorkspaceSemanticIndex, compute_local_embedding, cosine_similarity,
 };
 pub use board::{
     Board, BoardColumn, BoardColumnAxis, BoardFactory, BoardPolicy, BoardQuickFilter, BoardType, IssueStatusHistory,

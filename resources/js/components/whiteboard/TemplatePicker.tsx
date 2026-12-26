@@ -26,18 +26,7 @@ const TemplatePreview = memo(function TemplatePreview({ id, locale }: { id: stri
 });
 
 /** Every template with a picture of it, by group and by words. */
-export function TemplatePicker({
-    value,
-    onPick,
-    blank = false,
-    className,
-}: {
-    value?: string;
-    onPick: (id: string) => void;
-    /** Offers an empty board first. */
-    blank?: boolean;
-    className?: string;
-}) {
+export function TemplatePicker({ onPick, className }: { onPick: (id: string) => void; className?: string }) {
     const { t, locale } = useTranslation();
     const [query, setQuery] = useState('');
     const [category, setCategory] = useState<TemplateCategory | null>(null);
@@ -47,14 +36,8 @@ export function TemplatePicker({
         <button
             key={id}
             type="button"
-            aria-pressed={value === undefined ? undefined : value === id}
             onClick={() => onPick(id)}
-            className={cn(
-                'flex cursor-pointer flex-col overflow-hidden rounded-lg border text-left',
-                value === id
-                    ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]'
-                    : 'border-[var(--border-default)] hover:bg-[var(--bg-hover)]',
-            )}
+            className="flex cursor-pointer flex-col overflow-hidden rounded-lg border border-[var(--border-default)] text-left hover:bg-[var(--bg-hover)]"
             data-testid={`whiteboard-template-${id}`}
         >
             {/* The pictures are drawn on paper, whatever the theme. */}
@@ -101,10 +84,6 @@ export function TemplatePicker({
                 </div>
             </div>
             <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 gap-3 overflow-y-auto p-0.5 sm:grid-cols-3 lg:grid-cols-4">
-                {blank &&
-                    !query.trim() &&
-                    !category &&
-                    tile('', t('whiteboardHub.templates.blank'), t('whiteboardHub.templates.blankHint'), null)}
                 {found.map((template) =>
                     tile(
                         template.id,

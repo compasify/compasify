@@ -1,7 +1,8 @@
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::actions::projects::create::{CreateProjectParams, create_project};
 use app::models::{
-    DefaultAssignee, Issue, OrgRole, Organization, OrganizationMember, Project, ProjectTemplate, User, Whiteboard,
+    DefaultAssignee, Issue, OrgRole, Organization, OrganizationMember, Page, Project, ProjectTemplate, User,
+    WhiteboardVersion,
 };
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -28,19 +29,37 @@ async fn project_for(owner: &User) -> laravel::Result<Project> {
     .await
 }
 
+/// Makes a whiteboard page with these items and returns its id. Its version is 2 once it holds the items.
+async fn board(app: &Application, owner: &User, title: &str, elements: Value) -> u64 {
+    let page = app
+        .post("/docs")
+        .acting_as(owner)
+        .header("Accept", "application/json")
+        .json(json!({ "content_type": "whiteboard", "title": title }))
+        .await;
+    page.assert_status(201);
+    let id = page.json()["id"].as_u64().unwrap();
+    app.patch(format!("/docs/{id}/whiteboard"))
+        .acting_as(owner)
+        .header("Accept", "application/json")
+        .json(json!({ "version": 1, "elements_json": elements }))
+        .await
+        .assert_status(200);
+    id
+}
+
 #[laravel::test(app = app::testing::create)]
 async fn saving_over_a_newer_whiteboard_is_refused(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
-    let project = project_for(&owner).await?;
-    let created = app
-        .post(format!("/projects/{}/whiteboards", project.id))
-        .acting_as(&owner)
-        .header("Accept", "application/json")
-        .json(json!({ "title": "Retro", "elements_json": [{ "id": "a", "type": "sticky", "x": 0, "y": 0, "text": "One" }] }))
-        .await;
-    created.assert_status(201);
-    let id = created.json()["whiteboard"]["id"].as_u64().unwrap();
-    let url = format!("/whiteboards/{id}");
+    project_for(&owner).await?;
+    let id = board(
+        &app,
+        &owner,
+        "Retro",
+        json!([{ "id": "a", "type": "sticky", "x": 0, "y": 0, "text": "One" }]),
+    )
+    .await;
+    let url = format!("/docs/{id}/whiteboard");
     let save = |version: i32, text: &str| {
         app.patch(url.clone())
             .acting_as(&owner)
@@ -48,26 +67,14 @@ async fn saving_over_a_newer_whiteboard_is_refused(app: Application) -> laravel:
             .json(json!({ "version": version, "elements_json": [{ "id": "a", "type": "sticky", "x": 0, "y": 0, "text": text }] }))
     };
 
-    let saved = save(1, "Two").await;
+    let saved = save(2, "Two").await;
     saved.assert_status(200);
-    assert_eq!(saved.json()["whiteboard"]["version"], 2);
+    assert_eq!(saved.json()["whiteboard"]["version"], 3);
 
-    let stale = save(1, "Lost").await;
+    let stale = save(2, "Lost").await;
     stale.assert_status(409);
-    assert_eq!(stale.json()["whiteboard"]["version"], 2);
+    assert_eq!(stale.json()["whiteboard"]["version"], 3);
     assert_eq!(stale.json()["whiteboard"]["elements_json"][0]["text"], "Two");
-
-    // Renaming leaves the elements and their version alone.
-    let renamed = app
-        .patch(url.clone())
-        .acting_as(&owner)
-        .header("Accept", "application/json")
-        .json(json!({ "title": "Sprint retro" }))
-        .await;
-    renamed.assert_status(200);
-    assert_eq!(renamed.json()["whiteboard"]["title"], "Sprint retro");
-    assert_eq!(renamed.json()["whiteboard"]["version"], 2);
-    assert_eq!(renamed.json()["whiteboard"]["elements_json"][0]["text"], "Two");
     Ok(())
 }
 
@@ -75,20 +82,20 @@ async fn saving_over_a_newer_whiteboard_is_refused(app: Application) -> laravel:
 async fn a_note_becomes_one_issue_and_shows_its_live_state(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     let project = project_for(&owner).await?;
-    let created = app
-        .post(format!("/projects/{}/whiteboards", project.id))
-        .acting_as(&owner)
-        .header("Accept", "application/json")
-        .json(json!({ "title": "Ideas", "elements_json": [
+    let id = board(
+        &app,
+        &owner,
+        "Ideas",
+        json!([
             { "id": "a", "type": "sticky", "x": 0, "y": 0, "text": "Pool connections\nUse PgBouncer" }
-        ] }))
-        .await;
-    let id = created.json()["whiteboard"]["id"].as_u64().unwrap();
+        ]),
+    )
+    .await;
     let convert = || {
-        app.post(format!("/whiteboards/{id}/sticky-to-issue"))
+        app.post(format!("/docs/{id}/whiteboard/sticky-to-issue"))
             .acting_as(&owner)
             .header("Accept", "application/json")
-            .json(json!({ "sticky_id": "a", "text": "Pool connections" }))
+            .json(json!({ "sticky_id": "a", "text": "Pool connections", "project_id": project.id }))
     };
     let converted = convert().await;
     converted.assert_status(201);
@@ -112,7 +119,7 @@ async fn a_note_becomes_one_issue_and_shows_its_live_state(app: Application) -> 
     );
 
     let shown = app
-        .get(format!("/whiteboards/{id}"))
+        .get(format!("/docs/{id}/whiteboard"))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .await;
@@ -131,7 +138,7 @@ async fn a_note_becomes_one_issue_and_shows_its_live_state(app: Application) -> 
     update!(issue { deleted_at: trashed_at }).await?;
     assert_eq!(picker().await.json()["issues"], json!([]));
     let shown = app
-        .get(format!("/whiteboards/{id}"))
+        .get(format!("/docs/{id}/whiteboard"))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .await;
@@ -140,57 +147,22 @@ async fn a_note_becomes_one_issue_and_shows_its_live_state(app: Application) -> 
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn people_outside_the_organization_cannot_open_or_delete_a_whiteboard(app: Application) -> laravel::Result<()> {
-    let owner = User::factory().create().await?;
-    let project = project_for(&owner).await?;
-    let created = app
-        .post(format!("/projects/{}/whiteboards", project.id))
-        .acting_as(&owner)
-        .header("Accept", "application/json")
-        .json(json!({ "title": "Private" }))
-        .await;
-    let id = created.json()["whiteboard"]["id"].as_u64().unwrap();
-    let url = format!("/whiteboards/{id}");
-
-    let outsider = User::factory().create().await?;
-    create_organization_with_defaults(&outsider, "Other Org", None).await?;
-    app.get(url.clone())
-        .acting_as(&outsider)
-        .header("Accept", "application/json")
-        .await
-        .assert_status(404);
-    app.delete(url.clone())
-        .acting_as(&outsider)
-        .header("Accept", "application/json")
-        .await
-        .assert_status(404);
-
-    app.delete(url)
-        .acting_as(&owner)
-        .header("Accept", "application/json")
-        .await
-        .assert_status(200);
-    assert!(Whiteboard::find(id).await?.is_none());
-    Ok(())
-}
-
-#[laravel::test(app = app::testing::create)]
 async fn people_comment_vote_and_time_on_a_whiteboard(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     let stranger = User::factory().create().await?;
-    let project = project_for(&owner).await?;
-    let created = app
-        .post(format!("/projects/{}/whiteboards", project.id))
-        .acting_as(&owner)
-        .header("Accept", "application/json")
-        .json(json!({ "title": "Ideas", "elements_json": [
+    project_for(&owner).await?;
+    let id = board(
+        &app,
+        &owner,
+        "Ideas",
+        json!([
             { "id": "a", "type": "sticky", "x": 0, "y": 0, "text": "One" },
             { "id": "b", "type": "sticky", "x": 0, "y": 0, "text": "Two" }
-        ] }))
-        .await;
-    let id = created.json()["whiteboard"]["id"].as_u64().unwrap();
+        ]),
+    )
+    .await;
     let board = app
-        .get(format!("/whiteboards/{id}"))
+        .get(format!("/docs/{id}/whiteboard"))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .await;
@@ -289,22 +261,22 @@ async fn a_private_round_hides_new_notes_until_it_ends(app: Application) -> lara
         active_organization_id: Some(project.organization_id),
     })
     .await?;
-    let created = app
-        .post(format!("/projects/{}/whiteboards", project.id))
-        .acting_as(&owner)
-        .header("Accept", "application/json")
-        .json(json!({ "title": "Retro", "elements_json": [
+    let id = board(
+        &app,
+        &owner,
+        "Retro",
+        json!([
             { "id": "old", "type": "sticky", "x": 0, "y": 0, "text": "Shared" }
-        ] }))
-        .await;
-    let id = created.json()["whiteboard"]["id"].as_u64().unwrap();
+        ]),
+    )
+    .await;
     let load = |user: &User| {
-        app.get(format!("/whiteboards/{id}"))
+        app.get(format!("/docs/{id}/whiteboard"))
             .acting_as(user)
             .header("Accept", "application/json")
     };
     let save = |user: &User, version: i64, elements: Value| {
-        app.patch(format!("/whiteboards/{id}"))
+        app.patch(format!("/docs/{id}/whiteboard"))
             .acting_as(user)
             .header("Accept", "application/json")
             .json(json!({ "version": version, "elements_json": elements }))
@@ -326,8 +298,8 @@ async fn a_private_round_hides_new_notes_until_it_ends(app: Application) -> lara
     assert_eq!(mine.json()["whiteboard"]["elements_json"][1]["text"], "Secret");
 
     // Neither the stored board nor anyone else shows what it says.
-    let stored = Whiteboard::find_or_fail(id).await?;
-    assert!(!stored.elements_json.to_string().contains("Secret"));
+    let stored = Page::find_or_fail(id).await?;
+    assert!(!stored.properties.to_string().contains("Secret"));
     let theirs: Value = load(&mate).await.json();
     assert_eq!(theirs["whiteboard"]["elements_json"][1]["hidden"], true);
     assert!(!theirs.to_string().contains("Secret"));
@@ -350,21 +322,25 @@ async fn a_private_round_hides_new_notes_until_it_ends(app: Application) -> lara
 #[laravel::test(app = app::testing::create)]
 async fn an_earlier_version_of_a_whiteboard_can_be_restored(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
-    let project = project_for(&owner).await?;
-    let created = app
-        .post(format!("/projects/{}/whiteboards", project.id))
-        .acting_as(&owner)
-        .header("Accept", "application/json")
-        .json(json!({ "title": "Plan", "elements_json": [
+    project_for(&owner).await?;
+    let id = board(
+        &app,
+        &owner,
+        "Plan",
+        json!([
             { "id": "a", "type": "sticky", "x": 0, "y": 0, "text": "First" }
-        ] }))
-        .await;
-    let id = created.json()["whiteboard"]["id"].as_u64().unwrap();
+        ]),
+    )
+    .await;
+    // Saves close together make one version, so the first one has to be a while ago.
+    let mut first = WhiteboardVersion::query().first().await?.unwrap();
+    let earlier = laravel::now().timestamp() - 60.minutes();
+    update!(first { created_at: earlier }).await?;
     let saved = app
-        .patch(format!("/whiteboards/{id}"))
+        .patch(format!("/docs/{id}/whiteboard"))
         .acting_as(&owner)
         .header("Accept", "application/json")
-        .json(json!({ "version": 1, "elements_json": [] }))
+        .json(json!({ "version": 2, "elements_json": [] }))
         .await;
     let versions = format!("/whiteboard-rooms/{}/versions", saved.json()["room"]["id"]);
     let list = app
@@ -383,6 +359,6 @@ async fn an_earlier_version_of_a_whiteboard_can_be_restored(app: Application) ->
         .await;
     restored.assert_status(200);
     assert_eq!(restored.json()["whiteboard"]["elements_json"][0]["text"], "First");
-    assert_eq!(restored.json()["whiteboard"]["version"], 3);
+    assert_eq!(restored.json()["whiteboard"]["version"], 4);
     Ok(())
 }

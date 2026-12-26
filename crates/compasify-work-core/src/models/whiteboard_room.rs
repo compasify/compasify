@@ -4,13 +4,12 @@ use serde_json::Value;
 
 use crate::models::User;
 
-/// What people share on one whiteboard besides its items. The board belongs to a project or is a docs page.
+/// What people share on one whiteboard besides its items. The board is a docs page.
 #[model]
 pub struct WhiteboardRoom {
     pub id: u64,
     pub organization_id: u64,
-    pub whiteboard_id: Option<u64>,
-    pub page_id: Option<u64>,
+    pub page_id: u64,
     pub timer_ends_at: Option<Timestamp>,
     /// What is left on a paused timer.
     pub timer_left_seconds: Option<i32>,

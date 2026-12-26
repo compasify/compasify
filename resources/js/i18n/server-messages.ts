@@ -12,8 +12,6 @@ const VI: Record<string, string> = {
     'End private mode before turning this note into an issue.':
         'Hãy tắt chế độ riêng tư trước khi chuyển ghi chú này thành công việc.',
     'This note already has an issue.': 'Ghi chú này đã có công việc.',
-    'Only the person who created this whiteboard or a project administrator can delete it.':
-        'Chỉ người tạo bảng trắng này hoặc quản trị viên dự án mới xóa được.',
     'Paste the address of a merge request, commit or branch in a GitLab repository connected to this project.':
         'Hãy dán địa chỉ merge request, commit hoặc nhánh trong một kho GitLab đã kết nối với dự án này.',
     'Welcome to {}!': 'Chào mừng bạn đến với {}!',

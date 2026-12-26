@@ -16,7 +16,6 @@ import {
     ListTodo,
     Package,
     Pencil,
-    PenTool,
     Plus,
     Rocket,
     ShieldCheck,
@@ -170,13 +169,6 @@ const FEATURE_VIEW_OPTIONS: FeatureViewOption[] = [
         titleKey: 'projects.views.discovery',
         descKey: 'projects.features.discoveryDesc',
         icon: Lightbulb,
-        group: 'more',
-    },
-    {
-        key: 'whiteboard',
-        titleKey: 'projects.views.whiteboard',
-        descKey: 'projects.features.whiteboardDesc',
-        icon: PenTool,
         group: 'more',
     },
     {

@@ -1,5 +1,4 @@
 import { Check, CloudAlert, Loader2, Redo2, Undo2 } from 'lucide-react';
-import { ToolbarToggle } from '@/components/boards/ToolbarToggle';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 import type { WhiteboardState } from '@/lib/whiteboard/useWhiteboard';
@@ -19,19 +18,27 @@ export function WhiteboardSaveState({ board }: { board: WhiteboardState }) {
             data-testid="whiteboard-save-state"
         >
             <Icon className={cn('h-3.5 w-3.5', board.saveState === 'saving' && 'animate-spin')} />
-            {t(`whiteboardHub.save.${board.saveState}`)}
+            <span className="@max-[640px]:sr-only">{t(`whiteboardHub.save.${board.saveState}`)}</span>
         </span>
     );
 }
 
-/** `floating` is for a bar that lies on the board instead of a toolbar above it. */
-export function WhiteboardUndo({ board, floating }: { board: WhiteboardState; floating?: boolean }) {
+export function WhiteboardUndo({ board }: { board: WhiteboardState }) {
     const { t } = useTranslation();
-    const Control = floating ? FloatingButton : ToolbarToggle;
     return (
         <>
-            <Control icon={Undo2} label={t('whiteboardHub.undo')} disabled={!board.canUndo} onClick={board.undo} />
-            <Control icon={Redo2} label={t('whiteboardHub.redo')} disabled={!board.canRedo} onClick={board.redo} />
+            <FloatingButton
+                icon={Undo2}
+                label={t('whiteboardHub.undo')}
+                disabled={!board.canUndo}
+                onClick={board.undo}
+            />
+            <FloatingButton
+                icon={Redo2}
+                label={t('whiteboardHub.redo')}
+                disabled={!board.canRedo}
+                onClick={board.redo}
+            />
         </>
     );
 }

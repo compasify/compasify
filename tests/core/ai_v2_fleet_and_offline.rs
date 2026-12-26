@@ -214,33 +214,7 @@ async fn ai_v2_semantic_budget_guardrail_agent_fleet_ssrf_whiteboard_and_offline
     assert_eq!(fleet.json()["mcp_servers"].as_array().unwrap().len(), 1);
     assert_eq!(fleet.json()["total_tokens_used"], 670); // 450 session + 220 project budget
 
-    // 4. Visual Whiteboard + 1-Click Sticky Note -> Issue
-    let wb = app
-        .post(format!("/projects/{}/whiteboards", project.id))
-        .acting_as(&owner)
-        .header("Accept", "application/json")
-        .json(json!({
-            "title": "Q4 Architecture Retro",
-            "elements_json": [{ "id": "sticky-1", "type": "sticky", "x": 120, "y": 80, "text": "Add PgBouncer pooling" }]
-        }))
-        .await;
-    wb.assert_status(201);
-    let wb_id = wb.json()["whiteboard"]["id"].as_u64().unwrap();
-
-    let conv = app
-        .post(format!("/whiteboards/{wb_id}/sticky-to-issue"))
-        .acting_as(&owner)
-        .header("Accept", "application/json")
-        .json(json!({ "sticky_id": "sticky-1", "text": "Add PgBouncer pooling" }))
-        .await;
-    conv.assert_status(201);
-    let created_issue_id = conv.json()["issue"]["id"].as_u64().unwrap();
-    assert_eq!(
-        conv.json()["whiteboard"]["elements_json"][0]["linked_issue_id"],
-        created_issue_id
-    );
-
-    // 5. PWA Offline-First Sync Queue with strict Idempotency-Key deduplication (replay twice -> 1 comment!)
+    // 4. PWA Offline-First Sync Queue with strict Idempotency-Key deduplication (replay twice -> 1 comment!)
     let batch = json!({
         "mutations": [{
             "idempotency_key": "offline-comment-uuid-991",

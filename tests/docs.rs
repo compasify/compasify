@@ -63,3 +63,5 @@ mod version_diff_and_trash;
 mod vietnamese_cql_search;
 #[path = "docs/watchers_mentions_tasks.rs"]
 mod watchers_mentions_tasks;
+#[path = "docs/whiteboards.rs"]
+mod whiteboards;

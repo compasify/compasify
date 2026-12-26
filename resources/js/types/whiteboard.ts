@@ -12,13 +12,6 @@ export interface WhiteboardIssue {
     assignee?: UserSummary | null;
 }
 
-export interface WhiteboardSummary {
-    id: number;
-    title: string;
-    updated_at: string;
-    can_delete: boolean;
-}
-
 export type WhiteboardPerson = Pick<UserSummary, 'id' | 'name' | 'avatar_url'>;
 
 export interface WhiteboardComment {

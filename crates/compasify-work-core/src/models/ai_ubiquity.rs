@@ -117,23 +117,6 @@ pub struct AgenticMarkdownWorkflow {
 }
 
 #[model]
-pub struct Whiteboard {
-    pub id: u64,
-    pub organization_id: u64,
-    pub project_id: u64,
-    pub title: String,
-    #[default]
-    pub elements_json: Value,
-    #[default]
-    pub viewport_json: Value,
-    #[default]
-    pub version: i32,
-    pub created_by: Option<u64>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-#[model]
 pub struct OfflineSyncReceipt {
     pub id: u64,
     pub organization_id: u64,

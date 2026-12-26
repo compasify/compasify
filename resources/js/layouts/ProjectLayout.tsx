@@ -169,7 +169,6 @@ export function ProjectLayout({
                                       'deployments',
                                       'attachments',
                                       'confluence',
-                                      'whiteboard',
                                   ].includes(activeTab) ? (
                                     <ProjectIssuePreview
                                         key={project.id}

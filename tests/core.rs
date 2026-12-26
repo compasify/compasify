@@ -65,8 +65,8 @@ mod system_customization;
 #[path = "core/welcome.rs"]
 mod welcome;
 
-#[path = "core/ai_v2_fleet_whiteboard_and_offline.rs"]
-mod ai_v2_fleet_whiteboard_and_offline;
+#[path = "core/ai_v2_fleet_and_offline.rs"]
+mod ai_v2_fleet_and_offline;
 #[path = "core/approval_engine.rs"]
 mod approval_engine;
 #[path = "core/approval_flows.rs"]
@@ -95,8 +95,6 @@ mod itsm_guests_and_compliance;
 mod pmo_approvals;
 #[path = "core/power_ux_bulk_and_calendar.rs"]
 mod power_ux_bulk_and_calendar;
-#[path = "core/project_whiteboards.rs"]
-mod project_whiteboards;
 #[path = "core/proofing_approvals_and_governance.rs"]
 mod proofing_approvals_and_governance;
 #[path = "core/redmine_parity_and_field_rules.rs"]

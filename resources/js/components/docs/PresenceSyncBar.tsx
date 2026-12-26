@@ -27,6 +27,7 @@ export function PresenceSyncBar({
     collabStatus,
     editorMode,
     pendingSuggestionsCount = 0,
+    quiet = false,
 }: {
     pageId: number;
     status: SyncStatus;
@@ -34,6 +35,8 @@ export function PresenceSyncBar({
     collabStatus?: CollabConnectionStatus;
     editorMode?: EditorCollabMode;
     pendingSuggestionsCount?: number;
+    /** Shows only what needs attention, where the page already shows its people and that it is saved. */
+    quiet?: boolean;
 }) {
     const { t } = useTranslation();
     const tr = (key: string, params?: Record<string, string | number>) => t(key as TranslationKey, params);
@@ -140,7 +143,7 @@ export function PresenceSyncBar({
                     {pendingSuggestionsCount > 0 && <span className="tabular-nums">({pendingSuggestionsCount})</span>}
                 </span>
             )}
-            {badge && (
+            {badge && !(quiet && status === 'saved') && (
                 <span
                     className={`inline-flex shrink-0 items-center gap-1 text-[11px] font-medium ${badge.cls}`}
                     data-testid="doc-sync-status"
@@ -151,7 +154,7 @@ export function PresenceSyncBar({
                     <span className="max-sm:sr-only">{badge.label}</span>
                 </span>
             )}
-            {others.length > 0 && (
+            {!quiet && others.length > 0 && (
                 <div className="flex items-center -space-x-1.5" data-testid="doc-presence-avatars">
                     {others.slice(0, 5).map((member) => (
                         <Tooltip key={String(member.id)}>

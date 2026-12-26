@@ -23,7 +23,6 @@ pub const VALID_PROJECT_VIEWS: &[&str] = &[
     "health",
     "financials",
     "governance",
-    "whiteboard",
     "goals",
     "forms",
     "releases",
