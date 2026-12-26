@@ -74,7 +74,9 @@ import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { docsAnalyticsUrl, docsIndexUrl, docsRequest, docsSpaceUrl, isGuestUser, isUntitled } from '@/lib/docsApi';
+import type { BlogTreePost } from '@/lib/blogTree';
 import type { SharedPageProps } from '@/types/auth';
+import { BlogTree } from './BlogTree';
 import type { DocsIndexPayload, DocsSpace, PageContentType, PageDto, PageSpaceDto, PageTreeItem } from '@/types/docs';
 import { DocsLineIcon } from '@/components/icons/DocsIcons';
 
@@ -425,6 +427,7 @@ export function PageTreeSidebar({
     spaces = [],
     tree,
     activePageId = null,
+    openBlogPost = null,
     canCreate,
     canAdminSpace = false,
     onCreatePage,
@@ -436,6 +439,7 @@ export function PageTreeSidebar({
     spaces?: PageSpaceDto[];
     tree: PageTreeItem[];
     activePageId?: number | null;
+    openBlogPost?: BlogTreePost | null;
     canCreate: boolean;
     canAdminSpace?: boolean;
     onCreatePage: (parentId: number | null, options?: SidebarCreateOptions) => void;
@@ -1255,58 +1259,13 @@ export function PageTreeSidebar({
                         <RootDropZone active={draggingId !== null} />
                     </DndContext>
                 )}
-                {canCreate && !bulkMode && !flatResults && (
-                    <div className="mt-1.5 pb-1">
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                <button
-                                    type="button"
-                                    data-testid="page-tree-create-menu"
-                                    className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[13px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-                                >
-                                    <Plus className="h-3.5 w-3.5 shrink-0" />
-                                    <span>{t('docs.createTypes.createButton')}</span>
-                                </button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="start" className="w-52">
-                                <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'page' })}>
-                                    <DocsLineIcon className="h-3.5 w-3.5" />
-                                    {t('docs.createTypes.page')}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'database' })}>
-                                    <Database className="h-3.5 w-3.5" />
-                                    {t('docs.createTypes.database')}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'whiteboard' })}>
-                                    <PenTool className="h-3.5 w-3.5" />
-                                    {t('docs.createTypes.whiteboard')}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    onSelect={() =>
-                                        setSmartLinkState({
-                                            open: true,
-                                            parentId: null,
-                                            url: '',
-                                            title: '',
-                                            error: null,
-                                        })
-                                    }
-                                >
-                                    <Link2 className="h-3.5 w-3.5" />
-                                    {t('docs.createTypes.smartLink')}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'folder' })}>
-                                    <Folder className="h-3.5 w-3.5" />
-                                    {t('docs.createTypes.folder')}
-                                </DropdownMenuItem>
-                                <DropdownMenuSeparator />
-                                <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'blog_post' })}>
-                                    <Newspaper className="h-3.5 w-3.5" />
-                                    {t('docs.createTypes.blogPost')}
-                                </DropdownMenuItem>
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-                    </div>
+                {!isGuest && !bulkMode && filter === 'all' && (
+                    <BlogTree
+                        space={space}
+                        openPost={openBlogPost}
+                        search={query}
+                        onCreate={canCreate ? () => onCreatePage(null, { contentType: 'blog_post' }) : undefined}
+                    />
                 )}
             </div>
 
@@ -1314,14 +1273,6 @@ export function PageTreeSidebar({
                 <div className="shrink-0 space-y-0.5 border-t border-[var(--border-subtle)] px-2 py-2">
                     {!isGuest && (
                         <>
-                            <Link
-                                href={`${indexUrl}${indexUrl.includes('?') ? '&' : '?'}tab=blog`}
-                                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                                data-testid="sidebar-blog-link"
-                            >
-                                <Newspaper className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                                <span className="truncate">{t('docs.spaces.blogTab')}</span>
-                            </Link>
                             <Link
                                 href="/docs/labels"
                                 className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"

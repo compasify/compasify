@@ -8,6 +8,7 @@ import { AppShell } from '@/layouts/AppShell';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { cn } from '@/lib/utils';
 import type { DocsSpace, PageContentType, PageSpaceDto, PageTreeItem } from '@/types/docs';
+import type { BlogTreePost } from '@/lib/blogTree';
 import type { SharedPageProps } from '@/types/auth';
 import type { Project } from '@/types/org';
 import { PageTreeSidebar } from './PageTreeSidebar';
@@ -29,6 +30,7 @@ export function DocsLayout({
     project,
     tree,
     activePageId = null,
+    openBlogPost = null,
     aiEnabled = true,
     canCreate,
     canAdminSpace = false,
@@ -42,6 +44,7 @@ export function DocsLayout({
     project?: Project | null;
     tree: PageTreeItem[];
     activePageId?: number | null;
+    openBlogPost?: BlogTreePost | null;
     aiEnabled?: boolean;
     canCreate: boolean;
     canAdminSpace?: boolean;
@@ -110,6 +113,7 @@ export function DocsLayout({
                     spaces={spaces}
                     tree={tree}
                     activePageId={activePageId}
+                    openBlogPost={openBlogPost}
                     canCreate={canCreate}
                     canAdminSpace={canAdminSpace}
                     onCreatePage={onCreatePage}

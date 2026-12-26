@@ -1690,6 +1690,14 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         return true;
     };
 
+    const openBlogPost = useMemo(
+        () =>
+            contentType === 'blog_post' && !page.archived_at
+                ? { id: page.id, title, icon_emoji: page.icon_emoji, published_at: page.published_at, url: page.url }
+                : null,
+        [contentType, page.archived_at, page.icon_emoji, page.id, page.published_at, page.url, title],
+    );
+
     const collabStalled = collabStatus === 'offline' || collabStatus === 'reconnecting';
     const visibleSyncStatus: SyncStatus =
         collabUnsent && collabStalled
@@ -1810,6 +1818,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             project={docs.project ?? null}
             tree={tree}
             activePageId={page.id}
+            openBlogPost={openBlogPost}
             aiEnabled={Boolean(docs.aiEnabled)}
             canCreate={permissions.canCreate}
             canAdminSpace={permissions.canAdminSpace}

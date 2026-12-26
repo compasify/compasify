@@ -277,6 +277,17 @@ export function PageHeader({
                         </Link>
                     </span>
                 ))}
+                {page.content_type === 'blog_post' && (
+                    <span className="flex shrink-0 items-center gap-1 max-sm:hidden">
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                        <Link
+                            href={`${docsSpaceUrl(space)}${docsSpaceUrl(space).includes('?') ? '&' : '?'}tab=blog`}
+                            className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline"
+                        >
+                            {t('docs.spaces.blogTab')}
+                        </Link>
+                    </span>
+                )}
                 <ChevronRight
                     className={cn(
                         'h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] max-sm:hidden',
