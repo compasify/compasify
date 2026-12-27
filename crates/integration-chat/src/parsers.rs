@@ -664,10 +664,7 @@ fn parse_discord_interaction(trimmed: &str) -> SdkResult<ParsedInteraction> {
         let comment = modal_comment.or_else(|| opt_str(parsed.get("comment")));
         build_interaction_action(action_name, issue_key, transition_name, comment)?
     } else {
-        let stripped = custom_id
-            .strip_prefix("compasify:")
-            .or_else(|| custom_id.strip_prefix("compasify:"))
-            .unwrap_or(custom_id);
+        let stripped = custom_id.strip_prefix("compasify:").unwrap_or(custom_id);
         let mut parts = stripped.splitn(3, ':');
         let action_name = parts.next().unwrap_or_default();
         let issue_key = parts.next().unwrap_or_default();
