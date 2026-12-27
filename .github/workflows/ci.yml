@@ -56,7 +56,7 @@ jobs:
               run: cargo test
 
             - name: Test scheduling, browser bindings and interchange
-              run: cargo test --locked -p compasify-sched -p compasify-wasm -p compasify-format -p compasify-design
+              run: cargo test --locked -p compasify-sched -p compasify-wasm -p compasify-format -p compasify-design --features compasify-design/export
 
     app-component:
         name: Test Cases Component
