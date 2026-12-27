@@ -54,7 +54,12 @@ jobs:
               run: cargo clippy --all-targets -- -D warnings
 
             - name: Test
-              run: cargo test --no-fail-fast
+              run: cargo test --no-fail-fast -- --skip cql_search_10k_issues_under_50ms
+
+            # Tests running beside it would distort the timing.
+            - name: Search speed
+              if: ${{ !cancelled() }}
+              run: cargo test --test core cql_search_10k_issues_under_50ms -- --nocapture
 
             - name: Test scheduling, browser bindings and interchange
               run: cargo test --locked -p compasify-sched -p compasify-wasm -p compasify-format -p compasify-design --features compasify-design/export
