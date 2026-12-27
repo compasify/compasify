@@ -267,8 +267,9 @@ pub async fn store(auth: Auth<User>, session: Session, login: ValidRequest<Login
     let (form, request) = login.into_parts();
     let raw_identifier = form.email.trim().to_owned();
     let email_lower = raw_identifier.to_ascii_lowercase();
-    let limit = Limit::per_minute(10);
-    let key = format!("login:{}|{}", email_lower, request.ip());
+    // Same limit as `Auth::validate`, so a throttled login never tells local accounts from unknown ones.
+    let limit = Limit::per_minute(5);
+    let key = format!("login:{}|{}", email_lower, request.ip_network());
 
     rate_limit::check(&key, limit).await??;
 

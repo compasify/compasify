@@ -25,7 +25,7 @@ integration-mail-ingest = { path = "../integration-mail-ingest" }
 integration-sdk = { path = "../integration-sdk" }
 integration-sync = { path = "../integration-sync" }
 jsonwebtoken = { version = "12", features = ["rust_crypto"] }
-laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
+laravel-rust = { version = "0.7", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
 quick-xml = "0.42"
 rand = "0.10"
 serde = { version = "1", features = ["derive"] }

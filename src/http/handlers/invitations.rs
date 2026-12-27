@@ -44,7 +44,7 @@ pub struct UpdateMemberInput {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct UpdateGlobalPermissionsInput {
-    #[validate(required, one_of("admins_only", "selected", "all_members"))]
+    #[validate(required, one_of(["admins_only", "selected", "all_members"]))]
     pub create_project_mode: String,
     #[serde(default)]
     pub create_project_group_ids: Vec<u64>,

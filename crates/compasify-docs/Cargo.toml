@@ -18,7 +18,7 @@ compasify-richtext = { path = "../compasify-richtext" }
 hex = "0.4"
 hmac = "0.13"
 integration-sdk = { path = "../integration-sdk" }
-laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
+laravel-rust = { version = "0.7", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
 quick-xml = "0.42"
 rand = "0.10"
 serde = { version = "1", features = ["derive"] }

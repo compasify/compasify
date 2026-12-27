@@ -17,7 +17,7 @@ compasify-core = { path = "../compasify-core" }
 hex = "0.4"
 hmac = "0.13"
 integration-sdk = { path = "../integration-sdk" }
-laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
+laravel-rust = { version = "0.7", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
 native-apps = { path = "../native-apps" }
 rand = "0.10"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }

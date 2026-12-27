@@ -34,7 +34,7 @@ Các dự án tham khảo đã được checkout ngang cấp với `compasify` �
 
 | Thư mục | Nguồn | Vai trò |
 | :--- | :--- | :--- |
-| `compasify` | **Repo chính** (`laravel-rust 0.3` + React 19 + Tailwind v4) | Ứng dụng Compasify chính (đã hoàn thành & nghiệm thu **M0–M4**). |
+| `compasify` | **Repo chính** (`laravel-rust 0.7` + React 19 + Tailwind v4) | Ứng dụng Compasify chính (đã hoàn thành & nghiệm thu **M0–M4**). |
 | `plane` | [`makeplane/plane`](https://github.com/makeplane/plane) | Tham khảo trực tiếp cho **M8 Native Docs** (`apps/api/plane/db/models/page.py`, `apps/web/components/pages/`, `packages/editor/`) và các pattern UI SaaS hiện đại. |
 | `plannercraft` | [`DVP-Th30/plannercraft`](https://github.com/DVP-Th30/plannercraft) *(MIT / Apache-2.0)* | **Nền tham khảo/tích hợp chính cho M10–M11**: engine MS Project 1/10 phút xác định (`plannercraft-core`, 156/159 corpus), đọc file nhị phân `.mpp`/`.mpt` (`plannercraft-mpp`), MSPDI XSD (`plannercraft-mspdi`), import ngược lịch từ PDF (`plannercraft-pdfimport`), xuất Vector PDF (`plannercraft-pdf`), `explain_date`/`what_if` và `rmcp` MCP batch/`dry_run`. |
 | `ProjectsCraft` | [`NibrasAz7/ProjectsCraft`](https://github.com/NibrasAz7/ProjectsCraft) | Tham khảo bổ sung cho **M10** (thuật toán Resource Levelling, EVM S-curve và Monte Carlo PERT). |

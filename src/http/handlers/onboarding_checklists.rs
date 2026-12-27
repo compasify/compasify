@@ -9,7 +9,7 @@ use crate::models::User;
 #[validate(authenticated)]
 pub struct UpdateOnboardingChecklistInput {
     pub dismissed: Option<bool>,
-    #[validate(one_of("create_org", "create_project", "create_issue", "invite_teammate", "customize_board"))]
+    #[validate(one_of(["create_org", "create_project", "create_issue", "invite_teammate", "customize_board"]))]
     pub toggle_step: Option<String>,
 }
 

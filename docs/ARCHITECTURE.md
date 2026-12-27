@@ -1,13 +1,13 @@
 # Compasify Architecture Guide
 
 > **Authoritative architecture blueprint for the entire Compasify workspace.**
-> Covers the full-stack application (`compasify`), frontend (`resources/js`), 23 specialized engine/adapter crates, **11 modular Core Domain & Engine crates**, the thin Composition Root (`lib = "app"`), `laravel-rust 0.3` multi-crate discovery rules, testing/build architecture, and verified post-split benchmarks.
+> Covers the full-stack application (`compasify`), frontend (`resources/js`), 23 specialized engine/adapter crates, **11 modular Core Domain & Engine crates**, the thin Composition Root (`lib = "app"`), `laravel-rust 0.7` multi-crate discovery rules, testing/build architecture, and verified post-split benchmarks.
 
 ---
 
 ## 1. Product & Deployment Architecture
 
-Compasify is a unified Project Management, Documentation (Wiki/Docs), Automation, Enterprise Sync, and AI-Agent workspace built with **Laravel for Rust (`laravel-rust 0.3`)**, **PostgreSQL**, **Inertia v3**, **React 19**, **TypeScript**, and **Tailwind CSS v4** (bundled via **Vite Plus**).
+Compasify is a unified Project Management, Documentation (Wiki/Docs), Automation, Enterprise Sync, and AI-Agent workspace built with **Laravel for Rust (`laravel-rust 0.7`)**, **PostgreSQL**, **Inertia v3**, **React 19**, **TypeScript**, and **Tailwind CSS v4** (bundled via **Vite Plus**).
 
 ### Core Product Invariants
 - **Single-codebase SaaS & Self-Hosted parity**: Both deployments run from the exact same codebase, domain logic, data models, and authorization policies. Never introduce a `DEPLOY_MODE` switch; operator-configurable behavior lives in independent system settings (`system_settings`).
@@ -252,8 +252,8 @@ crates/compasify-<domain>/
     └── http/           # Resource-oriented web & API v1 handlers, guards, middleware
 ```
 
-### Rule 5 — `laravel-rust 0.3` Cross-Crate Mechanics & Mandatory `DomainCratesProvider`
-Verified against `laravel-rust 0.3.0` proc-macro expansions and PostgreSQL integration tests:
+### Rule 5 — `laravel-rust 0.7` Cross-Crate Mechanics & Mandatory `DomainCratesProvider`
+Verified against `laravel-rust 0.7.0` proc-macro expansions and PostgreSQL integration tests:
 - **Global inventory registration (works across crates automatically)**:
   - `#[model]`, `#[policy]`, `#[job]`, `#[workflow]`, `#[event]`, `#[laravel::input]`, `#[laravel::query]`, `create!`, `update!`, `inertia::render`, `props!` expand via absolute `::laravel::...` paths and global `inventory::iter`.
   - `#[policy]` expands as an inherent `impl`, so policies live cleanly inside domain crates with zero Rust orphan-rule conflicts.

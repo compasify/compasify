@@ -35,10 +35,10 @@ pub struct SetupAdminInput {
     #[validate(required, password, confirmed)]
     pub password: Password,
     #[serde(default = "default_locale")]
-    #[validate(one_of("en", "vi"))]
+    #[validate(one_of(["en", "vi"]))]
     pub locale: String,
     #[serde(default = "default_theme")]
-    #[validate(one_of("light", "dark", "system"))]
+    #[validate(one_of(["light", "dark", "system"]))]
     pub theme: String,
 }
 

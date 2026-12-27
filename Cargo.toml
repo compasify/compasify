@@ -92,7 +92,7 @@ hex = "0.4"
 hmac = "0.13"
 integration-sdk = { path = "crates/integration-sdk" }
 cql = { path = "crates/cql" }
-laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
+laravel-rust = { version = "0.7", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
 mimalloc = "0.1"
 rand = "0.10"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

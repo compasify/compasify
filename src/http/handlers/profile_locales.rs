@@ -8,21 +8,21 @@ use crate::models::User;
 #[laravel::input]
 #[validate(anyone)]
 pub struct UpdateLocaleInput {
-    #[validate(required, one_of("en", "vi"))]
+    #[validate(required, one_of(["en", "vi"]))]
     pub locale: String,
 }
 
 #[laravel::input]
 #[validate(anyone)]
 pub struct UpdateThemeInput {
-    #[validate(required, one_of("light", "dark", "system"))]
+    #[validate(required, one_of(["light", "dark", "system"]))]
     pub theme: String,
 }
 
 #[laravel::input]
 #[validate(anyone)]
 pub struct UpdateDensityInput {
-    #[validate(required, one_of("comfortable", "compact"))]
+    #[validate(required, one_of(["comfortable", "compact"]))]
     pub density: String,
 }
 

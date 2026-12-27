@@ -9,7 +9,7 @@ publish = false
 async-trait = "0.1"
 compasify-core = { path = "../compasify-core" }
 compasify-richtext = { path = "../compasify-richtext" }
-laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
+laravel-rust = { version = "0.7", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
