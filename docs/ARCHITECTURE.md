@@ -133,7 +133,7 @@ flowchart BT
         Docs["compasify-docs (36.8k LOC)\nSpaces, Pages, Yrs CRDT, CQL, Import,\nGit Sync, AI/RAG, Macros, Governance, DocsHost"]
         Apps["compasify-apps (7.9k LOC)\nWASM Apps Host/Installer, Plugins,\nNative Apps Registry, AppsHost"]
         Work["compasify-work (24.0k LOC)\nBoards/Sprints/Goals/Forms/Dashboards,\nBlueprints, Table Views, Filter Subscriptions"]
-        Enterprise["compasify-enterprise (29.7k LOC)\nLDAP, OIDC, Social, OAuth Server, Dev Webhooks,\nGitLab/Confluence/ChatOps, Sync & Importer"]
+        Enterprise["compasify-integrations (29.7k LOC)\nLDAP, OIDC, Social, OAuth Server, Dev Webhooks,\nGitLab/Confluence/ChatOps, Sync & Importer"]
         Agents["compasify-agents (8.3k LOC)\nAgent Accounts, Runs, Deliveries, Approvals,\nWork Leases, Project Memory, AgentsHost"]
         Auto["compasify-automation (6.9k LOC)\nAutomation Rules/Runs, Workflow Executor,\nTriggers, ChatOps Listener, Stale Docs, AutomationHost"]
     end
@@ -202,7 +202,7 @@ flowchart BT
 | `crates/compasify-docs` | L2 Domain | 71 | 36,846 | All 9 Docs models/policies (`Page*`, `PageSpace*`, `PageDatabase*`, `PageChangeRequest`, `PageGovernance`, `PageEmbedding`, `SpaceGitSync`), 19 Docs services (`yrs` CRDT, CQL, import, git-sync, AI/RAG, macros, spaces, permissions, search, analytics, notifications), 4 Docs jobs, `PageNotificationMail`, guest isolation middleware, 25 web & API v1 handlers, `DocsHost` | `yrs`, `compasify-docs-export` | **Done & Verified** |
 | `crates/compasify-apps` | L2 Domain | 45 | 7,923 | App Platform actions (`actions/apps/**` + host profile assets), `managed_apps`/`system_apps`/`wasm_apps` handlers, `apply_apps`/`scan_package` jobs, `console/apps`, `native_registry()`, `AppsHost` | `app-runtime-wasm`, `compasify-app-sdk`, `native-apps` | **Done & Verified** |
 | `crates/compasify-work` | L2 Domain | 98 | 23,992 | Higher-level Work models (`Dashboard`, `Goal`, `ProjectForm`, `ProjectParity`, `ProjectTemplate`, `TableView`), `project_blueprints*`, `actions/{forms,goals,sprints}`, `FilterSubscriptionMail`, `SendFilterSubscription` job, 61 web & API v1 handlers | `compasify-format`, `compasify-sched`, `csv`, `cronexpr` | **Done & Verified** |
-| `crates/compasify-enterprise` | L2 Domain | 101 | 29,746 | Enterprise & Sync models (`Directory`, `OAuthApp`, `SocialAuth`, `DevIntegration`, `EnterpriseIntegrations`, `Importer`, `Sync`), 6 services (`oidc`, `oauth`, `directory_auth`, `dev_webhooks`, `enterprise_integrations`, `plugin_registry`), `actions/{directory,importer,sync}/**`, 9 background jobs, 17 HTTP handlers, Redmine CLI commands, `bridges/docs_confluence` | `integration-{ldap,gitlab,chat,confluence,mail-ingest}`, `sync-{catalog,github,gitlab,jira,linear,redmine}`, `jsonwebtoken`, `quick-xml`, `compasify-sched`, `csv`, `zip` | **Done & Verified** |
+| `crates/compasify-integrations` | L2 Domain | 101 | 29,746 | Enterprise & Sync models (`Directory`, `OAuthApp`, `SocialAuth`, `DevIntegration`, `EnterpriseIntegrations`, `Importer`, `Sync`), 6 services (`oidc`, `oauth`, `directory_auth`, `dev_webhooks`, `enterprise_integrations`, `plugin_registry`), `actions/{directory,importer,sync}/**`, 9 background jobs, 17 HTTP handlers, Redmine CLI commands, `bridges/docs_confluence` | `integration-{ldap,gitlab,chat,confluence,mail-ingest}`, `sync-{catalog,github,gitlab,jira,linear,redmine}`, `jsonwebtoken`, `quick-xml`, `compasify-sched`, `csv`, `zip` | **Done & Verified** |
 | `crates/compasify-agents` | L2 Domain | 37 | 8,341 | Agent models (`AgentAccount`, `AgentApproval`, `AgentDelivery`, `AgentRun`, `WorkLease`), `project_assistant` config, 4 services (`agent_limits`, `agent_runner`, `agent_runtime_settings`, `project_memory_sources`), 5 actions (`agent_{approvals,continuations,dead_letters,runs,webhooks}`), `agent_events` listener, `VerifiedAgent` guard, 9 web & API v1 handlers, `AgentsHost` | `compasify-agent-runtime`, `reqwest`, `rustls` (gated via `agent-runtime` feature) | **Done & Verified** |
 | `crates/compasify-chat` | L2 Domain | 19 | 2,000 | Conversations between people (`ChatConversation`, `ChatMember`, `ChatMessage`, `ChatAttachment`), access rules (`access.rs`), delivery, search, `/chat` routes and presence channel; issue and page cards come from the app through `ChatHost` | `compasify-core`, `compasify-richtext` | **Done & Verified** |
 | `crates/compasify-automation` | L2.5 Domain | 24 | 6,940 | `AutomationRule`/`AutomationRuleRun` models & policy, `docs_automation`, `AutomationRunWorkflow`, `automation_triggers` & `chatops_notifications` listeners, `docs_stale` console runner, `automation_rules` & `automation_webhooks` handlers, `AutomationHost` | `integration-chat`, `integration-confluence`, `cql` | **Done & Verified** |
@@ -219,7 +219,7 @@ Every future feature or crate addition MUST follow these 6 rules so the workspac
 - **Forbidden in `compasify-core`**: Domain-owned fast-changing models (`Page*`, `Issue*`, `Board`, `Sprint`, `AutomationRule`, `AgentAccount`, `OauthApp`, etc.).
 
 ### Rule 2 — Strict Layered Acyclic Dependencies + Fail-Closed Port Traits (`*Host`)
-- Never create dependency cycles or unnecessary horizontal dependencies between Layer-2 crates (`compasify-work`, `compasify-enterprise`, `compasify-agents`, `compasify-docs`, `compasify-apps`).
+- Never create dependency cycles or unnecessary horizontal dependencies between Layer-2 crates (`compasify-work`, `compasify-integrations`, `compasify-agents`, `compasify-docs`, `compasify-apps`).
 - When a lower-layer crate needs a cross-domain runtime call into a higher-layer or sibling domain, define a narrow, typed async **Port Trait** in `<crate>/src/host.rs` with a **fail-closed default** (`Unregistered*Host` returning `Err(...)`), implement it **once in `compasify/src/bridges/<domain>.rs`**, and register it at boot time in `src/app.rs::configure()`:
   - `DocsHost` → `src/bridges/docs.rs`
   - `AppsHost` → `src/bridges/apps.rs`
@@ -305,7 +305,7 @@ Verified against `laravel-rust 0.3.0` proc-macro expansions and PostgreSQL integ
    - `cargo test --target-dir target-tests -p compasify-apps --lib`
    - `cargo test --target-dir target-tests -p compasify-work-core --lib`
    - `cargo test --target-dir target-tests -p compasify-work --lib`
-   - `cargo test --target-dir target-tests -p compasify-enterprise --lib`
+   - `cargo test --target-dir target-tests -p compasify-integrations --lib`
    - `cargo test --target-dir target-tests -p compasify-automation --lib`
    - `cargo test --target-dir target-tests -p compasify-agents --lib`
 2. **Consolidated Integration Test Binaries (7 Domain Binaries)**:

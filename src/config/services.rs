@@ -1,6 +1,6 @@
 use laravel::config::Section;
 
-pub use compasify_enterprise::config::services::{
+pub use compasify_integrations::config::services::{
     CollaborationSources, GitIntegrationsConfig, JiraSources, OAuthConfig, RedmineOrigins, SocialPolicyConfig,
     app_secret_cipher, confluence_env_defaults, decrypt_enterprise_secret, encrypt_enterprise_secret,
     gitlab_env_defaults, ldap_env_defaults,

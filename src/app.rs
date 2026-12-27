@@ -24,7 +24,7 @@ const DOMAIN_CRATES: &[&str] = &[
     "compasify_docs",
     "compasify_apps",
     "compasify_work",
-    "compasify_enterprise",
+    "compasify_integrations",
     "compasify_automation",
     "compasify_agents",
     "compasify_chat",

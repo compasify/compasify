@@ -340,4 +340,4 @@ pub async fn dispatch_due_mail_polls() -> laravel::Result<usize> {
 }
 
 pub use compasify_core::support::cron::{cron_matches_timestamp, is_valid_cron_expression};
-pub use compasify_enterprise::console::{redmine_acceptance, redmine_snapshot};
+pub use compasify_integrations::console::{redmine_acceptance, redmine_snapshot};

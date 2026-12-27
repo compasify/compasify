@@ -11,7 +11,7 @@ pub use compasify_crm::models::{
     CrmActivity, CrmContact, CrmDeal, CrmDealLineItem, CrmLead, CrmPipeline, CrmPipelineStage, CrmProduct,
     CrmWorkspaceSetting,
 };
-pub use compasify_enterprise::models::*;
+pub use compasify_integrations::models::*;
 pub use compasify_work::models::{
     Dashboard, DashboardFactory, DashboardGadget, DashboardGadgetFactory, DashboardLayout, DashboardPolicy,
     DashboardShareScope, FormChannel, FormSubmission, FormSubmissionFactory, FormSubmissionRoute, GadgetType, Goal,

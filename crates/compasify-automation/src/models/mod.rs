@@ -6,4 +6,4 @@ pub use automation::{
 };
 pub use compasify_core::models::*;
 pub use compasify_docs::models::*;
-pub use compasify_enterprise::models::*;
+pub use compasify_integrations::models::*;

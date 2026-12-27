@@ -9,7 +9,7 @@ publish = false
 async-trait = "0.1"
 compasify-core = { path = "../compasify-core" }
 compasify-docs = { path = "../compasify-docs" }
-compasify-enterprise = { path = "../compasify-enterprise" }
+compasify-integrations = { path = "../compasify-integrations" }
 compasify-richtext = { path = "../compasify-richtext" }
 compasify-work-core = { path = "../compasify-work-core" }
 integration-chat = { path = "../integration-chat" }

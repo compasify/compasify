@@ -9,7 +9,7 @@ pub use compasify_docs::services::{
     docs_permissions, docs_spaces, docs_templates, page_ai, page_redirects, page_search,
 };
 pub use compasify_docs_export::{docx as docx_export, openapi as docs_openapi, pdf as docs_export};
-pub use compasify_enterprise::services::{
+pub use compasify_integrations::services::{
     dev_webhooks, directory_auth, enterprise_integrations, gitlab_merge_requests, oauth, oidc, plugin_registry,
 };
 pub use compasify_openapi as openapi;

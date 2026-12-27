@@ -403,7 +403,7 @@ pub fn routes(route: &mut Router) {
             compasify_automation::http::routes::workspace(route);
             compasify_automation::http::routes::rule_previews(route);
 
-            compasify_enterprise::http::routes::workspace(route);
+            compasify_integrations::http::routes::workspace(route);
 
             route.post("/admin/users/{user}/suspend", admin_user_suspensions::store);
             route.delete("/admin/users/{user}/suspend", admin_user_suspensions::destroy);

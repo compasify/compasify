@@ -1262,7 +1262,7 @@ dependencies = [
  "compasify-crm",
  "compasify-docs",
  "compasify-docs-export",
- "compasify-enterprise",
+ "compasify-integrations",
  "compasify-mcp",
  "compasify-openapi",
  "compasify-richtext",
@@ -1393,7 +1393,7 @@ dependencies = [
  "async-trait",
  "compasify-core",
  "compasify-docs",
- "compasify-enterprise",
+ "compasify-integrations",
  "compasify-richtext",
  "compasify-work-core",
  "cql",
@@ -1543,7 +1543,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "compasify-enterprise"
+name = "compasify-format"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "encoding_rs",
+ "plannercraft-automation",
+ "plannercraft-core",
+ "plannercraft-mpp",
+ "plannercraft-mspdi",
+ "plannercraft-pdf",
+ "plannercraft-pdfimport",
+ "plannercraft-render",
+ "rand_chacha",
+ "rand_distr",
+ "serde",
+ "thiserror 2.0.21",
+ "uppsala",
+]
+
+[[package]]
+name = "compasify-integrations"
 version = "0.1.0"
 dependencies = [
  "async-trait",
@@ -1582,26 +1602,6 @@ dependencies = [
  "tracing",
  "url",
  "zip",
-]
-
-[[package]]
-name = "compasify-format"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "encoding_rs",
- "plannercraft-automation",
- "plannercraft-core",
- "plannercraft-mpp",
- "plannercraft-mspdi",
- "plannercraft-pdf",
- "plannercraft-pdfimport",
- "plannercraft-render",
- "rand_chacha",
- "rand_distr",
- "serde",
- "thiserror 2.0.21",
- "uppsala",
 ]
 
 [[package]]

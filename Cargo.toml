@@ -41,7 +41,7 @@ members = [
     "crates/compasify-work",
     "crates/compasify-chat",
     "crates/compasify-crm",
-    "crates/compasify-enterprise",
+    "crates/compasify-integrations",
     "crates/compasify-automation",
     "crates/compasify-agents",
     "apps/compasify-cli",
@@ -78,7 +78,7 @@ compasify-chat = { path = "crates/compasify-chat" }
 compasify-crm = { path = "crates/compasify-crm" }
 compasify-docs = { path = "crates/compasify-docs" }
 compasify-docs-export = { path = "crates/compasify-docs-export" }
-compasify-enterprise = { path = "crates/compasify-enterprise" }
+compasify-integrations = { path = "crates/compasify-integrations" }
 compasify-mcp = { path = "crates/compasify-mcp", optional = true }
 compasify-openapi = { path = "crates/compasify-openapi", default-features = false }
 compasify-richtext = { path = "crates/compasify-richtext" }

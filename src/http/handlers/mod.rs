@@ -25,7 +25,7 @@ pub use compasify_docs::http::handlers::{
     page_public_links, page_spaces, page_synced_blocks, page_template_content, page_tree, page_versions, page_watchers,
     space_approval_flow, space_git_sync, space_guests, workspace_trash,
 };
-pub use compasify_enterprise::http::handlers::{
+pub use compasify_integrations::http::handlers::{
     admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_org_domains, collaboration_sync,
     dev_integrations, dev_webhooks, enterprise_integrations, enterprise_webhooks, importer, jira_sync, oauth_server,
     project_apps, redmine_sync, sync_wizard, webhooks,
