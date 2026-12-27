@@ -15,9 +15,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::http::handlers::pages::wants_json;
-use crate::models::{
-    Page, PageAccess, PageAsset, PageAssetKind, PageContentType, PagePolicy, PagePublicLink, PageViewSource, User,
-};
+use crate::models::{Page, PageAccess, PageAsset, PageAssetKind, PagePolicy, PagePublicLink, PageViewSource, User};
 use crate::services::audit_logger::AuditLogger;
 use crate::services::docs_publishing::{self, PublicPage};
 use crate::services::{docs_analytics, docs_designs, docs_markdown, file_storage, tiptap};
@@ -477,7 +475,7 @@ pub async fn show_design(
 /// The pages of a design for its public view: `null` for other pages, and an empty list while the
 /// design has changes nobody has approved.
 async fn public_design(link: &PagePublicLink, page: &PublicPage) -> laravel::Result<Value> {
-    if page.content_type != PageContentType::Design {
+    if !page.content_type.is_design() {
         return Ok(Value::Null);
     }
     let (document, version) = docs_designs::document(page).await?;

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use compasify_design::export::{self, Assets};
 use compasify_design::{
-    Context, Document, Element, Fill, Fonts, Kind, Op, Page as Sheet, Problem, apply, check, diff, parse,
+    Context, Document, Element, Fill, Fonts, Kind, Op, Page as Sheet, Problem, Unit, apply, check, diff, parse,
 };
 use integration_sdk::{SelfHostedHttpClient, SelfHostedTlsConfig, SsrfPolicy};
 use laravel::broadcast;
@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use crate::events::PageDesignEdited;
 use crate::models::{
-    BrandFileKind, DesignBrand, DesignBrandFile, Page, PageAsset, PageDesign, PageDesignVersion, User,
+    BrandFileKind, DesignBrand, DesignBrandFile, Page, PageAsset, PageContentType, PageDesign, PageDesignVersion, User,
 };
 use crate::services::{docs, file_storage};
 
@@ -34,6 +34,9 @@ const MAX_NAMED_VERSIONS: u64 = 100;
 const MAX_SHARED_PICTURES: usize = 64;
 const MAX_TEXT_CHARS: usize = 200_000;
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+/// The size PowerPoint gives new slides, in pixels.
+const SLIDE_WIDTH: f64 = 1280.0;
+const SLIDE_HEIGHT: f64 = 720.0;
 const MAX_PHOTOS_PER_EDIT: usize = 12;
 
 pub async fn of_page(page: &Page) -> laravel::Result<Option<PageDesign>> {
@@ -43,11 +46,28 @@ pub async fn of_page(page: &Page) -> laravel::Result<Option<PageDesign>> {
         .await
 }
 
+/// What a page nobody edited yet shows: a sheet of paper, or a slide.
+fn blank(page: &Page) -> Document {
+    match page.content_type {
+        PageContentType::Presentation => slides(SLIDE_WIDTH, SLIDE_HEIGHT),
+        _ => Document::default(),
+    }
+}
+
+pub fn slides(width: f64, height: f64) -> Document {
+    Document {
+        width,
+        height,
+        unit: Unit::Px,
+        ..Document::default()
+    }
+}
+
 /// The design and its version, which is 0 for a page nobody edited yet.
 pub async fn document(page: &Page) -> laravel::Result<(Document, i32)> {
     match of_page(page).await? {
         Some(found) => Ok((read(found.document)?, found.version)),
-        None => Ok((Document::default(), 0)),
+        None => Ok((blank(page), 0)),
     }
 }
 
@@ -92,13 +112,16 @@ pub async fn edit(page: &Page, actor: &User, ops: Vec<Op>, client: Option<String
     .await
 }
 
-/// Goes back to an earlier state. The current one is kept as a version first.
 pub async fn restore(page: &Page, actor: &User, version: &PageDesignVersion) -> laravel::Result<Edited> {
+    replace(page, actor, read(version.document.clone())?).await
+}
+
+/// Puts another document in the place of the current one, which is kept as a version first.
+pub async fn replace(page: &Page, actor: &User, document: Document) -> laravel::Result<Edited> {
     if let Some(current) = of_page(page).await? {
         keep_version(page, &current, None).await?;
     }
-    let earlier = read(version.document.clone())?;
-    change(page, actor, None, true, move |_| Ok(earlier.clone())).await
+    change(page, actor, None, true, move |_| Ok(document.clone())).await
 }
 
 /// With `replaces`, the change does not build on the current state, which may then be one that
@@ -122,9 +145,9 @@ async fn change(
         let found = of_page(&page).await?;
         let version = found.as_ref().map_or(0, |design| design.version);
         let before = match found.as_ref().map(|found| read(found.document.clone())) {
-            Some(Err(_)) if replaces => Document::default(),
+            Some(Err(_)) if replaces => blank(&page),
             Some(before) => before?,
-            None => Document::default(),
+            None => blank(&page),
         };
         // Measuring texts takes a while when there are many.
         let next = Arc::clone(&next);
@@ -308,7 +331,7 @@ pub async fn copy(source: &Page, target: &Page, assets: &HashMap<u64, u64>) -> l
     Ok(Some(text_of(&document)))
 }
 
-fn images_of(sheet: &mut Sheet) -> impl Iterator<Item = &mut String> {
+pub(super) fn images_of(sheet: &mut Sheet) -> impl Iterator<Item = &mut String> {
     fn of_fill(fill: Option<&mut Fill>) -> Option<&mut String> {
         match fill {
             Some(Fill::Image(image)) => Some(&mut image.image),
@@ -696,6 +719,11 @@ fn image_kind(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
 // Pictures
 
 /// Keeps a picture with the page, so the design still shows it when the original is gone.
+/// Whether `add_image` takes this file.
+pub fn is_picture(bytes: &[u8]) -> bool {
+    image_kind(bytes).is_some() && export::can_open(bytes)
+}
+
 pub async fn add_image(page: &Page, actor: &User, name: &str, bytes: &[u8]) -> laravel::Result<PageAsset> {
     let Some((mime, extension)) = image_kind(bytes) else {
         invalid!(url => "This is not a PNG, JPEG, GIF or WebP picture. Add an SVG drawing as an svg element.");

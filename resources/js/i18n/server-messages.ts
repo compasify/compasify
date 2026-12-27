@@ -93,6 +93,13 @@ const VI: Record<string, string> = {
     'All other sessions revoked.': 'Đã đăng xuất mọi phiên khác.',
     'Logged out of other devices.': 'Đã đăng xuất khỏi các thiết bị khác.',
     'Your session was revoked. Please sign in again.': 'Phiên của bạn đã bị thu hồi. Hãy đăng nhập lại.',
+    'This is not a PowerPoint file.': 'Đây không phải file PowerPoint.',
+    'This is not a PowerPoint file, or it is damaged or protected by a password.':
+        'Đây không phải file PowerPoint, hoặc file bị hỏng hay có mật khẩu.',
+    'This file has no slides.': 'File này không có slide nào.',
+    'PowerPoint slides are 96 to 5376 pixels wide and high. Change the size first.':
+        'Slide PowerPoint phải rộng và cao từ 96 đến 5376 pixel. Hãy đổi kích thước trước.',
+    'This presentation has no slides.': 'Bài trình chiếu này không có slide nào.',
     'This page is not a design.': 'Trang này không phải bản thiết kế.',
     'AI is not set up for this workspace.': 'Không gian làm việc này chưa thiết lập AI.',
     'Say what the photo should show.': 'Hãy cho biết ảnh cần có gì.',

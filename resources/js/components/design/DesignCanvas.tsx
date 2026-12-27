@@ -29,6 +29,7 @@ import { useDesignEditor } from './DesignContext';
 import { ElementDrawing, SheetBackground } from './DesignSheetView';
 import { DesignTableEditor } from './DesignTableEditor';
 import { DesignTextEditor } from './DesignTextEditor';
+import { LayoutPicker } from './SlideList';
 
 const SNAP_REACH = 5;
 const DRAG_START = 3;
@@ -747,8 +748,10 @@ function ResizeHandle({
 
 function SheetHeader({ page, number }: { page: DesignPage; number: number }) {
     const { t } = useTranslation();
-    const { store, goToSheet } = useDesignEditor();
+    const { store, goToSheet, isSlides } = useDesignEditor();
     const { pages } = store.document;
+    // The list beside the slides has these actions.
+    if (isSlides) return null;
     if (!store.editable) return pages.length > 1 ? <div className="h-6" /> : null;
     const place = (to: number) => {
         const ids = pages.map((item) => item.id).filter((id) => id !== page.id);
@@ -824,7 +827,16 @@ function SheetHeader({ page, number }: { page: DesignPage; number: number }) {
 
 export function DesignCanvas({ onMenu }: Pick<SheetProps, 'onMenu'>) {
     const { t } = useTranslation();
-    const { store, goToSheet } = useDesignEditor();
+    const { store, goToSheet, isSlides, sheet, tool } = useDesignEditor();
+    if (isSlides) {
+        const { pages } = store.document;
+        return (
+            <div className="flex min-h-full w-max min-w-full flex-col justify-center gap-4 p-8">
+                <Sheet key={sheet.id} page={sheet} number={pages.indexOf(sheet) + 1} onMenu={onMenu} />
+                {store.editable && tool === 'select' && sheet.elements.length === 0 && <LayoutPicker />}
+            </div>
+        );
+    }
     return (
         <div className="flex min-h-full w-max min-w-full flex-col gap-4 px-16 pt-4 pb-16">
             {store.document.pages.map((page, index) => (

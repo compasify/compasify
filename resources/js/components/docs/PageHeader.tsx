@@ -21,6 +21,7 @@ import {
     History,
     LayoutTemplate,
     Lock,
+    type LucideIcon,
     LockOpen,
     Maximize2,
     MessageSquare,
@@ -100,6 +101,17 @@ function IconAction({
     );
 }
 
+/** An entry of the page menu for the file behind a spreadsheet or a presentation. */
+export interface PageFileAction {
+    key: string;
+    label: string;
+    icon: LucideIcon;
+    disabled?: boolean;
+    /** Needs the right to export the page. */
+    isExport?: boolean;
+    onSelect: () => void;
+}
+
 export function PageHeader({
     space,
     page,
@@ -133,6 +145,7 @@ export function PageHeader({
     onDelete,
     onSaveTemplate,
     onExport,
+    fileActions = [],
     onOpenSideBySide,
     onMeetingNotes,
     onIssueDrafts,
@@ -189,11 +202,13 @@ export function PageHeader({
     onToggleArchive: () => void;
     onDelete: () => void;
     onSaveTemplate: () => void;
-    onExport: () => void;
+    onExport?: () => void;
+    fileActions?: PageFileAction[];
     onOpenSideBySide?: () => void;
     onMeetingNotes?: () => void;
     onIssueDrafts?: () => void;
-    onToggleFullWidth: () => void;
+    /** Left out where the content always takes the whole width. */
+    onToggleFullWidth?: () => void;
     onCopyLink: () => void;
     onCopyMarkdown?: () => void;
     onOpenApprovals?: () => void;
@@ -875,7 +890,7 @@ export function PageHeader({
                                     {focusMode ? t('docs.header.exitFocusMode') : t('docs.header.focusMode')}
                                 </DropdownMenuItem>
                             )}
-                            {!floating && permissions.canEdit && (
+                            {onToggleFullWidth && permissions.canEdit && (
                                 <DropdownMenuItem onSelect={onToggleFullWidth} data-testid="page-toggle-full-width">
                                     {fullWidth ? (
                                         <Minimize2 className="h-3.5 w-3.5" />
@@ -968,7 +983,21 @@ export function PageHeader({
                                     {t('docs.templates.saveAs')}
                                 </DropdownMenuItem>
                             )}
-                            {canExport && (
+                            {fileActions.length > 0 && <DropdownMenuSeparator />}
+                            {fileActions
+                                .filter((action) => canExport || !action.isExport)
+                                .map(({ key, label, icon: Icon, disabled, onSelect }) => (
+                                    <DropdownMenuItem
+                                        key={key}
+                                        disabled={disabled}
+                                        onSelect={onSelect}
+                                        data-testid={`page-file-${key}`}
+                                    >
+                                        <Icon className="h-3.5 w-3.5" />
+                                        {label}
+                                    </DropdownMenuItem>
+                                ))}
+                            {canExport && onExport && (
                                 <DropdownMenuItem onSelect={onExport} data-testid="page-export">
                                     <Download className="h-3.5 w-3.5" />
                                     {t('docs.export.title')}

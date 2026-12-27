@@ -148,7 +148,8 @@ pub async fn create_page_in_space(actor: &User, params: NewSpacePage<'_>) -> lar
         | PageContentType::SmartLink
         | PageContentType::Whiteboard
         | PageContentType::Spreadsheet
-        | PageContentType::Design => {
+        | PageContentType::Design
+        | PageContentType::Presentation => {
             if let Some(parent_id) = params.parent_id {
                 ensure_valid_parent_in_space(params.organization_id, parent_id, params.space.id, None).await?;
             }
@@ -1656,7 +1657,7 @@ pub async fn duplicate_page(actor: &User, source: &Page, opts: DuplicatePageOpti
             {
                 content_stripped = text;
             }
-            if old_page.content_type == PageContentType::Design {
+            if old_page.content_type.is_design() {
                 let new_ids = asset_id_map.iter().map(|(old, (new, _))| (*old, *new)).collect();
                 if let Some(text) = docs_designs::copy(&old_page, &new_page, &new_ids).await? {
                     content_stripped = text;

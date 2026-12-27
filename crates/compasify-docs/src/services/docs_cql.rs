@@ -1503,10 +1503,11 @@ impl<'a> CqlCompiler<'a> {
                             | "whiteboard"
                             | "spreadsheet"
                             | "design"
+                            | "presentation"
                     ) {
                         return Err(CqlError {
                             message: format!(
-                                "Invalid content type '{v}'. Expected 'page', 'blog_post', 'folder', 'database', 'smart_link', 'whiteboard', 'spreadsheet', or 'design'."
+                                "Invalid content type '{v}'. Expected 'page', 'blog_post', 'folder', 'database', 'smart_link', 'whiteboard', 'spreadsheet', 'design', or 'presentation'."
                             ),
                             position,
                         }

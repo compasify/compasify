@@ -1,5 +1,5 @@
 import { router, usePage } from '@inertiajs/react';
-import { Brush, Database, FileSpreadsheet, Folder, Newspaper, PenTool } from 'lucide-react';
+import { Brush, Database, FileSpreadsheet, Folder, Newspaper, PenTool, Presentation } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -20,6 +20,7 @@ const PAGE_KINDS = [
     { value: 'spreadsheet', icon: FileSpreadsheet, label: 'globalCreate.doc.spreadsheet' },
     { value: 'folder', icon: Folder, label: 'globalCreate.doc.folder' },
     { value: 'design', icon: Brush, label: 'globalCreate.doc.design' },
+    { value: 'presentation', icon: Presentation, label: 'globalCreate.doc.presentation' },
     { value: 'whiteboard', icon: PenTool, label: 'globalCreate.doc.whiteboard' },
 ] as const;
 

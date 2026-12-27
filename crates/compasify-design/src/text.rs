@@ -15,7 +15,7 @@ pub const DEFAULT_SIZE: f64 = 24.0;
 pub const DEFAULT_LINE_HEIGHT: f64 = 1.35;
 pub const DEFAULT_COLOR: &str = "#111827";
 /// How far a list or a tab moves text in, as a multiple of the font size.
-const INDENT: f64 = 1.4;
+pub const INDENT: f64 = 1.4;
 
 /// The look of a whole text before its runs change parts of it.
 #[derive(Clone, Debug)]

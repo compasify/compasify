@@ -1,0 +1,16 @@
+[package]
+name = "compasify-slides"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "Reads and writes PowerPoint files as documents of the design engine"
+
+[dependencies]
+compasify-design = { path = "../compasify-design", features = ["export"] }
+quick-xml = "0.42"
+serde = { version = "1", features = ["derive"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+serde_json = "1"

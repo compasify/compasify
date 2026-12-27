@@ -27,7 +27,8 @@ async function load(): Promise<Module> {
     const response = await fetch('/build/wasm/manifest.json', { cache: 'no-store' });
     const { hash } = (await response.json()) as { hash?: unknown };
     if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) throw new Error('The design engine is missing.');
-    const url = `/build/wasm/${hash}/compasify_design_wasm.js`;
+    // A path alone would be read from where this script came from, which is the Vite server in development.
+    const url = new URL(`/build/wasm/${hash}/compasify_design_wasm.js`, window.location.origin).href;
     const module = (await import(/* @vite-ignore */ url)) as Module;
     await module.default();
     return module;

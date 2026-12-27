@@ -38,7 +38,7 @@ import { PageApprovalPanel } from '@/components/docs/PageApprovalPanel';
 import { PageCommentsDrawer, type PendingAnchor } from '@/components/docs/PageCommentsDrawer';
 import { PageFloatingControls } from '@/components/docs/PageFloatingControls';
 import { PageFooterBar } from '@/components/docs/PageFooterBar';
-import { PageHeader } from '@/components/docs/PageHeader';
+import { type PageFileAction, PageHeader } from '@/components/docs/PageHeader';
 import { PageImportModal } from '@/components/docs/PageImportModal';
 import { PageBannerTitle } from '@/components/docs/PageHeroBanner';
 import type { SyncStatus } from '@/components/docs/PresenceSyncBar';
@@ -92,6 +92,7 @@ import {
     type PageCommentChangedPayload,
     type PageCommentDto,
     type PageContentSyncedPayload,
+    type PageContentType,
     type PageDto,
     type PageMetadataUpdatedPayload,
     type PageProperties,
@@ -113,6 +114,9 @@ const MarkdownSourceEditor = lazy(() => import('@/components/editor/MarkdownSour
 const DocsAiAssistantDrawer = lazy(() =>
     import('@/components/docs/DocsAiAssistantDrawer').then((m) => ({ default: m.DocsAiAssistantDrawer })),
 );
+
+/** Pages whose content fills the space below the header and scrolls by itself. */
+const FULL_PAGE_TYPES: PageContentType[] = ['whiteboard', 'spreadsheet', 'design', 'presentation'];
 
 const AUTOSAVE_DELAY = 800;
 const SUGGEST_DELAY = 900;
@@ -180,6 +184,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [sourceMarkdown, setSourceMarkdown] = useState('');
     const [focusMode, setFocusMode] = useState(false);
     const [importOpen, setImportOpen] = useState(false);
+    const [fileActions, setFileActions] = useState<PageFileAction[]>([]);
     const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
     const [blocked, setBlocked] = useState<BlockedState | null>(null);
     const [conflict, setConflict] = useState<SaveContentConflict | null>(null);
@@ -207,7 +212,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [orgLabels, setOrgLabels] = useState(docs.orgLabels);
 
     const [paneTab, setPaneTabState] = useState<PaneTab>(
-        ['whiteboard', 'spreadsheet', 'design'].includes(docs.page.content_type) ? 'info' : 'outline',
+        FULL_PAGE_TYPES.includes(docs.page.content_type ?? 'page') ? 'info' : 'outline',
     );
     const [paneOpen, setPaneOpen] = useState(Boolean(docs.page.view_props?.show_outline));
     const [commentsOpen, setCommentsOpen] = useState(false);
@@ -1727,7 +1732,8 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const databaseId = typeof page.properties?.database_id === 'number' ? page.properties.database_id : null;
     const isWhiteboard = contentType === 'whiteboard';
     /** The content takes the whole page and scrolls by itself. */
-    const fillsPage = ['whiteboard', 'spreadsheet', 'design'].includes(contentType);
+    const fillsPage = FULL_PAGE_TYPES.includes(contentType);
+    const isDesign = contentType === 'design' || contentType === 'presentation';
     const smartLinkUrl = typeof page.properties?.external_url === 'string' ? page.properties.external_url : '';
 
     // A whiteboard fills the page, so the header floats on it.
@@ -1772,7 +1778,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 setNamedVersionForm({ name: '', note: '', notifyWatchers: true });
                 setNamedVersionOpen(true);
             }}
-            collabStatus={contentType === 'spreadsheet' || contentType === 'design' ? undefined : collabStatus}
+            collabStatus={contentType === 'spreadsheet' || isDesign ? undefined : collabStatus}
             editorMode={editorMode}
             pendingSuggestionsCount={suggestions.length}
             changeRequestCount={changeRequestCount}
@@ -1794,7 +1800,11 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 setTemplateForm({ name: title, description: '', category: '' });
                 setTemplateOpen(true);
             }}
-            onExport={() => setExportOpen(true)}
+            // The generic export knows only text, which these pages do not have.
+            onExport={
+                contentType === 'spreadsheet' || contentType === 'presentation' ? undefined : () => setExportOpen(true)
+            }
+            fileActions={fileActions}
             onOpenSideBySide={() => setSidePane({ pageId: null })}
             onMeetingNotes={
                 effectiveCanEdit && docs.aiEnabled && viewMode === 'rich' ? () => setMeetingOpen(true) : undefined
@@ -1802,18 +1812,22 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             onIssueDrafts={
                 effectiveCanEdit && docs.aiEnabled && viewMode === 'rich' ? () => setIssueDraftsOpen(true) : undefined
             }
-            onToggleFullWidth={() => {
-                const nextWidth: PageWidthMode = fullWidth ? 'narrow' : 'max';
-                void patchMeta({
-                    view_props: {
-                        ...page.view_props,
-                        page_width: nextWidth,
-                        full_width: nextWidth === 'max',
-                    },
-                });
-            }}
+            onToggleFullWidth={
+                fillsPage
+                    ? undefined
+                    : () => {
+                          const nextWidth: PageWidthMode = fullWidth ? 'narrow' : 'max';
+                          void patchMeta({
+                              view_props: {
+                                  ...page.view_props,
+                                  page_width: nextWidth,
+                                  full_width: nextWidth === 'max',
+                              },
+                          });
+                      }
+            }
             onCopyLink={() => void copyLink()}
-            onCopyMarkdown={() => void handleCopyMarkdown()}
+            onCopyMarkdown={fillsPage ? undefined : () => void handleCopyMarkdown()}
         />
     );
 
@@ -2321,15 +2335,17 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                             </p>
                                         )}
                                     </div>
-                                ) : contentType === 'design' ? (
+                                ) : isDesign ? (
                                     <Suspense fallback={<Skeleton className="min-h-0 w-full flex-1 rounded-none" />}>
                                         <DocsDesign
                                             key={page.id}
                                             pageId={page.id}
+                                            isSlides={contentType === 'presentation'}
                                             editable={effectiveCanEdit}
                                             canExport={permissions.canExport !== false}
                                             aiEnabled={!isGuest && docs.aiEnabled === true}
                                             onStatusChange={setSyncStatus}
+                                            onFileActions={setFileActions}
                                         />
                                     </Suspense>
                                 ) : isWhiteboard ? (
@@ -2350,6 +2366,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                         editable={effectiveCanEdit}
                                         onSaved={(saved) => setPage((prev) => ({ ...prev, ...saved }))}
                                         onStatusChange={setSyncStatus}
+                                        onFileActions={setFileActions}
                                     />
                                 ) : contentType === 'smart_link' ? (
                                     <SmartLinkView

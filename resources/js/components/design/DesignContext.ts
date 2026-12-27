@@ -22,6 +22,8 @@ export interface DesignEditorState {
     /** Changes when everything has to be drawn again. */
     generation: number;
     store: DesignStore;
+    /** The pages are the slides of a presentation, edited one at a time. */
+    isSlides: boolean;
     pageId: number;
     brand: DesignBrand;
     reloadBrand: () => Promise<void>;

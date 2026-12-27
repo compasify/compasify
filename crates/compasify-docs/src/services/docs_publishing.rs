@@ -409,7 +409,7 @@ impl PublicPage {
 /// Whether outsiders may see the design of this page. No copy of an approved design is kept, so in a
 /// space that requires approval it shows only while it is still exactly what was approved.
 pub async fn design_is_public(page: &PublicPage) -> laravel::Result<bool> {
-    if page.content_type != PageContentType::Design {
+    if !page.content_type.is_design() {
         return Ok(false);
     }
     if !page.is_approved_copy {

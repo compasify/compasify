@@ -47,6 +47,7 @@ pub enum PageContentType {
     Whiteboard,
     Spreadsheet,
     Design,
+    Presentation,
 }
 
 impl PageContentType {
@@ -60,7 +61,13 @@ impl PageContentType {
             Self::Whiteboard => "whiteboard",
             Self::Spreadsheet => "spreadsheet",
             Self::Design => "design",
+            Self::Presentation => "presentation",
         }
+    }
+
+    /// Kept, edited and drawn as a design. The slides of a presentation are the pages of one.
+    pub fn is_design(self) -> bool {
+        matches!(self, Self::Design | Self::Presentation)
     }
 
     pub fn can_have_children(self) -> bool {

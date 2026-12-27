@@ -20,7 +20,7 @@ use crate::models::{
 };
 use crate::services::docs::{self, NewSpacePage};
 use crate::services::docs_designs::{self, BrandKit, Edited, NewBrandFile};
-use crate::services::{docs_design_assist, docs_permissions, docs_spaces};
+use crate::services::{docs_design_assist, docs_permissions, docs_presentations, docs_spaces};
 
 const MAX_REPORTED_PROBLEMS: usize = 40;
 /// About ninety A4 pages at 300 dots per inch.
@@ -30,7 +30,7 @@ fn ensure_design(page: &Page) -> laravel::Result<()> {
     if page.is_deleted() {
         return Err(laravel::abort(404));
     }
-    if page.content_type != PageContentType::Design {
+    if !page.content_type.is_design() {
         invalid!(design => "This page is not a design.");
     }
     Ok(())
@@ -373,7 +373,11 @@ pub async fn export(
         "png" => ("png", "image/png"),
         "jpg" | "jpeg" => ("jpg", "image/jpeg"),
         "svg" => ("svg", "image/svg+xml"),
-        _ => invalid!(format => "Format must be pdf, png, jpg or svg."),
+        "pptx" => (
+            "pptx",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ),
+        _ => invalid!(format => "Format must be pdf, png, jpg, svg or pptx."),
     };
     let fonts = docs_designs::fonts(page.organization_id).await?;
     let assets = docs_designs::load_assets(&page, &document.pages).await?;
@@ -403,6 +407,9 @@ pub async fn export(
                 extension,
                 mime,
             ));
+        }
+        if extension == "pptx" {
+            return Ok((compasify_slides::write(&document, &fonts, &assets)?, extension, mime));
         }
         let mut files = Vec::new();
         for sheet in &document.pages {
@@ -533,6 +540,28 @@ pub async fn assist(
         .into_response()),
         Err(error) => map_ai_error(error),
     }
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ImportSlidesInput {
+    #[validate(required, file)]
+    pub file: UploadedFile,
+}
+
+/// Puts the slides of a PowerPoint file in the place of what is there, and names what was lost.
+pub async fn import(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    input: ValidRequest<ImportSlidesInput>,
+) -> laravel::Result<Json<Value>> {
+    let (input, request) = input.into_parts();
+    may_edit(&user, &page, &request).await?;
+    let file = input.file.bytes().await?.to_vec();
+    let (edited, lost) = docs_presentations::import(&page, &user, file).await?;
+    Ok(Json(
+        json!({ "version": edited.version, "undo": edited.undo, "lost": lost }),
+    ))
 }
 
 // Versions

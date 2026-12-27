@@ -11,6 +11,8 @@ base64 = "0.22"
 compasify-approvals = { path = "../compasify-approvals" }
 compasify-core = { path = "../compasify-core" }
 compasify-design = { path = "../compasify-design", features = ["export"] }
+compasify-sheets = { path = "../compasify-sheets" }
+compasify-slides = { path = "../compasify-slides" }
 compasify-docs-export = { path = "../compasify-docs-export" }
 compasify-richtext = { path = "../compasify-richtext" }
 hex = "0.4"

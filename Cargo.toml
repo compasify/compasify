@@ -33,6 +33,8 @@ members = [
     "crates/compasify-richtext",
     "crates/compasify-docs-export",
     "crates/compasify-docs",
+    "crates/compasify-sheets",
+    "crates/compasify-slides",
     "crates/compasify-apps",
     "crates/compasify-openapi",
     "crates/compasify-work-core",

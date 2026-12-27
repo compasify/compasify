@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { type TranslationKey, useTranslation } from '@/i18n';
 import { fromUnit, paperSide } from '@/lib/design/geometry';
 import { PAPER_SIZES, type PaperSize } from '@/lib/design/presets';
+import { SLIDE_SIZES } from '@/lib/design/slides';
 import { docsRequest } from '@/lib/docsApi';
 import { cn } from '@/lib/utils';
 import type { DesignDocument, DesignOp, DesignUnit, DesignVersion } from '@/types/design';
@@ -131,6 +132,16 @@ export function SizeList({
     isActive?: (size: PaperSize) => boolean;
 }) {
     const { t } = useTranslation();
+    const { isSlides } = useDesignEditor();
+    if (isSlides) {
+        return (
+            <div className="grid gap-2 sm:grid-cols-3">
+                {SLIDE_SIZES.map((size) => (
+                    <SizeButton key={size.key} size={size} active={isActive?.(size)} onPick={onPick} />
+                ))}
+            </div>
+        );
+    }
     return PAPER_SIZES.map(({ group, sizes }) => (
         <section key={group}>
             <h3 className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">
@@ -147,6 +158,7 @@ export function SizeList({
 
 export function DesignDialog({ open, onClose }: DialogProps & { open: DialogKey | null }) {
     const { t } = useTranslation();
+    const { isSlides } = useDesignEditor();
     return (
         <Dialog open={!!open} onOpenChange={(next) => !next && onClose()}>
             {open && (
@@ -154,8 +166,12 @@ export function DesignDialog({ open, onClose }: DialogProps & { open: DialogKey 
                     className={cn((open === 'resize' || open === 'versions') && 'max-w-3xl')}
                     header={
                         <DialogHeader>
-                            <DialogTitle>{t(`design.${open}.title`)}</DialogTitle>
-                            <DialogDescription>{t(`design.${open}.hint`)}</DialogDescription>
+                            <DialogTitle>
+                                {t(isSlides && open === 'resize' ? 'design.slides.sizeTitle' : `design.${open}.title`)}
+                            </DialogTitle>
+                            <DialogDescription>
+                                {t(isSlides && open === 'resize' ? 'design.slides.sizeHint' : `design.${open}.hint`)}
+                            </DialogDescription>
                         </DialogHeader>
                     }
                 >
@@ -171,9 +187,10 @@ export function DesignDialog({ open, onClose }: DialogProps & { open: DialogKey 
 
 function ExportForm({ onClose }: DialogProps) {
     const { t } = useTranslation();
-    const { store, sheet, sheetSize, pageId } = useDesignEditor();
+    const { store, sheet, sheetSize, pageId, isSlides } = useDesignEditor();
     const { pages } = store.document;
-    const [format, setFormat] = useState<'pdf' | 'png' | 'jpg' | 'svg'>('pdf');
+    const formats = isSlides ? (['pptx', 'pdf', 'png', 'jpg'] as const) : (['pdf', 'png', 'jpg', 'svg'] as const);
+    const [format, setFormat] = useState<'pptx' | 'pdf' | 'png' | 'jpg' | 'svg'>(formats[0]);
     const [which, setWhich] = useState('all');
     const [scale, setScale] = useState(2);
     const [quality, setQuality] = useState(90);
@@ -220,9 +237,9 @@ function ExportForm({ onClose }: DialogProps) {
     return (
         <div className="space-y-4">
             <div className="flex gap-1 rounded-md bg-[var(--bg-subtle)] p-0.5 text-sm">
-                {(['pdf', 'png', 'jpg', 'svg'] as const).map((item) => (
+                {formats.map((item) => (
                     <Segment key={item} active={format === item} onClick={() => setFormat(item)}>
-                        {item.toUpperCase()}
+                        {item === 'pptx' ? 'PowerPoint' : item.toUpperCase()}
                     </Segment>
                 ))}
             </div>
@@ -230,12 +247,15 @@ function ExportForm({ onClose }: DialogProps) {
             {pages.length > 1 && (
                 <div>
                     <Choice
-                        label={t('design.export.pages')}
+                        label={t(isSlides ? 'design.slides.slides' : 'design.export.pages')}
                         value={which === 'all' || which === 'current' ? which : 'some'}
                         options={[
-                            ['all', t('design.export.all', { count: pages.length })],
-                            ['current', t('design.export.current', { number: current })],
-                            ['some', t('design.export.some')],
+                            ['all', t(isSlides ? 'design.slides.all' : 'design.export.all', { count: pages.length })],
+                            [
+                                'current',
+                                t(isSlides ? 'design.slides.current' : 'design.export.current', { number: current }),
+                            ],
+                            ['some', t(isSlides ? 'design.slides.some' : 'design.export.some')],
                         ]}
                         onChange={(next) => setWhich(next === 'some' ? '1-2' : next)}
                     />
@@ -277,10 +297,10 @@ function ExportForm({ onClose }: DialogProps) {
                     className="text-sm"
                 />
             )}
-            {format === 'pdf' && (
+            {format === 'pdf' && !isSlides && (
                 <Tick label={t('design.export.bleed')} checked={bleed} onChange={setBleed} className="text-sm" />
             )}
-            {format === 'pdf' && (
+            {format === 'pdf' && !isSlides && (
                 <Tick label={t('design.export.marks')} checked={marks} onChange={setMarks} className="text-sm" />
             )}
             <Button className="w-full" disabled={busy} onClick={() => void download()}>
@@ -293,7 +313,7 @@ function ExportForm({ onClose }: DialogProps) {
 
 function ResizeForm({ onClose }: DialogProps) {
     const { t } = useTranslation();
-    const { store } = useDesignEditor();
+    const { store, isSlides } = useDesignEditor();
     const { document: design, run } = store;
     const [arrange, setArrange] = useState(true);
     const pick = (size: PaperSize) => {
@@ -317,7 +337,7 @@ function ResizeForm({ onClose }: DialogProps) {
             />
             <div className="space-y-2 text-sm">
                 <Tick label={t('design.resize.arrange')} checked={arrange} onChange={setArrange} />
-                <Tick label={t('design.resize.bleed')} checked={!!design.bleed} onChange={setBleed} />
+                {!isSlides && <Tick label={t('design.resize.bleed')} checked={!!design.bleed} onChange={setBleed} />}
             </div>
             <SizeList
                 isActive={(size) =>

@@ -1,15 +1,9 @@
-import { CloudAlert, Download, FileSpreadsheet, FileText, LoaderCircle, Upload } from 'lucide-react';
+import { CloudAlert, FileSpreadsheet, FileText, FileUp } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { Button } from '@/components/ui/button';
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
@@ -21,6 +15,7 @@ import { type Loss, readExcel, writeExcel } from '@/lib/spreadsheet/excel';
 import { isEmpty, type Workbook } from '@/lib/spreadsheet/workbook';
 import { download, fileName } from '@/lib/whiteboard/export';
 import type { PageDto } from '@/types/docs';
+import type { PageFileAction } from './PageHeader';
 import type { SyncStatus } from './PresenceSyncBar';
 
 const SAVE_DELAY = 1500;
@@ -50,6 +45,8 @@ interface Props {
     onSaved: (page: PageState) => void;
     /** For the page header, which shows how saving goes. */
     onStatusChange: (status: SyncStatus) => void;
+    /** For the page menu, which holds import and export. */
+    onFileActions: (actions: PageFileAction[]) => void;
 }
 
 /** The workbook of a spreadsheet page. One person edits it at a time: a save over a newer version is refused. */
@@ -96,6 +93,7 @@ function OpenSpreadsheet({
     editable,
     onSaved,
     onStatusChange,
+    onFileActions,
     stored,
     onReload,
 }: Props & { stored: Stored; onReload: () => void }) {
@@ -290,61 +288,52 @@ function OpenSpreadsheet({
         downloadCsv(fileName(`${title} - ${sheet.name ?? ''}`, 'csv'), rows);
     };
 
+    const files = useRef({ exportExcel, exportCsv });
+    files.current = { exportExcel, exportCsv };
+    useEffect(() => {
+        const disabled = !ready || working;
+        const actions: PageFileAction[] = [
+            {
+                key: 'excel',
+                label: t('docs.spreadsheet.excel'),
+                icon: FileSpreadsheet,
+                disabled,
+                isExport: true,
+                onSelect: () => void files.current.exportExcel(),
+            },
+            {
+                key: 'csv',
+                label: t('docs.spreadsheet.csv'),
+                icon: FileText,
+                disabled,
+                isExport: true,
+                onSelect: () => files.current.exportCsv(),
+            },
+        ];
+        if (editable)
+            actions.unshift({
+                key: 'import',
+                label: t('docs.spreadsheet.import'),
+                icon: FileUp,
+                disabled,
+                onSelect: () => picker.current?.click(),
+            });
+        onFileActions(actions);
+        return () => onFileActions([]);
+    }, [ready, working, editable, onFileActions, t]);
+
     return (
         <div className="flex min-h-0 flex-1 flex-col" data-testid="docs-spreadsheet">
-            <div
-                className="flex h-10 shrink-0 items-center gap-1 border-b border-[var(--border-default)] px-3"
-                data-print-hidden
-            >
-                {editable && (
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={!ready || working}
-                        onClick={() => picker.current?.click()}
-                        data-testid="spreadsheet-import"
-                    >
-                        <Upload className="h-3.5 w-3.5" />
-                        {t('docs.spreadsheet.import')}
-                    </Button>
-                )}
-                <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={!ready || working}
-                            data-testid="spreadsheet-export"
-                        >
-                            <Download className="h-3.5 w-3.5" />
-                            {t('docs.spreadsheet.export')}
-                        </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="w-64">
-                        <DropdownMenuItem onSelect={() => void exportExcel()}>
-                            <FileSpreadsheet className="h-4 w-4" />
-                            {t('docs.spreadsheet.excel')}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={exportCsv}>
-                            <FileText className="h-4 w-4" />
-                            {t('docs.spreadsheet.csv')}
-                        </DropdownMenuItem>
-                    </DropdownMenuContent>
-                </DropdownMenu>
-                {working && <LoaderCircle className="h-4 w-4 animate-spin text-[var(--text-muted)]" />}
-                <span
-                    role="status"
-                    className="ml-auto flex min-w-0 items-center gap-2 truncate text-xs text-[var(--text-muted)]"
+            {(saveState === 'error' || saveState === 'tooLarge') && (
+                <div
+                    role="alert"
+                    className="flex shrink-0 items-center gap-2 border-b border-[var(--border-default)] bg-[var(--danger-bg)] px-3 py-2 text-sm text-[var(--danger-fg)]"
                     data-testid="spreadsheet-status"
                 >
-                    {(saveState === 'error' || saveState === 'tooLarge') && (
-                        <span className="text-[var(--danger-fg)]">{t(`docs.spreadsheet.state.${saveState}`)}</span>
-                    )}
-                    {!editable && t('docs.spreadsheet.readOnly')}
-                </span>
-            </div>
+                    <CloudAlert className="h-4 w-4 shrink-0" />
+                    {t(`docs.spreadsheet.state.${saveState}`)}
+                </div>
+            )}
             {saveState === 'conflict' && (
                 <div
                     role="alert"

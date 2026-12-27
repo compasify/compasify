@@ -53,6 +53,8 @@ mod macros_security;
 mod mcp_agent_tools;
 #[path = "docs/move_redirects.rs"]
 mod move_redirects;
+#[path = "docs/presentations.rs"]
+mod presentations;
 #[path = "docs/public_links_and_guests.rs"]
 mod public_links_and_guests;
 #[path = "docs/semantic_ai_rag.rs"]

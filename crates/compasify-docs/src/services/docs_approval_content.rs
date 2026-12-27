@@ -20,6 +20,7 @@ pub fn keeps_content_elsewhere(content_type: PageContentType) -> bool {
             | PageContentType::SmartLink
             | PageContentType::Spreadsheet
             | PageContentType::Design
+            | PageContentType::Presentation
     )
 }
 
@@ -27,7 +28,7 @@ pub async fn reviewed_document(page: &Page) -> laravel::Result<Value> {
     Ok(match page.content_type {
         PageContentType::Whiteboard => whiteboard(page),
         PageContentType::Spreadsheet => spreadsheet(page).await?,
-        PageContentType::Design => design(page).await?,
+        PageContentType::Design | PageContentType::Presentation => design(page).await?,
         PageContentType::SmartLink => smart_link(page),
         PageContentType::Database => database(page).await?,
         PageContentType::Page | PageContentType::BlogPost | PageContentType::Folder => page.content_json.clone(),

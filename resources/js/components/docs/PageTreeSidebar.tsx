@@ -11,6 +11,7 @@ import {
 } from '@dnd-kit/core';
 import { Link, router, usePage } from '@inertiajs/react';
 import {
+    Presentation,
     PenTool,
     Archive,
     ArrowUpDown,
@@ -95,6 +96,7 @@ function canHaveChildren(node: PageTreeItem): boolean {
         node.content_type !== 'whiteboard' &&
         node.content_type !== 'spreadsheet' &&
         node.content_type !== 'design' &&
+        node.content_type !== 'presentation' &&
         node.content_type !== 'smart_link' &&
         node.content_type !== 'blog_post'
     );
@@ -332,6 +334,12 @@ function TreeRow({
                                     >
                                         <Brush className="h-3.5 w-3.5" />
                                         {t('docs.createTypes.design')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onSelect={() => onCreateChild(node.id, { contentType: 'presentation' })}
+                                    >
+                                        <Presentation className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.presentation')}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                         onSelect={() => onCreateChild(node.id, { contentType: 'whiteboard' })}
@@ -1095,6 +1103,12 @@ export function PageTreeSidebar({
                                     <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'design' })}>
                                         <Brush className="h-3.5 w-3.5" />
                                         {t('docs.createTypes.design')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onSelect={() => onCreatePage(null, { contentType: 'presentation' })}
+                                    >
+                                        <Presentation className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.presentation')}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                         onSelect={() => onCreatePage(null, { contentType: 'spreadsheet' })}

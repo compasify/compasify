@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { PageFileAction } from '@/components/docs/PageHeader';
 import type { SyncStatus } from '@/components/docs/PresenceSyncBar';
 import { DesignEditor } from '@/components/design/DesignEditor';
 import { EmptyState } from '@/components/empty/EmptyState';
@@ -17,16 +18,21 @@ interface Loaded {
 /** The design of a docs page: the engine, the fonts and the document are fetched before it opens. */
 export function DocsDesign({
     pageId,
+    isSlides,
     editable,
     canExport,
     aiEnabled,
     onStatusChange,
+    onFileActions,
 }: {
     pageId: number;
+    /** The page is a presentation, whose slides are the pages of a design. */
+    isSlides: boolean;
     editable: boolean;
     canExport: boolean;
     aiEnabled: boolean;
     onStatusChange: (status: SyncStatus) => void;
+    onFileActions: (actions: PageFileAction[]) => void;
 }) {
     const { t } = useTranslation();
     const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -67,6 +73,7 @@ export function DocsDesign({
             <DesignEditor
                 engine={loaded.engine}
                 pageId={pageId}
+                isSlides={isSlides}
                 payload={loaded.payload}
                 brand={brand}
                 reloadBrand={reloadBrand}
@@ -74,6 +81,7 @@ export function DocsDesign({
                 canExport={canExport}
                 aiEnabled={aiEnabled}
                 onStatus={onStatusChange}
+                onFileActions={onFileActions}
             />
         );
     }

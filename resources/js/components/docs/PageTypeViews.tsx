@@ -1,7 +1,18 @@
 import { DataTableMenuLabel } from '@/components/docs/DataTableMenuLabel';
 import { isUntitled } from '@/lib/docsApi';
 import { Link } from '@inertiajs/react';
-import { Brush, Clock, Database, ExternalLink, FileSpreadsheet, Folder, Link2, Plus, PenTool } from 'lucide-react';
+import {
+    Brush,
+    Clock,
+    Database,
+    ExternalLink,
+    FileSpreadsheet,
+    Folder,
+    Link2,
+    PenTool,
+    Plus,
+    Presentation,
+} from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { PageTypeIcon } from '@/components/docs/PageTypeIcon';
@@ -56,6 +67,10 @@ export function FolderView({
                 <DropdownMenuItem onSelect={() => onCreateChild(folderId, { contentType: 'design' })}>
                     <Brush className="h-3.5 w-3.5" />
                     {t('docs.createTypes.design')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => onCreateChild(folderId, { contentType: 'presentation' })}>
+                    <Presentation className="h-3.5 w-3.5" />
+                    {t('docs.createTypes.presentation')}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => onCreateChild(folderId, { contentType: 'whiteboard' })}>
                     <PenTool className="h-3.5 w-3.5" />

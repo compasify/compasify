@@ -20,7 +20,8 @@ export type PageContentType =
     | 'smart_link'
     | 'whiteboard'
     | 'spreadsheet'
-    | 'design';
+    | 'design'
+    | 'presentation';
 export type PageApprovalStatus = 'draft' | 'in_review' | 'approved' | 'changes_requested';
 export type PageVerificationStatus = 'unverified' | 'verified' | 'needs_review';
 export type TipTapDoc = Record<string, unknown>;

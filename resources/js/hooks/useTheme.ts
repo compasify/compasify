@@ -1,5 +1,5 @@
 import { router, usePage } from '@inertiajs/react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { SharedPageProps, ThemeMode } from '@/types/auth';
 
 function resolveEffectiveTheme(mode: ThemeMode): 'light' | 'dark' {
@@ -15,6 +15,16 @@ function applyDocumentTheme(mode: ThemeMode) {
     if (typeof document === 'undefined') return;
     const effective = resolveEffectiveTheme(mode);
     document.documentElement.classList.toggle('dark', effective === 'dark');
+}
+
+function watchDocumentTheme(onChange: () => void) {
+    const observer = new MutationObserver(onChange);
+    observer.observe(document.documentElement, { attributeFilter: ['class'] });
+    return () => observer.disconnect();
+}
+
+function documentTheme(): 'light' | 'dark' {
+    return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
 }
 
 export function useTheme() {
@@ -51,9 +61,14 @@ export function useTheme() {
         );
     }, []);
 
+    // Read from the page itself, so a change made elsewhere or by the system reaches every user of this hook.
+    const effectiveTheme = useSyncExternalStore(watchDocumentTheme, documentTheme, () =>
+        resolveEffectiveTheme(serverTheme),
+    );
+
     return {
         theme,
-        effectiveTheme: resolveEffectiveTheme(theme),
+        effectiveTheme,
         setTheme,
     };
 }

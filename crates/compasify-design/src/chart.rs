@@ -6,7 +6,8 @@ use crate::model::{ChartKind, Element, Run, Series};
 use crate::svg::num;
 use crate::text::{Base, layout};
 
-const PALETTE: &[&str] = &[
+/// The colors of series that have none of their own.
+pub const PALETTE: &[&str] = &[
     "#4f46e5", "#06b6d4", "#f59e0b", "#ef4444", "#10b981", "#8b5cf6", "#ec4899", "#64748b",
 ];
 const GRID: &str = "#9ca3af";

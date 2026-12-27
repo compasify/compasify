@@ -224,7 +224,8 @@ pub fn is_curved(element: &Element) -> bool {
     element.kind == Kind::Text && element.curve.is_some_and(|curve| curve.abs() >= 1.0)
 }
 
-const CELL_PADDING: f64 = 0.55;
+/// Room around the text of a table cell, as a multiple of the font size.
+pub const CELL_PADDING: f64 = 0.55;
 
 /// The width of every column and the height of every row of a table, at the size it has now.
 pub fn table_grid(element: &Element, fonts: &Fonts) -> (Vec<f64>, Vec<f64>) {

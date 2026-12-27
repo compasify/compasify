@@ -142,6 +142,9 @@ pub fn authenticated(route: &mut Router) {
     route
         .get("/docs/{page}/design/export", page_designs::export)
         .middleware(Timeout::after(180.seconds()));
+    route
+        .post("/docs/{page}/design/import", page_designs::import)
+        .middleware((LimitBody::bytes(100 * 1024 * 1024), Timeout::after(180.seconds())));
     route.post("/docs/{page}/design/images", page_designs::add_image);
     route
         .post("/docs/{page}/design/assist", page_designs::assist)

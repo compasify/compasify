@@ -2,10 +2,12 @@ import {
     ChevronDown,
     ChevronUp,
     Download,
+    FileUp,
     Files,
     History,
     Minus,
     Play,
+    Presentation,
     Plus,
     Redo2,
     Scaling,
@@ -14,6 +16,8 @@ import {
 } from 'lucide-react';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
+import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
+import type { PageFileAction } from '@/components/docs/PageHeader';
 import type { SyncStatus } from '@/components/docs/PresenceSyncBar';
 import { Button } from '@/components/ui/button';
 import {
@@ -23,14 +27,14 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { useTranslation } from '@/i18n';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import type { DesignEngine } from '@/lib/design/engine';
 import { boundsOf, paperSide, union } from '@/lib/design/geometry';
 import { styleAll, runsOf } from '@/lib/design/runs';
 import { type DesignPayload, useDesign } from '@/lib/design/useDesign';
 import { docsUpload } from '@/lib/docsApi';
 import { cn } from '@/lib/utils';
-import type { DesignBrand, DesignElement, NewElement } from '@/types/design';
+import type { DesignBrand, DesignElement, DesignOp, NewElement } from '@/types/design';
 import { DesignCanvas } from './DesignCanvas';
 import {
     DesignContext,
@@ -43,6 +47,8 @@ import {
 import { DesignDialog, type DialogKey } from './DesignDialogs';
 import { DesignPanels, DRAG_TYPE, type PanelKey } from './DesignPanels';
 import { DesignPresenter } from './DesignPresenter';
+import { openAudience, PresenterView } from './PresenterView';
+import { SlideList } from './SlideList';
 import { SheetPicture } from './DesignSheetView';
 import { DesignStart } from './DesignStart';
 import { DesignToolbar, ToolButton } from './DesignToolbar';
@@ -70,7 +76,10 @@ const STYLE_KEYS = [
     'filter',
 ] as const;
 
+const MAX_SLIDES_FILE_BYTES = 100 * 1024 * 1024;
+
 interface Props {
+    isSlides: boolean;
     engine: DesignEngine;
     pageId: number;
     payload: DesignPayload;
@@ -80,6 +89,7 @@ interface Props {
     canExport: boolean;
     aiEnabled: boolean;
     onStatus: (status: SyncStatus) => void;
+    onFileActions: (actions: PageFileAction[]) => void;
 }
 
 function pictureSize(url: string): Promise<number> {
@@ -99,6 +109,7 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 export function DesignEditor({
+    isSlides,
     engine,
     pageId,
     payload,
@@ -108,6 +119,7 @@ export function DesignEditor({
     canExport,
     aiEnabled,
     onStatus,
+    onFileActions,
 }: Props) {
     const { t } = useTranslation();
     const onError = useCallback(
@@ -124,13 +136,20 @@ export function DesignEditor({
     const [pen, setPen] = useState<Pen>({ color: '#111827', width: 4 });
     const [text, setText] = useState<TextEditing | null>(null);
     const [cropping, setCropping] = useState<string | null>(null);
-    const [panel, setPanel] = useState<PanelKey | null>(editable && window.innerWidth > 900 ? 'elements' : null);
+    const [panel, setPanel] = useState<PanelKey | null>(
+        editable && !isSlides && window.innerWidth > 900 ? 'elements' : null,
+    );
     const [dialog, setDialog] = useState<DialogKey | null>(null);
     const [presenting, setPresenting] = useState(false);
+    /** The speaker's view is open, with this window for the audience if the browser allowed one. */
+    const [speaking, setSpeaking] = useState<{ audience: Window | null } | null>(null);
+    const [importing, setImporting] = useState(false);
+    const [toImport, setToImport] = useState<File | null>(null);
+    const picker = useRef<HTMLInputElement>(null);
     const [strip, setStrip] = useState(true);
-    const [notes, setNotes] = useState(false);
+    const [notes, setNotes] = useState(isSlides);
     const [menu, setMenu] = useState<{ x: number; y: number; at: { x: number; y: number } } | null>(null);
-    const [starting, setStarting] = useState(payload.version === 0 && editable);
+    const [starting, setStarting] = useState(payload.version === 0 && editable && !isSlides);
     const scroller = useRef<HTMLDivElement>(null);
     const clipboard = useRef<DesignElement[]>([]);
     const styleClip = useRef<Record<string, unknown> | null>(null);
@@ -170,14 +189,16 @@ export function DesignEditor({
 
     const fit = useCallback(() => {
         const view = scroller.current;
+        // A slide keeps room below it for the layouts an empty one offers.
+        const [around, above] = isSlides ? [72, 170] : [140, 90];
         if (view)
             setZoomState(
                 Math.max(
                     0.05,
-                    Math.min((view.clientWidth - 140) / sheetSize.w, (view.clientHeight - 90) / sheetSize.h, 2),
+                    Math.min((view.clientWidth - around) / sheetSize.w, (view.clientHeight - above) / sheetSize.h, 2),
                 ),
             );
-    }, [sheetSize]);
+    }, [sheetSize, isSlides]);
     // Fits the page when the design opens and when its paper changes.
     useEffect(() => {
         if (!starting) fit();
@@ -196,7 +217,18 @@ export function DesignEditor({
         return () => view.removeEventListener('wheel', wheel);
     }, [setZoom, starting]);
 
-    const goToSheet = useCallback((id: string) => setSheetId(id), []);
+    const goToSheet = useCallback(
+        (id: string) => {
+            setSheetId(id);
+            // Only one slide is on screen, so nothing of another may stay selected.
+            if (isSlides) {
+                setSelection([]);
+                setText(null);
+                setCropping(null);
+            }
+        },
+        [isSlides],
+    );
     const showSheet = (id: string) => {
         setSheetId(id);
         scroller.current
@@ -260,6 +292,63 @@ export function DesignEditor({
         },
         [insert, pageId, sheetSize, t, update],
     );
+
+    const importSlides = async (file: File) => {
+        setToImport(null);
+        if (file.size > MAX_SLIDES_FILE_BYTES) {
+            toast.error(t('design.slides.tooLarge'));
+            return;
+        }
+        setImporting(true);
+        const progress = toast.loading(t('design.slides.importing', { name: file.name }));
+        const answer = await store.onServer(() =>
+            docsUpload<{ undo: DesignOp[]; lost: string[] }>(`/docs/${pageId}/design/import`, file),
+        );
+        toast.dismiss(progress);
+        setImporting(false);
+        if (!answer.ok || !answer.data) {
+            toast.error(answer.message ?? t('design.slides.unreadable', { name: file.name }));
+            return;
+        }
+        setSelection([]);
+        const { lost } = answer.data;
+        if (lost.length === 0) toast.success(t('design.slides.imported'));
+        else {
+            const parts = lost.map((loss) => t(`design.slides.lost.${loss}` as TranslationKey)).join(', ');
+            toast.warning(t('design.slides.imported'), {
+                description: t('design.slides.lostParts', { parts }),
+                duration: 15_000,
+            });
+        }
+    };
+    const askImport = (file: File) => {
+        const isEmpty = design.pages.every((page) => page.elements.length === 0 && !page.notes);
+        if (isEmpty) void importSlides(file);
+        else setToImport(file);
+    };
+
+    useEffect(() => {
+        if (!isSlides) return;
+        const actions: PageFileAction[] = [
+            {
+                key: 'export',
+                label: t('design.export.title'),
+                icon: Download,
+                isExport: true,
+                onSelect: () => setDialog('export'),
+            },
+        ];
+        if (editable)
+            actions.unshift({
+                key: 'import',
+                label: t('design.slides.import'),
+                icon: FileUp,
+                disabled: importing,
+                onSelect: () => picker.current?.click(),
+            });
+        onFileActions(actions);
+        return () => onFileActions([]);
+    }, [isSlides, editable, importing, onFileActions, t]);
 
     const removeSelected = useCallback(() => {
         const ids = selected.filter((element) => !element.locked).map((element) => element.id);
@@ -327,6 +416,7 @@ export function DesignEditor({
             isTyping(event.target) ||
             dialog ||
             presenting ||
+            speaking ||
             starting ||
             document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')
         )
@@ -365,7 +455,13 @@ export function DesignEditor({
                     }),
             );
         };
+        const turn = (by: number) => {
+            const next = design.pages[design.pages.indexOf(sheet) + by];
+            if (next) goToSheet(next.id);
+        };
         const actions: [boolean, () => void][] = [
+            [isSlides && (key === 'pagedown' || (ids.length === 0 && key === 'arrowdown')), () => turn(1)],
+            [isSlides && (key === 'pageup' || (ids.length === 0 && key === 'arrowup')), () => turn(-1)],
             [command && key === 'z' && !event.shiftKey, store.undo],
             [command && (key === 'y' || (key === 'z' && event.shiftKey)), store.redo],
             [
@@ -485,13 +581,14 @@ export function DesignEditor({
 
     const state = useMemo<DesignEditorState>(
         () => ({
-            engine, generation, store, pageId, brand, reloadBrand, sheet, sheetSize, goToSheet, selection,
+            engine, generation, store, isSlides, pageId, brand, reloadBrand, sheet, sheetSize, goToSheet, selection,
             select: setSelection, selected, update, insert, addImages, tool, setTool, pen, setPen, text, setText, cropping, setCropping, zoom,
         }), // prettier-ignore
         [
             engine,
             generation,
             store,
+            isSlides,
             pageId,
             brand,
             reloadBrand,
@@ -515,9 +612,14 @@ export function DesignEditor({
         const target = (event.target as HTMLElement).closest<HTMLElement>('[data-sheet]');
         const raw = event.dataTransfer.getData(DRAG_TYPE);
         const files = [...event.dataTransfer.files].filter((file) => file.type.startsWith('image/'));
-        if (!raw && files.length === 0) return;
+        const deck = isSlides && [...event.dataTransfer.files].find((file) => /\.(pptx|potx|ppsx)$/i.test(file.name));
+        if (!raw && files.length === 0 && !deck) return;
         event.preventDefault();
         event.stopPropagation();
+        if (deck) {
+            askImport(deck);
+            return;
+        }
         const rect = target?.getBoundingClientRect();
         const at = rect && { x: (event.clientX - rect.left) / zoom, y: (event.clientY - rect.top) / zoom };
         if (raw) insert(JSON.parse(raw) as NewElement[], at);
@@ -544,6 +646,7 @@ export function DesignEditor({
         <DesignContext.Provider value={state}>
             <div className="flex min-h-0 flex-1 max-sm:flex-col" data-testid="design-editor">
                 {editable && <DesignPanels open={panel} onOpen={setPanel} aiEnabled={aiEnabled} problems={problems} />}
+                {isSlides && <SlideList />}
                 <div className="flex min-w-0 flex-1 flex-col">
                     <div
                         className="@container relative z-20 shrink-0 border-b border-[var(--border-default)] bg-[var(--bg-elevated)]"
@@ -582,11 +685,11 @@ export function DesignEditor({
                                 {editable && (
                                     <ToolButton
                                         icon={Scaling}
-                                        label={t('design.resize.title')}
+                                        label={t(isSlides ? 'design.slides.sizeTitle' : 'design.resize.title')}
                                         onClick={() => setDialog('resize')}
                                     />
                                 )}
-                                {editable && (
+                                {editable && !isSlides && (
                                     <ToolButton
                                         icon={Files}
                                         label={t('design.bulk.title')}
@@ -598,12 +701,26 @@ export function DesignEditor({
                                     label={t('design.versions.title')}
                                     onClick={() => setDialog('versions')}
                                 />
-                                <ToolButton
-                                    icon={Play}
-                                    label={t('design.present.title')}
-                                    onClick={() => setPresenting(true)}
-                                />
-                                {canExport && (
+                                {isSlides && (
+                                    <ToolButton
+                                        icon={Presentation}
+                                        label={t('design.slides.presenterView')}
+                                        onClick={() => setSpeaking({ audience: openAudience() })}
+                                    />
+                                )}
+                                {isSlides ? (
+                                    <Button size="sm" className="ml-1" onClick={() => setPresenting(true)}>
+                                        <Play className="h-3.5 w-3.5" />
+                                        <span className="max-lg:hidden">{t('design.present.title')}</span>
+                                    </Button>
+                                ) : (
+                                    <ToolButton
+                                        icon={Play}
+                                        label={t('design.present.title')}
+                                        onClick={() => setPresenting(true)}
+                                    />
+                                )}
+                                {canExport && !isSlides && (
                                     <Button size="sm" className="ml-1" onClick={() => setDialog('export')}>
                                         <Download className="h-3.5 w-3.5" />
                                         <span className="max-lg:hidden">{t('design.export.button')}</span>
@@ -642,7 +759,7 @@ export function DesignEditor({
                             defaultValue={sheet.notes ?? ''}
                             readOnly={!editable}
                             rows={3}
-                            placeholder={t('design.pages.notesHint')}
+                            placeholder={t(isSlides ? 'design.slides.notesHint' : 'design.pages.notesHint')}
                             aria-label={t('design.pages.notes')}
                             className="shrink-0 resize-none border-t border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 text-sm outline-none"
                             onBlur={(event) =>
@@ -651,7 +768,9 @@ export function DesignEditor({
                             }
                         />
                     )}
-                    {strip && design.pages.length > 1 && <PageStrip current={sheet.id} onPick={showSheet} />}
+                    {!isSlides && strip && design.pages.length > 1 && (
+                        <PageStrip current={sheet.id} onPick={showSheet} />
+                    )}
                     <div
                         className="flex h-10 shrink-0 items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 text-xs text-[var(--text-secondary)]"
                         data-print-hidden
@@ -666,7 +785,15 @@ export function DesignEditor({
                             <StickyNote className="h-3.5 w-3.5" />
                             {t('design.pages.notes')}
                         </Button>
-                        {design.pages.length > 1 && (
+                        {isSlides && (
+                            <span className="truncate tabular-nums">
+                                {t('design.slides.position', {
+                                    number: design.pages.indexOf(sheet) + 1,
+                                    count: design.pages.length,
+                                })}
+                            </span>
+                        )}
+                        {!isSlides && design.pages.length > 1 && (
                             <Button
                                 variant="ghost"
                                 size="sm"
@@ -779,13 +906,40 @@ export function DesignEditor({
                                     ),
                                 'Ctrl+A',
                             )}
-                            {menuItem(t('design.pages.duplicate'), () => run([{ op: 'copy_page', page: sheet.id }]))}
+                            {menuItem(t(isSlides ? 'design.slides.duplicate' : 'design.pages.duplicate'), () =>
+                                run([{ op: 'copy_page', page: sheet.id }]),
+                            )}
                         </>
                     )}
                 </DropdownMenuContent>
             </DropdownMenu>
             <DesignDialog open={dialog} onClose={() => setDialog(null)} />
             {presenting && <DesignPresenter onClose={() => setPresenting(false)} />}
+            {speaking && <PresenterView audience={speaking.audience} onClose={() => setSpeaking(null)} />}
+            {isSlides && (
+                <input
+                    ref={picker}
+                    type="file"
+                    accept=".pptx,.potx,.ppsx"
+                    className="hidden"
+                    data-testid="slides-file"
+                    onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = '';
+                        if (file) askImport(file);
+                    }}
+                />
+            )}
+            <ConfirmDialog
+                open={toImport !== null}
+                onOpenChange={(open) => !open && setToImport(null)}
+                title={t('design.slides.replaceTitle')}
+                description={t('design.slides.replaceDesc')}
+                confirmLabel={t('design.slides.replace')}
+                cancelLabel={t('common.cancel')}
+                destructive
+                onConfirm={() => toImport && void importSlides(toImport)}
+            />
         </DesignContext.Provider>
     );
 }

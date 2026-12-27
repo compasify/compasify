@@ -19,6 +19,7 @@ pub mod docs_macros;
 pub mod docs_markdown;
 pub mod docs_notifications;
 pub mod docs_permissions;
+pub mod docs_presentations;
 pub mod docs_publishing;
 pub mod docs_spaces;
 pub mod docs_spreadsheets;

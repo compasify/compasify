@@ -5,6 +5,12 @@ import { useTranslation } from '@/i18n';
 import { useDesignEditor } from './DesignContext';
 import { SheetPicture } from './DesignSheetView';
 
+/** The way a key goes through the pages: 1, -1, or 0 for other keys. */
+export function stepOf(key: string): number {
+    if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(key)) return 1;
+    return ['ArrowLeft', 'ArrowUp', 'PageUp'].includes(key) ? -1 : 0;
+}
+
 /** Shows the pages one at a time on the whole screen. */
 export function DesignPresenter({ onClose }: { onClose: () => void }) {
     const { t } = useTranslation();
@@ -46,8 +52,8 @@ export function DesignPresenter({ onClose }: { onClose: () => void }) {
             className="fixed inset-0 z-[100] flex items-center justify-center bg-black outline-none"
             onKeyDown={(event) => {
                 event.stopPropagation();
-                if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(event.key)) go(1);
-                else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(event.key)) go(-1);
+                const step = stepOf(event.key);
+                if (step !== 0) go(step);
                 else if (event.key === 'Escape') onClose();
                 else return;
                 event.preventDefault();
