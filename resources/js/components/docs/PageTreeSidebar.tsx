@@ -103,6 +103,7 @@ function canHaveChildren(node: PageTreeItem): boolean {
         node.content_type !== 'whiteboard' &&
         node.content_type !== 'spreadsheet' &&
         node.content_type !== 'design' &&
+        node.content_type !== 'interface' &&
         node.content_type !== 'presentation' &&
         node.content_type !== 'smart_link' &&
         node.content_type !== 'blog_post'

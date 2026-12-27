@@ -520,8 +520,9 @@ async fn create_from_input(
         "spreadsheet" => PageContentType::Spreadsheet,
         "design" => PageContentType::Design,
         "presentation" => PageContentType::Presentation,
+        "interface" => PageContentType::Interface,
         _ => {
-            invalid!(content_type => "Content type must be page, blog_post, folder, database, smart_link, whiteboard, spreadsheet, design, or presentation.")
+            invalid!(content_type => "Content type must be page, blog_post, folder, database, smart_link, whiteboard, spreadsheet, design, presentation, or interface.")
         }
     };
     let clean_external_url = if content_type == PageContentType::SmartLink {
@@ -544,6 +545,7 @@ async fn create_from_input(
             PageContentType::Spreadsheet => Some("Untitled spreadsheet".to_owned()),
             PageContentType::Design => Some("Untitled design".to_owned()),
             PageContentType::Presentation => Some("Untitled presentation".to_owned()),
+            PageContentType::Interface => Some("Untitled design".to_owned()),
             PageContentType::SmartLink => Some(
                 clean_external_url
                     .as_deref()
@@ -826,7 +828,7 @@ async fn render_show(
         return Ok(Json(payload).into_response());
     }
 
-    let tree = if page.content_type == PageContentType::Design {
+    let tree = if page.content_type.is_in_design_library() {
         Vec::new()
     } else {
         docs::tree_items_in_space(user, &space, false).await?

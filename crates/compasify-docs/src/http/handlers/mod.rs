@@ -14,6 +14,7 @@ pub mod page_designs;
 pub mod page_exports;
 pub mod page_freshness;
 pub mod page_imports;
+pub mod page_interfaces;
 pub mod page_labels;
 pub mod page_macros;
 pub mod page_openapi;

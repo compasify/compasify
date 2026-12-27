@@ -33,6 +33,17 @@ pub struct PageDesignEdited {
 
 #[derive(Clone, Debug, Event)]
 #[event(broadcast(private = "pages.{page_id}"))]
+pub struct PageInterfaceSaved {
+    pub page_id: u64,
+    pub actor_id: u64,
+    pub actor_name: String,
+    /// The browser tab that saved it. Restoring a version has none.
+    pub client: Option<String>,
+    pub version: i32,
+}
+
+#[derive(Clone, Debug, Event)]
+#[event(broadcast(private = "pages.{page_id}"))]
 pub struct PageMetadataUpdated {
     pub page_id: u64,
     pub actor_id: u64,

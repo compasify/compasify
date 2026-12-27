@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::models::{
     Page, PageContentType, PageDatabase, PageDatabaseEntry, PageDatabasePolicy, PageVersion, PageVersionReason, User,
 };
-use crate::services::{docs_designs, docs_spreadsheets};
+use crate::services::{docs_designs, docs_interfaces, docs_spreadsheets};
 
 pub fn keeps_content_elsewhere(content_type: PageContentType) -> bool {
     matches!(
@@ -21,6 +21,7 @@ pub fn keeps_content_elsewhere(content_type: PageContentType) -> bool {
             | PageContentType::Spreadsheet
             | PageContentType::Design
             | PageContentType::Presentation
+            | PageContentType::Interface
     )
 }
 
@@ -29,6 +30,7 @@ pub async fn reviewed_document(page: &Page) -> laravel::Result<Value> {
         PageContentType::Whiteboard => whiteboard(page),
         PageContentType::Spreadsheet => spreadsheet(page).await?,
         PageContentType::Design | PageContentType::Presentation => design(page).await?,
+        PageContentType::Interface => interface(page).await?,
         PageContentType::SmartLink => smart_link(page),
         PageContentType::Database => database(page).await?,
         PageContentType::Page | PageContentType::BlogPost | PageContentType::Folder => page.content_json.clone(),
@@ -171,6 +173,14 @@ async fn design(page: &Page) -> laravel::Result<Value> {
                 .map(|text| paragraph(&text)),
         );
     }
+    Ok(document(content))
+}
+
+async fn interface(page: &Page) -> laravel::Result<Value> {
+    let version = docs_interfaces::of_page(page).await?.map_or(0, |state| state.version);
+    let mut content = vec![paragraph(&format!("Design version {version}"))];
+    let words = page.content_stripped.as_deref().unwrap_or_default();
+    content.extend(words.lines().filter(|line| !line.trim().is_empty()).map(paragraph));
     Ok(document(content))
 }
 

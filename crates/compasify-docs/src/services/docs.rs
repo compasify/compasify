@@ -25,7 +25,8 @@ use crate::services::docs_publishing::{self, MoveNeedsConfirmation};
 use crate::services::file_storage::{self, UploadPolicy, UploadRejection};
 use crate::services::page_search::project_ids_for_pages;
 use crate::services::{
-    docs_approvals, docs_designs, docs_notifications, docs_permissions, docs_spaces, docs_spreadsheets, tiptap,
+    docs_approvals, docs_designs, docs_interfaces, docs_notifications, docs_permissions, docs_spaces,
+    docs_spreadsheets, tiptap,
 };
 use crate::support::{lexorank, provenance};
 
@@ -149,7 +150,8 @@ pub async fn create_page_in_space(actor: &User, params: NewSpacePage<'_>) -> lar
         | PageContentType::Whiteboard
         | PageContentType::Spreadsheet
         | PageContentType::Design
-        | PageContentType::Presentation => {
+        | PageContentType::Presentation
+        | PageContentType::Interface => {
             if let Some(parent_id) = params.parent_id {
                 ensure_valid_parent_in_space(params.organization_id, parent_id, params.space.id, None).await?;
             }
@@ -1270,7 +1272,7 @@ pub async fn tree_items_in_space(
 
     let visible_ids: Vec<u64> = visible_map.keys().copied().collect();
     let mut pages = Page::query()
-        .filter(Page::id.is_in(&visible_ids) & Page::content_type.ne(PageContentType::Design))
+        .filter(Page::id.is_in(&visible_ids) & Page::content_type.is_not_in(PageContentType::LIBRARY))
         .get()
         .await?;
     let page_projects = project_ids_for_pages(&visible_ids).await?;
@@ -1653,6 +1655,10 @@ pub async fn duplicate_page(actor: &User, source: &Page, opts: DuplicatePageOpti
                 && let Some(text) = docs_spreadsheets::copy(&old_page, &new_page).await?
             {
                 content_stripped = text;
+            }
+            if old_page.content_type == PageContentType::Interface {
+                docs_interfaces::copy(&old_page, &new_page).await?;
+                content_stripped = old_page.content_stripped.clone().unwrap_or_default();
             }
             if old_page.content_type.is_design() {
                 let new_ids = asset_id_map.iter().map(|(old, (new, _))| (*old, *new)).collect();

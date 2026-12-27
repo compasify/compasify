@@ -14,7 +14,7 @@ pub async fn personal_lists(user: &User, organization_id: u64) -> laravel::Resul
     let edited = Page::query()
         .filter(
             Page::organization_id.eq(organization_id)
-                & Page::content_type.ne(PageContentType::Design)
+                & Page::content_type.is_not_in(PageContentType::LIBRARY)
                 & (Page::updated_by_id.eq(user.id) | Page::owned_by_id.eq(user.id)),
         )
         .order_by(Page::updated_at.desc())

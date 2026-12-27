@@ -14,7 +14,7 @@ use crate::http::handlers::pages::wants_json;
 use crate::models::{
     DocsPermission, Page, PageAccess, PageAsset, PagePolicy, PageScope, PageSpacePolicy, User, UserSummary,
 };
-use crate::services::{docs_approvals, docs_permissions, docs_spaces, file_storage};
+use crate::services::{docs_approvals, docs_interfaces, docs_permissions, docs_spaces, file_storage};
 use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::query]
@@ -313,13 +313,14 @@ pub async fn purge(
             user.authorize(PagePolicy::purge_trashed, node).await?;
         }
 
-        let assets: Vec<(String, String)> = PageAsset::query()
+        let mut assets: Vec<(String, String)> = PageAsset::query()
             .filter(PageAsset::page_id.is_in(&subtree_u64))
             .get()
             .await?
             .into_iter()
             .map(|a| (a.storage_disk, a.storage_path))
             .collect();
+        assets.extend(docs_interfaces::files_of(&subtree_i64).await?);
 
         db::query!("DELETE FROM pages WHERE id IN ({...subtree_i64})")
             .delete()

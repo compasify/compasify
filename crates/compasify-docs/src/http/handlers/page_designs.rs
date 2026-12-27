@@ -184,6 +184,9 @@ pub struct CreateDesignInput {
     pub issue_key: Option<String>,
     #[validate(required, max_length(500))]
     pub title: String,
+    /// `design` for print and posts, or `interface` for screens, which has no paper size.
+    #[validate(max_length(20))]
+    pub kind: Option<String>,
     pub width: Option<f64>,
     pub height: Option<f64>,
     #[validate(max_length(4))]
@@ -244,6 +247,11 @@ pub async fn store(
         ));
     }
 
+    let content_type = match input.kind.as_deref() {
+        None | Some("design") => PageContentType::Design,
+        Some("interface") => PageContentType::Interface,
+        Some(_) => invalid!(kind => "Kind must be design or interface."),
+    };
     let issue_id = match input.issue_key.as_deref().map(str::trim).filter(|key| !key.is_empty()) {
         Some(key) => {
             let host = crate::host::current();
@@ -294,7 +302,7 @@ pub async fn store(
             icon_emoji: None,
             cover_color: None,
             access: PageAccess::Public,
-            content_type: PageContentType::Design,
+            content_type,
             content_json: None,
             external: None,
         },
@@ -302,6 +310,10 @@ pub async fn store(
     .await?;
     if let Some(issue_id) = issue_id {
         design_library::show_on_issue(&user, &page, issue_id).await?;
+    }
+    if content_type == PageContentType::Interface {
+        let url = page.url_for(project.as_ref().map(|project| project.id));
+        return Ok(Created(json!({ "page_id": page.id, "url": url })));
     }
     let edited = docs_designs::edit(&page, &user, ready, None).await?;
     let mut answer = report(&page, &edited).await?;

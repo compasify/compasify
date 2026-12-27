@@ -39,6 +39,8 @@ mod export_bundles;
 mod freshness;
 #[path = "docs/import_and_security.rs"]
 mod import_and_security;
+#[path = "docs/interfaces.rs"]
+mod interfaces;
 #[path = "docs/jql_and_previews.rs"]
 mod jql_and_previews;
 #[path = "docs/m8_docs_lifecycle_and_backlinks.rs"]

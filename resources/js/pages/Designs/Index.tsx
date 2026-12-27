@@ -15,7 +15,7 @@ import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { docsRequest, GENERAL_DOCS_KEY } from '@/lib/docsApi';
 import { cn } from '@/lib/utils';
 import type { SharedPageProps } from '@/types/auth';
-import type { DesignSummary } from '@/types/design';
+import type { DesignKind, DesignSummary } from '@/types/design';
 import type { PageSpaceDto } from '@/types/docs';
 import type { Project } from '@/types/org';
 
@@ -38,7 +38,13 @@ export default function DesignsIndex({
     const [where, setWhere] = useState(EVERYWHERE);
     const [onlyFavorites, setOnlyFavorites] = useState(false);
     const [favorites, setFavorites] = useState<Record<number, boolean>>({});
+    const [kind, setKind] = useState<DesignKind | typeof EVERYWHERE>(EVERYWHERE);
     const [creating, setCreating] = useState(false);
+    const [file, setFile] = useState<File | null>(null);
+    const openForm = (isOpen: boolean) => {
+        setCreating(isOpen);
+        if (!isOpen) setFile(null);
+    };
 
     const isFavorite = (design: DesignSummary) => favorites[design.id] ?? design.is_favorite;
     const projects = [
@@ -49,6 +55,7 @@ export default function DesignsIndex({
         (design) =>
             design.title.toLocaleLowerCase().includes(wanted) &&
             (where === EVERYWHERE || where === (design.project ? String(design.project.id) : GENERAL_DOCS_KEY)) &&
+            (kind === EVERYWHERE || kind === design.kind) &&
             (!onlyFavorites || isFavorite(design)),
     );
 
@@ -62,7 +69,24 @@ export default function DesignsIndex({
     };
 
     const content = (
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 scrollbar-thin sm:px-6" data-testid="designs">
+        <div
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 scrollbar-thin sm:px-6"
+            data-testid="designs"
+            onDragOver={(event) => {
+                if (places.length > 0 && event.dataTransfer.types.includes('Files')) event.preventDefault();
+            }}
+            onDrop={(event) => {
+                const dropped = [...event.dataTransfer.files].find(({ name }) => /\.fig$/i.test(name));
+                if (places.length === 0 || event.dataTransfer.files.length === 0) return;
+                event.preventDefault();
+                if (!dropped) {
+                    toast.error(t('design.library.dropOnly'));
+                    return;
+                }
+                setFile(dropped);
+                setCreating(true);
+            }}
+        >
             <Head title={project ? `${t('design.library.title')} · ${project.name}` : t('design.library.title')} />
             <div className="mx-auto max-w-7xl space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -96,6 +120,16 @@ export default function DesignsIndex({
                             onChange={(event) => setQuery(event.target.value)}
                         />
                     </div>
+                    <Select value={kind} onValueChange={(value) => setKind(value as typeof kind)}>
+                        <SelectTrigger className="w-40" aria-label={t('design.library.kindLabel')}>
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value={EVERYWHERE}>{t('design.library.everyKind')}</SelectItem>
+                            <SelectItem value="design">{t('design.library.kind.design')}</SelectItem>
+                            <SelectItem value="interface">{t('design.library.kind.interface')}</SelectItem>
+                        </SelectContent>
+                    </Select>
                     {!project && (
                         <Select value={where} onValueChange={setWhere}>
                             <SelectTrigger className="w-52" aria-label={t('globalCreate.doc.project')}>
@@ -184,7 +218,7 @@ export default function DesignsIndex({
                     />
                 )}
             </div>
-            <Dialog open={creating} onOpenChange={setCreating}>
+            <Dialog open={creating} onOpenChange={openForm}>
                 <DialogContent
                     header={
                         <DialogHeader>
@@ -193,7 +227,12 @@ export default function DesignsIndex({
                         </DialogHeader>
                     }
                 >
-                    <CreateDesignForm projectId={project?.id} places={places} onCreated={() => setCreating(false)} />
+                    <CreateDesignForm
+                        projectId={project?.id}
+                        places={places}
+                        file={file}
+                        onCreated={() => openForm(false)}
+                    />
                 </DialogContent>
             </Dialog>
         </div>

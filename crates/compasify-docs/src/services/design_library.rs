@@ -18,6 +18,12 @@ struct SizeRow {
     pages: Option<i32>,
 }
 
+#[derive(db::FromRow)]
+struct InterfaceRow {
+    page_id: i64,
+    version: i32,
+}
+
 /// The designs `user` may see in these places, newest change first.
 pub async fn in_spaces(user: &User, spaces: &[PageSpace], archived: bool) -> laravel::Result<Vec<Value>> {
     let ids: Vec<u64> = spaces.iter().map(|space| space.id).collect();
@@ -26,7 +32,7 @@ pub async fn in_spaces(user: &User, spaces: &[PageSpace], archived: bool) -> lar
     }
     let mut query = Page::query().filter(
         Page::space_id.is_in(&ids)
-            & Page::content_type.eq(PageContentType::Design)
+            & Page::content_type.is_in(PageContentType::LIBRARY)
             & Page::deleted_at.is_null()
             & Page::moved_to_page_id.is_null(),
     );
@@ -124,6 +130,14 @@ async fn summaries(user: &User, designs: &[Page]) -> laravel::Result<Vec<Value>>
     .into_iter()
     .map(|row| (row.page_id as u64, row))
     .collect();
+    let interfaces: HashMap<u64, i32> = db::query!(
+        "SELECT page_id, MAX(version) AS version FROM page_interfaces WHERE page_id IN ({...ids}) GROUP BY page_id"
+    )
+    .select_as::<InterfaceRow>()
+    .await?
+    .into_iter()
+    .map(|row| (row.page_id as u64, row.version))
+    .collect();
     let page_ids: Vec<u64> = designs.iter().map(|page| page.id).collect();
     let page_projects = page_search::project_ids_for_pages(&page_ids).await?;
     let project_ids: HashSet<u64> = page_projects.values().copied().collect();
@@ -153,13 +167,24 @@ async fn summaries(user: &User, designs: &[Page]) -> laravel::Result<Vec<Value>>
         .iter()
         .map(|page| {
             let size = sizes.get(&page.id);
-            let version = size.map_or(0, |size| size.version);
+            let is_interface = page.content_type == PageContentType::Interface;
+            let version = if is_interface {
+                interfaces.get(&page.id).copied().unwrap_or(0)
+            } else {
+                size.map_or(0, |size| size.version)
+            };
+            let thumbnail_url = match (is_interface, version) {
+                (true, 0) => None,
+                (true, _) => Some(format!("/docs/{}/interface/thumbnail?v={version}", page.id)),
+                (false, _) => Some(format!("/docs/{}/design/preview?width=480&v={version}", page.id)),
+            };
             let project = page_projects.get(&page.id).and_then(|id| projects.get(id));
             json!({
                 "id": page.id,
                 "title": page.title,
                 "url": page.url_for(project.map(|project| project.id).filter(|_| !is_guest)),
-                "thumbnail_url": format!("/docs/{}/design/preview?width=480&v={version}", page.id),
+                "kind": page.content_type,
+                "thumbnail_url": thumbnail_url,
                 "version": version,
                 "width": size.and_then(|size| size.width).unwrap_or(blank.width),
                 "height": size.and_then(|size| size.height).unwrap_or(blank.height),

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::events::PageVerifiedExpired;
 use crate::models::{Page, PageAsset, PageSpace, PageVerificationStatus, ProjectPage, SpaceRetentionPolicy, User};
 use crate::services::audit_logger::AuditLogger;
-use crate::services::{docs, docs_approvals, docs_notifications, file_storage};
+use crate::services::{docs, docs_approvals, docs_interfaces, docs_notifications, file_storage};
 use crate::support::provenance::{self, ActorType};
 
 #[derive(db::FromRow)]
@@ -584,11 +584,12 @@ async fn purge_pages_with_assets(space: &PageSpace, page_ids: &[u64], reason: &s
         .filter(|a| a.storage_disk == file_storage::imported::DISK)
         .map(|a| a.id as i64)
         .collect();
-    let external_blobs: Vec<(String, String)> = assets
+    let mut external_blobs: Vec<(String, String)> = assets
         .into_iter()
         .filter(|a| a.storage_disk != file_storage::imported::DISK)
         .map(|a| (a.storage_disk, a.storage_path))
         .collect();
+    external_blobs.extend(docs_interfaces::files_of(&actual_ids_i64).await?);
 
     db::transaction(async |_| {
         if !imported_asset_ids.is_empty() {

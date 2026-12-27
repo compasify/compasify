@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::http::guards;
 use crate::http::handlers::api_v1::issues::resolve_link_issue;
-use crate::models::{Issue, IssuePolicy, Page, PageContentType, PagePolicy, User};
+use crate::models::{Issue, IssuePolicy, Page, PagePolicy, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -21,9 +21,7 @@ async fn listed(user: &User, issue: &Issue) -> laravel::Result<Json<Value>> {
 async fn add(user: &User, issue: &Issue, design_id: u64) -> laravel::Result<Json<Value>> {
     user.authorize(IssuePolicy::link, issue).await?;
     let page = Page::find(design_id).await?.filter(|page| {
-        page.organization_id == issue.organization_id
-            && page.content_type == PageContentType::Design
-            && !page.is_deleted()
+        page.organization_id == issue.organization_id && page.content_type.is_in_design_library() && !page.is_deleted()
     });
     let Some(page) = page else {
         invalid!(design_id => "This design does not exist.");

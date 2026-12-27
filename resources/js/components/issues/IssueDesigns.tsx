@@ -2,7 +2,7 @@ import { Plus, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { CreateDesignForm } from '@/components/design/CreateDesignForm';
-import { DesignThumbnail } from '@/components/design/DesignThumbnail';
+import { DesignPicture, DesignThumbnail } from '@/components/design/DesignThumbnail';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -163,12 +163,7 @@ function PickDesign({ except, onPick }: { except: DesignSummary[]; onPick: (id: 
                                 onClick={() => onPick(design.id)}
                             >
                                 <span className="flex size-12 shrink-0 items-center justify-center rounded bg-[var(--bg-subtle)] p-1">
-                                    <img
-                                        src={design.thumbnail_url}
-                                        alt=""
-                                        loading="lazy"
-                                        className="max-h-full max-w-full bg-white object-contain"
-                                    />
+                                    <DesignPicture design={design} className="max-h-full max-w-full" />
                                 </span>
                                 <span className="min-w-0">
                                     <span className="block truncate text-sm font-medium">

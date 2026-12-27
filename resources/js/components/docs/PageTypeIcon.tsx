@@ -1,5 +1,6 @@
 import {
     Brush,
+    AppWindow,
     Database,
     FileSpreadsheet,
     Folder,
@@ -43,6 +44,8 @@ export function PageTypeIcon({
             return <FileSpreadsheet className={`${className} shrink-0 text-[var(--accent-fg)]`} />;
         case 'design':
             return <Brush className={`${className} shrink-0 text-[var(--accent-fg)]`} />;
+        case 'interface':
+            return <AppWindow className={`${className} shrink-0 text-[var(--accent-fg)]`} />;
         case 'presentation':
             return <Presentation className={`${className} shrink-0 text-[var(--accent-fg)]`} />;
         case 'smart_link':

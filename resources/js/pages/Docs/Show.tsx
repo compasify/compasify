@@ -116,7 +116,8 @@ const DocsAiAssistantDrawer = lazy(() =>
 );
 
 /** Pages whose content fills the space below the header and scrolls by itself. */
-const FULL_PAGE_TYPES: PageContentType[] = ['whiteboard', 'spreadsheet', 'design', 'presentation'];
+const DocsInterface = lazy(() => import('@/components/docs/DocsInterface').then((m) => ({ default: m.DocsInterface })));
+const FULL_PAGE_TYPES: PageContentType[] = ['whiteboard', 'spreadsheet', 'design', 'interface', 'presentation'];
 
 const AUTOSAVE_DELAY = 800;
 const SUGGEST_DELAY = 900;
@@ -1775,7 +1776,9 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 setNamedVersionForm({ name: '', note: '', notifyWatchers: true });
                 setNamedVersionOpen(true);
             }}
-            collabStatus={contentType === 'spreadsheet' || isDesign ? undefined : collabStatus}
+            collabStatus={
+                contentType === 'spreadsheet' || contentType === 'interface' || isDesign ? undefined : collabStatus
+            }
             editorMode={editorMode}
             pendingSuggestionsCount={suggestions.length}
             changeRequestCount={changeRequestCount}
@@ -1799,7 +1802,9 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             }}
             // The generic export knows only text, which these pages do not have.
             onExport={
-                contentType === 'spreadsheet' || contentType === 'presentation' ? undefined : () => setExportOpen(true)
+                contentType === 'spreadsheet' || contentType === 'presentation' || contentType === 'interface'
+                    ? undefined
+                    : () => setExportOpen(true)
             }
             fileActions={fileActions}
             onOpenSideBySide={() => setSidePane({ pageId: null })}
@@ -1837,7 +1842,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             activePageId={page.id}
             openBlogPost={openBlogPost}
             aiEnabled={Boolean(docs.aiEnabled)}
-            isDesign={contentType === 'design'}
+            isDesign={contentType === 'design' || contentType === 'interface'}
             canCreate={permissions.canCreate}
             canAdminSpace={permissions.canAdminSpace}
             onCreatePage={(parentId, opts) => void createPage({ parentId, ...opts })}
@@ -2341,6 +2346,18 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                             editable={effectiveCanEdit}
                                             canExport={permissions.canExport !== false}
                                             aiEnabled={!isGuest && docs.aiEnabled === true}
+                                            onStatusChange={setSyncStatus}
+                                            onFileActions={setFileActions}
+                                        />
+                                    </Suspense>
+                                ) : contentType === 'interface' ? (
+                                    <Suspense fallback={<Skeleton className="min-h-0 w-full flex-1 rounded-none" />}>
+                                        <DocsInterface
+                                            key={page.id}
+                                            pageId={page.id}
+                                            title={title}
+                                            editable={effectiveCanEdit}
+                                            userName={props.auth?.user?.name ?? ''}
                                             onStatusChange={setSyncStatus}
                                             onFileActions={setFileActions}
                                         />

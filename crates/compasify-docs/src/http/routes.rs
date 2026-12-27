@@ -8,9 +8,9 @@ use laravel::time::ToSpan;
 use crate::http::handlers::{
     designs, page_ai, page_analytics, page_approval_reviewers, page_approvals, page_assets, page_change_requests,
     page_collab, page_comments, page_database_rows, page_databases, page_designs, page_exports, page_freshness,
-    page_imports, page_labels, page_macros, page_openapi, page_public_links, page_spaces, page_spreadsheets,
-    page_synced_blocks, page_template_content, page_tree, page_versions, page_watchers, pages, space_approval_flow,
-    space_git_sync, space_guests, workspace_trash,
+    page_imports, page_interfaces, page_labels, page_macros, page_openapi, page_public_links, page_spaces,
+    page_spreadsheets, page_synced_blocks, page_template_content, page_tree, page_versions, page_watchers, pages,
+    space_approval_flow, space_git_sync, space_guests, workspace_trash,
 };
 
 /// Shared pages that anyone with the link can open.
@@ -177,6 +177,23 @@ pub fn authenticated(route: &mut Router) {
     route.post(
         "/docs/{page}/design/versions/{version}/restore",
         page_designs::restore_version,
+    );
+    route.get("/docs/{page}/interface", page_interfaces::show);
+    route
+        .post("/docs/{page}/interface", page_interfaces::update)
+        .middleware((LimitBody::bytes(520 * 1024 * 1024), Timeout::after(300.seconds())));
+    route.get("/docs/{page}/interface/thumbnail", page_interfaces::thumbnail);
+    route.get("/docs/{page}/interface/versions", page_interfaces::versions);
+    route
+        .get("/docs/{page}/interface/versions/{version}/file", page_interfaces::file)
+        .middleware(Timeout::after(300.seconds()));
+    route.patch(
+        "/docs/{page}/interface/versions/{version}",
+        page_interfaces::name_version,
+    );
+    route.post(
+        "/docs/{page}/interface/versions/{version}/restore",
+        page_interfaces::restore_version,
     );
     route.get("/docs/{page}/versions", page_versions::index);
     route.post("/docs/{page}/versions", page_versions::store);

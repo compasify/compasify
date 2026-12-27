@@ -5,6 +5,7 @@ mod page_design;
 mod page_embedding;
 mod page_governance;
 mod page_import;
+mod page_interface;
 mod page_space;
 mod page_spreadsheet;
 mod page_synced_block;
@@ -40,6 +41,7 @@ pub use page_governance::{
     PageViewEvent, PageViewSource, SearchZeroResult, SpaceRetentionPolicy, SpaceRetentionPolicyFactory,
 };
 pub use page_import::{PageImportBatch, PageImportBatchPolicy, PageRedirect};
+pub use page_interface::PageInterface;
 pub use page_space::{
     DocsPermission, PageContentType, PagePublicLink, PagePublicLinkFactory, PageSpace, PageSpaceFactory, PageSpaceKind,
     PageSpacePolicy, PublicLinkRateLimit, SpaceGuestMembership, SpaceGuestMembershipFactory, SpaceGuestRole,

@@ -1,10 +1,29 @@
 import { Link } from '@inertiajs/react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
+import { PageTypeIcon } from '@/components/docs/PageTypeIcon';
 import { Badge } from '@/components/ui/badge';
 import { useTranslation } from '@/i18n';
 import { paperSide } from '@/lib/design/geometry';
 import { isUntitled } from '@/lib/docsApi';
+import { cn } from '@/lib/utils';
 import type { DesignSummary } from '@/types/design';
+
+/** The picture of a design, or a sign of its kind while there is none. */
+export function DesignPicture({ design, className }: { design: DesignSummary; className?: string }) {
+    const [isMissing, setIsMissing] = useState(false);
+    if (!design.thumbnail_url || isMissing)
+        return <PageTypeIcon contentType={design.kind} className="h-1/3 max-h-10 w-auto" />;
+    return (
+        <img
+            src={design.thumbnail_url}
+            alt=""
+            loading="lazy"
+            {...(design.kind === 'design' && { width: design.width, height: design.height })}
+            className={cn('bg-white object-contain', className)}
+            onError={() => setIsMissing(true)}
+        />
+    );
+}
 
 /** A design as a picture with its name. The whole card opens it; `actions` sit on the picture. */
 export function DesignThumbnail({
@@ -26,14 +45,7 @@ export function DesignThumbnail({
             data-testid={`design-card-${design.id}`}
         >
             <div className="flex aspect-[4/3] items-center justify-center overflow-hidden bg-[var(--bg-subtle)] p-3">
-                <img
-                    src={design.thumbnail_url}
-                    alt=""
-                    loading="lazy"
-                    width={design.width}
-                    height={design.height}
-                    className="h-auto max-h-full w-auto max-w-full bg-white object-contain shadow-sm"
-                />
+                <DesignPicture design={design} className="h-auto max-h-full w-auto max-w-full shadow-sm" />
             </div>
             <div className="min-w-0 space-y-1 border-t border-[var(--border-subtle)] px-3 py-2.5">
                 <Link
@@ -44,7 +56,9 @@ export function DesignThumbnail({
                     {title}
                 </Link>
                 <p className="truncate text-xs text-[var(--text-secondary)] tabular-nums">
-                    {paperSide(design.width, design.unit)} × {paperSide(design.height, design.unit)} {design.unit}
+                    {t(`design.library.kind.${design.kind}`)}
+                    {design.kind === 'design' &&
+                        ` · ${paperSide(design.width, design.unit)} × ${paperSide(design.height, design.unit)} ${design.unit}`}
                     {design.page_count > 1 && ` · ${t('design.library.pages', { count: design.page_count })}`}
                 </p>
                 {detail}

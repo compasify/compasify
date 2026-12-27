@@ -214,7 +214,7 @@ impl Page {
     }
 
     pub fn url_for(&self, project_id: Option<u64>) -> String {
-        let section = if self.content_type == PageContentType::Design {
+        let section = if self.content_type.is_in_design_library() {
             "designs"
         } else {
             "docs"

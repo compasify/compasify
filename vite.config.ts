@@ -92,7 +92,68 @@ function elkWorkerShimPlugin(): Plugin {
     };
 }
 
+const engine = (names: string[]) => names.map((name) => `@open-pencil/${name}`);
+
 export default defineConfig({
+    define: {
+        __VUE_OPTIONS_API__: 'false',
+        __VUE_PROD_DEVTOOLS__: 'false',
+        __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false',
+    },
+    // The interface design engine finds its workers, WebAssembly and fonts next to its own files, so
+    // the dev server must not bundle it. Its CommonJS dependencies still have to be.
+    optimizeDeps: {
+        exclude: engine([
+            'canvaskit',
+            'comark',
+            'core',
+            'design-jsx',
+            'dom-css',
+            'drawio',
+            'emit',
+            'fig',
+            'html-engine',
+            'kiwi',
+            'mermaid',
+            'pen',
+            'scene-graph',
+            'sketch',
+            'std',
+            'taffy',
+            'vue',
+        ]),
+        include: engine([
+            'comark > comark',
+            'comark > comark/plugins/attributes',
+            'comark > comark/plugins/components',
+            'comark > comark/plugins/task-list',
+            'comark > comark/utils',
+            'core > @xmldom/xmldom',
+            'core > comark/auto-close',
+            'core > comark/core',
+            'core > comark/plugins/frontmatter',
+            'core > comark/plugins/html',
+            'core > comark/plugins/linkify',
+            'core > comark/render',
+            'core > elkjs/lib/elk-api.js',
+            'core > elkjs/lib/elk.bundled.js',
+            'core > file-type',
+            'core > pixelmatch',
+            'core > pptxgenjs',
+            'core > svgpath',
+            'core > unifont',
+            'core > whatwg-mimetype',
+            'design-jsx > sucrase',
+            'dom-css > @acemir/cssom',
+            'dom-css > css-tree',
+            'dom-css > cssesc',
+            'dom-css > postcss-value-parser',
+            'dom-css > twirlwind',
+            'emit > jsesc',
+            'mermaid > yaml',
+            'scene-graph > bidi-js',
+        ]),
+    },
     lint: {
         ignorePatterns: [
             '.agents/**',

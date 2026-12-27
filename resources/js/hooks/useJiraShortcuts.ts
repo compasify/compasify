@@ -67,6 +67,9 @@ export function useJiraShortcuts({
                 return;
             }
 
+            // A drawing editor uses the plain letters for its tools.
+            if (e.key !== '?' && document.querySelector('[data-own-keys]')) return;
+
             const now = Date.now();
             const activeChord = chordRef.current && chordRef.current.expiresAt > now ? chordRef.current : null;
 

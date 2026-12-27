@@ -21,6 +21,7 @@ export type PageContentType =
     | 'whiteboard'
     | 'spreadsheet'
     | 'design'
+    | 'interface'
     | 'presentation';
 export type PageApprovalStatus = 'draft' | 'in_review' | 'approved' | 'changes_requested';
 export type PageVerificationStatus = 'unverified' | 'verified' | 'needs_review';

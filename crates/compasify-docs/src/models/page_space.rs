@@ -44,6 +44,7 @@ pub enum PageContentType {
     Spreadsheet,
     Design,
     Presentation,
+    Interface,
 }
 
 impl PageContentType {
@@ -58,12 +59,20 @@ impl PageContentType {
             Self::Spreadsheet => "spreadsheet",
             Self::Design => "design",
             Self::Presentation => "presentation",
+            Self::Interface => "interface",
         }
     }
 
     /// Kept, edited and drawn as a design. The slides of a presentation are the pages of one.
     pub fn is_design(self) -> bool {
         matches!(self, Self::Design | Self::Presentation)
+    }
+
+    /// Listed under Designs instead of in the Docs tree.
+    pub const LIBRARY: [Self; 2] = [Self::Design, Self::Interface];
+
+    pub fn is_in_design_library(self) -> bool {
+        Self::LIBRARY.contains(&self)
     }
 
     pub fn can_have_children(self) -> bool {

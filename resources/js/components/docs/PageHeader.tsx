@@ -235,7 +235,7 @@ export function PageHeader({
 }) {
     const { t } = useTranslation();
     const ancestors = ancestorsOf(tree, page.id);
-    const isDesign = page.content_type === 'design';
+    const isDesign = page.content_type === 'design' || page.content_type === 'interface';
     const rootLabel = isDesign ? t('design.library.title') : docsProjectName(space, t);
     const rootHref = isDesign
         ? space.project
