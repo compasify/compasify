@@ -91,7 +91,7 @@ export type SaveColumns = (
 ) => Promise<boolean>;
 
 interface SourceContext {
-    spaceId: number;
+    projectKey: string;
     databaseId: number;
     columns: DatabaseColumnDef[];
     relations: Record<string, DatabaseRelation>;

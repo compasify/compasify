@@ -25,6 +25,7 @@ import type {
     GitLabRepoMappingDto,
     IssueConfluenceLinkDto,
 } from '@/types/enterprise-integrations';
+import type { DesignSummary } from '@/types/design';
 
 export default function IssuesShow({
     issue,
@@ -50,6 +51,7 @@ export default function IssuesShow({
     metadata,
     availableTransitions = [],
     linkedDocs = [],
+    designs,
     checklistItems,
     aiEnabled = false,
     maxUploadBytes,
@@ -77,6 +79,7 @@ export default function IssuesShow({
     metadata: IssueMetadata;
     availableTransitions?: AvailableTransitionDto[];
     linkedDocs?: LinkedDocDto[];
+    designs?: DesignSummary[];
     checklistItems?: ChecklistItemDto[];
     aiEnabled?: boolean;
     maxUploadBytes?: number;
@@ -109,6 +112,7 @@ export default function IssuesShow({
                 metadata={metadata}
                 availableTransitions={availableTransitions}
                 linkedDocs={linkedDocs}
+                designs={designs}
                 checklistItems={checklistItems}
                 aiEnabled={aiEnabled}
                 maxUploadBytes={maxUploadBytes}

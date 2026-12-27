@@ -77,6 +77,7 @@ export interface PageDatabaseDto {
     id: number;
     organization_id: number;
     space_id: number;
+    project_key: string;
     source_page_id: number | null;
     title: string;
     /** The table is a page of its own and goes by that page's title. */
@@ -426,7 +427,7 @@ export function InlineDatabaseView({
     };
 
     const context = {
-        spaceId: database.space_id,
+        projectKey: database.project_key,
         databaseId: database.id,
         columns,
         relations: data.relations ?? {},

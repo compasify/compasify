@@ -16,9 +16,9 @@ use crate::events::{
     PageContentSynced, PageCrdtDeltaBroadcast, PageCreated, PageMetadataUpdated, PagePublished, PageUpdated,
 };
 use crate::models::{
-    DocsPermission, Organization, OrganizationMember, Page, PageAccess, PageAsset, PageAssetKind, PageContentType,
-    PageFavorite, PageLabel, PageLabelAssignment, PageLog, PageLogEntityType, PagePolicy, PageScope, PageSpace,
-    PageSpacePolicy, PageTemplate, PageVersion, PageVersionReason, Project, ProjectPage, User,
+    DocsPermission, IssuePage, Organization, OrganizationMember, Page, PageAccess, PageAsset, PageAssetKind,
+    PageContentType, PageFavorite, PageLabel, PageLabelAssignment, PageLog, PageLogEntityType, PagePolicy, PageScope,
+    PageSpace, PageSpacePolicy, PageTemplate, PageVersion, PageVersionReason, Project, ProjectPage, User,
 };
 use crate::services::docs_approval_content::keeps_content_elsewhere;
 use crate::services::docs_publishing::{self, MoveNeedsConfirmation};
@@ -269,7 +269,7 @@ pub async fn ensure_valid_parent_in_space(
         None => parent.resolve_space().await?.map(|s| s.id),
     };
     if parent_space_id != Some(target_space_id) {
-        invalid!(parent_id => "The parent page must live in the same space.");
+        invalid!(parent_id => "The parent page must live in the same project.");
     }
     Ok(parent)
 }
@@ -1065,11 +1065,7 @@ pub async fn visible_pages(user: &User, organization_id: u64, ids: &[u64]) -> la
             continue;
         }
         let project_id = projects.get(&page.id).copied();
-        let url = if is_guest {
-            format!("/docs/{}", page.id)
-        } else {
-            page.url_for(project_id)
-        };
+        let url = page.url_for(project_id.filter(|_| !is_guest));
         out.push(json!({
             "id": page.id,
             "title": page.title,
@@ -1111,13 +1107,19 @@ pub async fn page_links(user: &User, page: &Page) -> laravel::Result<Value> {
         .into_iter()
         .filter_map(|log| log.target_page_id)
         .collect();
-    let issue_ids: Vec<u64> = PageLog::query()
+    let mut issue_ids: Vec<u64> = PageLog::query()
         .filter(PageLog::page_id.eq(page.id) & PageLog::entity_type.eq(PageLogEntityType::Issue))
         .get()
         .await?
         .into_iter()
         .filter_map(|log| log.target_issue_id)
         .collect();
+    issue_ids.extend(
+        IssuePage::query()
+            .filter(IssuePage::page_id.eq(page.id))
+            .pluck(IssuePage::issue_id)
+            .await?,
+    );
 
     let issues = if issue_ids.is_empty() {
         Vec::new()
@@ -1194,11 +1196,7 @@ pub async fn page_dto(page: &Page, user: &User, project: Option<&Project>) -> la
         }),
         None => None,
     };
-    let url = if is_guest {
-        format!("/docs/{}", page.id)
-    } else {
-        page.url_for(project_id)
-    };
+    let url = page.url_for(project_id.filter(|_| !is_guest));
     let content_json =
         crate::http::handlers::page_synced_blocks::hydrate_synced_blocks_for_viewer(user, &page.content_json).await?;
 
@@ -1267,7 +1265,10 @@ pub async fn tree_items_in_space(
     }
 
     let visible_ids: Vec<u64> = visible_map.keys().copied().collect();
-    let mut pages = Page::query().filter(Page::id.is_in(&visible_ids)).get().await?;
+    let mut pages = Page::query()
+        .filter(Page::id.is_in(&visible_ids) & Page::content_type.ne(PageContentType::Design))
+        .get()
+        .await?;
     let page_projects = project_ids_for_pages(&visible_ids).await?;
 
     let can_administer_space = PageSpacePolicy::has_permission(user, space, DocsPermission::AdminSpace).await?;
@@ -1302,11 +1303,7 @@ pub async fn tree_items_in_space(
             page.owned_by_id == user.id
                 || (page.access == PageAccess::Public && (can_administer_space || can_restrict_space))
         };
-        let url = if is_guest {
-            format!("/docs/{}", page.id)
-        } else {
-            page.url_for(project_id)
-        };
+        let url = page.url_for(project_id.filter(|_| !is_guest));
         items.push(json!({
             "id": page.id,
             "parent_id": page.parent_id,
@@ -1996,7 +1993,7 @@ async fn leave_spaces(
     docs_approvals::withdraw_open_requests(&page_ids, actor_id).await
 }
 
-/// `confirm_public_links` accepts that public links go along out of a space that requires approval.
+/// `confirm_public_links` accepts that public links go along out of a project that requires approval.
 #[allow(clippy::too_many_arguments)]
 pub async fn bulk_move_to_space(
     actor: &User,
@@ -2097,7 +2094,7 @@ pub async fn bulk_move_to_space(
         if let Some(ref ts) = target_space
             && parent.resolve_space().await?.map(|s| s.id) != Some(ts.id)
         {
-            invalid!(parent_id => "The parent page must live in the same space.");
+            invalid!(parent_id => "The parent page must live in the same project.");
         }
         if let Some(ts) = target_scope
             && (parent.scope != ts || parent.project_id().await? != target_project_id)
@@ -2234,7 +2231,7 @@ pub struct MoveSpaceTarget {
     pub parent_id: Option<u64>,
     pub before_page_id: Option<u64>,
     pub after_page_id: Option<u64>,
-    /// Accepts that public links go along out of a space that requires approval.
+    /// Accepts that public links go along out of a project that requires approval.
     pub confirm_public_links: bool,
 }
 

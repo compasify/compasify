@@ -21,7 +21,7 @@ use crate::services::{docs, docs_approvals, docs_notifications, tiptap};
 
 /// The space requires an approval that the page does not have.
 #[derive(Debug, thiserror::Error, Status)]
-#[error("This space requires approval before publishing. Send the page for approval first.")]
+#[error("This project requires approval before publishing. Send the page for approval first.")]
 #[status(409)]
 pub struct ApprovalRequired;
 
@@ -37,11 +37,11 @@ pub fn approval_required_response(error: laravel::Error) -> laravel::Result<Resp
     }
 }
 
-/// Moving these pages would take them out of a space that requires approval while people outside
+/// Moving these pages would take them out of a project that requires approval while people outside
 /// can open them by link.
 #[derive(Debug, thiserror::Error, Status)]
 #[error(
-    "{public_links} public link(s) open the pages you are moving out of a space that requires approval. Confirm the move to continue."
+    "{public_links} public link(s) open the pages you are moving out of a project that requires approval. Confirm the move to continue."
 )]
 #[status(409)]
 pub struct MoveNeedsConfirmation {

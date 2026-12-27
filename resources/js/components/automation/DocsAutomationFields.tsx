@@ -6,6 +6,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { type TranslationKey, useTranslation } from '@/i18n';
 import type { UserSummary } from '@/types/auth';
+import { docsProjectName } from '@/lib/docsApi';
 
 export interface DocsSpaceOption {
     id: number;
@@ -217,7 +218,7 @@ export function DocsTriggerFields({
                         <SelectItem value="any">{td('docsAutomation.anySpaceOption')}</SelectItem>
                         {spaces.map((sp) => (
                             <SelectItem key={sp.id} value={String(sp.id)}>
-                                {sp.key} — {sp.name}
+                                {docsProjectName(sp, t)}
                             </SelectItem>
                         ))}
                     </SelectContent>
@@ -297,7 +298,7 @@ export function DocsConditionFields({
                         <SelectContent>
                             {spaces.map((sp) => (
                                 <SelectItem key={sp.id} value={String(sp.id)}>
-                                    {sp.key} — {sp.name}
+                                    {docsProjectName(sp, t)}
                                 </SelectItem>
                             ))}
                         </SelectContent>
@@ -483,7 +484,7 @@ export function DocsActionFields({
                                 <SelectItem value="__default__">{td('docsAutomation.defaultSpaceOption')}</SelectItem>
                                 {spaces.map((sp) => (
                                     <SelectItem key={sp.id} value={String(sp.id)}>
-                                        {sp.key} — {sp.name}
+                                        {docsProjectName(sp, t)}
                                     </SelectItem>
                                 ))}
                             </SelectContent>

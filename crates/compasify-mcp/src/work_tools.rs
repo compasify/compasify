@@ -22,7 +22,7 @@ const READ_TOOLS: &[&str] = &[
     "sprints",
     "issue_links",
     "issue_worklogs",
-    "docs_spaces",
+    "docs_projects",
 ];
 
 #[cfg(not(feature = "agent-runtime"))]
@@ -221,8 +221,8 @@ pub fn tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
-            "name": "docs_spaces",
-            "description": "List visible Docs spaces and their keys (read:docs)",
+            "name": "docs_projects",
+            "description": "List the places Docs pages and designs can live, with their keys: every visible project, and GENERAL for those outside any project (read:docs)",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -604,7 +604,7 @@ pub fn build_request(name: &str, base: &Url, args: &mut Map<String, Value>) -> R
             let list = name.trim_start_matches("issue_");
             (Method::GET, format!("issues/{key}/{list}"), false)
         }
-        "docs_spaces" => (Method::GET, "docs/spaces".to_owned(), false),
+        "docs_projects" => (Method::GET, "docs/projects".to_owned(), false),
         "agent_webhook" => (Method::GET, "agent-events/webhook".to_owned(), false),
         #[cfg(not(feature = "agent-runtime"))]
         "project_workflows" => {

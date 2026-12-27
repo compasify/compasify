@@ -20,8 +20,6 @@ pub enum PageSpaceKind {
     #[default]
     Workspace,
     Project,
-    Team,
-    Personal,
 }
 
 impl PageSpaceKind {
@@ -29,8 +27,6 @@ impl PageSpaceKind {
         match self {
             Self::Workspace => "workspace",
             Self::Project => "project",
-            Self::Team => "team",
-            Self::Personal => "personal",
         }
     }
 }
@@ -355,27 +351,7 @@ impl PageSpacePolicy {
         }
     }
 
-    pub async fn create(user: &User, organization: &Organization) -> laravel::Result<Access> {
-        let Some(member) = OrganizationMember::first_where(
-            OrganizationMember::organization_id.eq(organization.id) & OrganizationMember::user_id.eq(user.id),
-        )
-        .await?
-        else {
-            return Ok(Access::deny_as_not_found());
-        };
-
-        if member.role.is_guest() || user.is_agent() {
-            return Ok(Access::deny("External guests and agent accounts cannot create spaces."));
-        }
-
-        Ok(Access::allow())
-    }
-
     pub async fn update(user: &User, space: &PageSpace) -> laravel::Result<Access> {
-        Self::require_admin(user, space).await
-    }
-
-    pub async fn delete(user: &User, space: &PageSpace) -> laravel::Result<Access> {
         Self::require_admin(user, space).await
     }
 
@@ -400,7 +376,7 @@ impl PageSpacePolicy {
         if Self::has_permission(user, space, DocsPermission::AdminSpace).await? {
             Ok(Access::allow())
         } else {
-            Ok(Access::deny("Space administrator permission is required."))
+            Ok(Access::deny("Only people who manage docs here can do this."))
         }
     }
 

@@ -4,6 +4,7 @@ import {
     BookOpen,
     Bot,
     Briefcase,
+    Brush,
     ChevronRight,
     Clock,
     Compass,
@@ -65,6 +66,7 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
         { href: '/dashboards', icon: LayoutDashboard, label: t('nav.dashboards') },
         { href: '/goals', icon: Target, label: t('nav.goals') },
         { href: '/docs', icon: DocsLineIcon, label: t('docs.nav') },
+        { href: '/designs', icon: Brush, label: t('design.library.title') },
         { href: '/teams', icon: Users, label: t('nav.teams') },
     ];
     const workspaceOpsLinks = [

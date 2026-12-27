@@ -1,4 +1,5 @@
 pub mod database_formula;
+pub mod design_library;
 pub mod docs;
 pub mod docs_analytics;
 pub mod docs_approval_content;

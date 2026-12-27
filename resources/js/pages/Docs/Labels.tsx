@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
-import { docsRequest } from '@/lib/docsApi';
+import { docsProjectName, docsRequest } from '@/lib/docsApi';
 import type { CqlSearchHit, DocsLabelDirectoryItem, DocsLabelsPayload, PageLabelDto } from '@/types/docs';
 import { DocPageIcon } from '@/components/icons/DocsIcons';
 
@@ -43,7 +43,7 @@ export default function DocsLabels(props: { docs?: DocsLabelsPayload } & Partial
     const selectLabel = async (label: DocsLabelDirectoryItem) => {
         setSelectedLabel(label);
         setLoadingPages(true);
-        const query = spaceKey !== ALL_SPACES ? `?space=${encodeURIComponent(spaceKey)}` : '';
+        const query = spaceKey !== ALL_SPACES ? `?project=${encodeURIComponent(spaceKey)}` : '';
         const res = await docsRequest<{ pages?: CqlSearchHit[]; items?: CqlSearchHit[] }>(
             'GET',
             `/docs/labels/${label.id}${query}`,
@@ -71,7 +71,7 @@ export default function DocsLabels(props: { docs?: DocsLabelsPayload } & Partial
             const labelItem = labels.find((l) => l.id === selectedLabel.id);
             if (labelItem) {
                 setLoadingPages(true);
-                const query = nextSpace !== ALL_SPACES ? `?space=${encodeURIComponent(nextSpace)}` : '';
+                const query = nextSpace !== ALL_SPACES ? `?project=${encodeURIComponent(nextSpace)}` : '';
                 void docsRequest<{ pages?: CqlSearchHit[]; items?: CqlSearchHit[] }>(
                     'GET',
                     `/docs/labels/${labelItem.id}${query}`,
@@ -113,7 +113,7 @@ export default function DocsLabels(props: { docs?: DocsLabelsPayload } & Partial
                                     <SelectItem value={ALL_SPACES}>{t('docs.labelsDir.allSpaces')}</SelectItem>
                                     {spaces.map((s) => (
                                         <SelectItem key={s.id} value={s.key}>
-                                            {s.key} · {s.name}
+                                            {docsProjectName(s, t)}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>

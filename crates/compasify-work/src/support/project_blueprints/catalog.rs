@@ -17,6 +17,9 @@ use BlueprintCategory as Cat;
 use CustomFieldType as Field;
 
 const BUSINESS_VIEWS: &[&str] = &["board", "issues", "reports"];
+/// Work items stay out of sight until someone turns their tabs on.
+const DESIGN_VIEWS: &[&str] = &["designs", "docs"];
+const DOCUMENT_VIEWS: &[&str] = &["docs", "designs"];
 const SERVICE_VIEWS: &[&str] = &["board", "issues", "components", "reports"];
 
 struct TemplateSpec {
@@ -1713,6 +1716,66 @@ pub(super) fn community_management() -> ProjectTemplateBlueprint {
             issue("Green Streets volunteers", "beneficiary", "engaged", "medium").in_epic(0),
             issue("City parks department", "beneficiary", "co-design", "medium").in_epic(0),
             issue("Agree on the first event date", "sub-task", "planning", "low").sub_of(1),
+        ],
+    }
+    .build()
+}
+
+pub(super) fn designs() -> ProjectTemplateBlueprint {
+    TemplateSpec {
+        key: "designs",
+        category: Cat::Design,
+        extra_categories: &[Cat::Marketing],
+        name: "Designs",
+        description: "Make posters, flyers, slides, and social posts together. No boards or sprints.",
+        icon: "palette",
+        color: "#AE4787",
+        views: DESIGN_VIEWS,
+        issue_types: &["task", "sub-task"],
+        workflow: "Designs Workflow",
+        statuses: &["to-do", "in-progress", "in-review", "done"],
+        wip: &[],
+        custom_fields: Vec::new(),
+        automation: vec![when_entering(
+            "Ask for a review",
+            "Asks for feedback when work moves to In Review.",
+            "in-review",
+            json!([]),
+            json!([comment("{{issue.key}} is ready for review.")]),
+        )],
+        samples: vec![
+            issue("Poster for the next event", "task", "in-progress", "medium"),
+            issue("Choose the photos", "sub-task", "to-do", "medium").sub_of(0),
+        ],
+    }
+    .build()
+}
+
+pub(super) fn documents() -> ProjectTemplateBlueprint {
+    TemplateSpec {
+        key: "documents",
+        category: Cat::WorkManagement,
+        extra_categories: &[],
+        name: "Documents",
+        description: "Write guides, policies, and notes together in one place. No boards or sprints.",
+        icon: "file-text",
+        color: "#0055CC",
+        views: DOCUMENT_VIEWS,
+        issue_types: &["task", "sub-task"],
+        workflow: "Documents Workflow",
+        statuses: &["to-do", "in-progress", "in-review", "done"],
+        wip: &[],
+        custom_fields: Vec::new(),
+        automation: vec![when_entering(
+            "Ask for a review",
+            "Asks for feedback when work moves to In Review.",
+            "in-review",
+            json!([]),
+            json!([comment("{{issue.key}} is ready for review.")]),
+        )],
+        samples: vec![
+            issue("Team handbook", "task", "in-progress", "medium"),
+            issue("Write the first chapter", "sub-task", "to-do", "medium").sub_of(0),
         ],
     }
     .build()

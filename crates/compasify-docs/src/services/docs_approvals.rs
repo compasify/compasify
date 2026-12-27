@@ -559,7 +559,7 @@ impl ApprovalAdapter for DocsApprovalAdapter {
         };
         Ok(docs_publishing::requires_approval(&page)
             .await?
-            .then_some("In this space, the person who sends a page for approval cannot review it."))
+            .then_some("Here, the person who sends a page for approval cannot review it."))
     }
 
     async fn apply(&self, request: &ApprovalRequest, change: &Change) -> laravel::Result<()> {

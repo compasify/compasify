@@ -271,23 +271,24 @@ async fn r1_md_suffix_token_scope_inheritance_and_public_lock_probes(app: Applic
         .token(&f.viewer_read_token)
         .await
         .assert_ok();
-    app.get("/api/v1/docs/spaces")
+    app.get("/api/v1/docs/projects")
         .token(&f.viewer_read_token)
         .await
         .assert_ok();
 
     // Workspace private parent -> public child
-    app.post("/api/v1/docs/spaces")
-        .token(&f.owner_token)
-        .json(json!({ "key": "WS", "name": "Workspace", "kind": "workspace" }))
-        .await
-        .assert_status(201);
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "WS", "name": "Workspace", "kind": "workspace" }),
+    )
+    .await;
 
     let priv_parent: Value = app
         .post("/api/v1/docs/pages")
         .token(&f.owner_token)
         .json(json!({
-            "space_key": "WS",
+            "project_key": "WS",
             "title": "Private Parent Secret",
             "access": "private",
             "content_markdown": "# Private Parent\n\nSecret parent content."
@@ -301,7 +302,7 @@ async fn r1_md_suffix_token_scope_inheritance_and_public_lock_probes(app: Applic
         .post("/api/v1/docs/pages")
         .token(&f.owner_token)
         .json(json!({
-            "space_key": "WS",
+            "project_key": "WS",
             "parent_id": priv_parent_id,
             "title": "Public Child Under Private",
             "access": "public",
@@ -400,7 +401,7 @@ async fn r1_md_suffix_token_scope_inheritance_and_public_lock_probes(app: Applic
         .await
         .assert_status(415);
 
-    let idem_payload = json!({ "space_key": "WS", "title": "Idem Probe Page", "content_markdown": "# Idem" });
+    let idem_payload = json!({ "project_key": "WS", "title": "Idem Probe Page", "content_markdown": "# Idem" });
     let first = app
         .post("/api/v1/docs/pages")
         .token(&f.editor_write_token)
@@ -425,7 +426,7 @@ async fn r1_md_suffix_token_scope_inheritance_and_public_lock_probes(app: Applic
     app.post("/api/v1/docs/pages")
         .token(&f.editor_write_token)
         .header("idempotency-key", "json-probe-1")
-        .json(json!({ "space_key": "WS", "title": "Tampered Replay" }))
+        .json(json!({ "project_key": "WS", "title": "Tampered Replay" }))
         .await
         .assert_status(409);
 
@@ -433,7 +434,7 @@ async fn r1_md_suffix_token_scope_inheritance_and_public_lock_probes(app: Applic
     let root_pub: Value = app
         .post("/api/v1/docs/pages")
         .token(&f.owner_token)
-        .json(json!({ "space_key": "WS", "title": "Public Root", "access": "public", "content_markdown": "# Root\n\nRoot visible." }))
+        .json(json!({ "project_key": "WS", "title": "Public Root", "access": "public", "content_markdown": "# Root\n\nRoot visible." }))
         .await
         .assert_status(201)
         .json();
@@ -442,7 +443,7 @@ async fn r1_md_suffix_token_scope_inheritance_and_public_lock_probes(app: Applic
     let mid_priv: Value = app
         .post("/api/v1/docs/pages")
         .token(&f.owner_token)
-        .json(json!({ "space_key": "WS", "parent_id": root_id, "title": "Mid Private", "access": "private", "content_markdown": "# Mid\n\nMid secret." }))
+        .json(json!({ "project_key": "WS", "parent_id": root_id, "title": "Mid Private", "access": "private", "content_markdown": "# Mid\n\nMid secret." }))
         .await
         .assert_status(201)
         .json();
@@ -451,7 +452,7 @@ async fn r1_md_suffix_token_scope_inheritance_and_public_lock_probes(app: Applic
     let leaf_pub: Value = app
         .post("/api/v1/docs/pages")
         .token(&f.owner_token)
-        .json(json!({ "space_key": "WS", "parent_id": mid_priv_id, "title": "Leaf Public Under Priv", "access": "public", "content_markdown": "# Leaf\n\nHidden leaf." }))
+        .json(json!({ "project_key": "WS", "parent_id": mid_priv_id, "title": "Leaf Public Under Priv", "access": "public", "content_markdown": "# Leaf\n\nHidden leaf." }))
         .await
         .assert_status(201)
         .json();
@@ -648,11 +649,12 @@ async fn r2_agent_workspace_escape_cross_project_run_and_hitl_probes(app: Applic
         start_agent_run_for(&app, &f, f.project_b.id, f.agent_b_user_id, &f.agent_b_token).await?;
 
     // Workspace space + pages in Project A & Project B
-    app.post("/api/v1/docs/spaces")
-        .token(&f.owner_token)
-        .json(json!({ "key": "CORP", "name": "Corp Workspace", "kind": "workspace" }))
-        .await
-        .assert_status(201);
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "CORP", "name": "Corp Workspace", "kind": "workspace" }),
+    )
+    .await;
 
     let page_a: Value = app
         .post(format!("/api/v1/projects/{}/docs", f.project_a.id))
@@ -678,7 +680,9 @@ async fn r2_agent_workspace_escape_cross_project_run_and_hitl_probes(app: Applic
     // 1. Workspace escape & cross-project agent_run_id probes
     app.post("/api/v1/docs/pages")
         .token(&f.agent_a_token)
-        .json(json!({ "space_key": "CORP", "title": "Escape", "content_markdown": "# Esc", "agent_run_id": run_a_id }))
+        .json(
+            json!({ "project_key": "CORP", "title": "Escape", "content_markdown": "# Esc", "agent_run_id": run_a_id }),
+        )
         .await
         .assert_status(403);
 
@@ -687,7 +691,7 @@ async fn r2_agent_workspace_escape_cross_project_run_and_hitl_probes(app: Applic
         &f.agent_a_token,
         1,
         "docs_create",
-        json!({ "space_key": "CORP", "title": "MCP Escape", "content_markdown": "# Esc", "agent_run_id": run_a_id }),
+        json!({ "project_key": "CORP", "title": "MCP Escape", "content_markdown": "# Esc", "agent_run_id": run_a_id }),
     )
     .await;
     assert_eq!(mcp_escape["result"]["isError"], json!(true));
@@ -826,7 +830,7 @@ async fn r2_agent_workspace_escape_cross_project_run_and_hitl_probes(app: Applic
     let priv_ws: Value = app
         .post("/api/v1/docs/pages")
         .token(&f.owner_token)
-        .json(json!({ "space_key": "CORP", "title": "M&A Target Secret", "access": "private", "content_markdown": "# Secret" }))
+        .json(json!({ "project_key": "CORP", "title": "M&A Target Secret", "access": "private", "content_markdown": "# Secret" }))
         .await
         .assert_status(201)
         .json();

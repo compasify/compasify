@@ -220,7 +220,7 @@ async fn test_set_as_space_home_and_publish_watcher_notification(app: Applicatio
 
     let space_key = index["space"]["key"].as_str().expect("space key");
     let invalid_mode = app
-        .patch(format!("/docs/spaces/{space_key}"))
+        .patch(format!("/docs/projects/{space_key}"))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({ "settings": { "default_open_mode": "invalid" } }))
@@ -228,7 +228,7 @@ async fn test_set_as_space_home_and_publish_watcher_notification(app: Applicatio
     invalid_mode.assert_status(422);
 
     let updated_edit: Value = app
-        .patch(format!("/docs/spaces/{space_key}"))
+        .patch(format!("/docs/projects/{space_key}"))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({ "settings": { "default_open_mode": "edit" } }))
@@ -238,7 +238,7 @@ async fn test_set_as_space_home_and_publish_watcher_notification(app: Applicatio
     assert_eq!(updated_edit["space"]["settings"]["default_open_mode"], "edit");
 
     let updated_view: Value = app
-        .patch(format!("/docs/spaces/{space_key}"))
+        .patch(format!("/docs/projects/{space_key}"))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({ "settings": { "default_open_mode": "view" } }))

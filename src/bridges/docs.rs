@@ -144,6 +144,13 @@ impl DocsHost for AppDocsHost {
         Ok(IssuePolicy::view(user, &issue).await? == Access::allow())
     }
 
+    async fn can_link_issue(&self, user: &User, issue_id: u64) -> laravel::Result<bool> {
+        let Some(issue) = Issue::find(issue_id).await? else {
+            return Ok(false);
+        };
+        Ok(IssuePolicy::link(user, &issue).await? == Access::allow())
+    }
+
     async fn issue_changes_since(
         &self,
         user: &User,

@@ -93,7 +93,7 @@ async fn setup_wizard_full_4_step_flow_and_concurrent_admin_guard(app: Applicati
     setup_page
         .equals("step", 1)
         .equals("needsSetup", true)
-        .has_count("blueprints", 44);
+        .has_count("blueprints", 46);
 
     // Concurrent POST /setup/admin race guard: only one request can create the site admin
     let req_a = app.post("/setup/admin").json(json!({
@@ -294,7 +294,7 @@ async fn all_13_blueprints_materialize_workflows_boards_fields_automation_and_sa
     let org = create_organization_with_defaults(&owner, "Blueprint Gallery Org", None).await?;
 
     let blueprints = project_blueprints::all_builtin_blueprints();
-    assert_eq!(blueprints.len(), 44);
+    assert_eq!(blueprints.len(), 46);
 
     for (idx, bp) in blueprints.iter().enumerate() {
         let key = format!("BP{}", idx + 1);

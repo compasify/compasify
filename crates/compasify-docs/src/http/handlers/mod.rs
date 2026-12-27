@@ -1,4 +1,5 @@
 pub mod api_v1;
+pub mod designs;
 pub mod page_ai;
 pub mod page_analytics;
 pub mod page_approval_reviewers;

@@ -284,7 +284,7 @@ pub async fn store(
             user.authorize(PagePolicy::update, &page).await?;
             let page_space = page.resolve_space().await?;
             if page_space.as_ref().map(|s| s.id) != Some(space.id) {
-                invalid!(source_page_id => "Source page must belong to this space.");
+                invalid!(source_page_id => "The source page must belong to this project.");
             }
             Some(page.id)
         }
@@ -1947,6 +1947,8 @@ async fn shown_database_dto(db: &PageDatabase) -> laravel::Result<Value> {
     let mut dto = database_summary_dto(db);
     let page = page.filter(|page| page.content_type == PageContentType::Database);
     dto["is_page"] = json!(page.is_some());
+    let space = PageSpace::find(db.space_id).await?.or_abort(404)?;
+    dto["project_key"] = json!(docs_spaces::shown_key(&space).await?);
     if let Some(page) = page {
         dto["title"] = json!(page.title);
     }

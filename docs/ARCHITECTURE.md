@@ -15,7 +15,7 @@ Compasify is a unified Project Management, Documentation (Wiki/Docs), Automation
   - Core domains (**Docs**, **Work/Issues**, **Apps Host**, **Enterprise Auth & Sync**, **Automation**, **Agents**) are compiled directly into the application as **core workspace crates** — always enabled in default/production builds and never converted into optional third-party Apps.
   - Optional third-party or modular extensions use the **App Platform** (`compasify-app-sdk`, `app-runtime-wasm`, `native-apps`).
 - **Multi-tenant isolation**:
-  - Hierarchy: `System` → `Organization` → `Space` / `Project` → `Resource` (`Issue`, `Page`, `Board`, `Sprint`, `AutomationRule`, `AgentRun`, etc.).
+  - Hierarchy: `System` → `Organization` → `Project` (or none, "General") → `Resource` (`Issue`, `Page`, `Board`, `Sprint`, `AutomationRule`, `AgentRun`, etc.).
   - External guests (`OrgRole::Guest`) are strictly sandboxed to explicitly granted Spaces and blocked from workspace-wide routes by middleware (`compasify_docs::http::middleware::block_guest_workspace_routes`).
   - Cross-tenant lookups prefer `404` over `403` to prevent existence oracles.
 

@@ -210,3 +210,21 @@ export interface DesignVersion {
     author: string | null;
     created_at: string;
 }
+
+/** A design as lists show it. */
+export interface DesignSummary {
+    id: number;
+    title: string;
+    url: string;
+    thumbnail_url: string;
+    version: number;
+    width: number;
+    height: number;
+    unit: DesignUnit;
+    page_count: number;
+    project: { id: number; key: string; name: string; avatar_color: string | null; avatar_url: string | null } | null;
+    owner: { id: number; name: string; avatar_url: string | null } | null;
+    is_favorite: boolean;
+    archived_at: string | null;
+    updated_at: string;
+}

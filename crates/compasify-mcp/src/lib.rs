@@ -1013,24 +1013,24 @@ mod tests {
         let search = server
             .call(
                 "docs_search",
-                json!({"q":"auth flow","space":"ENG","verified":true,"limit":5,"dry_run":true}),
+                json!({"q":"auth flow","project":"ENG","verified":true,"limit":5,"dry_run":true}),
             )
             .await
             .unwrap();
         assert_eq!(
             search["url"],
-            "https://example.org/api/v1/docs/search?q=auth+flow&space=ENG&limit=5&verified=true"
+            "https://example.org/api/v1/docs/search?q=auth+flow&project=ENG&limit=5&verified=true"
         );
         let tree_proj = server
             .call("docs_tree", json!({"project_id":4,"dry_run":true}))
             .await
             .unwrap();
         assert_eq!(tree_proj["url"], "https://example.org/api/v1/projects/4/docs/tree");
-        let tree_space = server
-            .call("docs_tree", json!({"space":"ENG","dry_run":true}))
+        let keyed_tree = server
+            .call("docs_tree", json!({"project":"ENG","dry_run":true}))
             .await
             .unwrap();
-        assert_eq!(tree_space["url"], "https://example.org/api/v1/docs/spaces/ENG/tree");
+        assert_eq!(keyed_tree["url"], "https://example.org/api/v1/docs/projects/ENG/tree");
         let diff = server
             .call(
                 "docs_diff",

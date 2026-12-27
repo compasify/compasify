@@ -1098,8 +1098,8 @@ async fn a_personal_key_works_over_mcp_within_its_scopes_and_projects(app: Appli
     assert_eq!(worklogs[0]["time_spent_minutes"], 90, "{worklogs}");
     let sprints = mcp_result_json(&call(30, "sprints", json!({ "project_id": f.project.id })).await);
     assert!(sprints.is_array());
-    let spaces = mcp_result_json(&call(31, "docs_spaces", json!({})).await);
-    assert!(spaces.is_object() || spaces.is_array());
+    let projects = mcp_result_json(&call(31, "docs_projects", json!({})).await);
+    assert!(projects["projects"].is_array());
 
     let unexplained = mcp_call(
         &app,

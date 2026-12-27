@@ -58,17 +58,17 @@ async fn fixture(app: &Application, settings: Value) -> laravel::Result<Fixture>
         org,
     };
     for (key, settings) in [("GATED", settings), ("FREE", json!({}))] {
-        app.post("/docs/spaces")
-            .acting_as(&f.owner)
-            .header("accept", "application/json")
-            .json(json!({ "key": key, "name": key, "kind": "workspace", "settings": settings }))
-            .await
-            .assert_status(201);
+        crate::docs_project(
+            app,
+            &f.owner,
+            json!({ "key": key, "name": key, "kind": "workspace", "settings": settings }),
+        )
+        .await;
         let mut grants = vec![json!({ "subject_type": "org_members", "subject_id": 0, "permission": "view_space" })];
         for permission in ["create_edit_pages", "restrict_pages"] {
             grants.push(json!({ "subject_type": "user", "subject_id": f.author.id, "permission": permission }));
         }
-        app.put(format!("/docs/spaces/{key}/permissions"))
+        app.put(format!("/docs/projects/{key}/permissions"))
             .acting_as(&f.owner)
             .header("accept", "application/json")
             .json(json!({ "grants": grants }))
@@ -87,7 +87,7 @@ fn doc(text: &str) -> Value {
 }
 
 async fn require_approval(app: &Application, f: &Fixture, required: bool) {
-    app.patch("/docs/spaces/GATED")
+    app.patch("/docs/projects/GATED")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({ "settings": { "require_approval_to_publish": required } }))
@@ -215,7 +215,7 @@ async fn let_edit(app: &Application, f: &Fixture, user: &User) {
             grants.push(json!({ "subject_type": "user", "subject_id": id, "permission": permission }));
         }
     }
-    app.put("/docs/spaces/GATED/permissions")
+    app.put("/docs/projects/GATED/permissions")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({ "grants": grants }))
@@ -234,7 +234,7 @@ async fn move_to(app: &Application, f: &Fixture, page_id: u64, space: &str, conf
 }
 
 async fn publishing_impact(app: &Application, f: &Fixture) -> Value {
-    app.get("/docs/spaces/GATED/publishing-impact")
+    app.get("/docs/projects/GATED/publishing-impact")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await
@@ -260,7 +260,7 @@ async fn token(user: &User) -> laravel::Result<String> {
 
 async fn blog_ids(app: &Application, user: &User) -> Vec<u64> {
     let feed: Value = app
-        .get("/docs/spaces/GATED/blog")
+        .get("/docs/projects/GATED/blog")
         .acting_as(user)
         .header("accept", "application/json")
         .await
@@ -539,12 +539,12 @@ async fn turning_the_setting_on_pauses_links_to_pages_without_an_approval(app: A
         impact,
         json!({ "unapproved_public_links": 1, "public_links_losing_subpages": 1 })
     );
-    app.get("/docs/spaces/GATED/publishing-impact")
+    app.get("/docs/projects/GATED/publishing-impact")
         .acting_as(&f.author)
         .header("accept", "application/json")
         .await
         .assert_status(403);
-    app.patch("/docs/spaces/GATED")
+    app.patch("/docs/projects/GATED")
         .acting_as(&f.author)
         .header("accept", "application/json")
         .json(json!({ "settings": { "require_approval_to_publish": true } }))
@@ -645,7 +645,7 @@ async fn readers_find_a_draft_post_nowhere_until_someone_publishes_it(app: Appli
             web(format!("/docs/{post}")).await,
             web("/docs/page-search?q=Zeppelin".to_owned()).await,
             web("/docs/page-search?cql=type%20%3D%20blog_post".to_owned()).await,
-            web("/docs/spaces/GATED/blog".to_owned()).await || web("/docs/spaces/FREE/blog".to_owned()).await,
+            web("/docs/projects/GATED/blog".to_owned()).await || web("/docs/projects/FREE/blog".to_owned()).await,
             api(format!("/api/v1/docs/{post}")).await,
             api("/api/v1/docs/search?q=Zeppelin".to_owned()).await,
             retrieval.visible_page_ids.contains(&post),
@@ -682,7 +682,7 @@ async fn a_trashed_draft_stays_hidden_from_readers(app: Application) -> laravel:
         .await
         .assert_ok();
     let trash = async |user: &User| {
-        app.get("/docs/trash?space=GATED")
+        app.get("/docs/trash?project=GATED")
             .acting_as(user)
             .header("accept", "application/json")
             .await
@@ -922,7 +922,7 @@ async fn shared_pages_leave_a_gated_space_only_when_confirmed(app: Application) 
     app.post(format!("/api/v1/docs/{root}/move"))
         .header("authorization", format!("Bearer {raw}"))
         .header("accept", "application/json")
-        .json(json!({ "space_key": "FREE" }))
+        .json(json!({ "project_key": "FREE" }))
         .await
         .assert_status(409);
     assert_ne!(Page::find_or_fail(root).await?.space_id, Some(free.id));

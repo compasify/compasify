@@ -161,18 +161,18 @@ async fn inline_databases_linked_views_row_expansion_issue_policy_and_permission
     let f = fixture(&app).await?;
 
     // Space ENG: dev can edit, viewer can only view, allow guests
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({
             "key": "ENG",
             "name": "Engineering",
             "kind": "workspace",
             "settings": { "allow_guest_access": true }
-        }))
-        .await
-        .assert_status(201);
-    app.put("/docs/spaces/ENG/permissions")
+        }),
+    )
+    .await;
+    app.put("/docs/projects/ENG/permissions")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -207,7 +207,7 @@ async fn inline_databases_linked_views_row_expansion_issue_policy_and_permission
     ]);
 
     let db_res: Value = app
-        .post("/docs/spaces/ENG/databases")
+        .post("/docs/projects/ENG/databases")
         .acting_as(&f.dev)
         .header("accept", "application/json")
         .json(json!({
@@ -417,7 +417,7 @@ async fn inline_databases_linked_views_row_expansion_issue_policy_and_permission
     .await;
     let blog_id = blog["id"].as_u64().unwrap();
     let blog_db: Value = app
-        .post("/docs/spaces/ENG/databases")
+        .post("/docs/projects/ENG/databases")
         .acting_as(&f.dev)
         .header("accept", "application/json")
         .json(json!({
@@ -467,7 +467,7 @@ async fn inline_databases_linked_views_row_expansion_issue_policy_and_permission
 
     // Space Guest with viewer role gets 403 on write, 200 on read with owner email redacted in person_users
     let guest_invite: Value = app
-        .post("/docs/spaces/ENG/guests")
+        .post("/docs/projects/ENG/guests")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -504,13 +504,13 @@ async fn synced_blocks_propagate_across_pages_redact_restricted_readers_and_bloc
 ) -> laravel::Result<()> {
     let f = fixture(&app).await?;
 
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "KB", "name": "Knowledge Base", "kind": "workspace" }))
-        .await
-        .assert_status(201);
-    app.put("/docs/spaces/KB/permissions")
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "KB", "name": "Knowledge Base", "kind": "workspace" }),
+    )
+    .await;
+    app.put("/docs/projects/KB/permissions")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -1033,13 +1033,13 @@ async fn inline_database_delete_numeric_filters_non_org_person_and_concurrent_ex
 ) -> laravel::Result<()> {
     let f = fixture(&app).await?;
 
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "NUMDB", "name": "Numeric DB Space", "kind": "workspace" }))
-        .await
-        .assert_status(201);
-    app.put("/docs/spaces/NUMDB/permissions")
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "NUMDB", "name": "Numeric DB Space", "kind": "workspace" }),
+    )
+    .await;
+    app.put("/docs/projects/NUMDB/permissions")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -1060,7 +1060,7 @@ async fn inline_database_delete_numeric_filters_non_org_person_and_concurrent_ex
     let host_id = host["id"].as_u64().unwrap();
 
     let db_res: Value = app
-        .post("/docs/spaces/NUMDB/databases")
+        .post("/docs/projects/NUMDB/databases")
         .acting_as(&f.dev)
         .header("accept", "application/json")
         .json(json!({
@@ -1211,13 +1211,13 @@ async fn synced_block_export_zip_headings_stats_redaction_and_openapi_depth_bomb
 
     let f = fixture(&app).await?;
 
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "SECBLK", "name": "Synced Export Space", "kind": "workspace" }))
-        .await
-        .assert_status(201);
-    app.put("/docs/spaces/SECBLK/permissions")
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "SECBLK", "name": "Synced Export Space", "kind": "workspace" }),
+    )
+    .await;
+    app.put("/docs/projects/SECBLK/permissions")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -1348,8 +1348,9 @@ async fn synced_block_export_zip_headings_stats_redaction_and_openapi_depth_bomb
     assert_eq!(tiptap::doc_stats(&viewer_json["content_json"]).words, 2);
 
     // Also verify Inertia SSR/HTML payload rendered by GET /docs/{host_id} strips restricted headings/stats
+    let host_page = Page::find_or_fail(host_id).await?;
     let viewer_html = app
-        .get(format!("/docs/{host_id}"))
+        .get(host_page.url_for(host_page.project_id().await?))
         .acting_as(&f.viewer)
         .await
         .assert_ok()
@@ -1610,18 +1611,18 @@ async fn docs_whiteboards_save_by_version_and_other_property_edits_leave_them_al
 #[laravel::test]
 async fn database_relations_feed_rollups_and_formulas(app: Application) -> laravel::Result<()> {
     let f = fixture(&app).await?;
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "REL", "name": "Relations", "kind": "workspace" }))
-        .await
-        .assert_status(201);
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "REL", "name": "Relations", "kind": "workspace" }),
+    )
+    .await;
     let create_database = |body: Value| {
         let app = &app;
         let owner = &f.owner;
         async move {
             let created: Value = app
-                .post("/docs/spaces/REL/databases")
+                .post("/docs/projects/REL/databases")
                 .acting_as(owner)
                 .header("accept", "application/json")
                 .json(body)
@@ -1689,12 +1690,12 @@ async fn database_relations_feed_rollups_and_formulas(app: Application) -> larav
 #[laravel::test]
 async fn database_columns_and_views_can_be_renamed_and_deleted(app: Application) -> laravel::Result<()> {
     let f = fixture(&app).await?;
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "TBL", "name": "Tables", "kind": "workspace" }))
-        .await
-        .assert_status(201);
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "TBL", "name": "Tables", "kind": "workspace" }),
+    )
+    .await;
     let page = create_page(
         &app,
         &f.owner,
@@ -1817,12 +1818,12 @@ async fn database_columns_and_views_can_be_renamed_and_deleted(app: Application)
 #[laravel::test]
 async fn database_rows_move_copy_and_clear_and_columns_change_type(app: Application) -> laravel::Result<()> {
     let f = fixture(&app).await?;
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "ROW", "name": "Rows", "kind": "workspace" }))
-        .await
-        .assert_status(201);
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "ROW", "name": "Rows", "kind": "workspace" }),
+    )
+    .await;
     let page = create_page(
         &app,
         &f.owner,

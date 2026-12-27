@@ -21,7 +21,14 @@ if (!version) {
     throw new Error('Cannot determine the locked wasm-bindgen version for the browser packages.');
 }
 
-execFileSync('cargo', ['build', ...selection, '--lib', '--release', '--target-dir', cache], { stdio });
+// Cargo leaves local rustflags out of build scripts when it compiles for another target, so a custom
+// Windows linker that relies on them cannot link here. Use the default one.
+const env =
+    process.platform === 'win32'
+        ? { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: 'link.exe', ...process.env }
+        : process.env;
+
+execFileSync('cargo', ['build', ...selection, '--lib', '--release', '--target-dir', cache], { stdio, env });
 
 const root = `${cache}/wasm-bindgen-${version}`;
 const cli = `${root}/bin/wasm-bindgen${process.platform === 'win32' ? '.exe' : ''}`;
@@ -48,7 +55,7 @@ if (!matchesVersion()) {
             '--target-dir',
             cache,
         ],
-        { stdio },
+        { stdio, env },
     );
     if (!matchesVersion()) {
         throw new Error(`Expected wasm-bindgen ${version} at ${cli}`);

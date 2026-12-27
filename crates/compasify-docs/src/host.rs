@@ -66,6 +66,8 @@ pub trait DocsHost: Send + Sync + 'static {
 
     async fn can_view_issue(&self, user: &User, issue_id: u64) -> laravel::Result<bool>;
 
+    async fn can_link_issue(&self, user: &User, issue_id: u64) -> laravel::Result<bool>;
+
     async fn issue_preview(&self, user: &User, issue_id: u64) -> laravel::Result<Option<Value>>;
 
     async fn issue_previews_by_ids(&self, user: &User, issue_ids: &[u64]) -> laravel::Result<Vec<Value>>;
@@ -117,6 +119,10 @@ impl DocsHost for FailClosedDocsHost {
 
     async fn list_org_issue_keys(&self, _organization_id: u64) -> laravel::Result<HashMap<String, u64>> {
         Ok(HashMap::new())
+    }
+
+    async fn can_link_issue(&self, _user: &User, _issue_id: u64) -> laravel::Result<bool> {
+        Ok(false)
     }
 
     async fn can_view_issue(&self, _user: &User, _issue_id: u64) -> laravel::Result<bool> {

@@ -318,7 +318,7 @@ pub async fn upsert_retention_policy(
                 "space.retention_updated",
                 Some("page_space"),
                 Some(space.id),
-                format!("Updated retention policy for space {} ({})", space.name, space.key),
+                format!("Updated retention policy for {} ({})", space.name, space.key),
                 diff,
             )
             .await?;
@@ -331,7 +331,7 @@ pub async fn upsert_retention_policy(
                 "space.retention_updated",
                 Some("page_space"),
                 Some(space.id),
-                format!("Updated retention policy for space {} ({})", space.name, space.key),
+                format!("Updated retention policy for {} ({})", space.name, space.key),
                 diff,
                 None,
             )
@@ -460,7 +460,7 @@ pub async fn run_retention_policies() -> laravel::Result<RetentionRunSummary> {
                     Some("page"),
                     Some(page.id),
                     format!(
-                        "Retention moved untouched page '{}' to the trash in space {}",
+                        "Retention moved untouched page '{}' to the trash in {}",
                         page.title, space.key
                     ),
                     json!({
@@ -542,7 +542,7 @@ pub async fn run_retention_policies() -> laravel::Result<RetentionRunSummary> {
                         "retention.archived_stale_page",
                         Some("page"),
                         Some(p.id),
-                        format!("Retention archived stale page '{}' in space {}", p.title, space.key),
+                        format!("Retention archived stale page '{}' in {}", p.title, space.key),
                         json!({
                             "space_id": space.id,
                             "space_key": space.key,
@@ -616,10 +616,7 @@ async fn purge_pages_with_assets(space: &PageSpace, page_ids: &[u64], reason: &s
             "retention.purged_page",
             Some("page"),
             Some(page.id),
-            format!(
-                "Retention purged page '{}' ({reason}) in space {}",
-                page.title, space.key
-            ),
+            format!("Retention purged page '{}' ({reason}) in {}", page.title, space.key),
             json!({
                 "space_id": space.id,
                 "space_key": space.key,

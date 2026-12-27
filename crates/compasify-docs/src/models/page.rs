@@ -214,9 +214,14 @@ impl Page {
     }
 
     pub fn url_for(&self, project_id: Option<u64>) -> String {
+        let section = if self.content_type == PageContentType::Design {
+            "designs"
+        } else {
+            "docs"
+        };
         match project_id {
-            Some(pid) if self.scope == PageScope::Project => format!("/projects/{pid}/docs/{}", self.id),
-            _ => format!("/docs/{}", self.id),
+            Some(pid) if self.scope == PageScope::Project => format!("/projects/{pid}/{section}/{}", self.id),
+            _ => format!("/{section}/{}", self.id),
         }
     }
 
@@ -685,9 +690,7 @@ impl PagePolicy {
         if access.exportable {
             Ok(Access::allow())
         } else {
-            Ok(Access::deny(
-                "You do not have permission to export pages in this space.",
-            ))
+            Ok(Access::deny("You do not have permission to export pages here."))
         }
     }
 
@@ -698,9 +701,7 @@ impl PagePolicy {
         if docs_permissions::can_create_in_space(user, space, None).await? {
             Ok(Access::allow())
         } else {
-            Ok(Access::deny(
-                "You do not have permission to create pages in this space.",
-            ))
+            Ok(Access::deny("You do not have permission to create pages here."))
         }
     }
 
@@ -971,9 +972,7 @@ impl PageCommentPolicy {
         if access.commentable {
             Ok(Access::allow())
         } else {
-            Ok(Access::deny(
-                "You do not have permission to comment on pages in this space.",
-            ))
+            Ok(Access::deny("You do not have permission to comment on pages here."))
         }
     }
 

@@ -20,7 +20,8 @@ use compasify_core::services::org_context::ensure_user_has_organization;
 #[laravel::query]
 pub struct WorkspaceTrashIndexQuery {
     pub q: Option<String>,
-    pub space: Option<String>,
+    /// Project key or ID, or `GENERAL`.
+    pub project: Option<String>,
 }
 
 #[laravel::input]
@@ -51,7 +52,7 @@ pub async fn index(
     request: Request,
 ) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
-    let space = if let Some(ref key_or_id) = query.space {
+    let space = if let Some(ref key_or_id) = query.project {
         docs_spaces::resolve_space(org.id, key_or_id).await?.or_abort(404)?
     } else {
         docs_spaces::ensure_default_workspace_space(org.id, user.id).await?
@@ -64,7 +65,9 @@ pub async fn index(
 
     let raw_docs = Page::query()
         .filter(
-            Page::organization_id.eq(org.id) & Page::scope.eq(PageScope::Workspace) & Page::deleted_at.is_not_null(),
+            Page::organization_id.eq(org.id)
+                & (Page::space_id.eq(space.id) | Page::space_id.is_null())
+                & Page::deleted_at.is_not_null(),
         )
         .order_by(Page::deleted_at.desc())
         .order_by(Page::id.desc())
@@ -73,7 +76,7 @@ pub async fn index(
 
     let mut visible_docs = Vec::new();
     for doc in raw_docs {
-        let in_space = doc.space_id == Some(space.id) || (doc.space_id.is_none() && space.is_default);
+        let in_space = doc.space_id.is_some() || (doc.scope == PageScope::Workspace && space.is_default);
         if in_space && PagePolicy::view_trashed(&user, &doc).await? == Access::allow() {
             visible_docs.push(doc);
         }
@@ -170,7 +173,7 @@ pub async fn restore(
     let (form, request) = input.into_parts();
 
     let page = Page::find(form.id).await?.or_abort(404)?;
-    if page.organization_id != org.id || page.scope != PageScope::Workspace || !page.is_deleted() {
+    if page.organization_id != org.id || !page.is_deleted() {
         return Err(laravel::abort(404));
     }
     if let Some(space) = page.resolve_space().await? {
@@ -184,7 +187,7 @@ pub async fn restore(
     let page_id = page.id;
     db::transaction(async |_| {
         let current = Page::find(page_id).await?.or_abort(404)?;
-        if current.organization_id != org.id || current.scope != PageScope::Workspace || !current.is_deleted() {
+        if current.organization_id != org.id || !current.is_deleted() {
             return Err(laravel::abort(404));
         }
 
@@ -199,7 +202,6 @@ pub async fn restore(
                     }
                     parent.is_deleted()
                         || parent.organization_id != current.organization_id
-                        || parent.scope != PageScope::Workspace
                         || parent.space_id != current.space_id
                 }
                 None => true,
@@ -265,7 +267,7 @@ pub async fn purge(
     };
 
     let page = Page::find(page_id).await?.or_abort(404)?;
-    if page.organization_id != org.id || page.scope != PageScope::Workspace || !page.is_deleted() {
+    if page.organization_id != org.id || !page.is_deleted() {
         return Err(laravel::abort(404));
     }
     if let Some(space) = page.resolve_space().await? {
@@ -299,7 +301,7 @@ pub async fn purge(
 
         let nodes = Page::find_many(subtree_u64.clone()).await?;
         for node in &nodes {
-            if node.organization_id != org.id || node.scope != PageScope::Workspace || !node.is_deleted() {
+            if node.organization_id != org.id || !node.is_deleted() {
                 return Err(laravel::abort(404));
             }
             if node.id != page.id && node.access == PageAccess::Private && node.owned_by_id != user.id {

@@ -29,7 +29,9 @@ export default function ProjectsCreate({
     blueprints?: ProjectTemplateBlueprintDto[];
 }) {
     const { t } = useTranslation();
-    const { auth, errors } = usePage<SharedPageProps>().props;
+    const { props, url } = usePage<SharedPageProps>();
+    const { auth, errors } = props;
+    const wanted = new URLSearchParams(url.split('?')[1]).get('blueprint');
     const role = auth.activeOrganization?.role;
     const canDeleteCustomTemplate = role === 'owner' || role === 'admin';
 
@@ -53,6 +55,7 @@ export default function ProjectsCreate({
 
                 <ProjectTemplateGallery
                     blueprints={blueprints}
+                    initialBlueprint={blueprints.find((blueprint) => blueprint.key === wanted)}
                     mode="standalone"
                     submitUrl="/projects"
                     users={users}

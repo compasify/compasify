@@ -46,6 +46,8 @@ const VARIANT_BY_KEY: Record<string, Variant> = {
     prioritization: 'matrix',
     budget_planning: 'matrix',
     design_ux: 'canvas',
+    designs: 'canvas',
+    documents: 'document',
     marketing_asset_creation: 'canvas',
     content_management: 'canvas',
     sales_pipeline: 'funnel',

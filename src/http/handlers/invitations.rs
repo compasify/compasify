@@ -178,7 +178,7 @@ pub async fn store(
         return Err(laravel::abort(403));
     }
     if input.role.is_guest() {
-        invalid!(role => "Invite external guests from Space Settings instead of organization invitations.");
+        invalid!(role => "Invite external guests from the Docs settings of a project instead of organization invitations.");
     }
 
     let result = create_invitation(CreateInvitationParams {

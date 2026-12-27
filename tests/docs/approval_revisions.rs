@@ -54,13 +54,13 @@ async fn fixture() -> laravel::Result<Fixture> {
 }
 
 async fn create_space(app: &Application, owner: &User, key: &str, settings: Value) {
-    app.post("/docs/spaces")
-        .acting_as(owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": key, "name": format!("{key} Space"), "kind": "workspace", "settings": settings }))
-        .await
-        .assert_status(201);
-    app.put(format!("/docs/spaces/{key}/permissions"))
+    crate::docs_project(
+        app,
+        owner,
+        json!({ "key": key, "name": format!("{key} Space"), "kind": "workspace", "settings": settings }),
+    )
+    .await;
+    app.put(format!("/docs/projects/{key}/permissions"))
         .acting_as(owner)
         .header("accept", "application/json")
         .json(json!({

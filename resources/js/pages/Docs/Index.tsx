@@ -2,7 +2,6 @@ import { DataTableMenuLabel } from '@/components/docs/DataTableMenuLabel';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     PenTool,
-    Brush,
     Database,
     Folder,
     type LucideIcon,
@@ -52,7 +51,7 @@ const DocumentEditor = lazy(() =>
     import('@/components/editor/DocumentEditor').then((m) => ({ default: m.DocumentEditor })),
 );
 import { useTranslation } from '@/i18n';
-import { docsSpaceUrl, isGuestUser, isUntitled } from '@/lib/docsApi';
+import { docsProjectName, docsSpaceUrl, GENERAL_DOCS_KEY, isGuestUser, isUntitled } from '@/lib/docsApi';
 import type { SharedPageProps } from '@/types/auth';
 import {
     DOCS_COMMAND_ACTIONS_EVENT,
@@ -134,10 +133,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
     const [galleryOpen, setGalleryOpen] = useState(false);
     const [importOpen, setImportOpen] = useState(false);
     const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
-    const [spaceModalState, setSpaceModalState] = useState<{ open: boolean; mode: 'create' | 'manage' }>({
-        open: false,
-        mode: 'create',
-    });
+    const [docsSettingsOpen, setDocsSettingsOpen] = useState(false);
 
     const favorites = useMemo(() => tree.filter((p) => p.is_favorite && !p.archived_at), [tree]);
     const blogPosts = useMemo(() => {
@@ -153,7 +149,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
     );
 
     const handleCreateSpaceHome = () => {
-        const homeTitle = `${space.name ?? title} Home`;
+        const homeTitle = t('docs.projects.homeTitle', { name: docsProjectName(space, t) });
         void createPage({
             title: homeTitle,
             iconEmoji: '🏠',
@@ -164,20 +160,18 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                     {
                         type: 'heading',
                         attrs: { level: 2 },
-                        content: [{ type: 'text', text: t('docs.spaces.homeWelcomeHeading') }],
+                        content: [{ type: 'text', text: t('docs.projects.homeWelcomeHeading') }],
                     },
                     {
                         type: 'paragraph',
-                        content: [{ type: 'text', text: t('docs.spaces.homeWelcomeBody') }],
+                        content: [{ type: 'text', text: t('docs.projects.homeWelcomeBody') }],
                     },
                 ],
             },
         });
     };
 
-    const isProject = space.scope === 'project' && space.project;
-    const title =
-        space.name ?? (isProject ? t('docs.projectDocsOf', { name: space.project!.name }) : t('docs.workspaceDocs'));
+    const title = docsProjectName(space, t);
 
     useEffect(() => {
         if (!canCreate) return;
@@ -204,22 +198,22 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
     }, [canCreate, t]);
 
     const hasAiAction = !isGuest && docs.aiEnabled !== false;
-    const hasSpaceActions = (canAdminSpace && !isGuest) || (!isProject && !isGuest);
+    const hasSpaceActions = canAdminSpace && !isGuest;
     const hasMoreActions = hasAiAction || hasSpaceActions;
 
     const headerActions = (
         <div className="flex flex-wrap items-center gap-1.5">
             {spaces.length > 1 && (
                 <Select
-                    value={space.key ?? (space.id ? String(space.id) : 'WORKSPACE')}
+                    value={space.key ?? GENERAL_DOCS_KEY}
                     onValueChange={(val) => {
-                        const target = spaces.find((s) => s.key === val || String(s.id) === val);
+                        const target = spaces.find((s) => s.key === val);
                         if (target) router.visit(target.url ?? docsSpaceUrl(target));
                     }}
                 >
                     <SelectTrigger
                         className="h-8 w-44 text-xs"
-                        aria-label={t('docs.spaces.switcherLabel')}
+                        aria-label={t('docs.projects.switcherLabel')}
                         data-testid="docs-index-space-switcher"
                     >
                         <SelectValue />
@@ -227,7 +221,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                     <SelectContent>
                         {spaces.map((s) => (
                             <SelectItem key={s.id} value={s.key}>
-                                {(s.icon_emoji ?? '📚') + ' ' + s.name}
+                                {(s.icon_emoji ?? '📚') + ' ' + docsProjectName(s, t)}
                             </SelectItem>
                         ))}
                     </SelectContent>
@@ -253,10 +247,6 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                         <DropdownMenuItem onSelect={() => void createPage({ contentType: 'database' })}>
                             <Database className="h-3.5 w-3.5" />
                             <DataTableMenuLabel />
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => void createPage({ contentType: 'design' })}>
-                            <Brush className="h-3.5 w-3.5" />
-                            {t('docs.createTypes.design')}
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => void createPage({ contentType: 'whiteboard' })}>
                             <PenTool className="h-3.5 w-3.5" />
@@ -305,20 +295,11 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                         {hasAiAction && hasSpaceActions && <DropdownMenuSeparator />}
                         {canAdminSpace && !isGuest && (
                             <DropdownMenuItem
-                                onSelect={() => setSpaceModalState({ open: true, mode: 'manage' })}
+                                onSelect={() => setDocsSettingsOpen(true)}
                                 data-testid="docs-space-settings-btn"
                             >
                                 <Settings className="h-3.5 w-3.5" />
-                                {t('docs.spaces.manageSpace')}
-                            </DropdownMenuItem>
-                        )}
-                        {!isProject && !isGuest && (
-                            <DropdownMenuItem
-                                onSelect={() => setSpaceModalState({ open: true, mode: 'create' })}
-                                data-testid="docs-create-space-btn"
-                            >
-                                <Plus className="h-3.5 w-3.5" />
-                                {t('docs.spaces.createSpace')}
+                                {t('docs.projects.manageSpace')}
                             </DropdownMenuItem>
                         )}
                     </DropdownMenuContent>
@@ -336,8 +317,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
             canCreate={canCreate}
             canAdminSpace={canAdminSpace}
             onCreatePage={(parentId, opts) => void createPage({ parentId, ...opts })}
-            onOpenSpaceSettings={() => setSpaceModalState({ open: true, mode: 'manage' })}
-            onCreateSpace={() => setSpaceModalState({ open: true, mode: 'create' })}
+            onOpenSpaceSettings={() => setDocsSettingsOpen(true)}
         >
             <Head title={title} />
             <main
@@ -346,7 +326,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
             >
                 <div className="mx-auto max-w-5xl space-y-5">
                     {/* Header */}
-                    {isProject ? (
+                    {docs.project ? (
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
                             <div className="flex min-w-0 flex-wrap items-center gap-2">
                                 {space.key && (
@@ -443,7 +423,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3.5">
                                         <div className="min-w-0 space-y-0.5">
                                             <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                                {t('docs.spaces.homeOverviewTitle')}
+                                                {t('docs.projects.homeOverviewTitle')}
                                             </span>
                                             <h2 className="flex items-center gap-2 truncate text-lg font-semibold text-[var(--text-primary)]">
                                                 <span>{homePage.icon_emoji ?? '🏠'}</span>
@@ -457,7 +437,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                                                 href={`${homePage.url}${homePage.url.includes('?') ? '&' : '?'}edit=1`}
                                                 data-testid="docs-edit-home-page"
                                             >
-                                                {t('docs.spaces.editHomePage')}
+                                                {t('docs.projects.editHomePage')}
                                             </Link>
                                         </Button>
                                     </div>
@@ -487,7 +467,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                                     {space.sidebar_links && space.sidebar_links.length > 0 && (
                                         <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] px-5 py-3">
                                             <span className="text-xs font-medium text-[var(--text-muted)]">
-                                                {t('docs.spaces.pinnedLinks')}:
+                                                {t('docs.projects.pinnedLinks')}:
                                             </span>
                                             {space.sidebar_links.map((slink) => (
                                                 <a
@@ -511,7 +491,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                                     <div className="flex flex-wrap items-center justify-between gap-3">
                                         <div className="space-y-1">
                                             <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                                {t('docs.spaces.homeOverviewTitle')}
+                                                {t('docs.projects.homeOverviewTitle')}
                                             </span>
                                             {homePageItem && (
                                                 <h2 className="flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
@@ -526,14 +506,14 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                                         </div>
                                         {homePageItem && (
                                             <Button asChild size="sm" variant="outline">
-                                                <Link href={homePageItem.url}>{t('docs.spaces.openHomePage')}</Link>
+                                                <Link href={homePageItem.url}>{t('docs.projects.openHomePage')}</Link>
                                             </Button>
                                         )}
                                     </div>
                                     {space.sidebar_links && space.sidebar_links.length > 0 && (
                                         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3">
                                             <span className="text-xs font-medium text-[var(--text-muted)]">
-                                                {t('docs.spaces.pinnedLinks')}:
+                                                {t('docs.projects.pinnedLinks')}:
                                             </span>
                                             {space.sidebar_links.map((slink) => (
                                                 <a
@@ -564,10 +544,10 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                                             </span>
                                             <div className="min-w-0">
                                                 <p className="text-sm font-medium text-[var(--text-primary)]">
-                                                    {t('docs.spaces.homeOverviewTitle')}
+                                                    {t('docs.projects.homeOverviewTitle')}
                                                 </p>
                                                 <p className="truncate text-xs text-[var(--text-secondary)]">
-                                                    {t('docs.spaces.createHomePageDesc')}
+                                                    {t('docs.projects.createHomePageDesc')}
                                                 </p>
                                             </div>
                                         </div>
@@ -580,7 +560,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                                             data-testid="docs-create-home-page"
                                         >
                                             <Plus className="h-3.5 w-3.5" />
-                                            {t('docs.spaces.createHomePage')}
+                                            {t('docs.projects.createHomePage')}
                                         </Button>
                                     </section>
                                 )
@@ -730,13 +710,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                 tree={tree}
             />
 
-            <SpaceSettingsModal
-                open={spaceModalState.open}
-                onOpenChange={(open) => setSpaceModalState((prev) => ({ ...prev, open }))}
-                mode={spaceModalState.mode}
-                space={space}
-                tree={tree}
-            />
+            <SpaceSettingsModal open={docsSettingsOpen} onOpenChange={setDocsSettingsOpen} space={space} tree={tree} />
 
             {!isGuest && aiDrawerOpen && (
                 <Suspense fallback={null}>

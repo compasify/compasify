@@ -49,7 +49,7 @@ pub fn validate_docs_condition(condition_type: &str, raw_config: &Value) -> Resu
         "space" => {
             if let Some(op) = config.get("operator").and_then(Value::as_str) {
                 if !matches!(op, "eq" | "neq" | "in" | "not_in") {
-                    return Err("Space condition operator must be eq, neq, in, or not_in");
+                    return Err("Project condition operator must be eq, neq, in, or not_in");
                 }
             }
             let (space_ids, space_keys) = parse_space_targets(config);
@@ -548,7 +548,8 @@ pub async fn execute_docs_action(
             let space =
                 resolve_target_space_for_create(rule.organization_id, rule.project_id, actor, config, target_page)
                     .await?;
-            let project = match space.project_id.or(rule.project_id) {
+            // The template speaks of the project the rule runs in, wherever the page goes.
+            let project = match rule.project_id.or(space.project_id) {
                 Some(pid) => Project::find(pid)
                     .await?
                     .filter(|p| p.organization_id == rule.organization_id),
@@ -592,7 +593,7 @@ pub async fn execute_docs_action(
                 docs::ensure_valid_parent_in_space(rule.organization_id, pid, space.id, None).await?;
             }
 
-            let target_project_id = project.as_ref().map(|p| p.id).or(space.project_id);
+            let target_project_id = space.project_id;
             let scope = if target_project_id.is_some() {
                 PageScope::Project
             } else {

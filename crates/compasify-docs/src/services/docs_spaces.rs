@@ -3,17 +3,20 @@ use std::collections::{HashMap, HashSet};
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::time::Timestamp;
 use laravel::validation::{Validate, invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::models::{
-    DocsPermission, Group, OrgRole, Organization, OrganizationMember, Page, PageAccess, PageContentType, PageScope,
-    PageSpace, PageSpaceKind, PageSpacePolicy, Project, ProjectRole, SpacePermission, SpacePermissionSubjectType, User,
+    DocsPermission, Group, OrgRole, OrganizationMember, Page, PageContentType, PageScope, PageSpace, PageSpaceKind,
+    PageSpacePolicy, Project, ProjectRole, SpacePermission, SpacePermissionSubjectType, User,
 };
 use crate::services::audit_logger::AuditLogger;
-use crate::services::{docs, docs_permissions, tiptap};
+use crate::services::{docs_permissions, tiptap};
+
+/// Docs and designs that belong to no project.
+const GENERAL_KEY: &str = "GENERAL";
+const GENERAL_NAME: &str = "General";
 
 #[derive(db::FromRow)]
 struct IdRow {
@@ -25,22 +28,8 @@ struct KeyRow {
     lower_key: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-pub struct CreateSpaceParams {
-    pub key: String,
-    pub name: String,
-    pub description: Option<String>,
-    pub kind: Option<String>,
-    pub icon_emoji: Option<String>,
-    pub cover_color: Option<String>,
-    pub sidebar_links: Option<Value>,
-    pub settings: Option<Value>,
-    pub create_home_page: Option<bool>,
-}
-
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct UpdateSpaceParams {
-    pub name: Option<String>,
     pub description: Option<Option<String>>,
     pub icon_emoji: Option<Option<String>>,
     pub cover_color: Option<Option<String>>,
@@ -70,10 +59,8 @@ pub async fn ensure_default_workspace_space(organization_id: u64, actor_id: u64)
         return Ok(existing);
     }
 
-    let org = Organization::find_or_fail(organization_id).await?;
     let used = existing_lower_keys(organization_id).await?;
-    let key = pick_unique_key(&used, "WORKSPACE", &["WORKSPACE-2", "WORKSPACE-3"]);
-    let name = truncate_chars(&format!("{} Docs", org.name), 160);
+    let key = pick_unique_key(&used, GENERAL_KEY, &["GENERAL-DOCS"]);
 
     let space = db::transaction(async |_| {
         if let Some(existing) = PageSpace::query()
@@ -92,7 +79,7 @@ pub async fn ensure_default_workspace_space(organization_id: u64, actor_id: u64)
         let space = create!(PageSpace {
             organization_id,
             key: &key,
-            name: &name,
+            name: GENERAL_NAME,
             kind: PageSpaceKind::Workspace,
             is_default: true,
             sidebar_links: json!([]),
@@ -110,6 +97,10 @@ pub async fn ensure_default_workspace_space(organization_id: u64, actor_id: u64)
 }
 
 pub async fn ensure_project_space(project: &Project, actor_id: u64) -> laravel::Result<PageSpace> {
+    project_space(project, Some(actor_id)).await
+}
+
+async fn project_space(project: &Project, actor_id: Option<u64>) -> laravel::Result<PageSpace> {
     if let Some(existing) = PageSpace::first_where(PageSpace::project_id.eq(project.id)).await? {
         return Ok(existing);
     }
@@ -123,7 +114,7 @@ pub async fn ensure_project_space(project: &Project, actor_id: u64) -> laravel::
     let name = truncate_chars(&project.name, 160);
     let pid_i64 = project.id as i64;
     let oid_i64 = organization_id as i64;
-    let actor_i64 = actor_id as i64;
+    let actor_i64 = actor_id.map(|id| id as i64);
 
     let space = db::transaction(async |_| {
         if let Some(existing) = PageSpace::first_where(PageSpace::project_id.eq(project.id)).await? {
@@ -133,7 +124,7 @@ pub async fn ensure_project_space(project: &Project, actor_id: u64) -> laravel::
         let inserted = db::query!(
             "INSERT INTO page_spaces
                 (organization_id, key, name, kind, project_id, is_default, sidebar_links, settings, created_by_id, created_at, updated_at)
-             VALUES ({oid_i64}, {key}, {name}, 'project', {pid_i64}, TRUE, '[]'::jsonb, '{{}}'::jsonb, {actor_i64}, NOW(), NOW())
+             VALUES ({oid_i64}, {key}, {name}, 'project', {pid_i64}, TRUE, '[]'::jsonb, '{{}}'::jsonb, {actor_i64}::bigint, NOW(), NOW())
              ON CONFLICT (project_id) WHERE project_id IS NOT NULL DO NOTHING
              RETURNING id"
         )
@@ -148,7 +139,7 @@ pub async fn ensure_project_space(project: &Project, actor_id: u64) -> laravel::
         };
 
         if inserted.is_some() {
-            seed_default_project_permissions(&space, Some(actor_id)).await?;
+            seed_default_project_permissions(&space, actor_id).await?;
         }
         Ok(space)
     })
@@ -157,143 +148,44 @@ pub async fn ensure_project_space(project: &Project, actor_id: u64) -> laravel::
     Ok(space)
 }
 
+/// The key people know a place by: the project's current key, or `GENERAL`.
+pub async fn shown_key(space: &PageSpace) -> laravel::Result<String> {
+    let project = match space.project_id {
+        Some(id) => Project::find(id).await?,
+        None => None,
+    };
+    Ok(project.map_or_else(|| space.key.clone(), |project| project.key))
+}
+
+/// The place a project keeps its docs and designs in, by project key or ID, or the shared one by `GENERAL`.
 pub async fn resolve_space(organization_id: u64, key_or_id: &str) -> laravel::Result<Option<PageSpace>> {
-    let trimmed = key_or_id.trim();
-    if trimmed.is_empty() {
+    let wanted = key_or_id.trim();
+    if wanted.is_empty() {
         return Ok(None);
     }
 
-    if trimmed.chars().all(|c| c.is_ascii_digit())
-        && let Ok(id) = trimmed.parse::<u64>()
-        && let Some(space) =
-            PageSpace::first_where(PageSpace::id.eq(id) & PageSpace::organization_id.eq(organization_id)).await?
-    {
-        return Ok(Some(space));
+    let project = match wanted.parse::<u64>() {
+        Ok(id) => Project::first_where(Project::id.eq(id) & Project::organization_id.eq(organization_id)).await?,
+        Err(_) => {
+            Project::first_where(
+                Project::key.eq(wanted.to_ascii_uppercase()) & Project::organization_id.eq(organization_id),
+            )
+            .await?
+        }
+    };
+    if let Some(project) = project {
+        return project_space(&project, project.lead_id).await.map(Some);
     }
 
     let oid = organization_id as i64;
-    let lower = trimmed.to_ascii_lowercase();
+    let lower = wanted.to_ascii_lowercase();
     let row = db::query!("SELECT id FROM page_spaces WHERE organization_id = {oid} AND lower(key) = {lower} LIMIT 1")
         .select_one_as::<IdRow>()
         .await?;
-
     match row {
-        Some(r) => PageSpace::find(r.id as u64).await,
+        Some(row) => PageSpace::find(row.id as u64).await,
         None => Ok(None),
     }
-}
-
-pub async fn create_space(
-    actor: &User,
-    org: &Organization,
-    params: CreateSpaceParams,
-    request: Option<&Request>,
-) -> laravel::Result<PageSpace> {
-    actor.authorize(PageSpacePolicy::create, org).await?;
-
-    let kind = match params.kind.as_deref().unwrap_or("workspace").trim() {
-        "workspace" => PageSpaceKind::Workspace,
-        "team" => PageSpaceKind::Team,
-        "personal" => PageSpaceKind::Personal,
-        "project" => invalid!(kind => "Project spaces are managed through projects."),
-        _ => invalid!(kind => "Space kind must be workspace, team, or personal."),
-    };
-
-    let key = validate_space_key(&params.key)?;
-    if resolve_space(org.id, &key).await?.is_some() {
-        invalid!(key => "A space with this key already exists in this organization.");
-    }
-
-    let name = params.name.trim();
-    if name.is_empty() || name.chars().count() > 160 {
-        invalid!(name => "Space name must be between 1 and 160 characters.");
-    }
-    let name = name.to_owned();
-    let description = params
-        .description
-        .map(|d| d.trim().to_owned())
-        .filter(|d| !d.is_empty());
-    let icon_emoji = params
-        .icon_emoji
-        .map(|s| s.trim().chars().take(64).collect::<String>())
-        .filter(|s| !s.is_empty());
-    let cover_color = params
-        .cover_color
-        .map(|s| s.trim().chars().take(32).collect::<String>())
-        .filter(|s| !s.is_empty());
-
-    let sidebar_links = match params.sidebar_links {
-        Some(raw) => sanitize_sidebar_links(&raw)?,
-        None => json!([]),
-    };
-    let settings = match params.settings {
-        Some(raw) => sanitize_space_settings(&json!({}), &raw)?,
-        None => json!({}),
-    };
-
-    let create_home = params.create_home_page.unwrap_or(false);
-    let org_id = org.id;
-    let actor_id = actor.id;
-
-    let space = db::transaction(async |_| {
-        let mut space = create!(PageSpace {
-            organization_id: org_id,
-            key: &key,
-            name: &name,
-            description: description.as_deref(),
-            kind,
-            icon_emoji: icon_emoji.as_deref(),
-            cover_color: cover_color.as_deref(),
-            is_default: false,
-            sidebar_links: sidebar_links.clone(),
-            settings: settings.clone(),
-            created_by_id: actor_id,
-        })
-        .await?;
-
-        seed_permissions_for_created_space(&space, actor_id).await?;
-
-        if create_home {
-            let home = docs::create_page_in_space(
-                actor,
-                docs::NewSpacePage {
-                    organization_id: org_id,
-                    space: &space,
-                    project: None,
-                    parent_id: None,
-                    title: format!("{} Home", space.name),
-                    icon_emoji: space.icon_emoji.clone(),
-                    cover_color: space.cover_color.clone(),
-                    access: PageAccess::Public,
-                    content_type: PageContentType::Page,
-                    content_json: None,
-                    external: None,
-                },
-            )
-            .await?;
-            update!(space {
-                home_page_id: Some(home.id),
-            })
-            .await?;
-        }
-
-        Ok(space)
-    })
-    .await?;
-
-    record_audit(
-        request,
-        org.id,
-        actor.id,
-        "space.created",
-        Some("page_space"),
-        Some(space.id),
-        format!("Created docs space {} ({})", space.name, space.key),
-        json!({ "key": space.key, "kind": space.kind, "name": space.name }),
-    )
-    .await?;
-
-    Ok(space)
 }
 
 pub async fn update_space(
@@ -303,14 +195,6 @@ pub async fn update_space(
     request: Option<&Request>,
 ) -> laravel::Result<PageSpace> {
     actor.authorize(PageSpacePolicy::update, space).await?;
-
-    if let Some(raw_name) = params.name {
-        let trimmed = raw_name.trim();
-        if trimmed.is_empty() || trimmed.chars().count() > 160 {
-            invalid!(name => "Space name must be between 1 and 160 characters.");
-        }
-        update!(space { name: trimmed }).await?;
-    }
 
     if let Some(desc) = params.description {
         let clean = desc.map(|d| d.trim().to_owned()).filter(|d| !d.is_empty());
@@ -349,11 +233,11 @@ pub async fn update_space(
                 || page.is_deleted()
                 || page.content_type != PageContentType::Page
             {
-                invalid!(home_page_id => "Selected home page does not belong to this space.");
+                invalid!(home_page_id => "Selected home page does not belong to this project.");
             }
             let page_space = page.resolve_space().await?;
             if page_space.as_ref().map(|s| s.id) != Some(space.id) {
-                invalid!(home_page_id => "Selected home page does not belong to this space.");
+                invalid!(home_page_id => "Selected home page does not belong to this project.");
             }
         }
         update!(space { home_page_id: home_opt }).await?;
@@ -376,7 +260,7 @@ pub async fn update_space(
         "space.updated",
         Some("page_space"),
         Some(space.id),
-        format!("Updated docs space {} ({})", space.name, space.key),
+        format!("Updated docs settings of {} ({})", space.name, space.key),
         json!({
             "key": space.key,
             "name": space.name,
@@ -388,59 +272,62 @@ pub async fn update_space(
     Ok(space.clone())
 }
 
-pub async fn archive_space(actor: &User, space: &mut PageSpace, request: Option<&Request>) -> laravel::Result<()> {
-    actor.authorize(PageSpacePolicy::delete, space).await?;
-
-    if space.is_default && space.kind == PageSpaceKind::Workspace {
-        invalid!(space => "The default workspace space cannot be archived.");
-    }
-
-    if space.archived_at.is_none() {
-        let now: Timestamp = laravel::now().into();
-        update!(space { archived_at: Some(now) }).await?;
-
-        record_audit(
-            request,
-            space.organization_id,
-            actor.id,
-            "space.archived",
-            Some("page_space"),
-            Some(space.id),
-            format!("Archived docs space {} ({})", space.name, space.key),
-            json!({ "key": space.key }),
-        )
-        .await?;
-    }
-
-    Ok(())
-}
-
 pub async fn list_visible_spaces(
     user: &User,
     organization_id: u64,
     include_archived: bool,
 ) -> laravel::Result<Vec<PageSpace>> {
+    add_missing_project_spaces(organization_id).await?;
     let mut query = PageSpace::query().filter(PageSpace::organization_id.eq(organization_id));
     if !include_archived {
         query = query.filter(PageSpace::archived_at.is_null());
     }
-    let spaces = query
-        .order_by(PageSpace::is_default.desc())
-        .order_by(PageSpace::name.asc())
-        .order_by(PageSpace::id.asc())
-        .get()
-        .await?;
-
-    let mut visible = Vec::with_capacity(spaces.len());
-    for space in spaces {
+    let mut visible = Vec::new();
+    for space in query.order_by(PageSpace::name.asc()).get().await? {
         if PageSpacePolicy::has_permission(user, &space, DocsPermission::ViewSpace).await? {
             visible.push(space);
         }
     }
+    visible.sort_by_key(|space| space.project_id.is_some());
     Ok(visible)
 }
 
-/// The space's newest published posts, up to `limit`, after the drafts this person may see. Drafts
+/// A project gets its place when someone first needs it, and lists have to show it before that.
+async fn add_missing_project_spaces(organization_id: u64) -> laravel::Result<()> {
+    let oid = organization_id as i64;
+    let missing = db::query!(
+        "SELECT p.id FROM projects p
+         LEFT JOIN page_spaces s ON s.project_id = p.id
+         WHERE p.organization_id = {oid} AND p.archived_at IS NULL AND s.id IS NULL
+         ORDER BY p.id"
+    )
+    .select_as::<IdRow>()
+    .await?;
+    for row in missing {
+        let project = Project::find_or_fail(row.id as u64).await?;
+        project_space(&project, project.lead_id).await?;
+    }
+    Ok(())
+}
+
+pub async fn space_dtos(spaces: &[PageSpace]) -> laravel::Result<Vec<Value>> {
+    let ids: Vec<u64> = spaces.iter().filter_map(|space| space.project_id).collect();
+    let projects: HashMap<u64, Project> = if ids.is_empty() {
+        HashMap::new()
+    } else {
+        Project::find_many(ids)
+            .await?
+            .into_iter()
+            .map(|project| (project.id, project))
+            .collect()
+    };
+    Ok(spaces
+        .iter()
+        .map(|space| space_dto(space, space.project_id.and_then(|id| projects.get(&id))))
+        .collect())
+}
+
+/// The newest published posts, up to `limit`, after the drafts this person may see. Drafts
 /// are listed nowhere else, so they have a limit of their own and never push published posts out.
 pub async fn space_blog_posts(user: &User, space: &PageSpace, limit: usize) -> laravel::Result<Vec<Value>> {
     let limit = limit.clamp(1, 100);
@@ -637,7 +524,7 @@ pub async fn replace_space_permissions(
                     invalid!(grants => "All granted users must belong to this organization.");
                 };
                 if member.role == OrgRole::Guest {
-                    invalid!(grants => "External guests must be managed through space guest memberships.");
+                    invalid!(grants => "External guests are managed in the Guests tab.");
                 }
                 (SpacePermissionSubjectType::User, grant.subject_id)
             }
@@ -653,7 +540,7 @@ pub async fn replace_space_permissions(
             }
             "project_role" => {
                 if space.project_id.is_none() {
-                    invalid!(grants => "Project role permissions can only be set on project spaces.");
+                    invalid!(grants => "Project roles can only be used in a project.");
                 }
                 let exists = ProjectRole::query()
                     .filter(
@@ -704,7 +591,7 @@ pub async fn replace_space_permissions(
         "space.permissions_updated",
         Some("page_space"),
         Some(space.id),
-        format!("Updated permissions for docs space {} ({})", space.name, space.key),
+        format!("Updated docs permissions of {} ({})", space.name, space.key),
         json!({ "grant_count": validated.len() }),
     )
     .await?;
@@ -739,14 +626,13 @@ pub fn space_dto(space: &PageSpace, project: Option<&Project>) -> Value {
     });
     let url = match space.project_id {
         Some(pid) => format!("/projects/{pid}/docs"),
-        None if space.is_default && space.kind == PageSpaceKind::Workspace => "/docs".to_owned(),
-        None => format!("/docs/spaces/{}", space.key),
+        None => "/docs".to_owned(),
     };
     json!({
         "id": space.id,
         "organization_id": space.organization_id,
-        "key": space.key,
-        "name": space.name,
+        "key": project.map_or(space.key.as_str(), |project| project.key.as_str()),
+        "name": project.map_or(space.name.as_str(), |project| project.name.as_str()),
         "description": space.description,
         "kind": space.kind,
         "scope": scope,
@@ -797,25 +683,6 @@ async fn seed_default_workspace_permissions(space: &PageSpace, actor_id: Option<
             )
             .await?;
         }
-    }
-    Ok(())
-}
-
-async fn seed_permissions_for_created_space(space: &PageSpace, actor_id: u64) -> laravel::Result<()> {
-    for &perm in DocsPermission::ALL {
-        insert_permission_ignore_conflict(
-            space.organization_id,
-            space.id,
-            SpacePermissionSubjectType::User,
-            actor_id,
-            perm,
-            Some(actor_id),
-        )
-        .await?;
-    }
-
-    if space.kind != PageSpaceKind::Personal {
-        seed_default_workspace_permissions(space, Some(actor_id)).await?;
     }
     Ok(())
 }
@@ -891,20 +758,6 @@ async fn existing_lower_keys(organization_id: u64) -> laravel::Result<HashSet<St
     Ok(rows.into_iter().map(|r| r.lower_key).collect())
 }
 
-fn validate_space_key(raw: &str) -> laravel::Result<String> {
-    let normalized = raw.trim().to_ascii_uppercase();
-    let chars: Vec<char> = normalized.chars().collect();
-    let valid = (2..=32).contains(&chars.len())
-        && chars[0].is_ascii_alphanumeric()
-        && chars[1..]
-            .iter()
-            .all(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-');
-    if !valid {
-        invalid!(key => "Space key must be 2-32 characters starting with A-Z or 0-9, followed by A-Z, 0-9, '-', or '_'.");
-    }
-    Ok(normalized)
-}
-
 fn normalize_space_key_candidate(raw: &str) -> String {
     let mut out = String::new();
     for ch in raw.trim().to_ascii_uppercase().chars() {
@@ -957,7 +810,7 @@ fn sanitize_sidebar_links(raw: &Value) -> laravel::Result<Value> {
         invalid!(sidebar_links => "Sidebar links must be a list.");
     };
     if items.len() > 25 {
-        invalid!(sidebar_links => "A space may have at most 25 sidebar links.");
+        invalid!(sidebar_links => "There can be at most 25 sidebar links.");
     }
 
     let mut clean = Vec::with_capacity(items.len());
@@ -1009,7 +862,7 @@ fn sanitize_sidebar_links(raw: &Value) -> laravel::Result<Value> {
 
 fn sanitize_space_settings(current: &Value, incoming: &Value) -> laravel::Result<Value> {
     let Some(incoming_obj) = incoming.as_object() else {
-        invalid!(settings => "Space settings must be an object.");
+        invalid!(settings => "Docs settings must be an object.");
     };
     let mut merged: Map<String, Value> = match current {
         Value::Object(map) => map.clone(),
@@ -1054,7 +907,7 @@ fn sanitize_space_settings(current: &Value, incoming: &Value) -> laravel::Result
     ] {
         if let Some(val) = incoming_obj.get(bool_key) {
             let Some(flag) = val.as_bool() else {
-                invalid!(settings => "Boolean space settings must be true or false.");
+                invalid!(settings => "Boolean docs settings must be true or false.");
             };
             merged.insert(bool_key.to_owned(), json!(flag));
         }

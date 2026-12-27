@@ -116,6 +116,7 @@ function Stepper({ step, onChoose }: { step: 1 | 2; onChoose: () => void }) {
 
 export function ProjectTemplateGallery({
     blueprints,
+    initialBlueprint = null,
     mode = 'standalone',
     submitUrl = '/projects',
     users = [],
@@ -129,6 +130,8 @@ export function ProjectTemplateGallery({
     errors = {},
 }: {
     blueprints: ProjectTemplateBlueprintDto[];
+    /** Chosen from the start, which skips the catalogue. */
+    initialBlueprint?: ProjectTemplateBlueprintDto | null;
     mode?: 'standalone' | 'wizard';
     submitUrl?: string;
     users?: UserSummary[];
@@ -148,15 +151,19 @@ export function ProjectTemplateGallery({
     const defaultScheme = schemes.find((s) => s.is_default) ?? schemes[0];
     const defaultNotifScheme = notificationSchemes.find((s) => s.is_default) ?? notificationSchemes[0];
 
-    const [selected, setSelected] = useState<ProjectTemplateBlueprintDto | null>(null);
+    const [selected, setSelected] = useState<ProjectTemplateBlueprintDto | null>(initialBlueprint);
     const [name, setName] = useState('');
     const [key, setKey] = useState('');
     const [keyTouched, setKeyTouched] = useState(false);
     const [description, setDescription] = useState('');
-    const [avatarColor, setAvatarColor] = useState(PROJECT_COLORS[0]);
+    const [avatarColor, setAvatarColor] = useState(() =>
+        initialBlueprint && PROJECT_COLORS.includes(initialBlueprint.color)
+            ? initialBlueprint.color
+            : PROJECT_COLORS[0],
+    );
     const [accessLevel, setAccessLevel] = useState<ProjectAccessLevel>('open');
     const [seedSampleData, setSeedSampleData] = useState<boolean>(mode === 'wizard');
-    const [boardModel, setBoardModel] = useState<ProjectTemplate>('kanban');
+    const [boardModel, setBoardModel] = useState<ProjectTemplate>(initialBlueprint?.base_template ?? 'kanban');
     const [leadId, setLeadId] = useState<string>(users[0]?.id ? String(users[0].id) : '');
     const [permissionSchemeId, setPermissionSchemeId] = useState<string>(defaultScheme ? String(defaultScheme.id) : '');
     const [categoryId, setCategoryId] = useState<string>('none');

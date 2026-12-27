@@ -60,14 +60,12 @@ async fn setup_fixture(app: &Application) -> laravel::Result<AutoFixture> {
     })
     .await?;
 
-    let space_res: Value = app
-        .post("/docs/spaces")
-        .acting_as(&owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "RETRO", "name": "Retrospectives", "kind": "workspace" }))
-        .await
-        .assert_status(201)
-        .json();
+    let space_res: Value = crate::docs_project(
+        app,
+        &owner,
+        json!({ "key": "RETRO", "name": "Retrospectives", "kind": "workspace" }),
+    )
+    .await;
     let retro_space = PageSpace::find_or_fail(space_res["space"]["id"].as_u64().unwrap()).await?;
 
     let retro_template = create!(PageTemplate {

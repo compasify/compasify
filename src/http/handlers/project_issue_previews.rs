@@ -33,6 +33,7 @@ pub async fn show(
     let values = issue.custom_fields.clone();
     let description = json!({ "document": issue.description_json, "version": issue.description_version });
     let linked_docs = crate::services::docs::linked_docs_for_issue(&user, &issue).await?;
+    let designs = compasify_docs::services::design_library::on_issue(&user, issue.organization_id, issue.id).await?;
     let dto = build_board_issue_dtos(
         &user,
         &project,
@@ -90,6 +91,7 @@ pub async fn show(
         "issue": preview,
         "description": description,
         "linkedDocs": linked_docs,
+        "designs": designs,
         "permissions": permissions,
         "sprints": sprints,
         "metadata": {

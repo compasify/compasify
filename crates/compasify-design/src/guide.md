@@ -4,7 +4,7 @@ A design is one or more pages of a fixed size with elements placed on them. You 
 
 1. `design_brand` once per organization. Use its colors, fonts, logos and guidance unless the person asks for something else.
 2. Decide the message, the paper size, two fonts, three to five colors and a grid before you place anything.
-3. `design_create` with every element of the first page in `ops`. Build further pages with `design_edit`, one or two pages per call.
+3. `design_create` with every element of the first page in `ops`. Build further pages with `design_edit`, one or two pages per call. A design needs no project: pass `project_key` only when it belongs to one, and `issue_key` when it is made for an issue. `design_list` finds what already exists.
 4. `design_preview` and look at the picture. Then fix the `problems` in the answer and everything you see yourself: crowding, uneven gaps, weak contrast, a photo cropped badly, text over a busy photo.
 5. Preview again. Stop when nothing would make a designer wince.
 

@@ -224,7 +224,7 @@ impl PageChangeRequestPolicy {
             Ok(Access::allow())
         } else {
             Ok(Access::deny(
-                "Only the page owner, a space administrator, or a reviewer with restrict permission can approve change requests.",
+                "Only the page owner, someone who manages docs here, or a reviewer with restrict permission can approve change requests.",
             ))
         }
     }

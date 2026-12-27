@@ -1,12 +1,12 @@
 import { router, usePage } from '@inertiajs/react';
-import { Brush, Database, Folder, Newspaper, PenTool } from 'lucide-react';
+import { Database, Folder, Newspaper, PenTool } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
-import { docsRequest, extractTemplateInputVariables } from '@/lib/docsApi';
+import { docsProjectName, docsRequest, extractTemplateInputVariables } from '@/lib/docsApi';
 import type { SharedPageProps } from '@/types/auth';
 import type { CreatedPageResponse, PageContentType, PageSpaceDto, PageTemplateDto } from '@/types/docs';
 import { DocsLineIcon } from '@/components/icons/DocsIcons';
@@ -18,11 +18,10 @@ const PAGE_KINDS = [
     { value: 'blog_post', icon: Newspaper, label: 'globalCreate.doc.blog' },
     { value: 'database', icon: Database, label: 'globalCreate.doc.database' },
     { value: 'folder', icon: Folder, label: 'globalCreate.doc.folder' },
-    { value: 'design', icon: Brush, label: 'globalCreate.doc.design' },
     { value: 'whiteboard', icon: PenTool, label: 'globalCreate.doc.whiteboard' },
 ] as const;
 
-/** The space whose documents are on screen, else the current project's, else the workspace default. */
+/** The project whose documents are on screen, else the current one, else none. */
 function preferredSpaceId(spaces: PageSpaceDto[], viewingKey: string | undefined, projectId: number | undefined) {
     const match =
         spaces.find((space) => space.key === viewingKey) ??
@@ -45,8 +44,8 @@ export function CreateDocForm({ projectId, onCreated }: { projectId?: number; on
     const [creating, setCreating] = useState(false);
 
     useEffect(() => {
-        void docsRequest<{ spaces: PageSpaceDto[] }>('GET', '/docs/spaces').then((res) => {
-            const found = res.ok && res.data ? res.data.spaces : [];
+        void docsRequest<{ projects: PageSpaceDto[] }>('GET', '/docs/projects').then((res) => {
+            const found = res.ok && res.data ? res.data.projects : [];
             setSpaces(found);
             setSpaceId(preferredSpaceId(found, viewing, projectId));
             if (!res.ok) setError(res.message ?? t('docs.errors.generic'));
@@ -121,7 +120,7 @@ export function CreateDocForm({ projectId, onCreated }: { projectId?: number; on
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                    <Label htmlFor="create-doc-space">{t('globalCreate.doc.space')}</Label>
+                    <Label htmlFor="create-doc-space">{t('globalCreate.doc.project')}</Label>
                     <Select value={spaceId} onValueChange={setSpaceId}>
                         <SelectTrigger id="create-doc-space">
                             <SelectValue placeholder={t('common.loading')} />
@@ -130,7 +129,7 @@ export function CreateDocForm({ projectId, onCreated }: { projectId?: number; on
                             {(spaces ?? []).map((space) => (
                                 <SelectItem key={space.id} value={String(space.id)}>
                                     {space.icon_emoji ? `${space.icon_emoji} ` : ''}
-                                    {space.name}
+                                    {docsProjectName(space, t)}
                                 </SelectItem>
                             ))}
                         </SelectContent>

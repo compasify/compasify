@@ -3,7 +3,7 @@ import { ChevronRight, Newspaper, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from '@/i18n';
 import { groupBlogPosts, withOpenPost, type BlogTreePost } from '@/lib/blogTree';
-import { docsRequest, docsSpaceUrl, isUntitled } from '@/lib/docsApi';
+import { docsRequest, docsSpaceUrl, GENERAL_DOCS_KEY, isUntitled } from '@/lib/docsApi';
 import type { DocsSpace } from '@/types/docs';
 import { PageTypeIcon } from './PageTypeIcon';
 
@@ -32,6 +32,7 @@ export function BlogTree({
 }) {
     const { t, locale } = useTranslation();
     const spaceId = space.id ?? null;
+    const spaceKey = space.key ?? GENERAL_DOCS_KEY;
     const openPostId = openPost?.id ?? null;
     const [posts, setPosts] = useState<BlogTreePost[] | null>(() => (spaceId && loadedPosts.get(spaceId)) || null);
     const [failed, setFailed] = useState(false);
@@ -42,7 +43,7 @@ export function BlogTree({
         let current = true;
         void docsRequest<{ blog_posts: BlogTreePost[] }>(
             'GET',
-            `/docs/spaces/${spaceId}/blog?limit=${POST_LIMIT}`,
+            `/docs/projects/${encodeURIComponent(spaceKey)}/blog?limit=${POST_LIMIT}`,
         ).then((res) => {
             if (!current) return;
             setFailed(!res.ok);
@@ -53,7 +54,7 @@ export function BlogTree({
         return () => {
             current = false;
         };
-    }, [spaceId, openPostId]);
+    }, [spaceId, spaceKey, openPostId]);
 
     // The blog sits below the page tree, so a long tree would hide the post being read.
     const activeRow = useRef<HTMLLIElement>(null);
@@ -143,7 +144,7 @@ export function BlogTree({
                     data-testid="sidebar-blog-link"
                 >
                     <Newspaper className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                    <span className="truncate">{t('docs.spaces.blogTab')}</span>
+                    <span className="truncate">{t('docs.projects.blogTab')}</span>
                 </Link>
                 {onCreate && (
                     <button

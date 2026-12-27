@@ -32,11 +32,11 @@ export function DocsLayout({
     activePageId = null,
     openBlogPost = null,
     aiEnabled = true,
+    isDesign = false,
     canCreate,
     canAdminSpace = false,
     onCreatePage,
     onOpenSpaceSettings,
-    onCreateSpace,
     children,
 }: {
     space: DocsSpace;
@@ -46,6 +46,8 @@ export function DocsLayout({
     activePageId?: number | null;
     openBlogPost?: BlogTreePost | null;
     aiEnabled?: boolean;
+    /** Designs are found under their own menu, so the tree of documents stays away. */
+    isDesign?: boolean;
     canCreate: boolean;
     canAdminSpace?: boolean;
     onCreatePage: (
@@ -53,7 +55,6 @@ export function DocsLayout({
         options?: { contentType?: PageContentType; title?: string; externalUrl?: string },
     ) => void;
     onOpenSpaceSettings?: () => void;
-    onCreateSpace?: () => void;
     children: ReactNode;
 }) {
     const { t } = useTranslation();
@@ -83,7 +84,11 @@ export function DocsLayout({
     const sidebarProject =
         resolvedProject ?? (space.scope === 'project' && space.project ? (space.project as unknown as Project) : null);
 
-    const docsWorkspace = (
+    const docsWorkspace = isDesign ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
+            <AiEnabledContext.Provider value={aiEnabled}>{children}</AiEnabledContext.Provider>
+        </div>
+    ) : (
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)] md:flex-row">
             <div
                 className="border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 md:hidden"
@@ -118,7 +123,6 @@ export function DocsLayout({
                     canAdminSpace={canAdminSpace}
                     onCreatePage={onCreatePage}
                     onOpenSpaceSettings={onOpenSpaceSettings}
-                    onCreateSpace={onCreateSpace}
                     onHide={() => hideTree(true)}
                 />
             </div>
@@ -148,7 +152,14 @@ export function DocsLayout({
 
     if (space.scope === 'project' && resolvedProject) {
         return (
-            <ProjectLayout project={resolvedProject} tabs wide fitViewport flush activeTab="docs">
+            <ProjectLayout
+                project={resolvedProject}
+                tabs
+                wide
+                fitViewport
+                flush
+                activeTab={isDesign ? 'designs' : 'docs'}
+            >
                 {docsWorkspace}
             </ProjectLayout>
         );

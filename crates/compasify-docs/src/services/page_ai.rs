@@ -1746,7 +1746,7 @@ pub async fn hybrid_search(
         }
         if PageSpacePolicy::view(user, &space).await? != Access::allow() {
             return Err(PageAiError::Forbidden(
-                "You do not have access to this space.".to_owned(),
+                "You do not have access to this project.".to_owned(),
             ));
         }
         DocsVisibility::for_user_org_or_space(user, organization_id, Some(&space)).await?

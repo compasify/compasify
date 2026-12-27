@@ -6,10 +6,11 @@ use laravel::prelude::*;
 use laravel::time::ToSpan;
 
 use crate::http::handlers::{
-    page_ai, page_analytics, page_approval_reviewers, page_approvals, page_assets, page_change_requests, page_collab,
-    page_comments, page_database_rows, page_databases, page_designs, page_exports, page_freshness, page_imports,
-    page_labels, page_macros, page_openapi, page_public_links, page_spaces, page_synced_blocks, page_template_content,
-    page_tree, page_versions, page_watchers, pages, space_approval_flow, space_git_sync, space_guests, workspace_trash,
+    designs, page_ai, page_analytics, page_approval_reviewers, page_approvals, page_assets, page_change_requests,
+    page_collab, page_comments, page_database_rows, page_databases, page_designs, page_exports, page_freshness,
+    page_imports, page_labels, page_macros, page_openapi, page_public_links, page_spaces, page_synced_blocks,
+    page_template_content, page_tree, page_versions, page_watchers, pages, space_approval_flow, space_git_sync,
+    space_guests, workspace_trash,
 };
 
 /// Shared pages that anyone with the link can open.
@@ -32,26 +33,45 @@ pub fn public(route: &mut Router) {
 
 /// Spaces, pages and their tools for signed-in people, guests included.
 pub fn authenticated(route: &mut Router) {
-    route.get("/docs/spaces", page_spaces::index);
-    route.post("/docs/spaces", page_spaces::store);
-    route.get("/docs/spaces/{space}", page_spaces::show);
-    route.patch("/docs/spaces/{space}", page_spaces::update);
-    route.delete("/docs/spaces/{space}", page_spaces::destroy);
-    route.get("/docs/spaces/{space}/blog", page_spaces::blog_index);
-    route.get("/docs/spaces/{space}/permissions", page_spaces::permissions_index);
-    route.put("/docs/spaces/{space}/permissions", page_spaces::permissions_update);
-    route.get("/docs/spaces/{space}/publishing-impact", page_spaces::publishing_impact);
-    route.get("/docs/spaces/{space}/approval-flow", space_approval_flow::show);
-    route.put("/docs/spaces/{space}/approval-flow", space_approval_flow::update);
-    route.delete("/docs/spaces/{space}/approval-flow", space_approval_flow::destroy);
-    route.get("/docs/spaces/{space}/guests", space_guests::index);
-    route.post("/docs/spaces/{space}/guests", space_guests::store);
+    route.get("/docs/projects", page_spaces::index);
+    route.get("/docs/projects/{docs_project}", page_spaces::show);
+    route.patch("/docs/projects/{docs_project}", page_spaces::update);
+    route.get("/docs/projects/{docs_project}/blog", page_spaces::blog_index);
+    route.get(
+        "/docs/projects/{docs_project}/permissions",
+        page_spaces::permissions_index,
+    );
+    route.put(
+        "/docs/projects/{docs_project}/permissions",
+        page_spaces::permissions_update,
+    );
+    route.get(
+        "/docs/projects/{docs_project}/publishing-impact",
+        page_spaces::publishing_impact,
+    );
+    route.get("/docs/projects/{docs_project}/approval-flow", space_approval_flow::show);
+    route.put(
+        "/docs/projects/{docs_project}/approval-flow",
+        space_approval_flow::update,
+    );
     route.delete(
-        "/docs/spaces/{space}/guests/{space_guest_membership}",
+        "/docs/projects/{docs_project}/approval-flow",
+        space_approval_flow::destroy,
+    );
+    route.get("/docs/projects/{docs_project}/guests", space_guests::index);
+    route.post("/docs/projects/{docs_project}/guests", space_guests::store);
+    route.delete(
+        "/docs/projects/{docs_project}/guests/{space_guest_membership}",
         space_guests::destroy,
     );
-    route.get("/docs/spaces/{space}/retention", page_analytics::show_retention);
-    route.put("/docs/spaces/{space}/retention", page_analytics::update_retention);
+    route.get(
+        "/docs/projects/{docs_project}/retention",
+        page_analytics::show_retention,
+    );
+    route.put(
+        "/docs/projects/{docs_project}/retention",
+        page_analytics::update_retention,
+    );
     route.post(
         "/docs/comments/{page_comment}/reactions",
         page_comments::toggle_reaction,
@@ -59,8 +79,8 @@ pub fn authenticated(route: &mut Router) {
     route.get("/docs/macros/excerpt", page_macros::excerpt);
     route.get("/docs/macros/content-by-label", page_macros::content_by_label);
     route.get("/docs/macros/properties-report", page_macros::properties_report);
-    route.get("/docs/spaces/{space}/databases", page_databases::index);
-    route.post("/docs/spaces/{space}/databases", page_databases::store);
+    route.get("/docs/projects/{docs_project}/databases", page_databases::index);
+    route.post("/docs/projects/{docs_project}/databases", page_databases::store);
     route.get("/docs/databases/{page_database}", page_databases::show);
     route.patch("/docs/databases/{page_database}", page_databases::update);
     route.delete("/docs/databases/{page_database}", page_databases::destroy);
@@ -80,12 +100,12 @@ pub fn authenticated(route: &mut Router) {
     );
     route.get("/docs/synced-blocks/{sync_group_id}", page_synced_blocks::show);
     route.patch("/docs/synced-blocks/{sync_group_id}", page_synced_blocks::update);
-    route.get("/docs/spaces/{space}/git-sync", space_git_sync::show);
-    route.put("/docs/spaces/{space}/git-sync", space_git_sync::upsert);
-    route.delete("/docs/spaces/{space}/git-sync", space_git_sync::destroy);
-    route.post("/docs/spaces/{space}/git-sync/pull", space_git_sync::pull);
-    route.post("/docs/spaces/{space}/git-sync/push", space_git_sync::push);
-    route.get("/docs/spaces/{space}/git-sync/runs", space_git_sync::runs);
+    route.get("/docs/projects/{docs_project}/git-sync", space_git_sync::show);
+    route.put("/docs/projects/{docs_project}/git-sync", space_git_sync::upsert);
+    route.delete("/docs/projects/{docs_project}/git-sync", space_git_sync::destroy);
+    route.post("/docs/projects/{docs_project}/git-sync/pull", space_git_sync::pull);
+    route.post("/docs/projects/{docs_project}/git-sync/push", space_git_sync::push);
+    route.get("/docs/projects/{docs_project}/git-sync/runs", space_git_sync::runs);
     route.post("/docs/ai/rewrite", page_ai::rewrite).middleware((
         Throttle::per_minute(30).bucket("ai-rewrite"),
         Timeout::after(90.seconds()),
@@ -245,7 +265,7 @@ pub fn organization_settings(route: &mut Router) {
     route.post("/organizations/settings/ai/models", page_ai::org_models);
 }
 
-/// Imports, trash, bulk actions, labels and analytics across spaces. Mount inside the group that blocks guests.
+/// Imports, trash, bulk actions, labels and analytics across projects. Mount inside the group that blocks guests.
 pub fn workspace(route: &mut Router) {
     route
         .post("/docs/import/preview", page_imports::preview_workspace)
@@ -264,7 +284,7 @@ pub fn workspace(route: &mut Router) {
     route.get("/docs/labels", page_labels::index);
     route.get("/docs/labels/{page_label}", page_labels::show);
     route.get("/docs/analytics", page_analytics::index);
-    route.get("/docs/spaces/{space}/analytics", page_analytics::space_index);
+    route.get("/docs/projects/{docs_project}/analytics", page_analytics::space_index);
 }
 
 /// Page imports into a project. Mount inside the group that blocks guests.
@@ -279,6 +299,9 @@ pub fn project_imports(route: &mut Router) {
 
 /// Reading, writing and organizing pages, guests included.
 pub fn pages(route: &mut Router) {
+    route.get("/designs", designs::index);
+    route.post("/designs", page_designs::store);
+    route.get("/designs/{page}", pages::show);
     route.get("/docs", pages::workspace_index);
     route.post("/docs", pages::store_workspace);
     route.get("/docs/page-search", pages::search_pages);
@@ -310,12 +333,14 @@ pub fn workspace_pages(route: &mut Router) {
 
 /// Pages of a project. Mount inside the group that blocks guests.
 pub fn project_pages(route: &mut Router) {
+    route.get("/projects/{project}/designs", designs::project_index);
+    route.get("/projects/{project}/designs/{page}", pages::project_show);
     route.get("/projects/{project}/docs", pages::project_index);
     route.post("/projects/{project}/docs", pages::store_project);
     route.get("/projects/{project}/docs/{page}", pages::project_show);
 }
 
-/// Incoming pushes from the Git repositories that spaces sync with.
+/// Incoming pushes from the Git repositories that docs sync with.
 pub fn webhooks(route: &mut Router) {
     route.post("/webhooks/docs-git/{space_git_sync_config}", space_git_sync::webhook);
     route.post(

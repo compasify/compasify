@@ -394,18 +394,18 @@ async fn hover_link_preview_returns_badge_metadata_redacts_guest_email_and_hides
     let f = fixture(&app).await?;
 
     // Create Workspace Space ENG with guest access enabled
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({
             "key": "ENG",
             "name": "Engineering",
             "kind": "workspace",
             "icon_emoji": "⚙️",
             "settings": { "allow_guest_access": true }
-        }))
-        .await
-        .assert_status(201);
+        }),
+    )
+    .await;
 
     let verified_page = create_page(
         &app,
@@ -504,7 +504,7 @@ async fn hover_link_preview_returns_badge_metadata_redacts_guest_email_and_hides
 
     // 3. External Guest scoped to verified_id gets preview with owner.email redacted
     let invite: Value = app
-        .post("/docs/spaces/ENG/guests")
+        .post("/docs/projects/ENG/guests")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({

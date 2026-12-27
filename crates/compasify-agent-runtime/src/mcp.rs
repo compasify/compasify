@@ -173,7 +173,7 @@ impl ClaimContinuation {
 pub struct DocsSearchInput {
     pub q: Option<String>,
     pub cql: Option<String>,
-    pub space: Option<String>,
+    pub project: Option<String>,
     pub project_id: Option<i64>,
     pub label: Option<String>,
     pub status: Option<String>,
@@ -185,7 +185,7 @@ pub struct DocsSearchInput {
 #[serde(deny_unknown_fields)]
 pub struct DocsTreeInput {
     pub project_id: Option<i64>,
-    pub space: Option<String>,
+    pub project: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -207,7 +207,7 @@ pub struct DocsDiffInput {
 #[serde(deny_unknown_fields)]
 pub struct DocsCreateInput {
     pub project_id: Option<i64>,
-    pub space_key: Option<String>,
+    pub project_key: Option<String>,
     pub parent_id: Option<i64>,
     pub title: String,
     pub content_markdown: String,
@@ -429,7 +429,7 @@ impl Call {
                 }
                 if !valid_opt_non_empty(v.q.as_deref(), 500)
                     || !valid_opt_non_empty(v.cql.as_deref(), 2000)
-                    || !valid_opt_non_empty(v.space.as_deref(), 64)
+                    || !valid_opt_non_empty(v.project.as_deref(), 64)
                     || !valid_opt_non_empty(v.label.as_deref(), 80)
                     || !valid_opt_non_empty(v.status.as_deref(), 32)
                 {
@@ -439,16 +439,16 @@ impl Call {
             }
             Kind::DocsTree => {
                 let v: DocsTreeInput = decode(args)?;
-                if v.project_id.is_none() && v.space.is_none() {
-                    return Err("Provide project_id or space");
+                if v.project_id.is_none() && v.project.is_none() {
+                    return Err("Provide project_id or project");
                 }
                 if let Some(pid) = v.project_id {
                     positive(&[pid])?;
                 }
-                if let Some(ref sp) = v.space
+                if let Some(ref sp) = v.project
                     && !valid_path_segment(sp, 64)
                 {
-                    return Err("Invalid space identifier");
+                    return Err("Invalid project");
                 }
                 Ok(Self::DocsTree(v))
             }
@@ -477,16 +477,16 @@ impl Call {
             }
             Kind::DocsCreate => {
                 let v: DocsCreateInput = decode(args)?;
-                if v.project_id.is_none() && v.space_key.is_none() {
-                    return Err("Provide project_id or space_key");
+                if v.project_id.is_none() && v.project_key.is_none() {
+                    return Err("Provide project_id or project_key");
                 }
                 if let Some(pid) = v.project_id {
                     positive(&[pid])?;
                 }
-                if let Some(ref sk) = v.space_key
+                if let Some(ref sk) = v.project_key
                     && !valid_path_segment(sk, 64)
                 {
-                    return Err("Invalid space_key");
+                    return Err("Invalid project_key");
                 }
                 if let Some(parent_id) = v.parent_id {
                     positive(&[parent_id])?;
@@ -628,7 +628,7 @@ impl Call {
             Self::DocsTree(v) => match v.project_id {
                 Some(pid) => (format!("projects/{pid}/docs/tree"), None),
                 None => (
-                    format!("docs/spaces/{}/tree", v.space.as_deref().unwrap_or_default().trim()),
+                    format!("docs/projects/{}/tree", v.project.as_deref().unwrap_or_default().trim()),
                     None,
                 ),
             },
@@ -646,9 +646,9 @@ impl Call {
                     "content_markdown": v.content_markdown,
                 });
                 if v.project_id.is_none()
-                    && let Some(sk) = &v.space_key
+                    && let Some(sk) = &v.project_key
                 {
-                    body["space_key"] = json!(sk);
+                    body["project_key"] = json!(sk);
                 }
                 if let Some(parent_id) = v.parent_id {
                     body["parent_id"] = json!(parent_id);
@@ -744,16 +744,16 @@ pub fn tools(scopes: Option<&[String]>, local_preview: bool) -> Vec<Value> {
             Kind::DocsSearch => ("Search visible Docs pages using text or CQL queries (read:docs)", json!([]), json!({
                 "q":{"type":"string","minLength":1,"maxLength":500},
                 "cql":{"type":"string","minLength":1,"maxLength":2000},
-                "space":{"type":"string","minLength":1,"maxLength":64},
+                "project":{"type":"string","minLength":1,"maxLength":64},
                 "project_id":id,
                 "label":{"type":"string","minLength":1,"maxLength":80},
                 "status":{"type":"string","minLength":1,"maxLength":32},
                 "verified":{"type":"boolean"},
                 "limit":{"type":"integer","minimum":1,"maximum":50}
             })),
-            Kind::DocsTree => ("List the visible Docs hierarchy tree for a project or space (read:docs)", json!([]), json!({
+            Kind::DocsTree => ("List the visible Docs hierarchy tree for a project (read:docs)", json!([]), json!({
                 "project_id":id,
-                "space":{"type":"string","minLength":1,"maxLength":64}
+                "project":{"type":"string","minLength":1,"maxLength":64}
             })),
             Kind::DocsRead => ("Read a visible Docs page as JSON or Markdown (read:docs)", json!(["page_id"]), json!({
                 "page_id":id,
@@ -772,7 +772,7 @@ pub fn tools(scopes: Option<&[String]>, local_preview: bool) -> Vec<Value> {
             })),
             Kind::DocsCreate => ("Create a new Docs page from Markdown (write:docs)", json!(["title","content_markdown"]), json!({
                 "project_id":id,
-                "space_key":{"type":"string","minLength":1,"maxLength":64},
+                "project_key":{"type":"string","minLength":1,"maxLength":64},
                 "parent_id":id,
                 "title":{"type":"string","minLength":1,"maxLength":500},
                 "content_markdown":{"type":"string","minLength":0,"maxLength":262144},
@@ -906,7 +906,7 @@ mod tests {
         assert_eq!(c.rest().0, "agent-runs/48/continuation");
 
         assert!(Call::parse(Kind::DocsTree, json!({})).is_err());
-        assert!(Call::parse(Kind::DocsTree, json!({"space":"../etc"})).is_err());
+        assert!(Call::parse(Kind::DocsTree, json!({"project":"../etc"})).is_err());
         assert!(Call::parse(Kind::DocsRead, json!({"page_id":1,"format":"html"})).is_err());
         assert!(
             Call::parse(

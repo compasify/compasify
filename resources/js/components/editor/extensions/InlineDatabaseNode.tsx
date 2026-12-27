@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
-import { docsRequest } from '@/lib/docsApi';
+import { docsProjectName, docsRequest } from '@/lib/docsApi';
 import type { PageSpaceDto } from '@/types/docs';
 import { EditableContext, useDocEditorContext } from './DocEditorContext';
 
@@ -45,22 +45,22 @@ function InlineDatabaseNodeView({ node, updateAttributes, editor, deleteNode }: 
         if (!pickerOpen || !editable) return;
         let spaceKey = selectedSpaceKey || defaultSpaceKey;
         if (!spaceKey) {
-            const spacesRes = await docsRequest<{ spaces?: PageSpaceDto[] }>('GET', '/docs/spaces');
-            if (spacesRes.ok && spacesRes.data?.spaces && spacesRes.data.spaces.length > 0) {
-                setSpaces(spacesRes.data.spaces);
-                spaceKey = spacesRes.data.spaces[0].key;
+            const spacesRes = await docsRequest<{ projects?: PageSpaceDto[] }>('GET', '/docs/projects');
+            if (spacesRes.ok && spacesRes.data?.projects && spacesRes.data.projects.length > 0) {
+                setSpaces(spacesRes.data.projects);
+                spaceKey = spacesRes.data.projects[0].key;
                 setSelectedSpaceKey(spaceKey);
             }
         } else if (spaces.length === 0) {
-            const spacesRes = await docsRequest<{ spaces?: PageSpaceDto[] }>('GET', '/docs/spaces');
-            if (spacesRes.ok && spacesRes.data?.spaces) {
-                setSpaces(spacesRes.data.spaces);
+            const spacesRes = await docsRequest<{ projects?: PageSpaceDto[] }>('GET', '/docs/projects');
+            if (spacesRes.ok && spacesRes.data?.projects) {
+                setSpaces(spacesRes.data.projects);
             }
         }
         if (spaceKey) {
             const dbRes = await docsRequest<{ databases?: PageDatabaseDto[] }>(
                 'GET',
-                `/docs/spaces/${encodeURIComponent(spaceKey)}/databases`,
+                `/docs/projects/${encodeURIComponent(spaceKey)}/databases`,
             );
             if (dbRes.ok && dbRes.data?.databases) {
                 setExistingDbs(dbRes.data.databases);
@@ -82,7 +82,7 @@ function InlineDatabaseNodeView({ node, updateAttributes, editor, deleteNode }: 
         setCreating(true);
         const res = await docsRequest<{ database?: PageDatabaseDto; view?: { id: number } }>(
             'POST',
-            `/docs/spaces/${encodeURIComponent(spaceKey)}/databases`,
+            `/docs/projects/${encodeURIComponent(spaceKey)}/databases`,
             {
                 title,
                 source_page_id: pageId,
@@ -126,12 +126,12 @@ function InlineDatabaseNodeView({ node, updateAttributes, editor, deleteNode }: 
                     {spaces.length > 1 && (
                         <Select value={selectedSpaceKey} onValueChange={setSelectedSpaceKey}>
                             <SelectTrigger className="h-7 text-xs">
-                                <SelectValue placeholder={t('docs.spaces.switcherLabel')} />
+                                <SelectValue placeholder={t('docs.projects.switcherLabel')} />
                             </SelectTrigger>
                             <SelectContent>
                                 {spaces.map((s) => (
                                     <SelectItem key={s.id} value={s.key} className="text-xs">
-                                        {s.name} ({s.key})
+                                        {docsProjectName(s, t)}
                                     </SelectItem>
                                 ))}
                             </SelectContent>

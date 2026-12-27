@@ -44,6 +44,18 @@ pub struct PageDesignVersion {
     pub creator: BelongsTo<Option<User>>,
 }
 
+/// Shows a design on an issue.
+#[model]
+pub struct IssuePage {
+    pub id: u64,
+    pub organization_id: u64,
+    pub issue_id: u64,
+    pub page_id: u64,
+    pub created_by_id: Option<u64>,
+    #[default]
+    pub created_at: Timestamp,
+}
+
 /// The colors, fonts and tone an organization uses in its designs.
 #[model]
 pub struct DesignBrand {

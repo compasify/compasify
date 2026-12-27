@@ -16,11 +16,11 @@ use crate::http::handlers::api_v1::docs::{enforce_agent_docs_write, ensure_api_p
 use crate::http::handlers::page_ai::map_ai_error;
 use crate::models::{
     BrandFileKind, DesignBrandFile, OrganizationPolicy, Page, PageAccess, PageContentType, PageDesignVersion,
-    PagePolicy, PageSpace, PageSpacePolicy, Project, User,
+    PagePolicy, PageSpacePolicy, Project, User,
 };
 use crate::services::docs::{self, NewSpacePage};
 use crate::services::docs_designs::{self, BrandKit, Edited, NewBrandFile};
-use crate::services::{docs_design_assist, docs_permissions, docs_spaces};
+use crate::services::{design_library, docs_design_assist, docs_permissions, docs_spaces};
 
 const MAX_REPORTED_PROBLEMS: usize = 40;
 /// About ninety A4 pages at 300 dots per inch.
@@ -163,7 +163,7 @@ async fn report(page: &Page, edited: &Edited) -> laravel::Result<Value> {
     let problems = docs_designs::problems(page, edited.document.clone()).await?;
     Ok(json!({
         "page_id": page.id,
-        "url": format!("/docs/{}", page.id),
+        "url": page.url_for(page.project_id().await?),
         "version": edited.version,
         "pages": outline(&edited.document),
         "boxes": boxes,
@@ -175,10 +175,13 @@ async fn report(page: &Page, edited: &Edited) -> laravel::Result<Value> {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct CreateDesignInput {
+    /// The project it belongs to. Without one it goes to the designs outside projects.
     pub project_id: Option<u64>,
     #[validate(max_length(64))]
-    pub space_key: Option<String>,
-    pub parent_id: Option<u64>,
+    pub project_key: Option<String>,
+    /// Shows the design on this issue.
+    #[validate(max_length(64))]
+    pub issue_key: Option<String>,
     #[validate(required, max_length(500))]
     pub title: String,
     pub width: Option<f64>,
@@ -207,33 +210,23 @@ pub async fn store(
     input: ValidRequest<CreateDesignInput>,
 ) -> laravel::Result<Created<Value>> {
     let (input, request) = input.into_parts();
-    let (space, project) = match (input.project_id, input.space_key.as_deref()) {
-        (Some(id), _) => {
-            let project = Project::find(id).await?.or_abort(404)?;
-            (
-                docs_spaces::ensure_project_space(&project, user.id).await?,
-                Some(project),
-            )
-        }
-        (None, Some(key)) => {
-            let org = ensure_user_has_organization(&mut user).await?;
-            let space = PageSpace::query()
-                .filter(PageSpace::organization_id.eq(org.id) & PageSpace::key.eq(key))
-                .first()
-                .await?
-                .or_abort(404)?;
-            let project = match space.project_id {
-                Some(id) => Project::find(id).await?,
-                None => None,
-            };
-            (space, project)
-        }
-        (None, None) => invalid!(project_id => "Give project_id or space_key."),
+    let org = ensure_user_has_organization(&mut user).await?;
+    let wanted = input.project_id.map(|id| id.to_string()).or(input.project_key);
+    let space = match wanted.as_deref().map(str::trim).filter(|key| !key.is_empty()) {
+        Some(key) => docs_spaces::resolve_space(org.id, key).await?.or_abort(404)?,
+        None => docs_spaces::ensure_default_workspace_space(org.id, user.id).await?,
+    };
+    let project = match space.project_id {
+        Some(id) => Project::find(id).await?,
+        None => None,
     };
     if let Some(allowed) = guards::token_allowed_project_ids(&request)
         && space.project_id.is_none_or(|id| !allowed.contains(&id))
     {
-        return Err(laravel::abort_with(403, "API token is not authorized for this space."));
+        return Err(laravel::abort_with(
+            403,
+            "API token is not authorized for this project.",
+        ));
     }
     enforce_agent_docs_write(
         &user,
@@ -244,12 +237,28 @@ pub async fn store(
     )
     .await?;
     user.authorize(PageSpacePolicy::view, &space).await?;
-    if !docs_permissions::can_create_in_space(&user, &space, input.parent_id).await? {
+    if !docs_permissions::can_create_in_space(&user, &space, None).await? {
         return Err(laravel::abort_with(
             403,
-            "You do not have permission to create pages in this space.",
+            "You do not have permission to create designs here.",
         ));
     }
+
+    let issue_id = match input.issue_key.as_deref().map(str::trim).filter(|key| !key.is_empty()) {
+        Some(key) => {
+            let host = crate::host::current();
+            let key = key.to_ascii_uppercase();
+            let issue = host
+                .resolve_issue_keys(org.id, std::slice::from_ref(&key))
+                .await?
+                .remove(&key);
+            match issue {
+                Some(issue) if host.can_link_issue(&user, issue.id).await? => Some(issue.id),
+                _ => invalid!(issue_key => "There is no such issue, or you cannot add to it."),
+            }
+        }
+        None => None,
+    };
 
     // Sides are given in the unit; a design counts whole pixels at 96 per inch.
     let pixels = match input.unit.as_deref() {
@@ -280,7 +289,7 @@ pub async fn store(
             organization_id: space.organization_id,
             space: &space,
             project: project.as_ref(),
-            parent_id: input.parent_id,
+            parent_id: None,
             title: input.title,
             icon_emoji: None,
             cover_color: None,
@@ -291,6 +300,9 @@ pub async fn store(
         },
     )
     .await?;
+    if let Some(issue_id) = issue_id {
+        design_library::show_on_issue(&user, &page, issue_id).await?;
+    }
     let edited = docs_designs::edit(&page, &user, ready, None).await?;
     let mut answer = report(&page, &edited).await?;
     if let Some(ops) = input.ops {
@@ -327,6 +339,8 @@ pub async fn problems(
 pub struct PreviewQuery {
     pub page: Option<String>,
     pub width: Option<f64>,
+    /// The version the picture is for, so that the browser can keep it.
+    pub v: Option<i32>,
 }
 
 pub async fn preview(
@@ -336,13 +350,18 @@ pub async fn preview(
     request: Request,
 ) -> laravel::Result<Response> {
     may_view(&user, &page, &request).await?;
-    let (document, _) = docs_designs::document(&page).await?;
+    let (document, version) = docs_designs::document(&page).await?;
     let index = picked(&document, query.page.as_deref())?[0];
     let width = query.width.unwrap_or(1000.0).clamp(64.0, 2000.0);
     let png = docs_designs::preview(&page, document, index, width).await?;
+    let cache = if query.v == Some(version) {
+        "private, max-age=604800"
+    } else {
+        "private, no-store"
+    };
     Ok(Response::new(png)
         .with_header("content-type", "image/png")
-        .with_header("cache-control", "private, no-store"))
+        .with_header("cache-control", cache))
 }
 
 #[laravel::query]

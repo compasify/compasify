@@ -6,11 +6,11 @@ use laravel::time::ToSpan;
 use crate::http::handlers::{
     admin_overview, admin_user_suspensions, ai_ubiquity, api_token_suspensions, api_tokens, approval_inbox,
     approval_previews, audit_logs, auth, backlog, boards, enterprise_compliance, groups, guest_sandbox,
-    invitation_accepts, invitations, issue_attachments, issue_drafts, issue_previews, issues, itsm_portal, mentions,
-    onboarding_checklists, organization_logos, organization_switches, organizations, page_issue_links, pages,
-    permission_schemes, profile, profile_locales, project_templates, project_views, projects, quick_search, releases,
-    setup, sprints, system_branding_assets, system_settings, system_test_mail, teams, trash, welcome, whiteboard_rooms,
-    whiteboards,
+    invitation_accepts, invitations, issue_attachments, issue_designs, issue_drafts, issue_previews, issues,
+    itsm_portal, mentions, onboarding_checklists, organization_logos, organization_switches, organizations,
+    page_issue_links, pages, permission_schemes, profile, profile_locales, project_templates, project_views, projects,
+    quick_search, releases, setup, sprints, system_branding_assets, system_settings, system_test_mail, teams, trash,
+    welcome, whiteboard_rooms, whiteboards,
 };
 use crate::http::middleware::block_guest_workspace_routes;
 
@@ -268,6 +268,10 @@ pub fn routes(route: &mut Router) {
             route.delete("/issues/{issue}", issues::destroy);
 
             route.get("/mentions/search", mentions::index);
+
+            route.get("/issues/{issue}/designs", issue_designs::index);
+            route.post("/issues/{issue}/designs", issue_designs::store);
+            route.delete("/issues/{issue}/designs/{page}", issue_designs::destroy);
 
             route.post("/issues/{issue}/attachments", issue_attachments::store);
             route.get("/attachments/{attachment}", issue_attachments::show);

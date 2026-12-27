@@ -178,7 +178,7 @@ async fn api_v1_openapi_route_ordering_and_full_docs_parity(app: Application) ->
         "/docs/{page}/change-requests/{page_change_request}/approve",
         "/docs/{page}/change-requests/{page_change_request}/merge",
         "/docs/{page}/change-requests/{page_change_request}/close",
-        "/docs/spaces/{space}/tree",
+        "/docs/projects/{project}/tree",
         "/projects/{project}/docs/tree",
     ] {
         assert!(
@@ -188,16 +188,18 @@ async fn api_v1_openapi_route_ordering_and_full_docs_parity(app: Application) ->
     }
 
     // Create two workspace spaces (ENG, ARCH) so move/tree/CQL can be verified
-    app.post("/api/v1/docs/spaces")
-        .token(&f.owner_token)
-        .json(json!({ "key": "ENG", "name": "Engineering", "kind": "workspace" }))
-        .await
-        .assert_status(201);
-    app.post("/api/v1/docs/spaces")
-        .token(&f.owner_token)
-        .json(json!({ "key": "ARCH", "name": "Architecture", "kind": "workspace" }))
-        .await
-        .assert_status(201);
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "ENG", "name": "Engineering", "kind": "workspace" }),
+    )
+    .await;
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "ARCH", "name": "Architecture", "kind": "workspace" }),
+    )
+    .await;
 
     // 2. Scope checks: issues-only token cannot read/write docs; read:docs cannot write; write:docs works
     app.get("/api/v1/docs/templates")
@@ -244,7 +246,7 @@ async fn api_v1_openapi_route_ordering_and_full_docs_parity(app: Application) ->
         .post("/api/v1/docs/pages")
         .token(&f.editor_write_docs_token)
         .json(json!({
-            "space_key": "ENG",
+            "project_key": "ENG",
             "template_id": tpl_id,
             "template_inputs": { "service": "BillingGateway" }
         }))
@@ -277,13 +279,13 @@ async fn api_v1_openapi_route_ordering_and_full_docs_parity(app: Application) ->
 
     // 4. Tree endpoints (static routes not shadowed by /docs/{page})
     let eng_tree: Value = app
-        .get("/api/v1/docs/spaces/ENG/tree")
+        .get("/api/v1/docs/projects/ENG/tree")
         .token(&f.editor_read_docs_token)
         .await
         .assert_ok()
         .json();
     assert!(eng_tree["tree"].as_array().unwrap().iter().any(|p| p["id"] == page_id));
-    app.get("/api/v1/docs/spaces/ENG/tree")
+    app.get("/api/v1/docs/projects/ENG/tree")
         .token(&f.scoped_project_token)
         .await
         .assert_status(403);
@@ -332,13 +334,13 @@ async fn api_v1_openapi_route_ordering_and_full_docs_parity(app: Application) ->
     // 5. Move, Lock/Unlock, Archive/Restore
     app.post(format!("/api/v1/docs/{page_id}/move"))
         .token(&f.editor_write_docs_token)
-        .json(json!({ "space_key": "ARCH" }))
+        .json(json!({ "project_key": "ARCH" }))
         .await
         .assert_ok()
         .assert_json_path("id", page_id);
 
     let arch_tree: Value = app
-        .get("/api/v1/docs/spaces/ARCH/tree")
+        .get("/api/v1/docs/projects/ARCH/tree")
         .token(&f.editor_read_docs_token)
         .await
         .assert_ok()
@@ -440,7 +442,7 @@ async fn api_v1_openapi_route_ordering_and_full_docs_parity(app: Application) ->
         .post("/api/v1/docs/pages")
         .token(&f.editor_write_docs_token)
         .json(json!({
-            "space_key": "ARCH",
+            "project_key": "ARCH",
             "parent_id": page_id,
             "title": "Public Child Under Private",
             "access": "public",
@@ -609,7 +611,7 @@ async fn api_v1_openapi_route_ordering_and_full_docs_parity(app: Application) ->
 
     // 10. Idempotency-Key replay & payload mismatch conflict (409)
     let idem_body = json!({
-        "space_key": "ARCH",
+        "project_key": "ARCH",
         "title": "Idempotent API Page",
         "content_markdown": "# Idempotent\n\nCreated once."
     });
@@ -638,7 +640,7 @@ async fn api_v1_openapi_route_ordering_and_full_docs_parity(app: Application) ->
     app.post("/api/v1/docs/pages")
         .token(&f.editor_write_docs_token)
         .header("idempotency-key", "docs-idem-key-1")
-        .json(json!({ "space_key": "ARCH", "title": "Different Title" }))
+        .json(json!({ "project_key": "ARCH", "title": "Different Title" }))
         .await
         .assert_status(409);
 

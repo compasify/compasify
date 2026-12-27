@@ -24,7 +24,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
-import { docsRequest, docsSpaceUrl } from '@/lib/docsApi';
+import { docsProjectName, docsRequest, docsSpaceUrl } from '@/lib/docsApi';
 import type { DocsAnalyticsPayload } from '@/types/docs';
 import { DocPageIcon } from '@/components/icons/DocsIcons';
 
@@ -120,7 +120,7 @@ export default function DocsAnalytics(props: { docs?: DocsAnalyticsPayload } & P
     const navigateAnalytics = (nextSpaceKey: string, nextDays: number) => {
         const base =
             nextSpaceKey !== ALL_SPACES
-                ? `/docs/spaces/${encodeURIComponent(nextSpaceKey)}/analytics`
+                ? `/docs/projects/${encodeURIComponent(nextSpaceKey)}/analytics`
                 : '/docs/analytics';
         router.get(base, { days: nextDays }, { preserveScroll: true });
     };
@@ -157,7 +157,7 @@ export default function DocsAnalytics(props: { docs?: DocsAnalyticsPayload } & P
             const n = Number(v);
             return v.trim() && Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
         };
-        const res = await docsRequest('PUT', `/docs/spaces/${encodeURIComponent(space.key)}/retention`, {
+        const res = await docsRequest('PUT', `/docs/projects/${encodeURIComponent(space.key)}/retention`, {
             is_enabled: retEnabled,
             trash_retention_days: parseDays(retTrashDays),
             draft_retention_days: parseDays(retDraftDays),
@@ -201,7 +201,7 @@ export default function DocsAnalytics(props: { docs?: DocsAnalyticsPayload } & P
                                     <SelectItem value={ALL_SPACES}>{t('docs.analytics.allSpaces')}</SelectItem>
                                     {spaces.map((s) => (
                                         <SelectItem key={s.id} value={s.key}>
-                                            {(s.icon_emoji ?? '📚') + ' ' + s.name}
+                                            {(s.icon_emoji ?? '📚') + ' ' + docsProjectName(s, t)}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>

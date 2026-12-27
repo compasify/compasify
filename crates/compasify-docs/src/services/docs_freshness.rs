@@ -101,7 +101,7 @@ pub async fn pages_needing_review(user: &User, organization_id: u64) -> laravel:
                 "id": page.id,
                 "title": page.title,
                 "icon_emoji": page.icon_emoji,
-                "url": format!("/docs/{}", page.id),
+                "url": page.url_for(None),
                 "changes": changes.len(),
             }));
         }

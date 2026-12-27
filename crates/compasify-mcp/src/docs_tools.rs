@@ -45,7 +45,7 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
             json!({
                 "q": {"type":"string","minLength":1,"maxLength":500},
                 "cql": {"type":"string","minLength":1,"maxLength":2000},
-                "space": {"type":"string","minLength":1,"maxLength":64},
+                "project": {"type":"string","minLength":1,"maxLength":64,"description":"Key or ID of a project, or GENERAL for pages outside any project"},
                 "project_id": id,
                 "label": {"type":"string","minLength":1,"maxLength":80},
                 "status": {"type":"string","minLength":1,"maxLength":32},
@@ -56,11 +56,11 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
         ),
         tool_entry(
             "docs_tree",
-            "List the visible Docs hierarchy tree for a project or space (read:docs)",
+            "List the visible Docs hierarchy tree for a project, or for pages outside any project with project GENERAL (read:docs)",
             &[],
             json!({
                 "project_id": id,
-                "space": {"type":"string","minLength":1,"maxLength":64},
+                "project": {"type":"string","minLength":1,"maxLength":64,"description":"Key or ID of a project, or GENERAL for pages outside any project"},
                 "dry_run": dry_run
             }),
         ),
@@ -116,7 +116,7 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
                 &["title", "content_markdown"],
                 json!({
                     "project_id": id,
-                    "space_key": {"type":"string","minLength":1,"maxLength":64},
+                    "project_key": {"type":"string","minLength":1,"maxLength":64,"description":"Key of a project, or GENERAL for a page outside any project"},
                     "parent_id": id,
                     "title": {"type":"string","minLength":1,"maxLength":500},
                     "content_markdown": {"type":"string","minLength":0,"maxLength":262144},
@@ -195,24 +195,24 @@ fn tool_entry(name: &str, description: &str, required: &[&str], properties: Valu
 pub(crate) fn validate_docs_args(name: &str, args: &Value) -> Result<()> {
     match name {
         "docs_tree" => {
-            if args.get("project_id").is_none() && args.get("space").is_none() {
-                return Err("Provide project_id or space");
+            if args.get("project_id").is_none() && args.get("project").is_none() {
+                return Err("Provide project_id or project");
             }
-            if let Some(space) = args.get("space").and_then(Value::as_str)
-                && !valid_path_segment(space)
+            if let Some(project) = args.get("project").and_then(Value::as_str)
+                && !valid_path_segment(project)
             {
-                return Err("Invalid space identifier");
+                return Err("Invalid project");
             }
         }
         #[cfg(feature = "agent-runtime")]
         "docs_create" => {
-            if args.get("project_id").is_none() && args.get("space_key").is_none() {
-                return Err("Provide project_id or space_key");
+            if args.get("project_id").is_none() && args.get("project_key").is_none() {
+                return Err("Provide project_id or project_key");
             }
-            if let Some(space_key) = args.get("space_key").and_then(Value::as_str)
-                && !valid_path_segment(space_key)
+            if let Some(project_key) = args.get("project_key").and_then(Value::as_str)
+                && !valid_path_segment(project_key)
             {
-                return Err("Invalid space_key");
+                return Err("Invalid project_key");
             }
         }
         #[cfg(feature = "agent-runtime")]
@@ -270,7 +270,7 @@ pub(crate) fn build_request(name: &str, base: &Url, args: &mut Map<String, Value
             url.set_path("/api/v1/docs/search");
             {
                 let mut pairs = url.query_pairs_mut();
-                for field in ["q", "cql", "space", "label", "status"] {
+                for field in ["q", "cql", "project", "label", "status"] {
                     if let Some(val) = args.remove(field).and_then(|v| v.as_str().map(str::to_owned)) {
                         pairs.append_pair(field, &val);
                     }
@@ -297,10 +297,10 @@ pub(crate) fn build_request(name: &str, base: &Url, args: &mut Map<String, Value
         "docs_tree" => {
             if let Some(project_id) = args.remove("project_id") {
                 url.set_path(&format!("/api/v1/projects/{project_id}/docs/tree"));
-            } else if let Some(space) = args.remove("space").and_then(|v| v.as_str().map(str::to_owned)) {
-                url.set_path(&format!("/api/v1/docs/spaces/{}/tree", space.trim()));
+            } else if let Some(project) = args.remove("project").and_then(|v| v.as_str().map(str::to_owned)) {
+                url.set_path(&format!("/api/v1/docs/projects/{}/tree", project.trim()));
             } else {
-                return Err("Provide project_id or space");
+                return Err("Provide project_id or project");
             }
             Ok(DocsRequest {
                 method: Method::GET,
@@ -381,12 +381,12 @@ pub(crate) fn build_request(name: &str, base: &Url, args: &mut Map<String, Value
         #[cfg(feature = "agent-runtime")]
         "docs_create" => {
             if let Some(project_id) = args.remove("project_id") {
-                args.remove("space_key");
+                args.remove("project_key");
                 url.set_path(&format!("/api/v1/projects/{project_id}/docs"));
-            } else if args.get("space_key").is_some() {
+            } else if args.get("project_key").is_some() {
                 url.set_path("/api/v1/docs/pages");
             } else {
-                return Err("Provide project_id or space_key");
+                return Err("Provide project_id or project_key");
             }
             Ok(DocsRequest {
                 method: Method::POST,

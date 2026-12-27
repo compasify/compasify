@@ -10,7 +10,16 @@ use app::support::project_blueprints::{self, BlueprintCategory, ProjectTemplateB
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
-const ALLOWED_VIEWS: [&str; 6] = ["backlog", "board", "issues", "releases", "components", "reports"];
+const ALLOWED_VIEWS: [&str; 8] = [
+    "backlog",
+    "board",
+    "issues",
+    "releases",
+    "components",
+    "reports",
+    "docs",
+    "designs",
+];
 const ALLOWED_TRIGGERS: [&str; 4] = [
     "issue_created",
     "issue_transitioned",

@@ -67,3 +67,37 @@ mod vietnamese_cql_search;
 mod watchers_mentions_tasks;
 #[path = "docs/whiteboards.rs"]
 mod whiteboards;
+
+/// A project made for documents that everyone in the organization can open, with these docs settings.
+/// Takes `key`, `name`, and anything the docs settings accept.
+pub(crate) async fn docs_project(
+    app: &laravel::prelude::Application,
+    owner: &app::models::User,
+    details: serde_json::Value,
+) -> serde_json::Value {
+    use laravel::testing::prelude::*;
+
+    let key = details["key"].as_str().expect("key").to_owned();
+    app.post("/projects")
+        .acting_as(owner)
+        .json(serde_json::json!({ "key": key, "name": details["name"], "blueprint_key": "documents" }))
+        .await
+        .assert_redirect();
+    let grants: Vec<_> = ["view_space", "create_edit_pages", "export_pages", "comment_pages"]
+        .into_iter()
+        .map(|permission| serde_json::json!({ "subject_type": "org_members", "subject_id": 0, "permission": permission }))
+        .collect();
+    app.put(format!("/docs/projects/{key}/permissions"))
+        .acting_as(owner)
+        .header("accept", "application/json")
+        .json(serde_json::json!({ "grants": grants }))
+        .await
+        .assert_ok();
+    app.patch(format!("/docs/projects/{key}"))
+        .acting_as(owner)
+        .header("accept", "application/json")
+        .json(details)
+        .await
+        .assert_ok()
+        .json()
+}

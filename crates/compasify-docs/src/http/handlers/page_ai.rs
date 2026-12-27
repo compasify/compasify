@@ -152,7 +152,10 @@ async fn resolve_scoped_org(
         if let Some(allowed) = allowed_projects
             && space.project_id.is_none_or(|pid| !allowed.contains(&pid))
         {
-            return Err(laravel::abort_with(403, "API token is not authorized for this space."));
+            return Err(laravel::abort_with(
+                403,
+                "API token is not authorized for this project.",
+            ));
         }
         return Ok(space.organization_id);
     }

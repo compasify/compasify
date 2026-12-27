@@ -637,7 +637,7 @@ pub async fn upsert_config(
         "git_sync.configured",
         Some("space_git_sync_config"),
         Some(config.id),
-        format!("Updated Git sync configuration for space {}", space.key),
+        format!("Updated Git sync configuration for {}", space.key),
         json!({
             "space_id": space.id,
             "provider": config.provider,
@@ -669,7 +669,7 @@ pub async fn delete_config(
         "git_sync.deleted",
         Some("space_git_sync_config"),
         Some(cfg_id),
-        format!("Removed Git sync configuration for space {}", space.key),
+        format!("Removed Git sync configuration for {}", space.key),
         json!({ "space_id": space.id, "config_id": cfg_id }),
     )
     .await?;
@@ -744,7 +744,7 @@ pub async fn pull_sync(
                 Some("space_git_sync_run"),
                 Some(run.id),
                 format!(
-                    "Inbound Git sync ({}) for space {}: {} created, {} updated",
+                    "Inbound Git sync ({}) for {}: {} created, {} updated",
                     run.status.as_str(),
                     space.key,
                     run.pages_created,
@@ -1380,7 +1380,7 @@ pub async fn push_sync(
                 Some("space_git_sync_run"),
                 Some(run.id),
                 format!(
-                    "Outbound Git sync ({}) for space {} (commit {:?})",
+                    "Outbound Git sync ({}) for {} (commit {:?})",
                     run.status.as_str(),
                     space.key,
                     run.commit_sha

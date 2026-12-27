@@ -132,7 +132,7 @@ rest_tools! {
     "docs_add_label" POST "docs/{page_id}/labels", "write:docs", Docs ON, "Add a label to a Docs page, creating it when needed", "page_id:id! name:text page_label_id:id color:text";
     "docs_remove_label" DELETE "docs/{page_id}/labels/{label_id}", "write:docs", Docs ON, "Remove a label from a Docs page", "page_id:id! label_id:id!";
     "docs_links" GET "docs/{page_id}/links", "read:docs", Docs ON, "List pages and issues linked with a Docs page", "page_id:id!";
-    "docs_move" POST "docs/{page_id}/move", "write:docs", Docs ON, "Move a Docs page under another page, or to another space or project", "page_id:id! parent_id:id before_page_id:id after_page_id:id project_id:id space_id:id space_key:text";
+    "docs_move" POST "docs/{page_id}/move", "write:docs", Docs ON, "Move a Docs page under another page, or to another project; project_key GENERAL takes it out of any project", "page_id:id! parent_id:id before_page_id:id after_page_id:id project_id:id project_key:text";
     "docs_duplicate" POST "docs/{page_id}/duplicate", "write:docs", Docs ON, "Copy a Docs page", "page_id:id!";
     "docs_edit_comment" PATCH "docs/{page_id}/comments/{comment_id}", "write:docs", Docs ON, "Replace the text of a comment on a Docs page", "page_id:id! comment_id:id! body>body_text:text!";
     "docs_delete_comment" DELETE "docs/{page_id}/comments/{comment_id}", "write:docs", Docs OFF, "Delete a comment on a Docs page", "page_id:id! comment_id:id!";
@@ -150,18 +150,20 @@ rest_tools! {
     "docs_delete" DELETE "docs/{page_id}", "write:docs", Docs OFF, "Move a Docs page to the trash", "page_id:id!";
     "docs_assets" GET "docs/{page_id}/assets", "read:docs", Docs OFF, "List files attached to a Docs page, without their contents", "page_id:id!";
     "docs_delete_asset" DELETE "docs/{page_id}/assets/{asset_id}", "write:docs", Docs OFF, "Delete a file attached to a Docs page", "page_id:id! asset_id:id!";
-    "docs_templates" GET "docs/templates", "read:docs", Docs OFF, "List Docs templates", "space:text";
+    "docs_templates" GET "docs/templates", "read:docs", Docs OFF, "List Docs templates", "project:text";
     "docs_template" GET "docs/templates/{template_id}", "read:docs", Docs OFF, "Read a Docs template", "template_id:id!";
-    "docs_create_template" POST "docs/templates", "write:docs", Docs OFF, "Create a Docs template from Markdown", "name:text! content_markdown:text! description:text category:text space_id:id project_id:id";
-    "docs_save_as_template" POST "docs/{page_id}/save-as-template", "write:docs", Docs OFF, "Save a Docs page as a template", "page_id:id! name:text description:text category:text space_id:id project_id:id";
+    "docs_create_template" POST "docs/templates", "write:docs", Docs OFF, "Create a Docs template from Markdown", "name:text! content_markdown:text! description:text category:text project_id:id";
+    "docs_save_as_template" POST "docs/{page_id}/save-as-template", "write:docs", Docs OFF, "Save a Docs page as a template", "page_id:id! name:text description:text category:text project_id:id";
     "docs_delete_template" DELETE "docs/templates/{template_id}", "write:docs", Docs OFF, "Delete a Docs template", "template_id:id!";
-    "docs_space" GET "docs/spaces/{space}", "read:docs", Docs ON, "Read a Docs space by its key", "space:key!";
-    "docs_create_space" POST "docs/spaces", "write:docs", Docs OFF, "Create a Docs space", "key:text! name:text! description:text icon_emoji:text create_home_page:bool";
-    "docs_update_space" PATCH "docs/spaces/{space}", "write:docs", Docs OFF, "Change a Docs space", "space:key! name:text description:text? icon_emoji:text? home_page_id:id?";
-    "docs_delete_space" DELETE "docs/spaces/{space}", "write:docs", Docs OFF, "Delete a Docs space", "space:key!";
+    "docs_project" GET "docs/projects/{project}", "read:docs", Docs ON, "Read the Docs settings of a project by its key, or of GENERAL", "project:key!";
+    "docs_update_project" PATCH "docs/projects/{project}", "write:docs", Docs OFF, "Change the Docs settings of a project", "project:key! description:text? icon_emoji:text? home_page_id:id?";
     // Designs
     "design_guide" GET "design/guide", "read:docs", Docs ON, "Learn how to make designs: posters, flyers, slides, social posts, cards, reports. Read this before the first design_create or design_edit", "";
-    "design_create" POST "design", "write:docs", Docs ON, "Make a design page of any paper size, filled in the same call through ops. width and height are in unit: A4 is 210 x 297 mm or 794 x 1123 px. Positions in ops are always pixels at 96 per inch. Read design_guide first", "title:text! project_id:id space_key:key parent_id:id width:number height:number unit:px|mm|cm|in ops:any";
+    "design_create" POST "design", "write:docs", Docs ON, "Make a design page of any paper size, filled in the same call through ops. width and height are in unit: A4 is 210 x 297 mm or 794 x 1123 px. Positions in ops are always pixels at 96 per inch. It belongs to no project unless project_id or project_key is given; issue_key also shows it on that issue. Read design_guide first", "title:text! project_id:id project_key:key issue_key:key width:number height:number unit:px|mm|cm|in ops:any";
+    "design_list" GET "designs", "read:docs", Docs ON, "Find designs by title. project is a project key or ID, or GENERAL for designs outside any project", "q:text project:text archived:bool";
+    "issue_designs" GET "issues/{issue_key}/designs", "read:issues read:docs", Docs ON, "List the designs shown on an issue", "issue_key:key!";
+    "issue_add_design" POST "issues/{issue_key}/designs", "write:issues", Docs ON, "Show an existing design on an issue", "issue_key:key! design_id:id!";
+    "issue_remove_design" DELETE "issues/{issue_key}/designs/{design_id}", "write:issues", Docs ON, "Take a design off an issue; the design itself stays", "issue_key:key! design_id:id!";
     "design_read" GET "docs/{page_id}/design", "read:docs", Docs ON, "Read a design as data. page picks pages by number, id or range, such as 2 or 1,3-5", "page_id:id! page:text";
     "design_edit" POST "docs/{page_id}/design", "write:docs", Docs ON, "Change a design with a list of operations that apply together or not at all. Everyone who has it open sees the change at once. Answers with the measured boxes and what still looks wrong", "page_id:id! ops:any!";
     "design_preview" GET "docs/{page_id}/design/preview", "read:docs", Docs ON, "Look at one page of a design as a picture. Do this after every larger change", "page_id:id! page:text width:int";
@@ -173,7 +175,7 @@ rest_tools! {
     "design_versions" GET "docs/{page_id}/design/versions", "read:docs", Docs OFF, "List earlier states of a design", "page_id:id!";
     "design_save_version" POST "docs/{page_id}/design/versions", "write:docs", Docs OFF, "Keep the current state of a design under a name", "page_id:id! name:text!";
     "design_restore_version" POST "docs/{page_id}/design/versions/{version_id}/restore", "write:docs", Docs OFF, "Bring back an earlier state of a design; the current one is kept as a version", "page_id:id! version_id:id!";
-    "docs_ask" POST "docs/ai/ask", "read:docs", Docs OFF, "Ask the workspace's own AI a question about visible Docs pages", "query:text! space_id:id project_id:id include_archived:bool";
+    "docs_ask" POST "docs/ai/ask", "read:docs", Docs OFF, "Ask the workspace's own AI a question about visible Docs pages", "query:text! project_id:id include_archived:bool";
     "docs_summarize" POST "docs/{page_id}/ai/summarize", "read:docs", Docs OFF, "Have the workspace's own AI summarize a Docs page", "page_id:id!";
 
     // Review and sharing
@@ -210,7 +212,7 @@ rest_tools! {
 
     // Projects and forms
     "project" GET "projects/{project_id}", "read:projects", Admin ON, "Read a project", "project_id:id!";
-    "create_project" POST "projects", "write:projects", Admin OFF, "Create a project", "key:text! name:text! description:text template:scrum|kanban lead_id:id default_assignee:unassigned|project_lead";
+    "create_project" POST "projects", "write:projects", Admin OFF, "Create a project. kind designs or documents makes one without boards or sprints, for design work or writing only", "key:text! name:text! description:text kind:software|designs|documents template:scrum|kanban lead_id:id default_assignee:unassigned|project_lead";
     "update_project" PATCH "projects/{project_id}", "write:projects", Admin OFF, "Change a project's name, description or lead", "project_id:id! name:text description:text? lead_id:id? default_assignee:unassigned|project_lead";
     "delete_project" DELETE "projects/{project_id}", "write:projects", Admin OFF, "Delete a project", "project_id:id!";
     "update_memory" PATCH "projects/{project_id}/memories/{memory_id}", "write:projects", Admin ON, "Change the text of a project memory entry; it returns to pending until someone approves it", "project_id:id! memory_id:id! content:text! expected_version:int";
