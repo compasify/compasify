@@ -10,17 +10,19 @@ use serde_json::{Value, json};
 use crate::models::{
     Page, PageContentType, PageDatabase, PageDatabaseEntry, PageDatabasePolicy, PageVersion, PageVersionReason, User,
 };
+use crate::services::docs_designs;
 
 pub fn keeps_content_elsewhere(content_type: PageContentType) -> bool {
     matches!(
         content_type,
-        PageContentType::Whiteboard | PageContentType::Database | PageContentType::SmartLink
+        PageContentType::Whiteboard | PageContentType::Database | PageContentType::SmartLink | PageContentType::Design
     )
 }
 
 pub async fn reviewed_document(page: &Page) -> laravel::Result<Value> {
     Ok(match page.content_type {
         PageContentType::Whiteboard => whiteboard(page),
+        PageContentType::Design => design(page).await?,
         PageContentType::SmartLink => smart_link(page),
         PageContentType::Database => database(page).await?,
         PageContentType::Page | PageContentType::BlogPost | PageContentType::Folder => page.content_json.clone(),
@@ -118,6 +120,29 @@ fn whiteboard(page: &Page) -> Value {
         })
         .collect();
     document(content)
+}
+
+/// The texts of every page. The version number changes with every edit, so a moved picture or another
+/// color counts as a change as well.
+async fn design(page: &Page) -> laravel::Result<Value> {
+    let (design, version) = docs_designs::document(page).await?;
+    let mut content = vec![paragraph(&format!("Design version {version}"))];
+    for (index, sheet) in design.pages.iter().enumerate() {
+        let title = match sheet.name.as_str() {
+            "" => format!("Page {}", index + 1),
+            name => format!("Page {}: {name}", index + 1),
+        };
+        content.push(json!({ "type": "heading", "attrs": { "level": 2 }, "content": [text(&title)] }));
+        content.extend(
+            sheet
+                .elements
+                .iter()
+                .map(compasify_design::Element::plain_text)
+                .filter(|text| !text.is_empty())
+                .map(|text| paragraph(&text)),
+        );
+    }
+    Ok(document(content))
 }
 
 fn smart_link(page: &Page) -> Value {

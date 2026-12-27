@@ -28,6 +28,10 @@ use crate::services::{docs_diff, tiptap};
 const MAX_CHUNK_CHARS: usize = 1500;
 const CHUNK_OVERLAP_CHARS: usize = 150;
 const AI_HTTP_TIMEOUT_SECS: u64 = 30;
+const AI_MAX_TOKENS: u32 = 4096;
+/// A whole design is a long answer.
+const AI_LONG_TIMEOUT_SECS: u64 = 180;
+const AI_LONG_MAX_TOKENS: u32 = 16_000;
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const RRF_K: f64 = 60.0;
 const VERIFIED_BOOST_MULTIPLIER: f64 = 1.35;
@@ -577,6 +581,8 @@ struct ResolvedAiEndpoint {
     api_key: Option<String>,
     allow_local_endpoint: bool,
     ssrf_allowlist: Vec<String>,
+    timeout_secs: u64,
+    max_tokens: u32,
 }
 
 impl ResolvedAiEndpoint {
@@ -589,6 +595,8 @@ impl ResolvedAiEndpoint {
             api_key: decrypt_api_key(config)?,
             allow_local_endpoint: config.allow_local_endpoint,
             ssrf_allowlist: config.ssrf_allowlist.0.clone(),
+            timeout_secs: AI_HTTP_TIMEOUT_SECS,
+            max_tokens: AI_MAX_TOKENS,
         })
     }
 
@@ -741,6 +749,8 @@ async fn resolve_probe_endpoint(
         api_key,
         allow_local_endpoint: merged.allow_local_endpoint,
         ssrf_allowlist: merged.ssrf_allowlist,
+        timeout_secs: AI_HTTP_TIMEOUT_SECS,
+        max_tokens: AI_MAX_TOKENS,
     }))
 }
 
@@ -937,7 +947,7 @@ async fn send_provider_json(
         &SelfHostedTlsConfig {
             custom_ca_pem: None,
             allow_insecure_tls: false,
-            timeout_secs: AI_HTTP_TIMEOUT_SECS,
+            timeout_secs: config.timeout_secs,
         },
         Some(&target),
     )
@@ -958,7 +968,7 @@ async fn send_provider_json(
         req = req.header(name, val);
     }
 
-    let resp = tokio::time::timeout(Duration::from_secs(AI_HTTP_TIMEOUT_SECS), req.send())
+    let resp = tokio::time::timeout(Duration::from_secs(config.timeout_secs), req.send())
         .await
         .map_err(|_| "AI provider request timed out.".to_owned())?
         .map_err(|err| format!("AI provider request failed: {err}"))?;
@@ -1157,6 +1167,19 @@ pub async fn chat_complete_with_image(
     chat_complete_endpoint(&resolved, system_prompt, user_prompt, image).await
 }
 
+/// For answers that are far longer than a few paragraphs.
+pub async fn chat_complete_long(
+    config: &AiProviderConfig,
+    system_prompt: &str,
+    user_prompt: &str,
+    image: Option<PromptImage<'_>>,
+) -> Result<String, String> {
+    let mut resolved = ResolvedAiEndpoint::from_saved(config).map_err(|err| err.to_string())?;
+    resolved.timeout_secs = AI_LONG_TIMEOUT_SECS;
+    resolved.max_tokens = AI_LONG_MAX_TOKENS;
+    chat_complete_endpoint(&resolved, system_prompt, user_prompt, image).await
+}
+
 async fn chat_complete_endpoint(
     config: &ResolvedAiEndpoint,
     system_prompt: &str,
@@ -1185,7 +1208,7 @@ async fn chat_complete_endpoint(
             // Recent Claude models refuse requests that set a temperature.
             let payload = json!({
                 "model": model,
-                "max_tokens": 4096,
+                "max_tokens": config.max_tokens,
                 "system": system_prompt,
                 "messages": [
                     { "role": "user", "content": content }

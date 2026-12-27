@@ -262,7 +262,17 @@ pub async fn org_used_storage_bytes(organization_id: u64) -> laravel::Result<u64
     .unwrap_or(0)
     .max(0) as u64;
 
-    Ok(attachment_bytes.saturating_add(asset_bytes))
+    let brand_bytes = db::query!(
+        "SELECT COALESCE(SUM(size_bytes), 0)::bigint
+         FROM design_brand_files
+         WHERE organization_id = {oid}"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0)
+    .max(0) as u64;
+
+    Ok(attachment_bytes.saturating_add(asset_bytes).saturating_add(brand_bytes))
 }
 
 pub async fn org_storage_summary(organization_id: u64) -> laravel::Result<OrgStorageSummary> {

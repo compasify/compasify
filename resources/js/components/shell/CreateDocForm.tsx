@@ -1,5 +1,5 @@
 import { router, usePage } from '@inertiajs/react';
-import { Database, Folder, Newspaper, PenTool } from 'lucide-react';
+import { Brush, Database, Folder, Newspaper, PenTool } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,6 +18,7 @@ const PAGE_KINDS = [
     { value: 'blog_post', icon: Newspaper, label: 'globalCreate.doc.blog' },
     { value: 'database', icon: Database, label: 'globalCreate.doc.database' },
     { value: 'folder', icon: Folder, label: 'globalCreate.doc.folder' },
+    { value: 'design', icon: Brush, label: 'globalCreate.doc.design' },
     { value: 'whiteboard', icon: PenTool, label: 'globalCreate.doc.whiteboard' },
 ] as const;
 

@@ -24,6 +24,8 @@ members = [
     "crates/compasify-format",
     "crates/compasify-sched",
     "crates/compasify-wasm",
+    "crates/compasify-design",
+    "crates/compasify-design-wasm",
     "crates/compasify-mcp",
     "crates/compasify-agent-runtime",
     "crates/compasify-core",
@@ -123,6 +125,22 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Drawing a page takes seconds without this.
+[profile.dev.package.compasify-design]
+opt-level = 2
+[profile.dev.package.resvg]
+opt-level = 2
+[profile.dev.package.usvg]
+opt-level = 2
+[profile.dev.package.tiny-skia]
+opt-level = 2
+[profile.dev.package.tiny-skia-path]
+opt-level = 2
+[profile.dev.package.ttf-parser]
+opt-level = 2
+[profile.dev.package.rustybuzz]
+opt-level = 2
 
 [patch.crates-io]
 compasify-app-sdk = { path = "crates/compasify-app-sdk" }

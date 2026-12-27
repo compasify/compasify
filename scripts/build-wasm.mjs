@@ -4,7 +4,8 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writ
 
 const target = 'wasm32-unknown-unknown';
 const cache = 'target-tests';
-const selection = ['--locked', '-p', 'compasify-wasm', '--target', target];
+const packages = ['compasify-wasm', 'compasify-design-wasm'];
+const selection = ['--locked', ...packages.flatMap((name) => ['-p', name]), '--target', target];
 const stdio = 'inherit';
 
 // Match the direct dependency even if another workspace member uses a different version.
@@ -17,7 +18,7 @@ const tree = execFileSync(
 );
 const version = /^wasm-bindgen v(\d+\.\d+\.\d+)\b/m.exec(tree)?.[1];
 if (!version) {
-    throw new Error('Cannot determine the locked wasm-bindgen version for compasify-wasm.');
+    throw new Error('Cannot determine the locked wasm-bindgen version for the browser packages.');
 }
 
 execFileSync('cargo', ['build', ...selection, '--lib', '--release', '--target-dir', cache], { stdio });
@@ -54,17 +55,18 @@ if (!matchesVersion()) {
     }
 }
 
-// Publish the glue and its relative binary as one immutable revision after Vite cleans public/build.
+// Publish the glue and its relative binaries as one immutable revision after Vite cleans public/build.
 const output = 'public/build/wasm';
 const staging = mkdtempSync(`${cache}/compasify-wasm-`);
 try {
-    execFileSync(cli, ['--target', 'web', '--out-dir', staging, `${cache}/${target}/release/compasify_wasm.wasm`], {
-        stdio,
-    });
-    const hash = createHash('sha256')
-        .update(readFileSync(`${staging}/compasify_wasm.js`))
-        .update(readFileSync(`${staging}/compasify_wasm_bg.wasm`))
-        .digest('hex');
+    const content = createHash('sha256');
+    for (const name of packages.map((name) => name.replaceAll('-', '_'))) {
+        execFileSync(cli, ['--target', 'web', '--out-dir', staging, `${cache}/${target}/release/${name}.wasm`], {
+            stdio,
+        });
+        content.update(readFileSync(`${staging}/${name}.js`)).update(readFileSync(`${staging}/${name}_bg.wasm`));
+    }
+    const hash = content.digest('hex');
     cpSync(staging, `${output}/${hash}`, { recursive: true });
 
     writeFileSync(`${output}/manifest.json.tmp`, JSON.stringify({ hash }));

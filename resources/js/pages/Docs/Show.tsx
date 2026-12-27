@@ -107,6 +107,7 @@ import {
 } from '@/types/docs';
 import { shortcutLabel } from '@/lib/utils';
 
+const DocsDesign = lazy(() => import('@/components/docs/DocsDesign').then((m) => ({ default: m.DocsDesign })));
 const MarkdownSourceEditor = lazy(() => import('@/components/editor/MarkdownSourceEditor'));
 const DocsAiAssistantDrawer = lazy(() =>
     import('@/components/docs/DocsAiAssistantDrawer').then((m) => ({ default: m.DocsAiAssistantDrawer })),
@@ -204,7 +205,9 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [watchBusy, setWatchBusy] = useState(false);
     const [orgLabels, setOrgLabels] = useState(docs.orgLabels);
 
-    const [paneTab, setPaneTabState] = useState<PaneTab>(docs.page.content_type === 'whiteboard' ? 'info' : 'outline');
+    const [paneTab, setPaneTabState] = useState<PaneTab>(
+        docs.page.content_type === 'whiteboard' || docs.page.content_type === 'design' ? 'info' : 'outline',
+    );
     const [paneOpen, setPaneOpen] = useState(Boolean(docs.page.view_props?.show_outline));
     const [commentsOpen, setCommentsOpen] = useState(false);
     const [pendingAnchor, setPendingAnchor] = useState<PendingAnchor | null>(null);
@@ -1722,6 +1725,8 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const pendingPublish = approval?.publish && !approval.publish.published_at ? approval.publish : null;
     const databaseId = typeof page.properties?.database_id === 'number' ? page.properties.database_id : null;
     const isWhiteboard = contentType === 'whiteboard';
+    /** The content takes the whole page and scrolls by itself. */
+    const fillsPage = isWhiteboard || contentType === 'design';
     const smartLinkUrl = typeof page.properties?.external_url === 'string' ? page.properties.external_url : '';
 
     // A whiteboard fills the page, so the header floats on it.
@@ -1766,13 +1771,13 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 setNamedVersionForm({ name: '', note: '', notifyWatchers: true });
                 setNamedVersionOpen(true);
             }}
-            collabStatus={collabStatus}
+            collabStatus={contentType === 'design' ? undefined : collabStatus}
             editorMode={editorMode}
             pendingSuggestionsCount={suggestions.length}
             changeRequestCount={changeRequestCount}
             isGuest={isGuest}
             floating={isWhiteboard}
-            onTitleChange={isWhiteboard && effectiveEditable ? handleTitleChange : undefined}
+            onTitleChange={fillsPage && effectiveEditable ? handleTitleChange : undefined}
             onOpenComments={() => setCommentsOpen(true)}
             onMove={() => setMoveOpen(true)}
             onDuplicate={() => {
@@ -1845,11 +1850,11 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                         )}
 
                         <div
-                            className={`min-h-0 flex-1 overflow-y-auto scrollbar-thin max-sm:has-[[data-testid=doc-editor-toolbar]]:pb-14 ${isWhiteboard ? 'flex flex-col' : ''}`}
+                            className={`min-h-0 flex-1 overflow-y-auto scrollbar-thin max-sm:has-[[data-testid=doc-editor-toolbar]]:pb-14 ${fillsPage ? 'flex flex-col' : ''}`}
                         >
                             <div
                                 className={
-                                    isWhiteboard ? 'space-y-2 px-3 py-2 empty:hidden' : `${contentWidth} space-y-2 pt-2`
+                                    fillsPage ? 'space-y-2 px-3 py-2 empty:hidden' : `${contentWidth} space-y-2 pt-2`
                                 }
                                 data-print-hidden
                             >
@@ -2161,7 +2166,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                 )}
                             </div>
 
-                            {!isWhiteboard && (
+                            {!fillsPage && (
                                 <PageBannerTitle
                                     pageId={page.id}
                                     title={title}
@@ -2240,7 +2245,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             )}
 
                             <div
-                                className={`${isWhiteboard ? 'flex min-h-[420px] w-full flex-1 flex-col' : `${contentWidth} pb-24`} ${
+                                className={`${fillsPage ? 'flex min-h-[420px] w-full flex-1 flex-col' : `${contentWidth} pb-24`} ${
                                     compactDensity
                                         ? 'text-[13.5px] leading-snug [&_.doc-prose]:text-[13.5px] [&_.doc-prose]:leading-relaxed'
                                         : ''
@@ -2315,6 +2320,17 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                             </p>
                                         )}
                                     </div>
+                                ) : contentType === 'design' ? (
+                                    <Suspense fallback={<Skeleton className="min-h-0 w-full flex-1 rounded-none" />}>
+                                        <DocsDesign
+                                            key={page.id}
+                                            pageId={page.id}
+                                            editable={effectiveCanEdit}
+                                            canExport={permissions.canExport !== false}
+                                            aiEnabled={!isGuest && docs.aiEnabled === true}
+                                            onStatusChange={setSyncStatus}
+                                        />
+                                    </Suspense>
                                 ) : isWhiteboard ? (
                                     <DocsWhiteboard
                                         key={page.id}
@@ -2469,7 +2485,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                 )}
                             </div>
                         </div>
-                        {!focusMode && !isWhiteboard && (
+                        {!focusMode && !fillsPage && (
                             <PageFloatingControls
                                 paneOpen={paneOpen}
                                 paneTab={paneTab}

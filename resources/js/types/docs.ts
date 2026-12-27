@@ -12,7 +12,7 @@ import type { Project } from './org';
 export type PageScope = 'workspace' | 'project';
 export type PageAccess = 'public' | 'private';
 export type PageSpaceKind = 'workspace' | 'project' | 'team' | 'personal';
-export type PageContentType = 'page' | 'blog_post' | 'folder' | 'database' | 'smart_link' | 'whiteboard';
+export type PageContentType = 'page' | 'blog_post' | 'folder' | 'database' | 'smart_link' | 'whiteboard' | 'design';
 export type PageApprovalStatus = 'draft' | 'in_review' | 'approved' | 'changes_requested';
 export type PageVerificationStatus = 'unverified' | 'verified' | 'needs_review';
 export type TipTapDoc = Record<string, unknown>;
@@ -611,6 +611,8 @@ export interface PublicDocsShowPayload {
         space_key?: string | null;
         root_page_id: number;
     } | null;
+    /** The pages of a design; empty while its changes wait for approval. */
+    design?: { number: number; width: number; height: number; text: string; url: string }[] | null;
     subpagesTree?: PublicSubpageTreeItem[];
     headings?: DocHeading[];
 }

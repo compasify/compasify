@@ -20,6 +20,7 @@ import {
     ChevronDown,
     ChevronRight,
     CopyPlus,
+    Brush,
     Database,
     ExternalLink,
     EyeOff,
@@ -91,6 +92,7 @@ function canHaveChildren(node: PageTreeItem): boolean {
     return (
         node.content_type !== 'database' &&
         node.content_type !== 'whiteboard' &&
+        node.content_type !== 'design' &&
         node.content_type !== 'smart_link' &&
         node.content_type !== 'blog_post'
     );
@@ -316,6 +318,12 @@ function TreeRow({
                                     >
                                         <Database className="h-3.5 w-3.5" />
                                         <DataTableMenuLabel />
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onSelect={() => onCreateChild(node.id, { contentType: 'design' })}
+                                    >
+                                        <Brush className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.design')}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                         onSelect={() => onCreateChild(node.id, { contentType: 'whiteboard' })}
@@ -1075,6 +1083,10 @@ export function PageTreeSidebar({
                                     >
                                         <Database className="h-3.5 w-3.5" />
                                         <DataTableMenuLabel />
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'design' })}>
+                                        <Brush className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.design')}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                         onSelect={() => onCreatePage(null, { contentType: 'whiteboard' })}

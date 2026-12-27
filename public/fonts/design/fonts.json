@@ -1,0 +1,497 @@
+[
+ {
+  "family": "Inter",
+  "category": "sans",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "inter-400.ttf"
+   },
+   {
+    "weight": 500,
+    "italic": false,
+    "file": "inter-500.ttf"
+   },
+   {
+    "weight": 600,
+    "italic": false,
+    "file": "inter-600.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "inter-700.ttf"
+   },
+   {
+    "weight": 800,
+    "italic": false,
+    "file": "inter-800.ttf"
+   },
+   {
+    "weight": 400,
+    "italic": true,
+    "file": "inter-400-italic.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Be Vietnam Pro",
+  "category": "sans",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "be-vietnam-pro-400.ttf"
+   },
+   {
+    "weight": 500,
+    "italic": false,
+    "file": "be-vietnam-pro-500.ttf"
+   },
+   {
+    "weight": 600,
+    "italic": false,
+    "file": "be-vietnam-pro-600.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "be-vietnam-pro-700.ttf"
+   },
+   {
+    "weight": 900,
+    "italic": false,
+    "file": "be-vietnam-pro-900.ttf"
+   },
+   {
+    "weight": 400,
+    "italic": true,
+    "file": "be-vietnam-pro-400-italic.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Montserrat",
+  "category": "sans",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "montserrat-400.ttf"
+   },
+   {
+    "weight": 600,
+    "italic": false,
+    "file": "montserrat-600.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "montserrat-700.ttf"
+   },
+   {
+    "weight": 900,
+    "italic": false,
+    "file": "montserrat-900.ttf"
+   },
+   {
+    "weight": 400,
+    "italic": true,
+    "file": "montserrat-400-italic.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Roboto",
+  "category": "sans",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "roboto-400.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "roboto-700.ttf"
+   },
+   {
+    "weight": 400,
+    "italic": true,
+    "file": "roboto-400-italic.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Open Sans",
+  "category": "sans",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "open-sans-400.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "open-sans-700.ttf"
+   },
+   {
+    "weight": 400,
+    "italic": true,
+    "file": "open-sans-400-italic.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Nunito",
+  "category": "sans",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "nunito-400.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "nunito-700.ttf"
+   },
+   {
+    "weight": 900,
+    "italic": false,
+    "file": "nunito-900.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Quicksand",
+  "category": "sans",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "quicksand-400.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "quicksand-700.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Raleway",
+  "category": "sans",
+  "files": [
+   {
+    "weight": 300,
+    "italic": false,
+    "file": "raleway-300.ttf"
+   },
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "raleway-400.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "raleway-700.ttf"
+   },
+   {
+    "weight": 900,
+    "italic": false,
+    "file": "raleway-900.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Lexend",
+  "category": "sans",
+  "files": [
+   {
+    "weight": 300,
+    "italic": false,
+    "file": "lexend-300.ttf"
+   },
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "lexend-400.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "lexend-700.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Oswald",
+  "category": "sans",
+  "files": [
+   {
+    "weight": 300,
+    "italic": false,
+    "file": "oswald-300.ttf"
+   },
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "oswald-400.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "oswald-700.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Barlow Condensed",
+  "category": "sans",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "barlow-condensed-400.ttf"
+   },
+   {
+    "weight": 600,
+    "italic": false,
+    "file": "barlow-condensed-600.ttf"
+   },
+   {
+    "weight": 800,
+    "italic": false,
+    "file": "barlow-condensed-800.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Space Grotesk",
+  "category": "sans",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "space-grotesk-400.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "space-grotesk-700.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Josefin Sans",
+  "category": "sans",
+  "files": [
+   {
+    "weight": 300,
+    "italic": false,
+    "file": "josefin-sans-300.ttf"
+   },
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "josefin-sans-400.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "josefin-sans-700.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Playfair Display",
+  "category": "serif",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "playfair-display-400.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "playfair-display-700.ttf"
+   },
+   {
+    "weight": 900,
+    "italic": false,
+    "file": "playfair-display-900.ttf"
+   },
+   {
+    "weight": 400,
+    "italic": true,
+    "file": "playfair-display-400-italic.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Lora",
+  "category": "serif",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "lora-400.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "lora-700.ttf"
+   },
+   {
+    "weight": 400,
+    "italic": true,
+    "file": "lora-400-italic.ttf"
+   }
+  ]
+ },
+ {
+  "family": "EB Garamond",
+  "category": "serif",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "eb-garamond-400.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "eb-garamond-700.ttf"
+   },
+   {
+    "weight": 400,
+    "italic": true,
+    "file": "eb-garamond-400-italic.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Cormorant Garamond",
+  "category": "serif",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "cormorant-garamond-400.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "cormorant-garamond-700.ttf"
+   },
+   {
+    "weight": 400,
+    "italic": true,
+    "file": "cormorant-garamond-400-italic.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Anton",
+  "category": "display",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "anton-400.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Alfa Slab One",
+  "category": "display",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "alfa-slab-one-400.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Bungee",
+  "category": "display",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "bungee-400.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Lobster",
+  "category": "display",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "lobster-400.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Pacifico",
+  "category": "display",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "pacifico-400.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Dancing Script",
+  "category": "handwriting",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "dancing-script-400.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "dancing-script-700.ttf"
+   }
+  ]
+ },
+ {
+  "family": "Patrick Hand",
+  "category": "handwriting",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "patrick-hand-400.ttf"
+   }
+  ]
+ },
+ {
+  "family": "JetBrains Mono",
+  "category": "mono",
+  "files": [
+   {
+    "weight": 400,
+    "italic": false,
+    "file": "jetbrains-mono-400.ttf"
+   },
+   {
+    "weight": 700,
+    "italic": false,
+    "file": "jetbrains-mono-700.ttf"
+   }
+  ]
+ }
+]

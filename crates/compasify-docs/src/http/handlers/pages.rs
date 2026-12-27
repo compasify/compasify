@@ -517,8 +517,9 @@ async fn create_from_input(
         "database" => PageContentType::Database,
         "smart_link" => PageContentType::SmartLink,
         "whiteboard" => PageContentType::Whiteboard,
+        "design" => PageContentType::Design,
         _ => {
-            invalid!(content_type => "Content type must be page, blog_post, folder, database, smart_link, or whiteboard.")
+            invalid!(content_type => "Content type must be page, blog_post, folder, database, smart_link, whiteboard, or design.")
         }
     };
     let clean_external_url = if content_type == PageContentType::SmartLink {
@@ -538,6 +539,7 @@ async fn create_from_input(
             PageContentType::Folder => Some("Untitled folder".to_owned()),
             PageContentType::Database => Some("Untitled database".to_owned()),
             PageContentType::Whiteboard => Some("Untitled whiteboard".to_owned()),
+            PageContentType::Design => Some("Untitled design".to_owned()),
             PageContentType::SmartLink => Some(
                 clean_external_url
                     .as_deref()

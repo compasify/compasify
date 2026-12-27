@@ -97,3 +97,21 @@ assert.equal(preview.changes[0].task, 7);
 assert.equal(preview.changes[0].before.start, start);
 assert.equal(preview.changes[0].after.start, monday);
 assert.equal(preview.schedule.tasks[7].finish, '2026-10-26T17:00');
+
+const design = await import(new URL(`${hash}/compasify_design_wasm.js`, base).href);
+design.initSync({ module: readFileSync(new URL(`${hash}/compasify_design_wasm_bg.wasm`, base)) });
+const designer = new design.Designer();
+const font = new URL('../public/fonts/design/', import.meta.url);
+const inter = JSON.parse(readFileSync(new URL('fonts.json', font), 'utf8')).find(({ family }) => family === 'Inter');
+designer.add_font('Inter', 400, false, readFileSync(new URL(inter.files[0].file, font)));
+const empty = JSON.stringify({ width: 800, height: 600, pages: [{ id: 'p1', elements: [] }] });
+const added = designer.apply(
+    empty,
+    JSON.stringify([{ op: 'add', page: 'p1', elements: [{ type: 'text', text: 'Xin chào' }] }]),
+    'x',
+);
+const [text] = JSON.parse(added).pages[0].elements;
+assert.equal(text.id, 'x1');
+assert.ok(text.w > 50 && text.h > 20);
+assert.match(designer.element(JSON.stringify(text), 'x', '', true), /<path/);
+assert.equal(JSON.parse(design.difference(added, empty))[0].op, 'remove');

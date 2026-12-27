@@ -183,7 +183,7 @@ pub(crate) fn is_enabled() -> bool {
     env_flag("COMPASIFY_MCP_HTTP_ENABLED")
 }
 
-pub(crate) const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone)]
 struct Envelope {
@@ -408,15 +408,11 @@ pub(crate) async fn handle(Authenticated(user): Authenticated<User>, request: Re
                     return Ok(response);
                 }
                 let arguments = envelope.params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-                let (failed, text) = match call_as_person(request.bearer_token().or_abort(401)?, name, arguments).await
-                {
-                    Ok(data) => (false, data.to_string()),
-                    Err(message) => (true, message),
-                };
+                let result = call_as_person(request.bearer_token().or_abort(401)?, name, arguments).await;
                 return Ok(Json(json!({
                     "jsonrpc": "2.0",
                     "id": id,
-                    "result": { "isError": failed, "content": [{ "type": "text", "text": text }] }
+                    "result": { "isError": result.is_err(), "content": compasify_mcp::tool_content(result) }
                 }))
                 .into_response()
                 .with_header("cache-control", "private, no-store"));

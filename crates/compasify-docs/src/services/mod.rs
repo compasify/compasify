@@ -8,6 +8,8 @@ pub mod docs_asset_text;
 pub mod docs_change_requests;
 pub mod docs_collab;
 pub mod docs_cql;
+pub mod docs_design_assist;
+pub mod docs_designs;
 pub mod docs_freshness;
 pub mod docs_git_sync;
 pub mod docs_governance;

@@ -45,6 +45,7 @@ pub enum PageContentType {
     Database,
     SmartLink,
     Whiteboard,
+    Design,
 }
 
 impl PageContentType {
@@ -56,6 +57,7 @@ impl PageContentType {
             Self::Database => "database",
             Self::SmartLink => "smart_link",
             Self::Whiteboard => "whiteboard",
+            Self::Design => "design",
         }
     }
 

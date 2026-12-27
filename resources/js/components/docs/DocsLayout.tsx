@@ -137,7 +137,10 @@ export function DocsLayout({
                     <ChevronRight className="h-4 w-4" />
                 </button>
             )}
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <div
+                className="group/docs flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                data-tree-hidden={treeHidden || undefined}
+            >
                 <AiEnabledContext.Provider value={aiEnabled}>{children}</AiEnabledContext.Provider>
             </div>
         </div>

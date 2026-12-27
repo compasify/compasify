@@ -159,6 +159,20 @@ rest_tools! {
     "docs_create_space" POST "docs/spaces", "write:docs", Docs OFF, "Create a Docs space", "key:text! name:text! description:text icon_emoji:text create_home_page:bool";
     "docs_update_space" PATCH "docs/spaces/{space}", "write:docs", Docs OFF, "Change a Docs space", "space:key! name:text description:text? icon_emoji:text? home_page_id:id?";
     "docs_delete_space" DELETE "docs/spaces/{space}", "write:docs", Docs OFF, "Delete a Docs space", "space:key!";
+    // Designs
+    "design_guide" GET "design/guide", "read:docs", Docs ON, "Learn how to make designs: posters, flyers, slides, social posts, cards, reports. Read this before the first design_create or design_edit", "";
+    "design_create" POST "design", "write:docs", Docs ON, "Make a design page of any paper size, filled in the same call through ops. width and height are in unit: A4 is 210 x 297 mm or 794 x 1123 px. Positions in ops are always pixels at 96 per inch. Read design_guide first", "title:text! project_id:id space_key:key parent_id:id width:number height:number unit:px|mm|cm|in ops:any";
+    "design_read" GET "docs/{page_id}/design", "read:docs", Docs ON, "Read a design as data. page picks pages by number, id or range, such as 2 or 1,3-5", "page_id:id! page:text";
+    "design_edit" POST "docs/{page_id}/design", "write:docs", Docs ON, "Change a design with a list of operations that apply together or not at all. Everyone who has it open sees the change at once. Answers with the measured boxes and what still looks wrong", "page_id:id! ops:any!";
+    "design_preview" GET "docs/{page_id}/design/preview", "read:docs", Docs ON, "Look at one page of a design as a picture. Do this after every larger change", "page_id:id! page:text width:int";
+    "design_check" GET "docs/{page_id}/design/check", "read:docs", Docs ON, "List problems of a design: texts that overlap, run off the page or are hard to read, empty frames, missing fonts", "page_id:id!";
+    "design_icons" GET "design/icons", "read:docs", Docs ON, "Search icons in English to use in a design as {type:svg, icon:name}", "q:text! style:line|solid|duotone limit:int";
+    "design_photos" GET "design/photos", "read:docs", Docs ON, "Search free photos in English to use in a design as {type:image, url:...}", "q:text! page:int shape:tall|wide|square";
+    "design_add_image" POST "docs/{page_id}/design/images", "write:docs", Docs ON, "Add a picture to a design page from a public address, from base64 data or from a logo of the brand kit; use the src it answers with", "page_id:id! url:text data:file logo_id:id name:text";
+    "design_brand" GET "design/brand", "read:docs", Docs ON, "Read the colors, fonts, logos and guidance the organization uses in its designs", "";
+    "design_versions" GET "docs/{page_id}/design/versions", "read:docs", Docs OFF, "List earlier states of a design", "page_id:id!";
+    "design_save_version" POST "docs/{page_id}/design/versions", "write:docs", Docs OFF, "Keep the current state of a design under a name", "page_id:id! name:text!";
+    "design_restore_version" POST "docs/{page_id}/design/versions/{version_id}/restore", "write:docs", Docs OFF, "Bring back an earlier state of a design; the current one is kept as a version", "page_id:id! version_id:id!";
     "docs_ask" POST "docs/ai/ask", "read:docs", Docs OFF, "Ask the workspace's own AI a question about visible Docs pages", "query:text! space_id:id project_id:id include_archived:bool";
     "docs_summarize" POST "docs/{page_id}/ai/summarize", "read:docs", Docs OFF, "Have the workspace's own AI summarize a Docs page", "page_id:id!";
 
@@ -273,6 +287,7 @@ fn schema(field: &Field) -> Value {
         "bool" => json!({"type":"boolean"}),
         "key" => json!({"type":"string","minLength":1,"maxLength":64}),
         "text" => json!({"type":"string","minLength":1,"maxLength":65536}),
+        "file" => json!({"type":"string","minLength":1,"maxLength":1_000_000,"description":"Base64"}),
         "markdown" => json!({"type":"string","minLength":1,"maxLength":65536,"description":"Markdown"}),
         "date" => json!({"type":"string","minLength":10,"maxLength":10,"description":"YYYY-MM-DD"}),
         "time" => {

@@ -1,0 +1,22 @@
+[package]
+name = "compasify-design"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "The document, layout and rendering engine of design pages, shared by the server and the browser"
+
+[features]
+# PNG, JPEG and PDF files. The browser build leaves them out.
+export = ["dep:jpeg-encoder", "dep:krilla", "dep:krilla-svg", "dep:resvg"]
+
+[dependencies]
+jpeg-encoder = { version = "0.7", optional = true }
+krilla = { version = "0.8.2", optional = true }
+krilla-svg = { version = "0.8.1", default-features = false, optional = true }
+qrcodegen = "1.8"
+quick-xml = "0.42"
+resvg = { version = "0.47", default-features = false, features = ["raster-images"], optional = true }
+rustybuzz = "0.20"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

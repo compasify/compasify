@@ -1630,3 +1630,68 @@ async fn a_personal_key_reads_project_memory_and_proposes_entries_for_review(app
     server.abort();
     Ok(())
 }
+
+#[cfg(feature = "agent-runtime")]
+#[laravel::test(app = listening_app)]
+async fn an_assistant_designs_looks_and_corrects_over_mcp(app: Application) -> laravel::Result<()> {
+    let _env = EnvRestore::set(&[
+        ("COMPASIFY_MCP_HTTP_ENABLED", "1"),
+        ("COMPASIFY_MCP_LOOPBACK_HTTP", "1"),
+        ("COMPASIFY_MCP_ALLOWED_ORIGINS", "https://allowed.example"),
+    ])
+    .await;
+    let f = setup_fixture(&app).await?;
+    let server = tokio::spawn(app.clone().serve(("127.0.0.1", *RELAY_PORT)));
+    for _ in 0..100 {
+        if tokio::net::TcpStream::connect(("127.0.0.1", *RELAY_PORT)).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let call = async |name: &str, arguments: Value| mcp_call(&app, &f.owner_token, 1, name, arguments).await;
+
+    let guide = mcp_result_json(&call("design_guide", json!({})).await);
+    assert!(guide["guide"].as_str().unwrap().contains("\"op\""), "{guide}");
+
+    let made = mcp_result_json(
+        &call(
+            "design_create",
+            json!({
+                "project_id": f.project.id, "title": "Ngày hội việc làm", "width": 210, "height": 297, "unit": "mm",
+                "ops": [
+                    { "op": "add", "page": 1, "elements": [
+                        { "id": "title", "type": "text", "text": "Ngày hội việc làm", "x": 60, "y": 80, "w": 670, "size": 72, "weight": 800 },
+                        { "id": "pale", "type": "text", "text": "Khó đọc", "x": 60, "y": 400, "color": "#f0f0f0" }
+                    ] }
+                ]
+            }),
+        )
+        .await,
+    );
+    let page_id = &made["page_id"];
+    // 210 x 297 mm is a page of 794 x 1123 pixels, so both texts lie on it.
+    assert_eq!(made["problem_count"], 1, "{made}");
+    assert_eq!(made["problems"][0]["kind"], "contrast");
+
+    let seen = call("design_preview", json!({ "page_id": page_id, "width": 400 })).await;
+    let picture = &seen["result"]["content"][0];
+    assert_eq!(
+        (&picture["type"], &picture["mimeType"]),
+        (&json!("image"), &json!("image/png")),
+        "{picture}"
+    );
+    assert!(picture["data"].as_str().unwrap().starts_with("iVBOR"));
+
+    let missing = json!({ "page_id": page_id, "ops": [{ "op": "remove", "ids": ["ghost"] }] });
+    let refused = call("design_edit", missing).await;
+    assert_eq!(refused["result"]["isError"], true);
+    assert!(refused.to_string().contains("ghost"), "{refused}");
+
+    let fix =
+        json!({ "page_id": page_id, "ops": [{ "op": "update", "ids": ["pale"], "set": { "color": "#111827" } }] });
+    assert_eq!(mcp_result_json(&call("design_edit", fix).await)["problem_count"], 0);
+    let checked = mcp_result_json(&call("design_check", json!({ "page_id": page_id })).await);
+    assert_eq!(checked["problems"], json!([]));
+    server.abort();
+    Ok(())
+}

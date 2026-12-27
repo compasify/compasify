@@ -97,6 +97,7 @@ flowchart TB
 | **App Platform** | `crates/compasify-app-sdk`, `crates/app-runtime-wasm`, `crates/native-apps`, `crates/test-cases` | Stable ABI/SDK for extensions, Wasmtime sandboxed app runtime, native built-in app bridge, reference native app (`test-cases`) |
 | **Integration SDK & Protocols** | `crates/integration-sdk`, `crates/integration-chat`, `crates/integration-confluence`, `crates/integration-gitlab`, `crates/integration-ldap`, `crates/integration-mail-ingest` | Shared SSRF-safe HTTP client (`SsrfPolicy`, DNS pinning, TLS config), crypto primitives, and stateless protocol adapters |
 | **External Issue Sync** | `crates/integration-sync`, `crates/sync-catalog`, `crates/sync-github`, `crates/sync-gitlab`, `crates/sync-jira`, `crates/sync-linear`, `crates/sync-redmine` | Shared bidirectional sync state-machine primitives and per-vendor connectors |
+| **Design Engine** | `crates/compasify-design`, `crates/compasify-design-wasm` | Document model, operations, text layout, drawing, checks and PNG/JPG/SVG/PDF export of Docs designs; the browser runs the same crate as WASM. Fonts are in `public/fonts/design`, icons in `public/design` |
 | **AI Agents & CLI** | `crates/compasify-agent-runtime`, `crates/compasify-mcp`, `apps/compasify-cli` | Agent runtime protocol & tool definitions, MCP server (read + runtime-gated write tools), and standalone user CLI |
 
 ### 3.3 Core Application Modularization (12 Layered Domain & Engine Crates)

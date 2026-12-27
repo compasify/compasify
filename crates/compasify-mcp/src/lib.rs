@@ -4,6 +4,8 @@ mod work_tools;
 
 pub use rest_tools::{REST_TOOLS, RestTool, ToolGroup};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use integration_sdk::{SelfHostedHttpClient, SelfHostedTlsConfig};
 use reqwest::{Client, Method, Response, Url};
 use serde_json::{Value, json};
@@ -265,6 +267,19 @@ async fn refusal_detail(response: Response) -> Option<String> {
     })
 }
 
+const IMAGE_KEY: &str = "_mcp_image";
+
+/// The `content` of a tool result: a picture as a picture, anything else as JSON text.
+pub fn tool_content(result: std::result::Result<Value, String>) -> Value {
+    match result {
+        Ok(mut data) => match data.get_mut(IMAGE_KEY) {
+            Some(image) => json!([image.take()]),
+            None => json!([{ "type": "text", "text": data.to_string() }]),
+        },
+        Err(message) => json!([{ "type": "text", "text": message }]),
+    }
+}
+
 async fn parse_response(response: Response, name: &str) -> std::result::Result<Value, String> {
     if !response.status().is_success() {
         let summary = match response.status().as_u16() {
@@ -297,6 +312,16 @@ async fn parse_response(response: Response, name: &str) -> std::result::Result<V
         let text = response.text().await.map_err(|_| "Invalid text response")?;
         return Ok(json!({ "content_markdown": text }));
     }
+    let image = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|kind| kind.to_str().ok())
+        .filter(|kind| kind.starts_with("image/"))
+        .map(ToOwned::to_owned);
+    if let Some(mime) = image {
+        let bytes = response.bytes().await.map_err(|_| "Invalid image response")?;
+        return Ok(json!({ IMAGE_KEY: { "type": "image", "data": STANDARD.encode(&bytes), "mimeType": mime } }));
+    }
     let mut data = response.json().await.map_err(|_| "Invalid JSON response")?;
     trim_profiles(&mut data);
     Ok(data)
@@ -318,8 +343,15 @@ impl Server {
         if token.trim().is_empty() {
             return Err("Missing COMPASIFY_TOKEN");
         }
-        let client = SelfHostedHttpClient::build_client(&SelfHostedTlsConfig::default(), None)
-            .map_err(|_| "Cannot initialize HTTP client")?;
+        let client = SelfHostedHttpClient::build_client(
+            &SelfHostedTlsConfig {
+                // Making a design fetches its photos in the same call.
+                timeout_secs: 120,
+                ..SelfHostedTlsConfig::default()
+            },
+            None,
+        )
+        .map_err(|_| "Cannot initialize HTTP client")?;
         Ok(Self {
             client,
             base,
@@ -605,11 +637,8 @@ impl Server {
                     return Some(error(-32602, "Missing tool name"));
                 };
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
-                let (failed, text) = match self.call(name, args).await {
-                    Ok(data) => (false, data.to_string()),
-                    Err(e) => (true, e),
-                };
-                json!({"isError":failed,"content":[{"type":"text","text":text}]})
+                let result = self.call(name, args).await;
+                json!({"isError":result.is_err(),"content":tool_content(result)})
             }
             _ => return Some(error(-32601, "Method not found")),
         };

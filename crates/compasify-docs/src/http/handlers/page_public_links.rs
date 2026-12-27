@@ -15,10 +15,12 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::http::handlers::pages::wants_json;
-use crate::models::{Page, PageAccess, PageAsset, PageAssetKind, PagePolicy, PagePublicLink, PageViewSource, User};
+use crate::models::{
+    Page, PageAccess, PageAsset, PageAssetKind, PageContentType, PagePolicy, PagePublicLink, PageViewSource, User,
+};
 use crate::services::audit_logger::AuditLogger;
 use crate::services::docs_publishing::{self, PublicPage};
-use crate::services::{docs_analytics, docs_markdown, file_storage, tiptap};
+use crate::services::{docs_analytics, docs_designs, docs_markdown, file_storage, tiptap};
 
 const MAX_UNLOCK_ATTEMPTS: i32 = 5;
 const UNLOCK_WINDOW_SECS: i64 = 15 * 60;
@@ -442,6 +444,70 @@ pub async fn show_asset(
     Ok(with_public_headers(res, link.allow_search_index))
 }
 
+/// One page of a shared design as a picture, so readers need neither its fonts nor its parts.
+pub async fn show_design(
+    Params((token, page_id, number)): Params<(String, u64, usize)>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let Some((link, root_page)) = resolve_active_link(&token).await? else {
+        return Ok(public_not_found(&request));
+    };
+    if !is_unlocked(&request, &link) {
+        return Ok(render_password_prompt(&link, &request, StatusCode::UNAUTHORIZED, false));
+    }
+    let subtree = collect_public_subtree(&link, &root_page).await?;
+    let Some(page) = subtree.iter().find(|page| page.id == page_id) else {
+        return Ok(public_not_found(&request));
+    };
+    // Read before it is checked: an edit in between then fails the check instead of slipping through.
+    let (document, version) = docs_designs::document(page).await?;
+    if !docs_publishing::design_is_public(page).await? {
+        return Ok(public_not_found(&request));
+    }
+    let Some(index) = number.checked_sub(1).filter(|index| *index < document.pages.len()) else {
+        return Ok(public_not_found(&request));
+    };
+    let png = docs_designs::shared_picture(page, document, version, index).await?;
+    let response = Response::new(png)
+        .with_header("content-type", "image/png")
+        .with_header("cache-control", "private, max-age=300");
+    Ok(with_public_headers(response, link.allow_search_index))
+}
+
+/// The pages of a design for its public view: `null` for other pages, and an empty list while the
+/// design has changes nobody has approved.
+async fn public_design(link: &PagePublicLink, page: &PublicPage) -> laravel::Result<Value> {
+    if page.content_type != PageContentType::Design {
+        return Ok(Value::Null);
+    }
+    let (document, version) = docs_designs::document(page).await?;
+    if !docs_publishing::design_is_public(page).await? {
+        return Ok(json!([]));
+    }
+    Ok(document
+        .pages
+        .iter()
+        .enumerate()
+        .map(|(index, sheet)| {
+            let (width, height) = document.size_of(sheet);
+            let number = index + 1;
+            let texts: Vec<String> = sheet
+                .elements
+                .iter()
+                .filter(|element| !element.hidden)
+                .map(|element| element.plain_text())
+                .collect();
+            json!({
+                "number": number,
+                "width": width,
+                "height": height,
+                "text": texts.join(" ").trim(),
+                "url": format!("/public/docs/{}/design/{}/{number}?v={version}", link.token, page.id),
+            })
+        })
+        .collect())
+}
+
 async fn resolve_active_link(token: &str) -> laravel::Result<Option<(PagePublicLink, Page)>> {
     let trimmed = token.trim();
     if trimmed.is_empty() {
@@ -676,6 +742,7 @@ async fn render_public_page(
             "stats": tiptap::doc_stats(&sanitized_doc),
             "headings": headings,
         },
+        "design": public_design(link, active_page).await?,
         "subpagesTree": public_tree,
         "tree": public_tree,
         "headings": headings,
