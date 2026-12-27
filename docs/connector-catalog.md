@@ -27,8 +27,8 @@ The host owns storage, approvals, scheduling and the ledger. The bundled native 
 Use an isolated copy of the candidate with `APP_ENV=testing`, a disposable PostgreSQL cluster and a test-only role allowed to create test databases. Rehearse backup and restore first. Use synthetic fixtures only, without operator credentials or production data. Run serially; the first command is a subset of the second, not extra coverage:
 
 ```sh
-ak host gate -- cargo test --locked --target-dir target-tests -p compasify --test project_sync sync_apps -- --test-threads=1
-ak host gate -- cargo test --locked --target-dir target-tests -p compasify --test project_sync -- --test-threads=1
+cargo test --locked --target-dir target-tests -p compasify --test project_sync sync_apps -- --test-threads=1
+cargo test --locked --target-dir target-tests -p compasify --test project_sync -- --test-threads=1
 npx vp test run resources/js/lib/__tests__/syncWizard.test.ts
 ```
 

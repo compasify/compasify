@@ -66,7 +66,7 @@ describe('AiProviderSettingsCard', () => {
 
     it('offers the enable-LAN hint only for non-metadata SSRF failures when local endpoints are off', () => {
         const lanError =
-            "Connection failed: Endpoint failed SSRF validation: SSRF policy blocked target 'ai.example.com': target resolved to blocked IP '192.168.1.20'";
+            "Connection failed: Endpoint failed SSRF validation: SSRF policy blocked target 'ai.example.com': target resolved to blocked IP '192.168.1.10'";
         expect(
             shouldOfferEnableLocalHint({
                 canManage: true,
