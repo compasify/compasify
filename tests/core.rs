@@ -2,6 +2,8 @@
 mod api;
 #[path = "core/capacity_portfolio.rs"]
 mod capacity_portfolio;
+#[path = "core/chat_access_and_messages.rs"]
+mod chat_access_and_messages;
 #[path = "core/daily_issue_work.rs"]
 mod daily_issue_work;
 #[path = "core/deployment_safety.rs"]

@@ -1278,7 +1278,7 @@ pub async fn destroy(
         .filter(Issue::project_id.eq(project.id))
         .pluck(Issue::id)
         .await?;
-    let attachment_files: Vec<(String, String)> = if issue_ids.is_empty() {
+    let mut attachment_files: Vec<(String, String)> = if issue_ids.is_empty() {
         Vec::new()
     } else {
         Attachment::query()
@@ -1289,6 +1289,7 @@ pub async fn destroy(
             .map(|a| (a.storage_disk, a.storage_path))
             .collect()
     };
+    attachment_files.extend(compasify_chat::services::conversations::project_files(project.id).await?);
 
     let org_id = project.organization_id;
     let project_id = project.id;

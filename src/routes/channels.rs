@@ -9,6 +9,7 @@ pub fn routes(channel: &mut Channels) {
     compasify_work::http::channels::channels(channel);
     compasify_docs::http::channels::channels(channel);
     compasify_enterprise::http::channels::channels(channel);
+    compasify_chat::http::channels::channels(channel);
     channel.private("users.{user}", user_private);
     channel.presence("whiteboard-rooms.{whiteboard_room}", room_presence);
     channel.private("whiteboard-rooms.{whiteboard_room}", room_private);

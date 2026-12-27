@@ -1527,6 +1527,7 @@ pub async fn store(
     }
 
     inertia::flash("toast", format!("Issue {} created.", issue.key))?;
+    inertia::flash("createdIssueId", issue.id)?;
     if form.redirect_back == Some(true) {
         return Ok(Redirect::back().into_response());
     }

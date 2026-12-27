@@ -21,6 +21,7 @@ import {
     Lightbulb,
     ListChecks,
     ListTodo,
+    MessagesSquare,
     Plus,
     Scale,
     Settings,
@@ -32,10 +33,11 @@ import {
     Users,
     Zap,
 } from 'lucide-react';
+import { useChatWaiting } from '@/lib/chat/store';
 import { useWaitingApprovals } from '@/components/approvals/useWaitingApprovals';
 import { ProjectAvatar } from '@/components/icons/JiraIcons';
 import { PluginIcon } from '@/components/integrations/PluginUiSlotRenderer';
-import { useTranslation } from '@/i18n';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import { isModuleEnabled } from '@/lib/modules';
 import type { SharedPageProps } from '@/types/auth';
 import type { Project } from '@/types/org';
@@ -52,14 +54,26 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
     const organization = props.auth?.activeOrganization ?? null;
     const isGuest = props.auth?.isGuest === true;
     const waiting = useWaitingApprovals(isGuest ? null : (organization?.id ?? null));
+    const chatWaiting = useChatWaiting(organization?.id ?? null);
 
     const starred = new Set(props.starredProjectIds);
     const projects = (props.navProjects ?? [])
         .map((p) => ({ ...p, starred: p.is_starred || starred.has(p.id) }))
         .sort((a, b) => Number(b.starred) - Number(a.starred));
-    const links: { href: string; icon: typeof House; label: string; count?: number }[] = [
+    const links: { href: string; icon: typeof House; label: string; count?: number; countLabel?: TranslationKey }[] = [
         { href: '/your-work', icon: House, label: t('nav.yourWork') },
         { href: '/my-tasks', icon: ListChecks, label: t('nav.myTasks') },
+        ...(isGuest
+            ? []
+            : [
+                  {
+                      href: '/chat',
+                      icon: MessagesSquare,
+                      label: t('chat.title'),
+                      count: chatWaiting,
+                      countLabel: 'chat.unreadCount' as const,
+                  },
+              ]),
         ...(isGuest ? [] : [{ href: '/approvals/inbox', icon: FileCheck2, label: t('nav.approvals'), count: waiting }]),
         { href: '/issues', icon: ListTodo, label: t('nav.allIssues') },
         { href: '/filters', icon: Filter, label: t('nav.filters') },
@@ -102,7 +116,7 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
     return (
         <nav aria-label={t('nav.menu')} className="space-y-3 py-2">
             <div>
-                {links.filter(isAvailable).map(({ href, icon: Icon, label, count = 0 }) => (
+                {links.filter(isAvailable).map(({ href, icon: Icon, label, count = 0, countLabel }) => (
                     <Link
                         key={href}
                         href={href}
@@ -120,7 +134,9 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
                         {count > 0 && (
                             <span className="ml-auto rounded-full bg-[var(--accent-subtle)] px-1.5 text-[11px] font-semibold text-[var(--accent-fg)]">
                                 <span aria-hidden="true">{count > 99 ? '99+' : count}</span>
-                                <span className="sr-only">{t('approvalInbox.waitingCount', { count })}</span>
+                                <span className="sr-only">
+                                    {t(countLabel ?? 'approvalInbox.waitingCount', { count })}
+                                </span>
                             </span>
                         )}
                     </Link>

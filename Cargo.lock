@@ -1257,6 +1257,7 @@ dependencies = [
  "compasify-approvals",
  "compasify-apps",
  "compasify-automation",
+ "compasify-chat",
  "compasify-core",
  "compasify-crm",
  "compasify-docs",
@@ -1405,6 +1406,19 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "compasify-chat"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "compasify-core",
+ "compasify-richtext",
+ "laravel-rust",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

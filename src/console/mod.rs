@@ -56,6 +56,10 @@ fn schedule(schedule: &mut Schedule) {
         .name("send-approval-reminders")
         .hourly();
     schedule
+        .call(compasify_chat::http::handlers::attachments::prune_unsent)
+        .name("prune-unsent-chat-files")
+        .daily();
+    schedule
         .call(process_docs_retention_policies)
         .name("run-docs-retention-policies")
         .daily();

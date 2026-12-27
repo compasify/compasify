@@ -2,6 +2,7 @@ import { usePage } from '@inertiajs/react';
 import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { PageSkeleton } from '@/components/shell/PageSkeleton';
+import { ChatListener } from '@/components/chat/ChatListener';
 import { AppNavigation } from '@/components/shell/AppNavigation';
 import { SystemAnnouncementBanner } from '@/components/shell/SystemAnnouncementBanner';
 import { TopNav } from '@/components/shell/TopNav';
@@ -44,7 +45,7 @@ export interface IssueCreateDraft {
     assignee_id?: number | null;
     fix_version_ids?: number[];
     redirect_back?: boolean;
-    onCreated?: () => void;
+    onCreated?: (issueId: number | null) => void;
 }
 
 export function openIssueCreate(draft: IssueCreateDraft) {
@@ -131,6 +132,7 @@ export function AppShell({
             <div
                 className={`flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] ${fullBleed === 'viewport' ? 'h-dvh overflow-hidden' : 'min-h-screen'}`}
             >
+                <ChatListener />
                 <SystemAnnouncementBanner />
                 <TopNav
                     project={sidebarProject}

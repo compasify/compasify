@@ -327,6 +327,7 @@ pub fn routes(route: &mut Router) {
             route.get("/approvals/inbox/count", approval_inbox::count);
 
             compasify_crm::http::routes::workspace(route);
+            compasify_chat::http::routes::workspace(route);
 
             // ITSM Helpdesk, SLA Engine & CMDB Assets
             route.post("/projects/{project}/service-portals", itsm_portal::store_portal);

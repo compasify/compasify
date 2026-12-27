@@ -416,10 +416,11 @@ export function GlobalCreateModal({
                 ),
             } as never,
             {
-                onSuccess: () => {
+                onSuccess: (page) => {
                     created.current = true;
                     if (draftKey) clearCreateDraft(draftKey);
-                    draft.onCreated?.();
+                    const id = (page.flash as Record<string, unknown> | undefined)?.createdIssueId;
+                    draft.onCreated?.(typeof id === 'number' ? id : null);
                     setSummary('');
                     setDescriptionJson(null);
                     setLabelsText('');

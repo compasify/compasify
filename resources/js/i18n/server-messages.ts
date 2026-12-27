@@ -2,6 +2,27 @@ import type { Locale } from '@/types/auth';
 
 /** Short confirmations the server writes in English; `{}` stands for a name or number it fills in. */
 const VI: Record<string, string> = {
+    'Join this conversation to write in it.': 'Hãy tham gia cuộc trò chuyện này để viết.',
+    'Only a channel owner can do this.': 'Chỉ chủ kênh mới làm được việc này.',
+    'Give the channel a name.': 'Hãy đặt tên cho kênh.',
+    'A public channel already has this name.': 'Đã có kênh công khai mang tên này.',
+    'A direct conversation has at most 9 people. Make a private channel instead.':
+        'Cuộc trò chuyện riêng có tối đa 9 người. Hãy tạo kênh riêng tư.',
+    'Choose people who are in this organization.': 'Hãy chọn người trong tổ chức này.',
+    'This channel is archived.': 'Kênh này đã lưu trữ.',
+    'People cannot be added to a direct conversation. Start a new one with them.':
+        'Không thể thêm người vào cuộc trò chuyện riêng. Hãy bắt đầu cuộc mới.',
+    'Some of these people cannot open this channel.': 'Một số người trong danh sách không mở được kênh này.',
+    'A direct conversation cannot be left.': 'Không thể rời cuộc trò chuyện riêng.',
+    'Write a message first.': 'Hãy viết tin nhắn trước.',
+    'This message is too long. Send it in parts or as a file.':
+        'Tin nhắn quá dài. Hãy chia nhỏ hoặc gửi dưới dạng tệp.',
+    'The message you are replying to is gone.': 'Tin nhắn bạn trả lời không còn nữa.',
+    'One of the files is no longer available. Add it again.': 'Một tệp không còn nữa. Hãy thêm lại.',
+    'A message can have at most 10 files.': 'Mỗi tin nhắn có tối đa 10 tệp.',
+    'Only its author can edit a message.': 'Chỉ người viết mới sửa được tin nhắn.',
+    'Only its author or a channel owner can delete a message.': 'Chỉ người viết hoặc chủ kênh mới xóa được tin nhắn.',
+    'Choose an emoji.': 'Hãy chọn một biểu tượng cảm xúc.',
     'Write a comment first.': 'Hãy viết bình luận trước.',
     'This comment no longer exists.': 'Bình luận này không còn nữa.',
     'A vote is already running on this whiteboard.': 'Bảng trắng này đang có một cuộc bỏ phiếu.',
