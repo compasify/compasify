@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 // Per test suite, not in total: evicting a suite makes its next run compile from scratch.
 // Two keeps `cargo check --tests` and `cargo test` warm side by side.
 const DEFAULT_KEEP_PER_TEST_SUITE = 2;
+const KEEP_PER_WORKSPACE_TARGET = 2;
 const DEFAULT_MAX_GB = Number(process.env.COMPASIFY_TARGET_TESTS_MAX_GB || '30');
 const TEN_MINUTES_MS = 10 * 60 * 1000;
 const ONE_HOUR_MS = 60 * 60 * 1000;
@@ -85,7 +86,10 @@ function readFingerprint(hashDir) {
     try {
         const jsonName = readdirSync(fpDir).find((name) => name.endsWith('.json'));
         if (!jsonName) return null;
-        const parsed = JSON.parse(readFileSync(join(fpDir, jsonName), 'utf8'));
+        // Cargo writes 64-bit hashes, which lose digits as numbers.
+        const parsed = JSON.parse(readFileSync(join(fpDir, jsonName), 'utf8'), (_key, value, context) =>
+            typeof value === 'number' && !Number.isSafeInteger(value) ? context.source : value,
+        );
         const mtime = Math.max(newestMtime(fpDir), newestMtime(join(hashDir, 'out')));
         return { marker: jsonName, parsed, mtime };
     } catch {
@@ -271,6 +275,57 @@ function prunePass(root, targetDir, limits, stats) {
     }
 }
 
+// Every feature or lockfile change adds another copy of each dependency, and Cargo never removes
+// the old ones. Keeps the newest builds of each workspace crate and everything they were built from.
+function removeUnusedBuilds(root, targetDir, stats) {
+    const buildRoot = join(targetDir, 'debug', 'build');
+    if (!existsSync(buildRoot)) return;
+    const workspace = workspaceCrateNames(root);
+    const byHash = new Map();
+    const roots = new Map();
+    const all = [];
+
+    for (const pkg of readdirSync(buildRoot, { withFileTypes: true })) {
+        if (!pkg.isDirectory()) continue;
+        for (const hash of readdirSync(join(buildRoot, pkg.name), { withFileTypes: true })) {
+            if (!hash.isDirectory()) continue;
+            const full = join(buildRoot, pkg.name, hash.name);
+            const fp = readFingerprint(full);
+            if (!fp) continue;
+            const item = { full, mtime: fp.mtime, deps: (fp.parsed.deps ?? []).map((dep) => String(dep[3])) };
+            all.push(item);
+            try {
+                const hex = readFileSync(join(full, 'fingerprint', fp.marker.slice(0, -'.json'.length)), 'utf8');
+                byHash.set(Buffer.from(hex.trim(), 'hex').readBigUInt64LE().toString(), item);
+            } catch {}
+            if (workspace.has(pkg.name.replaceAll('-', '_'))) {
+                const key = `${pkg.name}|${fp.marker}`;
+                roots.set(key, [...(roots.get(key) ?? []), item]);
+            }
+        }
+    }
+
+    const used = new Set();
+    const queue = [...roots.values()].flatMap((list) =>
+        list.sort((a, b) => b.mtime - a.mtime).slice(0, KEEP_PER_WORKSPACE_TARGET),
+    );
+    while (queue.length > 0) {
+        const item = queue.pop();
+        if (used.has(item)) continue;
+        used.add(item);
+        for (const dep of item.deps) {
+            if (byHash.has(dep)) queue.push(byHash.get(dep));
+        }
+    }
+
+    const unused = all.filter((item) => !used.has(item));
+    for (const [index, item] of unused.entries()) {
+        // Another session may start compiling during a long cleanup.
+        if (index % 200 === 0 && isTargetTestsBusy()) return;
+        removeDir(item.full, stats, 'removedBuild');
+    }
+}
+
 export function pruneTargetTests(root = process.cwd(), { quiet = false } = {}) {
     const targetDir = resolve(root, 'target-tests');
     if (!existsSync(targetDir)) return { skipped: true, reason: 'missing' };
@@ -280,7 +335,9 @@ export function pruneTargetTests(root = process.cwd(), { quiet = false } = {}) {
     prunePass(root, targetDir, { keepPerTestSuite: DEFAULT_KEEP_PER_TEST_SUITE }, stats);
 
     const maxBytes = DEFAULT_MAX_GB * 1024 * 1024 * 1024;
-    if (dirBytes(join(targetDir, 'debug')) > maxBytes) {
+    const debugDir = join(targetDir, 'debug');
+    if (dirBytes(debugDir) > maxBytes) removeUnusedBuilds(root, targetDir, stats);
+    if (dirBytes(debugDir) > maxBytes) {
         prunePass(root, targetDir, { keepPerTestSuite: 1 }, stats);
     }
 
