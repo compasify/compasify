@@ -13,13 +13,12 @@ export default function TwoFactorChallenge({ emailHint }: { emailHint?: string }
 
     const form = useForm({
         code: '',
-        recovery_code: '',
     });
 
     const toggleMode = () => {
         setUseRecoveryCode((prev) => !prev);
         form.clearErrors();
-        form.setData({ code: '', recovery_code: '' });
+        form.setData({ code: '' });
     };
 
     const submit = (e: React.FormEvent) => {
@@ -72,15 +71,13 @@ export default function TwoFactorChallenge({ emailHint }: { emailHint?: string }
                             type="text"
                             autoComplete="off"
                             placeholder={t('auth.twoFactorRecoveryCodePlaceholder')}
-                            value={form.data.recovery_code}
-                            onChange={(e) => form.setData('recovery_code', e.target.value)}
-                            className="font-mono tracking-wider text-center uppercase"
+                            value={form.data.code}
+                            onChange={(e) => form.setData('code', e.target.value)}
+                            className="font-mono tracking-wider text-center"
                             data-testid="two-factor-recovery-input"
                             required
                         />
-                        {form.errors.recovery_code && (
-                            <p className="text-xs text-[var(--danger-fg)]">{form.errors.recovery_code}</p>
-                        )}
+                        {form.errors.code && <p className="text-xs text-[var(--danger-fg)]">{form.errors.code}</p>}
                     </div>
                 )}
 

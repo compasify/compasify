@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::actions::directory::sync::{ensure_org_membership, reconcile_user_mapped_groups};
 use crate::actions::organizations::bootstrap::sync_active_organization;
-use crate::http::handlers::auth::{login, sessions, two_factor as two_factor_handler};
+use crate::http::handlers::auth::{login, sessions};
 use crate::http::handlers::your_work;
 use crate::models::{ExternalIdentity, OidcProvider, OrgRole, OrganizationMember, User};
 use crate::services::{oidc, two_factor};
@@ -353,13 +353,8 @@ pub async fn callback(
     )
     .await?;
 
-    if user.has_two_factor_enabled() {
-        two_factor_handler::start_login_challenge(&session, user.id, true);
-        return Ok(Redirect::to("/two-factor-challenge"));
-    }
-
     sync_active_organization(&mut user).await?;
-    auth.login(&user).remember(true).await?;
+    auth.login(&user).with_two_factor().remember(true).await?;
 
     let ip = Some(request.ip().to_string());
     let ua = request.header("user-agent").map(str::to_owned);

@@ -30,6 +30,8 @@ Read [docs/UPGRADE.md](docs/UPGRADE.md) before updating an existing installation
 ### Security
 
 - Outside the `local` and `testing` environments, the app refuses to start with the previously published `APP_KEY` or Reverb secret.
+- Each two-factor code signs in only once, and turning two-factor authentication on or off signs out other browsers. Everyone who had it on sets it up again after upgrading.
+- Two-factor authentication can be turned off from the profile page again. The dialog used to close without sending anything.
 - SMTP credentials are never sent over an unencrypted connection.
 - Webhooks with an empty secret are rejected.
 - `/_dev/mailbox` exists only in the `local` and `testing` environments with debug on.

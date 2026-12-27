@@ -1326,7 +1326,6 @@ dependencies = [
  "sha2 0.11.3",
  "sync-jira",
  "sync-redmine",
- "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
  "tracing",

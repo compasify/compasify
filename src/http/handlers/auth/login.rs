@@ -8,7 +8,7 @@ use laravel::validation::{ValidRequest, invalid};
 use serde::Serialize;
 
 use crate::actions::organizations::bootstrap::sync_active_organization;
-use crate::http::handlers::auth::{sessions, two_factor as two_factor_handler};
+use crate::http::handlers::auth::sessions;
 use crate::http::handlers::{invitation_accepts, your_work};
 use crate::models::{
     DirectoryConfig, ExternalIdentity, OidcProvider, OrgRole, Organization, OrganizationDomain, OrganizationMember,
@@ -383,13 +383,8 @@ pub async fn store(auth: Auth<User>, session: Session, login: ValidRequest<Login
 
     rate_limit::clear(&key).await?;
 
-    if user.has_two_factor_enabled() {
-        two_factor_handler::start_login_challenge(&session, user.id, form.remember);
-        return Ok(Redirect::to("/two-factor-challenge"));
-    }
-
     sync_active_organization(&mut user).await?;
-    auth.login(&user).remember(form.remember).await?;
+    auth.login(&user).with_two_factor().remember(form.remember).await?;
 
     let ip = Some(request.ip().to_string());
     let ua = request.header("user-agent").map(str::to_owned);

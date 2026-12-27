@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex};
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{OidcProvider, Organization, User, UserSession, UserSocialAccount};
 use app::services::oauth::{MICROSOFT_CONSUMERS_TENANT, ProviderRuntimeMode, resolve_runtime_mode};
-use app::services::two_factor;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use laravel::auth::TwoFactorCredentials;
 use laravel::http::client;
-use laravel::model::{create, update};
+use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -660,16 +660,11 @@ async fn social_login_respects_two_factor_challenge_and_records_session(app: App
     )
     .await;
 
-    let mut user = create!(User::factory() {
+    let credentials = TwoFactorCredentials::generate()?;
+    let user = create!(User::factory() {
         email: "mfa.social@example.com",
         password: "Password123!",
-    })
-    .await?;
-    let secret = two_factor::generate_secret();
-    let encrypted = two_factor::encrypt_secret(user.id, &secret)?;
-    update!(user {
-        two_factor_secret: Some(encrypted),
-        two_factor_confirmed_at: Some(laravel::now()),
+        two_factor: &credentials,
     })
     .await?;
 
@@ -706,11 +701,10 @@ async fn social_login_respects_two_factor_challenge_and_records_session(app: App
     })
     .await?;
 
-    let code = two_factor::totp_code_at(&secret, two_factor::current_unix_secs()).unwrap();
     let verified_res = app
         .post("/two-factor-challenge")
         .with_cookies_from(&challenge_res.unwrap())
-        .json(json!({ "code": code }))
+        .json(json!({ "code": credentials.current_code() }))
         .await;
     verified_res
         .assert_redirect_to("/your-work")

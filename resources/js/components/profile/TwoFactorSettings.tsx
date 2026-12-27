@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import {
     AlertDialog,
-    AlertDialogAction,
     AlertDialogCancel,
     AlertDialogContent,
     AlertDialogDescription,
@@ -365,13 +364,13 @@ export function TwoFactorSettings({ twoFactor, hasPassword }: { twoFactor: TwoFa
 
                                         <AlertDialogFooter>
                                             <AlertDialogCancel type="button">{t('common.cancel')}</AlertDialogCancel>
-                                            <AlertDialogAction
+                                            <Button
                                                 type="submit"
                                                 variant="destructive"
                                                 disabled={disableForm.processing}
                                             >
                                                 {t('profile.twoFactorDisableButton')}
-                                            </AlertDialogAction>
+                                            </Button>
                                         </AlertDialogFooter>
                                     </form>
                                 </AlertDialogContent>

@@ -1,4 +1,4 @@
-use laravel::auth::{Auth, EmailVerification};
+use laravel::auth::{Auth, EmailVerification, TwoFactor};
 use laravel::db::{self, col};
 use laravel::hash::Password;
 use laravel::http::UploadedFile;
@@ -69,7 +69,11 @@ pub struct UploadAvatarInput {
     pub avatar: UploadedFile,
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Page> {
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    two_factor: TwoFactor<User>,
+    session: Session,
+) -> laravel::Result<Page> {
     let current_session_id = session.id();
     let active_sessions = sessions::list_active_sessions(user.id, Some(&current_session_id)).await?;
 
@@ -79,7 +83,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, session: Session) ->
         .get()
         .await?;
 
-    let two_factor_status = two_factor_handler::status_for_user(&user).await?;
+    let two_factor_status = two_factor_handler::status_for_user(&user, &two_factor).await?;
     let agent_runtime = crate::services::agent_runtime_settings::user_preference(user.id).await?;
 
     let org_ids: Vec<u64> = OrganizationMember::query()

@@ -5,7 +5,8 @@ use app::models::{
     DefaultAssignee, GranteeType, Issue, IssueType, OrgRole, Organization, OrganizationMember, PermissionScheme,
     PermissionSchemeGrant, PersonalApiToken, Project, ProjectPermission, ProjectTemplate, Status, User,
 };
-use app::services::two_factor;
+use laravel::auth::{TwoFactorAuthenticatable, TwoFactorCredentials};
+use laravel::db::{self, col};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
@@ -31,27 +32,24 @@ async fn totp_enroll_confirm_login_recovery_and_disable(app: Application) -> lar
     assert!(uri.starts_with("otpauth://totp/"));
     assert!(uri.contains(&secret));
 
-    // Secret must be encrypted at rest and not yet confirmed
-    let pending_user = User::find_or_fail(user.id).await?;
-    let stored_secret = pending_user.two_factor_secret.as_deref().expect("encrypted secret");
-    assert!(stored_secret.starts_with("v1:"));
-    assert_ne!(stored_secret, secret);
-    assert!(pending_user.two_factor_confirmed_at.is_none());
-    assert!(!pending_user.has_two_factor_enabled());
+    // The account changes only once a code confirms the setup
+    assert!(!User::find_or_fail(user.id).await?.has_two_factor());
 
     // 2. Invalid TOTP code fails confirmation
     app.post("/profile/two-factor/confirm")
-        .acting_as(&pending_user)
+        .acting_as(&user)
+        .with_cookies_from(&setup_res)
         .json(json!({ "code": "000000" }))
         .await
         .assert_unprocessable();
 
     // 3. Valid TOTP code confirms enrollment and returns 8 recovery codes
-    let valid_code = two_factor::totp_code_at(&secret, two_factor::current_unix_secs()).unwrap();
+    let confirm_code = setup_res.two_factor_code();
     let confirm_res = app
         .post("/profile/two-factor/confirm")
-        .acting_as(&pending_user)
-        .json(json!({ "code": valid_code }))
+        .acting_as(&user)
+        .with_cookies_from(&setup_res)
+        .json(json!({ "code": confirm_code }))
         .await;
     confirm_res.assert_ok();
     let confirm_json = confirm_res.json();
@@ -62,16 +60,17 @@ async fn totp_enroll_confirm_login_recovery_and_disable(app: Application) -> lar
         .iter()
         .map(|v| v.as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(recovery_codes.len(), two_factor::RECOVERY_CODE_COUNT);
+    assert_eq!(recovery_codes.len(), 8);
 
-    let confirmed_user = User::find_or_fail(user.id).await?;
-    assert!(confirmed_user.has_two_factor_enabled());
-    let stored_hashes = confirmed_user
-        .two_factor_recovery_codes
-        .as_ref()
-        .expect("hashed recovery codes");
-    assert_eq!(stored_hashes.0.len(), two_factor::RECOVERY_CODE_COUNT);
-    assert!(!stored_hashes.0.contains(&recovery_codes[0]));
+    // The secret and recovery codes are encrypted at rest
+    assert!(User::find_or_fail(user.id).await?.has_two_factor());
+    let stored: String = db::table("users")
+        .filter(col("id").eq(user.id as i64))
+        .value("two_factor")
+        .await?
+        .unwrap();
+    assert!(!stored.contains(&secret));
+    assert!(!stored.contains(&recovery_codes[0]));
 
     // 4. Password login stops at 2FA challenge and stays guest until verified
     let login_res = app
@@ -87,45 +86,27 @@ async fn totp_enroll_confirm_login_recovery_and_disable(app: Application) -> lar
         .assert_inertia()
         .component("Auth/TwoFactorChallenge");
 
-    // Wrong code fails challenge
-    app.post("/two-factor-challenge")
-        .with_cookies_from(&login_res)
-        .json(json!({ "code": "000000" }))
-        .await
-        .assert_unprocessable()
-        .assert_guest();
-
-    // Valid TOTP code completes login
-    let totp_code = two_factor::totp_code_at(&secret, two_factor::current_unix_secs()).unwrap();
-    let verified_res = app
-        .post("/two-factor-challenge")
-        .with_cookies_from(&login_res)
-        .form([("code", totp_code.as_str())])
-        .await;
-    verified_res
-        .assert_redirect_to("/your-work")
-        .assert_authenticated_as(&user);
+    // Wrong code fails challenge, and so does the code that already confirmed the setup
+    for code in ["000000", confirm_code.as_str()] {
+        app.post("/two-factor-challenge")
+            .with_cookies_from(&login_res)
+            .json(json!({ "code": code }))
+            .await
+            .assert_unprocessable()
+            .assert_guest();
+    }
 
     // 5. Recovery code login succeeds once and cannot be reused
-    let login_res2 = app
-        .post("/login")
-        .form([("email", "mfa.user@example.com"), ("password", "Password123!")])
-        .await;
-    login_res2.assert_redirect_to("/two-factor-challenge");
-
     let first_recovery = recovery_codes[0].clone();
     app.post("/two-factor-challenge")
-        .with_cookies_from(&login_res2)
-        .form([("recovery_code", first_recovery.as_str())])
+        .with_cookies_from(&login_res)
+        .form([("code", first_recovery.as_str())])
         .await
         .assert_redirect_to("/your-work")
         .assert_authenticated_as(&user);
 
     let after_recovery = User::find_or_fail(user.id).await?;
-    assert_eq!(
-        after_recovery.two_factor_recovery_codes.as_ref().unwrap().0.len(),
-        two_factor::RECOVERY_CODE_COUNT - 1
-    );
+    assert_eq!(after_recovery.two_factor.as_ref().unwrap().recovery_codes().len(), 7);
 
     // Reusing consumed recovery code fails
     let login_res3 = app
@@ -135,7 +116,7 @@ async fn totp_enroll_confirm_login_recovery_and_disable(app: Application) -> lar
     login_res3.assert_redirect_to("/two-factor-challenge");
     app.post("/two-factor-challenge")
         .with_cookies_from(&login_res3)
-        .json(json!({ "recovery_code": first_recovery }))
+        .json(json!({ "code": first_recovery }))
         .await
         .assert_unprocessable()
         .assert_guest();
@@ -147,10 +128,8 @@ async fn totp_enroll_confirm_login_recovery_and_disable(app: Application) -> lar
         .json(json!({ "password": "Password123!" }))
         .await;
     regen_res.assert_ok();
-    assert_eq!(
-        regen_res.json()["recovery_codes_remaining"],
-        two_factor::RECOVERY_CODE_COUNT
-    );
+    assert_eq!(regen_res.json()["recovery_codes_remaining"], 8);
+    let after_recovery = User::find_or_fail(user.id).await?;
 
     // 7. Disable 2FA requires valid password
     app.delete("/profile/two-factor")
@@ -167,7 +146,7 @@ async fn totp_enroll_confirm_login_recovery_and_disable(app: Application) -> lar
         .assert_json_path("enabled", false);
 
     let disabled_user = User::find_or_fail(user.id).await?;
-    assert!(!disabled_user.has_two_factor_enabled());
+    assert!(!disabled_user.has_two_factor());
 
     // Subsequent login skips 2FA challenge
     app.post("/login")
@@ -244,17 +223,90 @@ async fn organization_require_two_factor_enforces_setup_until_confirmed(app: App
         .json(json!({}))
         .await;
     setup_res.assert_ok();
-    let secret = setup_res.json()["secret"].as_str().unwrap().to_owned();
-    let code = two_factor::totp_code_at(&secret, two_factor::current_unix_secs()).unwrap();
-
-    app.post("/profile/two-factor/confirm")
-        .with_cookies_from(&login_res)
-        .json(json!({ "code": code }))
-        .await
-        .assert_ok();
+    let confirm_res = app
+        .post("/profile/two-factor/confirm")
+        .with_cookies_from(&setup_res)
+        .json(json!({ "code": setup_res.two_factor_code() }))
+        .await;
+    confirm_res.assert_ok();
 
     // Once 2FA is enabled, member can access workspace pages normally
-    app.get("/your-work").with_cookies_from(&login_res).await.assert_ok();
+    app.get("/your-work").with_cookies_from(&confirm_res).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_account_without_a_password_manages_two_factor_with_codes(app: Application) -> laravel::Result<()> {
+    let credentials = TwoFactorCredentials::generate()?;
+    let user = create!(User::factory() { password: None, two_factor: &credentials }).await?;
+    create_organization_with_defaults(&user, "SSO Org", Some("sso-org")).await?;
+    let codes = credentials.recovery_codes();
+
+    app.post("/profile/two-factor/recovery-codes")
+        .acting_as(&user)
+        .json(json!({}))
+        .await
+        .assert_unprocessable();
+
+    let regenerated = app
+        .post("/profile/two-factor/recovery-codes")
+        .acting_as(&user)
+        .json(json!({ "code": codes[0] }))
+        .await;
+    regenerated.assert_ok().assert_json_path("recovery_codes_remaining", 8);
+    let new_codes = regenerated.json()["recovery_codes"].clone();
+
+    let user = User::find_or_fail(user.id).await?;
+    for (code, accepted) in [(json!(codes[1]), false), (new_codes[0].clone(), true)] {
+        let response = app
+            .delete("/profile/two-factor")
+            .acting_as(&user)
+            .json(json!({ "code": code }))
+            .await;
+        assert_eq!(response.status().is_success(), accepted);
+    }
+    assert!(!User::find_or_fail(user.id).await?.has_two_factor());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn enabling_two_factor_ends_other_sessions(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { email: "two.devices@example.com", password: "Password123!" }).await?;
+    create_organization_with_defaults(&user, "Devices Org", Some("devices-org")).await?;
+    let sign_in = || {
+        app.post("/login")
+            .form([("email", "two.devices@example.com"), ("password", "Password123!")])
+    };
+    let laptop = sign_in().await;
+    let phone = sign_in().await;
+
+    let setup = app
+        .post("/profile/two-factor/setup")
+        .with_cookies_from(&laptop)
+        .json(json!({}))
+        .await;
+    let confirmed = app
+        .post("/profile/two-factor/confirm")
+        .with_cookies_from(&setup)
+        .json(json!({ "code": setup.two_factor_code() }))
+        .await;
+    confirmed.assert_ok();
+
+    app.get("/your-work")
+        .with_cookies_from(&phone)
+        .await
+        .assert_redirect_to("/login");
+    let sessions = app
+        .get("/profile/sessions")
+        .with_cookies_from(&confirmed)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(sessions["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(sessions["sessions"][0]["is_current"], true);
 
     Ok(())
 }

@@ -5,7 +5,7 @@ use laravel::inertia;
 use laravel::prelude::*;
 
 use crate::config::services::{OAuthConfig, SocialPolicyConfig};
-use crate::http::handlers::auth::{login, sessions, two_factor as two_factor_handler};
+use crate::http::handlers::auth::{login, sessions};
 use crate::http::handlers::your_work;
 use crate::models::User;
 use crate::services::oauth::{
@@ -225,12 +225,7 @@ pub async fn callback(
         }
     };
 
-    if user.has_two_factor_enabled() {
-        two_factor_handler::start_login_challenge(&session, user.id, true);
-        return Ok(Redirect::to("/two-factor-challenge"));
-    }
-
-    auth.login(&user).remember(true).await?;
+    auth.login(&user).with_two_factor().remember(true).await?;
 
     let ip = Some(request.ip().to_string());
     let ua = request.header("user-agent").map(str::to_owned);

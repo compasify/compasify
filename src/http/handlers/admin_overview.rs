@@ -208,7 +208,7 @@ pub async fn system_index(Authenticated(user): Authenticated<User>) -> laravel::
             email: u.email,
             is_super_admin: u.is_super_admin,
             email_verified: u.email_verified_at.is_some(),
-            two_factor_enabled: u.two_factor_confirmed_at.is_some(),
+            two_factor_enabled: u.two_factor.is_some(),
             suspended_at: u.suspended_at.map(|ts| ts.to_string()),
             auth_source: u.auth_source,
             created_at: u.created_at.to_string(),
@@ -320,7 +320,7 @@ pub async fn org_index(Authenticated(mut user): Authenticated<User>) -> laravel:
             name: m.user.name.clone(),
             email: m.user.email.clone(),
             role: format!("{:?}", m.role).to_ascii_lowercase(),
-            two_factor_enabled: m.user.two_factor_confirmed_at.is_some(),
+            two_factor_enabled: m.user.two_factor.is_some(),
             suspended_at: m.user.suspended_at.map(|ts| ts.to_string()),
             joined_at: m.user.created_at.to_string(),
         })

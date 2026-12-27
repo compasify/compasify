@@ -16,6 +16,8 @@ Take a backup first; see [self-hosting.md](self-hosting.md#backup-and-restore).
 6. **SMTP sign-in needs STARTTLS or TLS.** Sending fails if a username is saved with encryption set to None.
 7. Public registration keeps its current setting. Only new installations start with it closed.
 
+8. **Two-factor authentication is turned off for everyone once.** Migration `2026_12_27_003000` changes how it is stored and removes the old secrets and recovery codes. Until people set it up again under Profile → Security, their password alone signs them in. Members of organizations that require it are sent there after signing in.
+
 # Upgrade: Development and Deployments
 
 Apply migration `2026_12_13_000013_create_dev_commit_associations` before running the new backend.
