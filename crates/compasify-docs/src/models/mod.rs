@@ -1,6 +1,7 @@
 mod page;
 mod page_change_request;
 mod page_database;
+mod page_design;
 mod page_embedding;
 mod page_governance;
 mod page_import;
@@ -32,6 +33,7 @@ pub use page::{
 };
 pub use page_change_request::*;
 pub use page_database::*;
+pub use page_design::{BrandFileKind, DesignBrand, DesignBrandFile, PageDesign, PageDesignVersion};
 pub use page_embedding::{AiConfigScope, AiProviderConfig, AiProviderConfigSummary, AiProviderKind, PageEmbedding};
 pub use page_governance::{
     AssetExtractionStatus, PageAnalyticsDaily, PageApprovalStatus, PageAssetSearchText, PageVerificationStatus,

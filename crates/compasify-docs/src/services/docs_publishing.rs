@@ -406,6 +406,21 @@ impl PublicPage {
     }
 }
 
+/// Whether outsiders may see the design of this page. No copy of an approved design is kept, so in a
+/// space that requires approval it shows only while it is still exactly what was approved.
+pub async fn design_is_public(page: &PublicPage) -> laravel::Result<bool> {
+    if page.content_type != PageContentType::Design {
+        return Ok(false);
+    }
+    if !page.is_approved_copy {
+        return Ok(true);
+    }
+    match Page::find(page.id).await? {
+        Some(current) => publish_allowed(&current).await,
+        None => Ok(false),
+    }
+}
+
 /// The pages as outsiders may see them. In a space that requires approval that is the last approved
 /// version, and pages without one are left out. So are blog posts nobody has published.
 pub async fn public_pages(mut pages: Vec<Page>) -> laravel::Result<Vec<PublicPage>> {

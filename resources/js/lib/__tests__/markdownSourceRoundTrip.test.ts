@@ -145,6 +145,17 @@ describe('Markdown source round trip', () => {
         expect(roundTrip(input)).toEqual(input);
     });
 
+    it('keeps draw.io diagrams and leaves other drawio fences as code', () => {
+        const xml = '<mxfile>\n\n  <diagram name="A"><mxGraphModel/></diagram>\n</mxfile>';
+        const input = doc(
+            { type: 'drawioBlock', attrs: { title: 'Net map', xml } },
+            { type: 'drawioBlock', attrs: { title: '', xml: '' } },
+        );
+
+        expect(roundTrip(input)).toEqual(input);
+        expect(markdownToTipTap('```drawio\nhello\n```').content).toMatchObject([{ type: 'codeBlock' }]);
+    });
+
     it('keeps copied Markdown free of editor-only syntax', () => {
         const input = doc(synced(paragraph(text('Shared', comment('c-1')))), database);
 

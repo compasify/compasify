@@ -12,6 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
 import { formatBytes, isUntitled } from '@/lib/docsApi';
+import { isDrawioFilename } from '@/lib/drawio';
+import { bundleImportFiles, importBundleProblem } from '@/lib/importBundle';
 import { buildJsonHeaders, buildUploadHeaders } from '@/lib/http';
 import type {
     DocsSpace,
@@ -31,6 +33,7 @@ const DOCS_ACCEPTED_EXTENSIONS = new Set(['md', 'markdown', 'html', 'htm', 'docx
 const CONFLUENCE_ACCEPTED_EXTENSIONS = new Set(['zip']);
 
 export function isSupportedDocsImportFile(file: File): boolean {
+    if (isDrawioFilename(file.name)) return true;
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
     return DOCS_ACCEPTED_EXTENSIONS.has(ext);
 }
@@ -133,6 +136,7 @@ export function PageImportModal({
 
     const isConfluenceArchive = mode === 'confluence_archive';
     const [file, setFile] = useState<File | null>(initialFile);
+    const [bundledCount, setBundledCount] = useState(0);
     const [dragActive, setDragActive] = useState(false);
     const [parentId, setParentId] = useState<string>(initialParentId ? String(initialParentId) : ROOT_PARENT_VALUE);
     const [conflictStrategy, setConflictStrategy] = useState<ImportConflictStrategy>('create_copy');
@@ -157,6 +161,7 @@ export function PageImportModal({
 
     const resetState = useCallback((nextFile: File | null, nextParentId: number | null) => {
         setFile(nextFile);
+        setBundledCount(0);
         setParentId(nextParentId ? String(nextParentId) : ROOT_PARENT_VALUE);
         setConflictStrategy('create_copy');
         setMirrorRemoteImages(false);
@@ -179,16 +184,28 @@ export function PageImportModal({
 
     const activePages = useMemo(() => tree.filter((p) => !p.archived_at), [tree]);
 
-    const acceptAttr = isConfluenceArchive ? '.zip' : '.md,.markdown,.html,.htm,.docx,.zip';
+    const acceptAttr = isConfluenceArchive ? '.zip' : '.md,.markdown,.html,.htm,.docx,.zip,.drawio,.dio,.svg,image/*';
 
-    const validateAndSelectFile = (candidate: File | null) => {
-        if (!candidate) return;
+    const selectFiles = async (candidates: File[]) => {
+        if (candidates.length === 0) return;
+        const bundled = candidates.length > 1 && !isConfluenceArchive;
+        if (bundled) {
+            const problem = importBundleProblem(candidates);
+            if (problem) {
+                setError(t(`docs.import.${problem}`));
+                return;
+            }
+        }
+        const candidate = bundled ? await bundleImportFiles(candidates) : candidates[0];
         const ext = candidate.name.split('.').pop()?.toLowerCase() ?? '';
-        const allowed = isConfluenceArchive ? CONFLUENCE_ACCEPTED_EXTENSIONS : DOCS_ACCEPTED_EXTENSIONS;
-        if (!allowed.has(ext)) {
+        const allowed = isConfluenceArchive
+            ? CONFLUENCE_ACCEPTED_EXTENSIONS.has(ext)
+            : isSupportedDocsImportFile(candidate);
+        if (!allowed) {
             setError(t('docs.import.unsupportedType'));
             return;
         }
+        setBundledCount(bundled ? candidates.length : 0);
         setError(null);
         setPreview(null);
         setSummary(null);
@@ -543,10 +560,11 @@ export function PageImportModal({
                                 ref={fileInputRef}
                                 type="file"
                                 accept={acceptAttr}
+                                multiple={!isConfluenceArchive}
                                 className="hidden"
                                 data-testid="import-file-input"
                                 onChange={(e) => {
-                                    validateAndSelectFile(e.target.files?.[0] ?? null);
+                                    void selectFiles(Array.from(e.target.files ?? []));
                                     e.target.value = '';
                                 }}
                             />
@@ -560,7 +578,7 @@ export function PageImportModal({
                                 onDrop={(e) => {
                                     e.preventDefault();
                                     setDragActive(false);
-                                    validateAndSelectFile(e.dataTransfer.files?.[0] ?? null);
+                                    void selectFiles(Array.from(e.dataTransfer.files ?? []));
                                 }}
                                 className={`flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors ${
                                     dragActive
@@ -576,7 +594,9 @@ export function PageImportModal({
                                             {t('docs.import.selectedFile')}
                                         </p>
                                         <p className="text-sm font-semibold text-[var(--text-primary)]">
-                                            {file.name}{' '}
+                                            {bundledCount
+                                                ? t('docs.import.selectedFiles', { count: bundledCount })
+                                                : file.name}{' '}
                                             <span className="font-normal text-[var(--text-muted)]">
                                                 ({formatBytes(file.size)})
                                             </span>

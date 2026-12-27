@@ -31,6 +31,8 @@ mod content_types_and_publish;
 mod crdt_and_suggestions;
 #[path = "docs/databases_synced_openapi.rs"]
 mod databases_synced_openapi;
+#[path = "docs/designs.rs"]
+mod designs;
 #[path = "docs/export_bundles.rs"]
 mod export_bundles;
 #[path = "docs/freshness.rs"]

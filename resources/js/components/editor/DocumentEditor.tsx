@@ -76,6 +76,7 @@ import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { docsUpload } from '@/lib/docsApi';
+import { drawioTitleFromFilename, isDrawioFilename, readDrawioFile } from '@/lib/drawio';
 import { looksLikeMarkdown, markdownToTipTap, normalizeDocContent, tipTapSliceToMarkdown } from '@/lib/markdownAst';
 import type { IssueSearchItem, PageAssetDto, PageTreeItem, TipTapDoc } from '@/types/docs';
 import { EditableContext } from './extensions/DocEditorContext';
@@ -101,6 +102,7 @@ import { MarkdownClipboardPlugin } from './extensions/MarkdownClipboardPlugin';
 import { MarkdownInputRules } from './extensions/MarkdownInputRules';
 import { MathBlockNode, MathInlineNode } from './extensions/MathNodes';
 import { MediaEmbedNode } from './extensions/MediaEmbedNode';
+import { DrawioBlockNode } from './extensions/DrawioBlockNode';
 import { MermaidBlockNode } from './extensions/MermaidBlockNode';
 import { OpenApiBlockNode } from './extensions/OpenApiBlockNode';
 import { PageEmbedNode } from './extensions/PageEmbedNode';
@@ -670,6 +672,18 @@ export function DocumentEditor({
 
     const uploadFiles = async (files: File[]) => {
         for (const file of files) {
+            const diagram = isDrawioFilename(file.name) ? await readDrawioFile(file) : null;
+            if (diagram && 'xml' in diagram) {
+                editorRef.current
+                    ?.chain()
+                    .focus()
+                    .insertContent({
+                        type: 'drawioBlock',
+                        attrs: { title: drawioTitleFromFilename(file.name), xml: diagram.xml },
+                    })
+                    .run();
+                continue;
+            }
             if (file.size > MAX_ASSET_BYTES) {
                 toast.error(tRef.current('docs.assets.tooLarge'));
                 continue;
@@ -775,6 +789,7 @@ export function DocumentEditor({
             Image.configure({ inline: false, allowBase64: false }),
             CodeBlockEnhancedNode.configure({ lowlight }),
             MermaidBlockNode,
+            DrawioBlockNode,
             LayoutColumnsNode,
             LayoutColumnNode,
             TabsBlockNode,

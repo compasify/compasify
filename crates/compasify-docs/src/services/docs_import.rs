@@ -3,6 +3,7 @@ use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use compasify_richtext::drawio::{self, Diagram};
 use integration_sdk::{SelfHostedHttpClient, SelfHostedTlsConfig, SsrfPolicy};
 use laravel::auth::Access;
 use laravel::broadcast;
@@ -152,12 +153,16 @@ enum SourceFormat {
     Markdown,
     Html,
     Docx,
+    Drawio,
     Zip,
 }
 
 impl SourceFormat {
     fn from_filename(filename: &str) -> laravel::Result<Self> {
         let lower = filename.trim().to_ascii_lowercase();
+        if drawio::is_diagram_filename(&lower) {
+            return Ok(Self::Drawio);
+        }
         let ext = lower.rsplit('.').next().unwrap_or("");
         match ext {
             "md" | "markdown" => Ok(Self::Markdown),
@@ -165,7 +170,7 @@ impl SourceFormat {
             "docx" => Ok(Self::Docx),
             "zip" => Ok(Self::Zip),
             _ => {
-                invalid!(file => "Unsupported import file format. Upload .md, .markdown, .html, .htm, .docx, or .zip.")
+                invalid!(file => "Unsupported import file format. Upload .md, .markdown, .html, .htm, .docx, .drawio, or .zip.")
             }
         }
     }
@@ -175,6 +180,7 @@ impl SourceFormat {
             Self::Markdown => "markdown",
             Self::Html => "html",
             Self::Docx => "docx",
+            Self::Drawio => "drawio",
             Self::Zip => "zip",
         }
     }
@@ -1865,7 +1871,8 @@ fn parse_import_payload(
                 return Err(unprocessable("Markdown file exceeds the 10 MB limit."));
             }
             let text = decode_safe_utf8_text(bytes, filename)?;
-            let res = tiptap::markdown_to_doc(&text, link_ctx);
+            let mut res = tiptap::markdown_to_doc(&text, link_ctx);
+            let assets = ImportFiles::default().attach("", &mut res.doc, &res.unresolved_links);
             let title = derive_page_title(&res, filename);
             let properties = res.frontmatter.to_properties_value();
             Ok((
@@ -1879,6 +1886,28 @@ fn parse_import_payload(
                     doc: res.doc,
                     unresolved_links: res.unresolved_links,
                     pending_assets: Vec::new(),
+                    warnings: assets.warnings,
+                }],
+                Vec::new(),
+            ))
+        }
+        SourceFormat::Drawio => {
+            if bytes.len() > MAX_SINGLE_FILE_BYTES {
+                return Err(unprocessable("draw.io file exceeds the 10 MB limit."));
+            }
+            let xml = drawio::read_file(filename, bytes).map_err(|err| unprocessable(err.message()))?;
+            let title = drawio::title_from_filename(filename);
+            Ok((
+                vec![ParsedImportPage {
+                    temp_id: "page-0".to_owned(),
+                    parent_temp_id: None,
+                    source_path: filename.to_owned(),
+                    title: docs::normalize_title(&title),
+                    icon_emoji: None,
+                    properties: json!({}),
+                    doc: json!({ "type": "doc", "content": [drawio::block(&title, &xml), { "type": "paragraph" }] }),
+                    unresolved_links: Vec::new(),
+                    pending_assets: Vec::new(),
                     warnings: Vec::new(),
                 }],
                 Vec::new(),
@@ -1889,7 +1918,8 @@ fn parse_import_payload(
                 return Err(unprocessable("HTML file exceeds the 10 MB limit."));
             }
             let html = decode_safe_utf8_text(bytes, filename)?;
-            let res = tiptap::html_to_doc(&html, link_ctx);
+            let mut res = tiptap::html_to_doc(&html, link_ctx);
+            let assets = ImportFiles::default().attach("", &mut res.doc, &res.unresolved_links);
             let title = derive_page_title(&res, filename);
             Ok((
                 vec![ParsedImportPage {
@@ -1902,7 +1932,7 @@ fn parse_import_payload(
                     doc: res.doc,
                     unresolved_links: res.unresolved_links,
                     pending_assets: Vec::new(),
-                    warnings: Vec::new(),
+                    warnings: assets.warnings,
                 }],
                 Vec::new(),
             ))
@@ -2146,11 +2176,7 @@ fn parse_zip_directory_tree(
     link_ctx: &ImportLinkContext,
 ) -> laravel::Result<(Vec<ParsedImportPage>, Vec<ImportWarning>)> {
     let entries = read_bounded_zip(zip_bytes, true)?;
-    let entry_map: HashMap<String, Vec<u8>> = entries.iter().cloned().collect();
-    let entry_lower_map: HashMap<String, String> = entries
-        .iter()
-        .map(|(p, _)| (p.to_ascii_lowercase(), p.clone()))
-        .collect();
+    let mut files = ImportFiles::new(&entries);
 
     let mut doc_paths: Vec<String> = entries
         .iter()
@@ -2183,7 +2209,6 @@ fn parse_zip_directory_tree(
     let mut pages: Vec<ParsedImportPage> = Vec::new();
     let mut dir_to_temp_id: HashMap<String, String> = HashMap::new();
     let mut folder_index_files: HashSet<String> = HashSet::new();
-    let global_warnings: Vec<ImportWarning> = Vec::new();
     let mut next_idx: usize = 0;
 
     // 1. Create folder pages first (top-down by depth)
@@ -2196,16 +2221,7 @@ fn parse_zip_directory_tree(
         let readme_candidate = find_folder_index_file(dir, &doc_paths);
         let page = if let Some(idx_path) = readme_candidate {
             folder_index_files.insert(idx_path.clone());
-            let bytes = &entry_map[&idx_path];
-            let mut parsed = parse_single_zip_doc(
-                &idx_path,
-                bytes,
-                &temp_id,
-                parent_temp_id,
-                link_ctx,
-                &entry_map,
-                &entry_lower_map,
-            )?;
+            let mut parsed = parse_single_zip_doc(&idx_path, &temp_id, parent_temp_id, link_ctx, &mut files)?;
             if parsed.title.eq_ignore_ascii_case("readme") || parsed.title.eq_ignore_ascii_case("index") {
                 parsed.title = title_from_folder(dir);
             }
@@ -2239,20 +2255,12 @@ fn parse_zip_directory_tree(
         let parent_temp_id = doc_path
             .rsplit_once('/')
             .and_then(|(dir, _)| dir_to_temp_id.get(dir).cloned());
-        let bytes = &entry_map[doc_path];
-        let parsed = parse_single_zip_doc(
-            doc_path,
-            bytes,
-            &temp_id,
-            parent_temp_id,
-            link_ctx,
-            &entry_map,
-            &entry_lower_map,
-        )?;
+        let parsed = parse_single_zip_doc(doc_path, &temp_id, parent_temp_id, link_ctx, &mut files)?;
         pages.push(parsed);
     }
 
-    // Unreferenced non-doc files in ZIP are ignored unless referenced as assets.
+    // Other files that no document refers to are ignored; a left-out diagram is worth telling the user about.
+    let global_warnings = files.unused_diagram_warnings();
     Ok((pages, global_warnings))
 }
 
@@ -2279,22 +2287,159 @@ fn title_from_folder(dir: &str) -> String {
     docs::normalize_title(&name)
 }
 
+/// Files uploaded together with the documents, looked up by the relative paths the documents use.
+#[derive(Default)]
+struct ImportFiles<'a> {
+    by_path: HashMap<&'a str, &'a [u8]>,
+    by_lower_path: HashMap<String, &'a str>,
+    used: HashSet<&'a str>,
+}
+
+#[derive(Default)]
+struct AttachedAssets {
+    pending: Vec<PendingAsset>,
+    warnings: Vec<ImportWarning>,
+}
+
+impl<'a> ImportFiles<'a> {
+    fn new(entries: &'a [(String, Vec<u8>)]) -> Self {
+        Self {
+            by_path: entries.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect(),
+            by_lower_path: entries
+                .iter()
+                .map(|(p, _)| (p.to_ascii_lowercase(), p.as_str()))
+                .collect(),
+            used: HashSet::new(),
+        }
+    }
+
+    fn find(&self, base_dir: &str, rel: &str) -> Option<&'a str> {
+        let decoded = decode_percent(rel);
+        [rel, decoded.as_str()].into_iter().find_map(|candidate| {
+            let path = join_relative_zip_path(base_dir, candidate)?;
+            if let Some((key, _)) = self.by_path.get_key_value(path.as_str()) {
+                return Some(*key);
+            }
+            let lower = path.to_ascii_lowercase();
+            // Files picked one by one lose their folders, so a file at the top level also matches by name.
+            let name = lower.rsplit('/').next().unwrap_or(&lower);
+            self.by_lower_path
+                .get(&lower)
+                .or_else(|| self.by_lower_path.get(name))
+                .copied()
+        })
+    }
+
+    /// Collects the files a document refers to and turns draw.io images into diagram blocks.
+    fn attach(&mut self, base_dir: &str, doc: &mut Value, links: &[UnresolvedDocLink]) -> AttachedAssets {
+        let mut out = AttachedAssets::default();
+        let mut diagrams = HashMap::new();
+        for link in links {
+            let UnresolvedLinkKind::RelativeAsset {
+                path: rel,
+                alt,
+                is_image,
+            } = &link.kind
+            else {
+                continue;
+            };
+            let Some(key) = self.find(base_dir, rel) else {
+                let rel_path = rel.split(['?', '#']).next().unwrap_or(rel);
+                if *is_image || drawio::is_diagram_filename(rel_path) {
+                    out.warnings.push(ImportWarning {
+                        code: "missing_asset".to_owned(),
+                        path: Some(rel.clone()),
+                        message: "This file is used by the document but was not included in the import.".to_owned(),
+                    });
+                }
+                continue;
+            };
+            self.used.insert(key);
+            let bytes = self.by_path[key];
+            let filename = key.rsplit('/').next().unwrap_or("asset");
+
+            if *is_image && drawio::is_diagram_filename(filename) {
+                match drawio::read_file(filename, bytes) {
+                    Ok(xml) => {
+                        let title = alt.clone().unwrap_or_else(|| drawio::title_from_filename(filename));
+                        diagrams.insert(link.placeholder_token.clone(), Diagram { title, xml });
+                    }
+                    Err(err) => out.warnings.push(ImportWarning {
+                        code: "unreadable_diagram".to_owned(),
+                        path: Some(key.to_owned()),
+                        message: err.message(),
+                    }),
+                }
+                continue;
+            }
+
+            match file_storage::inspect_magic_bytes(bytes, filename, UploadPolicy::PageAsset) {
+                Ok(_) => out.pending.push(PendingAsset {
+                    placeholder_token: link.placeholder_token.clone(),
+                    filename: filename.to_owned(),
+                    bytes: bytes.to_vec(),
+                }),
+                Err(reason) => out.warnings.push(ImportWarning {
+                    code: "blocked_asset".to_owned(),
+                    path: Some(key.to_owned()),
+                    message: reason,
+                }),
+            }
+        }
+        drawio::embed_images(doc, &diagrams);
+        out
+    }
+
+    fn unused_diagram_warnings(&self) -> Vec<ImportWarning> {
+        let mut unused: Vec<&str> = self
+            .by_path
+            .keys()
+            .copied()
+            .filter(|path| drawio::is_diagram_filename(path) && !self.used.contains(path))
+            .collect();
+        unused.sort_unstable();
+        unused
+            .into_iter()
+            .map(|path| ImportWarning {
+                code: "unused_diagram".to_owned(),
+                path: Some(path.to_owned()),
+                message: "No document refers to this diagram, so it was not imported.".to_owned(),
+            })
+            .collect()
+    }
+}
+
+fn decode_percent(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let code = (bytes[i] == b'%')
+            .then(|| raw.get(i + 1..i + 3))
+            .flatten()
+            .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        out.push(code.unwrap_or(bytes[i]));
+        i += if code.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
+}
+
 fn parse_single_zip_doc(
     path: &str,
-    bytes: &[u8],
     temp_id: &str,
     parent_temp_id: Option<String>,
     link_ctx: &ImportLinkContext,
-    entry_map: &HashMap<String, Vec<u8>>,
-    entry_lower_map: &HashMap<String, String>,
+    files: &mut ImportFiles<'_>,
 ) -> laravel::Result<ParsedImportPage> {
+    let bytes = files.by_path[path];
     let lower = path.to_ascii_lowercase();
     if lower.ends_with(".docx") {
         return parse_docx_bytes(bytes, path, temp_id, parent_temp_id, path);
     }
 
     let text = decode_safe_utf8_text(bytes, path)?;
-    let (res, is_markdown) = if lower.ends_with(".html") || lower.ends_with(".htm") {
+    let (mut res, is_markdown) = if lower.ends_with(".html") || lower.ends_with(".htm") {
         (tiptap::html_to_doc(&text, link_ctx), false)
     } else {
         (tiptap::markdown_to_doc(&text, link_ctx), true)
@@ -2307,40 +2452,7 @@ fn parse_single_zip_doc(
     let title = derive_page_title(&res, path);
     let base_dir = path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
 
-    let mut pending_assets = Vec::new();
-    let mut warnings = Vec::new();
-
-    for link in &res.unresolved_links {
-        if let UnresolvedLinkKind::RelativeAsset { path: rel, .. } = &link.kind
-            && let Some(joined) = join_relative_zip_path(base_dir, rel)
-        {
-            let actual_key = entry_map
-                .contains_key(&joined)
-                .then_some(joined.clone())
-                .or_else(|| entry_lower_map.get(&joined.to_ascii_lowercase()).cloned());
-            if let Some(key) = actual_key
-                && let Some(asset_bytes) = entry_map.get(&key)
-            {
-                let fname = key.rsplit('/').next().unwrap_or("asset");
-                match file_storage::inspect_magic_bytes(asset_bytes, fname, UploadPolicy::PageAsset) {
-                    Ok(_) => {
-                        pending_assets.push(PendingAsset {
-                            placeholder_token: link.placeholder_token.clone(),
-                            filename: fname.to_owned(),
-                            bytes: asset_bytes.clone(),
-                        });
-                    }
-                    Err(reason) => {
-                        warnings.push(ImportWarning {
-                            code: "blocked_asset".to_owned(),
-                            path: Some(key),
-                            message: reason,
-                        });
-                    }
-                }
-            }
-        }
-    }
+    let assets = files.attach(base_dir, &mut res.doc, &res.unresolved_links);
 
     Ok(ParsedImportPage {
         temp_id: temp_id.to_owned(),
@@ -2351,8 +2463,8 @@ fn parse_single_zip_doc(
         properties,
         doc: res.doc,
         unresolved_links: res.unresolved_links,
-        pending_assets,
-        warnings,
+        pending_assets: assets.pending,
+        warnings: assets.warnings,
     })
 }
 

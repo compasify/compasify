@@ -182,6 +182,14 @@ fn node_to_block(node: &Value) -> Option<DocBlock> {
             let sig = format!("code:{lang}:{filename}:{code}");
             (code, sig)
         }
+        "drawioBlock" => {
+            let attr = |name| attrs.and_then(|a| a.get(name)).and_then(Value::as_str).unwrap_or("");
+            let (title, xml) = (attr("title"), attr("xml"));
+            (
+                crate::drawio::searchable_text(title, xml),
+                format!("drawio:{title}:{xml}"),
+            )
+        }
         "mermaidBlock" => {
             let code = attrs
                 .and_then(|a| a.get("code"))

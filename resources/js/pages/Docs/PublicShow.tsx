@@ -292,7 +292,28 @@ export default function PublicDocsShow({ publicDoc }: { publicDoc: PublicDocsSho
                                 </nav>
                             )}
 
-                            <PublicDocRenderer doc={page.content_json} allowedPageUrls={allowedPageUrls} />
+                            {publicDoc.design ? (
+                                <div className="space-y-6" data-testid="public-design">
+                                    {publicDoc.design.length === 0 && (
+                                        <p className="text-sm text-[var(--text-secondary)]">
+                                            {t('design.waitsForApproval')}
+                                        </p>
+                                    )}
+                                    {publicDoc.design.map((sheet) => (
+                                        <img
+                                            key={sheet.number}
+                                            src={sheet.url}
+                                            alt={sheet.text || t('design.pages.number', { number: sheet.number })}
+                                            width={Math.round(sheet.width)}
+                                            height={Math.round(sheet.height)}
+                                            loading="lazy"
+                                            className="mx-auto h-auto max-w-full border border-[var(--border-default)]"
+                                        />
+                                    ))}
+                                </div>
+                            ) : (
+                                <PublicDocRenderer doc={page.content_json} allowedPageUrls={allowedPageUrls} />
+                            )}
 
                             <footer className="border-t border-[var(--border-subtle)] pt-6 text-center text-xs text-[var(--text-muted)]">
                                 {t('docs.publicReader.poweredBy')}

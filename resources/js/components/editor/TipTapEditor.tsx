@@ -99,6 +99,7 @@ import { LiveIssueEmbed } from './extensions/IssueEmbedNode';
 import { layoutColumnsGridClass, normalizeColumnsCount } from './extensions/LayoutColumnsNode';
 import { MathBlockCard, MathBlockNode, MathInlineNode, MathInlinePill } from './extensions/MathNodes';
 import { MediaEmbedBlock } from './extensions/MediaEmbedNode';
+import { RenderedDrawioBlock } from '@/components/docs/DrawioDiagram';
 import { MermaidDiagramView } from './extensions/MermaidBlockNode';
 import { PageEmbedCard } from './extensions/PageEmbedNode';
 import { normalizeBadgeColor, StatusBadgeNode, StatusBadgePill } from './extensions/StatusBadgeNode';
@@ -1291,6 +1292,8 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
                     {children}
                 </blockquote>
             );
+        case 'drawioBlock':
+            return <RenderedDrawioBlock key={idx} attrs={node.attrs} />;
         case 'mermaidBlock': {
             const code = typeof node.attrs?.code === 'string' ? node.attrs.code : '';
             return <RenderedMermaidCard key={idx} code={code} />;

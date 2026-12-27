@@ -395,6 +395,10 @@ impl<'a> DocxBuildContext<'a> {
                     self.write_code_box(w, header.as_deref(), &code, "F4F5F7", "CBD5E1")?;
                 }
             }
+            "drawioBlock" => {
+                let title = attr(node, "title").unwrap_or_default();
+                self.write_code_box(w, Some("draw.io Diagram"), &title, "EEF2FF", "6366F1")?;
+            }
             "mermaidBlock" => {
                 let code = attr(node, "code").unwrap_or_default();
                 self.write_code_box(w, Some("Mermaid Diagram"), &code, "EEF2FF", "6366F1")?;

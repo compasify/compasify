@@ -9,6 +9,7 @@ default = ["agent-runtime"]
 agent-runtime = ["dep:compasify-agent-runtime"]
 
 [dependencies]
+base64 = "0.22"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
 integration-sdk = { path = "../integration-sdk" }
 serde_json = "1"

@@ -1,6 +1,7 @@
 import { Link } from '@inertiajs/react';
 import { ChevronDown, FileText, Lock } from 'lucide-react';
 import React, { useState } from 'react';
+import { RenderedDrawioBlock } from '@/components/docs/DrawioDiagram';
 import { useTranslation } from '@/i18n';
 import { headingSlug } from '@/lib/docsApi';
 import type { TipTapDoc } from '@/types/docs';
@@ -233,6 +234,8 @@ export function PublicDocRenderer({
                     </div>
                 );
             }
+            case 'drawioBlock':
+                return <RenderedDrawioBlock key={key} attrs={node.attrs} />;
             case 'mermaidBlock': {
                 const code = typeof node.attrs?.code === 'string' ? node.attrs.code : extractText(node);
                 return (

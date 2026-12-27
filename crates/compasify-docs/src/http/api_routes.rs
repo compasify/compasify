@@ -1,10 +1,10 @@
 //! API routes owned by this crate. Registering them here compiles their handlers with the crate,
 //! in parallel with the others, instead of all together in the application crate.
 
-use laravel::http::middleware::LimitBody;
+use laravel::http::middleware::{LimitBody, Throttle};
 use laravel::prelude::*;
 
-use crate::http::handlers::{api_v1, page_ai, space_approval_flow};
+use crate::http::handlers::{api_v1, page_ai, page_designs, space_approval_flow};
 
 /// Needs the `read:projects` scope.
 pub fn read_projects(route: &mut Router) {
@@ -66,6 +66,17 @@ pub fn read_docs(route: &mut Router) {
         "/docs/{page}/change-requests/{page_change_request}",
         api_v1::docs_parity::change_requests_show,
     );
+    route.get("/design/guide", page_designs::guide);
+    route.get("/design/icons", page_designs::icons);
+    route
+        .get("/design/photos", page_designs::photos)
+        .middleware(Throttle::per_minute(40).bucket("design-photos"));
+    route.get("/design/brand", page_designs::brand);
+    route.get("/docs/{page}/design", page_designs::show);
+    route.get("/docs/{page}/design/check", page_designs::problems);
+    route.get("/docs/{page}/design/preview", page_designs::preview);
+    route.get("/docs/{page}/design/export", page_designs::export);
+    route.get("/docs/{page}/design/versions", page_designs::versions);
     route.post("/docs/{page}/ai/summarize", page_ai::summarize);
     route.post("/docs/{page}/ai/summarize-diff", page_ai::summarize_diff);
 }
@@ -90,6 +101,20 @@ pub fn write_docs_workspace(route: &mut Router) {
 /// Needs the `write:docs` scope.
 pub fn write_docs(route: &mut Router) {
     route.post("/docs/pages", api_v1::docs::workspace_store);
+    route
+        .post("/design", page_designs::store)
+        .middleware(LimitBody::bytes(20 * 1024 * 1024));
+    route
+        .post("/docs/{page}/design", page_designs::update)
+        .middleware(LimitBody::bytes(20 * 1024 * 1024));
+    route
+        .post("/docs/{page}/design/images", page_designs::add_image)
+        .middleware(LimitBody::bytes(28 * 1024 * 1024));
+    route.post("/docs/{page}/design/versions", page_designs::keep_version);
+    route.post(
+        "/docs/{page}/design/versions/{version}/restore",
+        page_designs::restore_version,
+    );
     route.post("/docs/spaces", api_v1::docs::spaces_store);
     route.patch("/docs/spaces/{space}", api_v1::docs::spaces_update);
     route.delete("/docs/spaces/{space}", api_v1::docs::spaces_destroy);

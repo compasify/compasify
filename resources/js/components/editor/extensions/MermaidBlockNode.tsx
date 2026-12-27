@@ -2,6 +2,7 @@ import { mergeAttributes, Node, type NodeViewProps, NodeViewWrapper, ReactNodeVi
 import { AlertTriangle, Check, Code2, Copy, Eye, GitBranch, Columns2, Trash2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { useIsDarkTheme } from '@/hooks/useIsDarkTheme';
 import { useTranslation } from '@/i18n';
 
 export type MermaidViewMode = 'preview' | 'code' | 'split';
@@ -9,24 +10,6 @@ export type MermaidViewMode = 'preview' | 'code' | 'split';
 export function normalizeMermaidViewMode(raw: unknown): MermaidViewMode {
     if (raw === 'code' || raw === 'split' || raw === 'preview') return raw;
     return 'preview';
-}
-
-export function useIsDarkTheme(): boolean {
-    const [isDark, setIsDark] = useState<boolean>(() =>
-        typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false,
-    );
-
-    useEffect(() => {
-        if (typeof document === 'undefined') return;
-        const root = document.documentElement;
-        const sync = () => setIsDark(root.classList.contains('dark'));
-        sync();
-        const observer = new MutationObserver(sync);
-        observer.observe(root, { attributes: true, attributeFilter: ['class'] });
-        return () => observer.disconnect();
-    }, []);
-
-    return isDark;
 }
 
 export function MermaidDiagramView({ code, className = '' }: { code: string; className?: string }) {

@@ -1040,3 +1040,55 @@ async fn the_help_centre_suggests_approved_text_only(app: Application) -> larave
     assert_eq!(ask("unreviewed workaround renamed").await, json!([]));
     Ok(())
 }
+
+#[laravel::test(app = app::testing::create)]
+async fn outsiders_see_a_design_only_as_it_was_approved(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app, gated()).await?;
+    let edit = async |id: u64, text: &str| {
+        app.post(format!("/docs/{id}/design"))
+            .acting_as(&f.author)
+            .header("accept", "application/json")
+            .json(json!({ "ops": [{ "op": "add", "page": 1, "elements": [{ "type": "text", "text": text }] }] }))
+            .await
+            .assert_ok();
+    };
+    let kind = json!({ "space_key": "FREE", "title": "Poster", "content_type": "design" });
+    let free = create_page(&app, &f.author, kind.clone()).await;
+    edit(free, "Open day").await;
+    app.post(format!("/docs/{free}/design"))
+        .acting_as(&f.author)
+        .header("accept", "application/json")
+        .json(json!({ "ops": [{ "op": "add", "page": 1, "elements": [
+            { "type": "text", "text": "Internal price", "hidden": true }
+        ] }] }))
+        .await
+        .assert_ok();
+    let link = public_link(&app, &f.author, free).await;
+    let (_, shown) = outside(&app, &link, "application/json").await;
+    assert!(
+        shown.contains("Open day") && !shown.contains("Internal price"),
+        "{shown}"
+    );
+    let (status, picture) = outside(&app, &format!("{link}/design/{free}/1"), "image/png").await;
+    assert!(status == 200 && picture.contains("PNG"));
+    assert_eq!(
+        outside(&app, &format!("{link}/design/{free}/2"), "image/png").await.0,
+        404
+    );
+
+    let mut kind = kind;
+    kind["space_key"] = json!("GATED");
+    let id = create_page(&app, &f.author, kind).await;
+    edit(id, "Approved text").await;
+    approve(&app, &f, id).await;
+    let link = public_link(&app, &f.author, id).await;
+    let picture = format!("{link}/design/{id}/1");
+    assert_eq!(outside(&app, &picture, "image/png").await.0, 200);
+
+    edit(id, "Not seen by a reviewer").await;
+    assert_eq!(outside(&app, &picture, "image/png").await.0, 404);
+    let (_, shown) = outside(&app, &link, "application/json").await;
+    assert!(!shown.contains("Not seen by a reviewer"), "{shown}");
+    assert!(shown.contains("\"design\":[]"), "{shown}");
+    Ok(())
+}

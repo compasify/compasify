@@ -34,6 +34,7 @@ import {
     TableProperties,
     Tag,
     Tags,
+    Workflow,
 } from 'lucide-react';
 import type { TranslationKey } from '@/i18n';
 import type { EditorInsertCategory } from './EditorInsertMenu';
@@ -365,6 +366,16 @@ export function blockCommands(actions: BlockActions): BlockCommand[] {
                 iconTileClass: 'border-[var(--accent-primary)]/30 bg-[var(--accent-subtle)] text-[var(--accent-fg)]',
                 testId: 'toolbar-mermaid',
             },
+        ),
+        block(
+            'drawio',
+            'development',
+            Workflow,
+            'docs.editor.cmdDrawio',
+            'docs.editor.cmdDrawioDesc',
+            ['drawio', 'draw.io', 'diagram', 'so do'],
+            insert({ type: 'drawioBlock', attrs: { title: '', xml: '' } }),
+            { iconTileClass: 'text-[var(--accent-fg)]', testId: 'toolbar-drawio' },
         ),
         block(
             'mathBlock',

@@ -7,9 +7,10 @@ use laravel::time::ToSpan;
 
 use crate::http::handlers::{
     page_ai, page_analytics, page_approval_reviewers, page_approvals, page_assets, page_change_requests, page_collab,
-    page_comments, page_database_rows, page_databases, page_exports, page_freshness, page_imports, page_labels,
-    page_macros, page_openapi, page_public_links, page_spaces, page_spreadsheets, page_synced_blocks, page_template_content, page_tree,
-    page_versions, page_watchers, pages, space_approval_flow, space_git_sync, space_guests, workspace_trash,
+    page_comments, page_database_rows, page_databases, page_designs, page_exports, page_freshness, page_imports,
+    page_labels, page_macros, page_openapi, page_public_links, page_spaces, page_spreadsheets, page_synced_blocks,
+    page_template_content, page_tree, page_versions, page_watchers, pages, space_approval_flow, space_git_sync,
+    space_guests, workspace_trash,
 };
 
 /// Shared pages that anyone with the link can open.
@@ -23,6 +24,10 @@ pub fn public(route: &mut Router) {
     route.get(
         "/public/docs/{token}/assets/{page_asset}",
         page_public_links::show_asset,
+    );
+    route.get(
+        "/public/docs/{token}/design/{page}/{number}",
+        page_public_links::show_design,
     );
 }
 
@@ -118,6 +123,39 @@ pub fn authenticated(route: &mut Router) {
     route
         .patch("/docs/{page}/spreadsheet", page_spreadsheets::update)
         .middleware(LimitBody::bytes(20 * 1024 * 1024));
+    route.get("/design/brand", page_designs::brand);
+    route.put("/design/brand", page_designs::update_brand);
+    route
+        .post("/design/brand/files", page_designs::store_brand_file)
+        .middleware(LimitBody::bytes(25 * 1024 * 1024));
+    route.get("/design/brand/files/{file}", page_designs::show_brand_file);
+    route.delete("/design/brand/files/{file}", page_designs::destroy_brand_file);
+    route.get("/design/icons", page_designs::icons);
+    route
+        .get("/design/photos", page_designs::photos)
+        .middleware(Throttle::per_minute(40).bucket("design-photos"));
+    route.get("/docs/{page}/design", page_designs::show);
+    route
+        .post("/docs/{page}/design", page_designs::update)
+        .middleware(LimitBody::bytes(20 * 1024 * 1024));
+    route.get("/docs/{page}/design/preview", page_designs::preview);
+    route
+        .get("/docs/{page}/design/export", page_designs::export)
+        .middleware(Timeout::after(180.seconds()));
+    route.post("/docs/{page}/design/images", page_designs::add_image);
+    route
+        .post("/docs/{page}/design/assist", page_designs::assist)
+        .middleware((
+            Throttle::per_minute(10).bucket("ai-design"),
+            Timeout::after(400.seconds()),
+        ));
+    route.get("/docs/{page}/design/versions", page_designs::versions);
+    route.post("/docs/{page}/design/versions", page_designs::keep_version);
+    route.get("/docs/{page}/design/versions/{version}", page_designs::show_version);
+    route.post(
+        "/docs/{page}/design/versions/{version}/restore",
+        page_designs::restore_version,
+    );
     route.get("/docs/{page}/versions", page_versions::index);
     route.post("/docs/{page}/versions", page_versions::store);
     route.get("/docs/{page}/versions/diff", page_versions::diff);

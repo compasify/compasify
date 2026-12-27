@@ -24,7 +24,9 @@ use crate::services::docs_approval_content::keeps_content_elsewhere;
 use crate::services::docs_publishing::{self, MoveNeedsConfirmation};
 use crate::services::file_storage::{self, UploadPolicy, UploadRejection};
 use crate::services::page_search::project_ids_for_pages;
-use crate::services::{docs_approvals, docs_notifications, docs_permissions, docs_spaces, docs_spreadsheets, tiptap};
+use crate::services::{
+    docs_approvals, docs_designs, docs_notifications, docs_permissions, docs_spaces, docs_spreadsheets, tiptap,
+};
 use crate::support::{lexorank, provenance};
 
 const AUTO_SNAPSHOT_INTERVAL_SECS: i64 = 300;
@@ -145,7 +147,8 @@ pub async fn create_page_in_space(actor: &User, params: NewSpacePage<'_>) -> lar
         | PageContentType::Database
         | PageContentType::SmartLink
         | PageContentType::Whiteboard
-        | PageContentType::Spreadsheet => {
+        | PageContentType::Spreadsheet
+        | PageContentType::Design => {
             if let Some(parent_id) = params.parent_id {
                 ensure_valid_parent_in_space(params.organization_id, parent_id, params.space.id, None).await?;
             }
@@ -1652,6 +1655,12 @@ pub async fn duplicate_page(actor: &User, source: &Page, opts: DuplicatePageOpti
                 && let Some(text) = docs_spreadsheets::copy(&old_page, &new_page).await?
             {
                 content_stripped = text;
+            }
+            if old_page.content_type == PageContentType::Design {
+                let new_ids = asset_id_map.iter().map(|(old, (new, _))| (*old, *new)).collect();
+                if let Some(text) = docs_designs::copy(&old_page, &new_page, &new_ids).await? {
+                    content_stripped = text;
+                }
             }
 
             update!(new_page {

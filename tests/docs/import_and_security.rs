@@ -743,7 +743,73 @@ async fn import_security_rejections_and_asset_policy(app: Application) -> larave
         0
     );
 
-    // 6. SSRF mirror URLs (metadata IP and loopback) -> 422 when mirror_remote_images = true
+    // 6. draw.io files become diagram blocks; missing, unreadable and unused ones are reported
+    let xml = r#"<mxfile><diagram name="Net"><mxGraphModel><root/></mxGraphModel></diagram></mxfile>"#;
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" content="{}"><script>alert(1)</script></svg>"#,
+        xml.replace('"', "&quot;").replace('<', "&lt;")
+    );
+    let diagrams_zip = build_zip(
+        &[
+            (
+                "net.md",
+                b"# Net\n\n![Plan](./img/my%20net.drawio)\n\n![](b.drawio.svg)\n\n![Gone](gone.png)\n\n![Bad](bad.drawio)\n",
+            ),
+            ("my net.drawio", xml.as_bytes()),
+            ("b.drawio.svg", svg.as_bytes()),
+            ("bad.drawio", b"nothing here"),
+            ("spare.drawio", xml.as_bytes()),
+        ],
+        CompressionMethod::Deflated,
+    );
+    let res: Value = app
+        .post("/docs/import")
+        .acting_as(&f.dev)
+        .header("accept", "application/json")
+        .attach("file", Attachment::from_data(diagrams_zip, "net.zip"))
+        .await
+        .assert_status(201)
+        .json();
+    assert_eq!(res["assets_stored"], 0);
+    let codes: Vec<(&str, &str)> = res["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| (w["code"].as_str().unwrap(), w["path"].as_str().unwrap()))
+        .collect();
+    for expected in [
+        ("missing_asset", "gone.png"),
+        ("unreadable_diagram", "bad.drawio"),
+        ("unused_diagram", "spare.drawio"),
+    ] {
+        assert!(codes.contains(&expected), "{codes:?}");
+    }
+    assert_eq!(codes.len(), 3, "{codes:?}");
+    let page = Page::find_or_fail(res["pages"][0]["id"].as_u64().unwrap()).await?;
+    let diagrams: Vec<&Value> = page.content_json["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["type"] == "drawioBlock")
+        .collect();
+    assert_eq!(diagrams.len(), 2);
+    assert_eq!(diagrams[0]["attrs"], json!({ "title": "Plan", "xml": xml }));
+    assert_eq!(diagrams[1]["attrs"], json!({ "title": "b", "xml": xml }));
+
+    let solo: Value = app
+        .post("/docs/import")
+        .acting_as(&f.dev)
+        .header("accept", "application/json")
+        .attach(
+            "file",
+            Attachment::from_data(xml.as_bytes().to_vec(), "Topology.drawio"),
+        )
+        .await
+        .assert_status(201)
+        .json();
+    assert_eq!(solo["pages"][0]["title"], "Topology");
+
+    // 7. SSRF mirror URLs (metadata IP and loopback) -> 422 when mirror_remote_images = true
     for ssrf_url in ["http://169.254.169.254/latest/meta-data", "http://127.0.0.1/secret.png"] {
         let md = format!("# Remote\n\n![Probe]({ssrf_url})\n");
         app.post("/docs/import")

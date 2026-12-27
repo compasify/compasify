@@ -627,7 +627,7 @@ fn docs_paths() -> Value {
                 "schema": {
                     "type": "object",
                     "properties": {
-                        "file": { "type": "string", "format": "binary", "description": "Import file (.md, .markdown, .html, .htm, .docx, or .zip)" },
+                        "file": { "type": "string", "format": "binary", "description": "Import file (.md, .markdown, .html, .htm, .docx, .drawio, or .zip)" },
                         "batch_id": { "type": "integer", "description": "Optional staged preview batch ID" },
                         "parent_id": { "type": ["integer", "null"] },
                         "conflict_strategy": { "type": "string", "enum": ["create_copy", "overwrite", "skip"] },
@@ -814,7 +814,7 @@ fn docs_paths() -> Value {
         },
         "/docs/import/preview": {
             "post": {
-                "summary": "Stage and preview a workspace docs import (.md, .html, .docx, .zip)",
+                "summary": "Stage and preview a workspace docs import (.md, .html, .docx, .drawio, .zip)",
                 "tags": ["Docs"],
                 "requestBody": import_multipart_body.clone(),
                 "responses": { "200": { "description": "Import preview tree and batch ID" }, "403": { "description": "Forbidden" }, "422": { "description": "Invalid archive or format" } }
@@ -822,7 +822,7 @@ fn docs_paths() -> Value {
         },
         "/docs/import": {
             "post": {
-                "summary": "Import docs (.md, .html, .docx, .zip) into workspace",
+                "summary": "Import docs (.md, .html, .docx, .drawio, .zip) into workspace",
                 "tags": ["Docs"],
                 "parameters": [idem.clone()],
                 "requestBody": import_multipart_body.clone(),
@@ -875,7 +875,7 @@ fn docs_paths() -> Value {
         },
         "/projects/{project}/docs/import/preview": {
             "post": {
-                "summary": "Stage and preview a project docs import (.md, .html, .docx, .zip)",
+                "summary": "Stage and preview a project docs import (.md, .html, .docx, .drawio, .zip)",
                 "tags": ["Docs"],
                 "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
                 "requestBody": import_multipart_body.clone(),
@@ -884,7 +884,7 @@ fn docs_paths() -> Value {
         },
         "/projects/{project}/docs/import": {
             "post": {
-                "summary": "Import docs (.md, .html, .docx, .zip) into a project",
+                "summary": "Import docs (.md, .html, .docx, .drawio, .zip) into a project",
                 "tags": ["Docs"],
                 "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
                 "requestBody": import_multipart_body,

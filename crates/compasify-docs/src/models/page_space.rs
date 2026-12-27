@@ -46,6 +46,7 @@ pub enum PageContentType {
     SmartLink,
     Whiteboard,
     Spreadsheet,
+    Design,
 }
 
 impl PageContentType {
@@ -58,6 +59,7 @@ impl PageContentType {
             Self::SmartLink => "smart_link",
             Self::Whiteboard => "whiteboard",
             Self::Spreadsheet => "spreadsheet",
+            Self::Design => "design",
         }
     }
 

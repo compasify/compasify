@@ -108,6 +108,7 @@ import {
 } from '@/types/docs';
 import { shortcutLabel } from '@/lib/utils';
 
+const DocsDesign = lazy(() => import('@/components/docs/DocsDesign').then((m) => ({ default: m.DocsDesign })));
 const MarkdownSourceEditor = lazy(() => import('@/components/editor/MarkdownSourceEditor'));
 const DocsAiAssistantDrawer = lazy(() =>
     import('@/components/docs/DocsAiAssistantDrawer').then((m) => ({ default: m.DocsAiAssistantDrawer })),
@@ -206,7 +207,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [orgLabels, setOrgLabels] = useState(docs.orgLabels);
 
     const [paneTab, setPaneTabState] = useState<PaneTab>(
-        docs.page.content_type === 'whiteboard' || docs.page.content_type === 'spreadsheet' ? 'info' : 'outline',
+        ['whiteboard', 'spreadsheet', 'design'].includes(docs.page.content_type) ? 'info' : 'outline',
     );
     const [paneOpen, setPaneOpen] = useState(Boolean(docs.page.view_props?.show_outline));
     const [commentsOpen, setCommentsOpen] = useState(false);
@@ -1726,7 +1727,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const databaseId = typeof page.properties?.database_id === 'number' ? page.properties.database_id : null;
     const isWhiteboard = contentType === 'whiteboard';
     /** The content takes the whole page and scrolls by itself. */
-    const fillsPage = isWhiteboard || contentType === 'spreadsheet';
+    const fillsPage = ['whiteboard', 'spreadsheet', 'design'].includes(contentType);
     const smartLinkUrl = typeof page.properties?.external_url === 'string' ? page.properties.external_url : '';
 
     // A whiteboard fills the page, so the header floats on it.
@@ -1771,7 +1772,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 setNamedVersionForm({ name: '', note: '', notifyWatchers: true });
                 setNamedVersionOpen(true);
             }}
-            collabStatus={contentType === 'spreadsheet' ? undefined : collabStatus}
+            collabStatus={contentType === 'spreadsheet' || contentType === 'design' ? undefined : collabStatus}
             editorMode={editorMode}
             pendingSuggestionsCount={suggestions.length}
             changeRequestCount={changeRequestCount}
@@ -2320,6 +2321,17 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                             </p>
                                         )}
                                     </div>
+                                ) : contentType === 'design' ? (
+                                    <Suspense fallback={<Skeleton className="min-h-0 w-full flex-1 rounded-none" />}>
+                                        <DocsDesign
+                                            key={page.id}
+                                            pageId={page.id}
+                                            editable={effectiveCanEdit}
+                                            canExport={permissions.canExport !== false}
+                                            aiEnabled={!isGuest && docs.aiEnabled === true}
+                                            onStatusChange={setSyncStatus}
+                                        />
+                                    </Suspense>
                                 ) : isWhiteboard ? (
                                     <DocsWhiteboard
                                         key={page.id}

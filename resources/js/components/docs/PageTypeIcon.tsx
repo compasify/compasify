@@ -1,4 +1,4 @@
-import { Database, FileSpreadsheet, Folder, FolderOpen, Link2, Newspaper, PenTool } from 'lucide-react';
+import { Brush, Database, FileSpreadsheet, Folder, FolderOpen, Link2, Newspaper, PenTool } from 'lucide-react';
 import type { PageContentType } from '@/types/docs';
 import { DocPageIcon } from '@/components/icons/DocsIcons';
 
@@ -31,6 +31,8 @@ export function PageTypeIcon({
             return <PenTool className={`${className} shrink-0 text-[var(--accent-fg)]`} />;
         case 'spreadsheet':
             return <FileSpreadsheet className={`${className} shrink-0 text-[var(--accent-fg)]`} />;
+        case 'design':
+            return <Brush className={`${className} shrink-0 text-[var(--accent-fg)]`} />;
         case 'smart_link':
             return <Link2 className={`${className} shrink-0 text-[var(--text-muted)]`} />;
         case 'blog_post':

@@ -2,6 +2,7 @@ import { DataTableMenuLabel } from '@/components/docs/DataTableMenuLabel';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     PenTool,
+    Brush,
     Database,
     FileSpreadsheet,
     Folder,
@@ -257,6 +258,10 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                         <DropdownMenuItem onSelect={() => void createPage({ contentType: 'spreadsheet' })}>
                             <FileSpreadsheet className="h-3.5 w-3.5" />
                             <DataTableMenuLabel type="spreadsheet" />
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => void createPage({ contentType: 'design' })}>
+                            <Brush className="h-3.5 w-3.5" />
+                            {t('docs.createTypes.design')}
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => void createPage({ contentType: 'whiteboard' })}>
                             <PenTool className="h-3.5 w-3.5" />

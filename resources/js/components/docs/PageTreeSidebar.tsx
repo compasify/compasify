@@ -20,6 +20,7 @@ import {
     ChevronDown,
     ChevronRight,
     CopyPlus,
+    Brush,
     Database,
     ExternalLink,
     EyeOff,
@@ -45,6 +46,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { isSupportedDocsImportFile, PageImportModal } from '@/components/docs/PageImportModal';
+import { bundleImportFiles, importBundleProblem } from '@/lib/importBundle';
 import { PageTypeIcon } from '@/components/docs/PageTypeIcon';
 import {
     AlertDialog,
@@ -92,6 +94,7 @@ function canHaveChildren(node: PageTreeItem): boolean {
         node.content_type !== 'database' &&
         node.content_type !== 'whiteboard' &&
         node.content_type !== 'spreadsheet' &&
+        node.content_type !== 'design' &&
         node.content_type !== 'smart_link' &&
         node.content_type !== 'blog_post'
     );
@@ -323,6 +326,12 @@ function TreeRow({
                                     >
                                         <FileSpreadsheet className="h-3.5 w-3.5" />
                                         <DataTableMenuLabel type="spreadsheet" />
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onSelect={() => onCreateChild(node.id, { contentType: 'design' })}
+                                    >
+                                        <Brush className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.design')}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                         onSelect={() => onCreateChild(node.id, { contentType: 'whiteboard' })}
@@ -827,7 +836,17 @@ export function PageTreeSidebar({
                 if (!hasFileDrag(e)) return;
                 e.preventDefault();
                 setFileDragOver(false);
-                const dropped = e.dataTransfer.files?.[0];
+                const files = Array.from(e.dataTransfer.files ?? []);
+                if (files.length > 1) {
+                    const problem = importBundleProblem(files);
+                    if (problem) {
+                        toast.error(t(`docs.import.${problem}`));
+                        return;
+                    }
+                    void bundleImportFiles(files).then((file) => setImportState({ open: true, parentId: null, file }));
+                    return;
+                }
+                const dropped = files[0];
                 if (!dropped) return;
                 if (!isSupportedDocsImportFile(dropped)) {
                     toast.error(t('docs.import.unsupportedType'));
@@ -1072,6 +1091,10 @@ export function PageTreeSidebar({
                                     >
                                         <Database className="h-3.5 w-3.5" />
                                         <DataTableMenuLabel />
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'design' })}>
+                                        <Brush className="h-3.5 w-3.5" />
+                                        {t('docs.createTypes.design')}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                         onSelect={() => onCreatePage(null, { contentType: 'spreadsheet' })}
