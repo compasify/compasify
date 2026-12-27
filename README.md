@@ -7,12 +7,9 @@
 
 <p align="center"><strong>English</strong> · <a href="README.vi.md">Tiếng Việt</a></p>
 
-<h3 align="center">Your issues, docs and AI agents. One workspace. Your server.</h3>
+<h3 align="center">One for all. Built for teams of people and agents.</h3>
 
-<p align="center">
-  An open-source, self-hosted home for planning, writing and shipping together.<br>
-  Built in Rust, licensed under MIT.
-</p>
+<p align="center">Plan, write, design and chat in one open-source workspace, on your own server.</p>
 
 <p align="center">
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-MIT-0C66E4" alt="MIT license"></a>
@@ -50,34 +47,96 @@ The plan lives in one tool. The spec lives in another. The schedule is a file on
 
 ## What you get
 
-### The tools you know, in one place
+Twelve tools, one workspace. Click a picture to see it full size.
 
-| If you know | In Compasify you get |
-| :--- | :--- |
-| **Jira** | Scrum and Kanban boards, backlog, sprints, epics, sub-tasks and releases<br>Custom workflows, fields and screens<br>CQL search, saved filters and dashboards<br>Burndown, velocity, cumulative flow, control chart and more reports<br>Time tracking and weekly timesheets |
-| **Confluence** | Page trees for each project, written together in real time<br>Comments, suggestions, change requests and version history<br>Approvals with several steps, and approval before publishing<br>Page permissions, public links and guests<br>Import from Confluence, Markdown, HTML and Word |
-| **Notion** | Data tables with typed columns, filters and sorting, shown as a list, board or calendar<br>Relations, rollups and formulas<br>Slash commands, synced blocks, callouts, toggles and columns<br>Live issues inside any page |
-| **Canva** | Posters, flyers, cards, certificates and social media pictures<br>Photos, icons, charts, tables, QR codes and freehand drawing<br>A brand kit with your colors, fonts and logos<br>Pages made or changed by AI from your description |
-| **Figma** | An editor for web and app screens that opens and saves `.fig` files |
-| **Slack** | Channels, direct messages, threads and files, connected to issues, pages and projects |
-| **Word** | Rich text pages with tables, footnotes, math, code and diagrams<br>Import from `.docx`; export to Word, PDF, HTML and Markdown |
-| **Excel** | Spreadsheets with formulas, formatting and several sheets<br>Import and export of Excel and CSV files |
-| **PowerPoint** | Slides with layouts, charts, speaker notes and a presenter view<br>Import and export of PowerPoint files that stay editable |
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/board.webp"><img src="docs/images/screenshots/board.webp" width="100%" alt="Work management in Compasify"></a>
+      <br><strong>Work management</strong> · like Jira
+      <br>Scrum and Kanban boards, backlog, sprints, epics and releases, with your own workflows and fields. Find anything with CQL.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/timeline.webp"><img src="docs/images/screenshots/timeline.webp" width="100%" alt="Scheduling in Compasify"></a>
+      <br><strong>Scheduling</strong> · like Microsoft Project
+      <br>A Gantt timeline with dependencies, critical path and baselines. Opens Microsoft Project and Primavera P6 schedules.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/docs.webp"><img src="docs/images/screenshots/docs.webp" width="100%" alt="Docs in Compasify"></a>
+      <br><strong>Docs</strong> · like Confluence and Word
+      <br>Page trees written together in real time, with live issues, comments, version history and approvals. Import and export Word.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/database.webp"><img src="docs/images/screenshots/database.webp" width="100%" alt="Data tables in Compasify"></a>
+      <br><strong>Data tables</strong> · like Notion
+      <br>Typed columns, filters, relations, rollups and formulas. See the same data as a list, board or calendar.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/poster.webp"><img src="docs/images/screenshots/poster.webp" width="100%" alt="Graphic design in Compasify"></a>
+      <br><strong>Graphic design</strong> · like Canva
+      <br>Posters, flyers, cards and social media pictures, with photos, icons, charts and your brand kit.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/interface.webp"><img src="docs/images/screenshots/interface.webp" width="100%" alt="Interface design in Compasify"></a>
+      <br><strong>Interface design</strong> · like Figma
+      <br>Design web and app screens next to the work they belong to. Opens and saves <code>.fig</code> files.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/chat.webp"><img src="docs/images/screenshots/chat.webp" width="100%" alt="Chat in Compasify"></a>
+      <br><strong>Chat</strong> · like Slack
+      <br>Channels, direct messages, threads and files. Paste an issue link and its status shows in the message.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/whiteboard.webp"><img src="docs/images/screenshots/whiteboard.webp" width="100%" alt="Whiteboards in Compasify"></a>
+      <br><strong>Whiteboards</strong> · for early ideas
+      <br>Sticky notes, shapes, connectors, drawing and voting. Turn a note into an issue when the idea is ready.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/spreadsheet.webp"><img src="docs/images/screenshots/spreadsheet.webp" width="100%" alt="Spreadsheets in Compasify"></a>
+      <br><strong>Spreadsheets</strong> · like Excel
+      <br>Formulas, formatting and several sheets. Import and export Excel and CSV files.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/presentation.webp"><img src="docs/images/screenshots/presentation.webp" width="100%" alt="Presentations in Compasify"></a>
+      <br><strong>Presentations</strong> · like PowerPoint
+      <br>Slides with layouts, charts, speaker notes and a presenter view. PowerPoint files stay editable both ways.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/dashboard.webp"><img src="docs/images/screenshots/dashboard.webp" width="100%" alt="Dashboards and reports in Compasify"></a>
+      <br><strong>Dashboards and reports</strong> · for the whole picture
+      <br>Build dashboards from gadgets, and follow burndown, velocity, cumulative flow and control charts.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/agent.webp"><img src="docs/images/screenshots/agent.webp" width="100%" alt="AI agents in Compasify"></a>
+      <br><strong>AI agents</strong> · as teammates
+      <br>Give an agent its own account and assign it work. You decide which of its changes need a person's approval.
+    </td>
+  </tr>
+</table>
 
 Compasify covers the everyday parts of these tools, not every feature. For example, one person at a time edits a spreadsheet, and Excel macros and charts are left out on import.
 
-### And what connects them
+### And more
 
-| Area | Details |
-| :--- | :--- |
-| **Planning** | Timeline with dependencies, critical path and baselines; calendar; table view with formula columns; plans across projects; Microsoft Project, Primavera P6 and PDF schedules; earned value and risk forecasts |
-| **Whiteboards** | Sticky notes, shapes, connectors, drawing, comments and voting; place issues on the board or turn notes into issues |
-| **AI assistant** | Draft issues, improve or translate text, turn a transcript into meeting notes, and ask questions about your docs with cited sources |
-| **AI agents** | Connect Claude Code, Cursor, Codex or VS Code over MCP, or give an agent its own account and approve its work |
-| **Automation** | Visual rules that run on events, on a schedule or from a button on an issue |
-| **Developer tools** | GitHub and GitLab links with automatic status changes, REST API with an OpenAPI description, webhooks and a command-line tool |
-| **Chat and email** | Project news in Slack, Microsoft Teams, Mattermost or Discord; issues created from chat or email |
-| **Administration** | Organizations, permission schemes, issue security, LDAP and Active Directory, OpenID Connect, two-factor sign-in and audit log |
+- **AI assistant:** draft issues, improve or translate text, turn a transcript into meeting notes, and ask questions about your docs with cited sources.
+- **Your own AI tools:** connect Claude Code, Cursor, Codex or VS Code over MCP.
+- **Automation:** visual rules that run on events, on a schedule or from a button on an issue.
+- **Planning across projects:** calendar, table view with formula columns, earned value and risk forecasts.
+- **Time tracking:** work logs and weekly timesheets.
+- **Developer tools:** GitHub and GitLab links with automatic status changes, REST API with an OpenAPI description, webhooks and a command-line tool.
+- **Chat and email:** project news in Slack, Microsoft Teams, Mattermost or Discord; issues created from chat or email.
+- **Import and export:** docs from Confluence, Markdown, HTML and Word; export to Word, PDF, HTML and Markdown.
+- **Administration:** organizations, permission schemes, issue security, LDAP and Active Directory, OpenID Connect, two-factor sign-in and audit log.
 
 The interface is available in English and Vietnamese, in light and dark themes.
 

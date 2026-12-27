@@ -7,12 +7,9 @@
 
 <p align="center"><a href="README.md">English</a> · <strong>Tiếng Việt</strong></p>
 
-<h3 align="center">Công việc, tài liệu và AI agent. Cùng một nơi. Trên máy chủ của bạn.</h3>
+<h3 align="center">Một cho tất cả. Dành cho những đội có cả người và AI agent.</h3>
 
-<p align="center">
-  Nền tảng mã nguồn mở để cả nhóm lên kế hoạch, viết tài liệu và làm ra sản phẩm.<br>
-  Viết bằng Rust, tự cài đặt được, giấy phép MIT.
-</p>
+<p align="center">Lên kế hoạch, viết, thiết kế và trò chuyện trong một không gian làm việc mã nguồn mở, trên máy chủ của bạn.</p>
 
 <p align="center">
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-MIT-0C66E4" alt="Giấy phép MIT"></a>
@@ -50,36 +47,98 @@ Kế hoạch nằm ở một công cụ. Tài liệu nằm ở công cụ khác.
 
 ## Compasify có gì
 
-### Những công cụ bạn đã quen, ở cùng một nơi
+Mười hai công cụ trong một nơi làm việc. Bấm vào ảnh để xem cỡ lớn.
 
-| Nếu bạn quen dùng | Trong Compasify bạn có |
-| :--- | :--- |
-| **Jira** | Bảng Scrum và Kanban, backlog, sprint, epic, việc con và bản phát hành<br>Quy trình, trường và màn hình tùy chỉnh<br>Tìm kiếm bằng CQL, bộ lọc đã lưu và dashboard<br>Burndown, velocity, cumulative flow, control chart và nhiều báo cáo khác<br>Ghi giờ làm và bảng chấm công theo tuần |
-| **Confluence** | Cây trang cho từng dự án, nhiều người cùng viết theo thời gian thực<br>Bình luận, đề xuất sửa, yêu cầu thay đổi và lịch sử phiên bản<br>Phê duyệt nhiều bước, có thể bắt buộc duyệt trước khi xuất bản<br>Phân quyền từng trang, liên kết công khai và khách mời<br>Nhập từ Confluence, Markdown, HTML và Word |
-| **Notion** | Bảng dữ liệu có kiểu cột, lọc và sắp xếp, xem dạng danh sách, bảng thẻ hoặc lịch<br>Quan hệ giữa các bảng, tổng hợp và công thức<br>Lệnh gạch chéo, khối đồng bộ, khung nổi bật, khối thu gọn và chia cột<br>Công việc hiển thị trực tiếp trong trang |
-| **Canva** | Poster, tờ rơi, danh thiếp, chứng nhận và ảnh mạng xã hội<br>Ảnh, biểu tượng, biểu đồ, bảng, mã QR và vẽ tay<br>Bộ nhận diện gồm màu, phông chữ và logo của bạn<br>AI tạo hoặc sửa trang theo mô tả |
-| **Figma** | Trình thiết kế màn hình web và ứng dụng, mở và lưu file `.fig` |
-| **Slack** | Kênh, tin nhắn riêng, thread và tệp, nối với công việc, trang và dự án |
-| **Word** | Trang văn bản có bảng, chú thích, công thức toán, mã và sơ đồ<br>Nhập từ `.docx`; xuất ra Word, PDF, HTML và Markdown |
-| **Excel** | Bảng tính có công thức, định dạng và nhiều sheet<br>Nhập và xuất file Excel, CSV |
-| **PowerPoint** | Slide có bố cục, biểu đồ, ghi chú và chế độ xem cho người thuyết trình<br>Nhập và xuất file PowerPoint vẫn chỉnh sửa được |
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/board.webp"><img src="docs/images/screenshots/board.webp" width="100%" alt="Quản lý công việc trong Compasify"></a>
+      <br><strong>Quản lý công việc</strong> · như Jira
+      <br>Bảng Scrum và Kanban, backlog, sprint, epic và bản phát hành, với quy trình và trường của riêng bạn. Tìm mọi thứ bằng CQL.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/timeline.webp"><img src="docs/images/screenshots/timeline.webp" width="100%" alt="Lập tiến độ trong Compasify"></a>
+      <br><strong>Lập tiến độ</strong> · như Microsoft Project
+      <br>Biểu đồ Gantt có phụ thuộc, đường găng và baseline. Mở được tiến độ Microsoft Project và Primavera P6.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/docs.webp"><img src="docs/images/screenshots/docs.webp" width="100%" alt="Tài liệu trong Compasify"></a>
+      <br><strong>Tài liệu</strong> · như Confluence và Word
+      <br>Cây trang nhiều người cùng viết, có công việc hiển thị trực tiếp, bình luận, lịch sử phiên bản và phê duyệt. Nhập và xuất Word.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/database.webp"><img src="docs/images/screenshots/database.webp" width="100%" alt="Bảng dữ liệu trong Compasify"></a>
+      <br><strong>Bảng dữ liệu</strong> · như Notion
+      <br>Cột có kiểu, bộ lọc, quan hệ, tổng hợp và công thức. Xem cùng dữ liệu dạng danh sách, bảng thẻ hoặc lịch.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/poster.webp"><img src="docs/images/screenshots/poster.webp" width="100%" alt="Thiết kế ấn phẩm trong Compasify"></a>
+      <br><strong>Thiết kế ấn phẩm</strong> · như Canva
+      <br>Poster, tờ rơi, danh thiếp và ảnh mạng xã hội, với ảnh, biểu tượng, biểu đồ và bộ nhận diện của bạn.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/interface.webp"><img src="docs/images/screenshots/interface.webp" width="100%" alt="Thiết kế giao diện trong Compasify"></a>
+      <br><strong>Thiết kế giao diện</strong> · như Figma
+      <br>Thiết kế màn hình web và ứng dụng ngay cạnh công việc liên quan. Mở và lưu file <code>.fig</code>.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/chat.webp"><img src="docs/images/screenshots/chat.webp" width="100%" alt="Trò chuyện trong Compasify"></a>
+      <br><strong>Trò chuyện</strong> · như Slack
+      <br>Kênh, tin nhắn riêng, thread và tệp. Dán liên kết công việc là thấy ngay trạng thái trong tin nhắn.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/whiteboard.webp"><img src="docs/images/screenshots/whiteboard.webp" width="100%" alt="Bảng trắng trong Compasify"></a>
+      <br><strong>Bảng trắng</strong> · cho ý tưởng ban đầu
+      <br>Giấy nhớ, hình khối, đường nối, vẽ tay và bỏ phiếu. Biến giấy nhớ thành công việc khi ý tưởng đã rõ.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/spreadsheet.webp"><img src="docs/images/screenshots/spreadsheet.webp" width="100%" alt="Bảng tính trong Compasify"></a>
+      <br><strong>Bảng tính</strong> · như Excel
+      <br>Công thức, định dạng và nhiều sheet. Nhập và xuất file Excel, CSV.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/presentation.webp"><img src="docs/images/screenshots/presentation.webp" width="100%" alt="Trình chiếu trong Compasify"></a>
+      <br><strong>Trình chiếu</strong> · như PowerPoint
+      <br>Slide có bố cục, biểu đồ, ghi chú và chế độ xem cho người thuyết trình. File PowerPoint nhập vào hay xuất ra đều sửa được.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/dashboard.webp"><img src="docs/images/screenshots/dashboard.webp" width="100%" alt="Dashboard và báo cáo trong Compasify"></a>
+      <br><strong>Dashboard và báo cáo</strong> · để thấy toàn cảnh
+      <br>Ghép dashboard từ nhiều tiện ích, và theo dõi burndown, velocity, cumulative flow, control chart.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/screenshots/agent.webp"><img src="docs/images/screenshots/agent.webp" width="100%" alt="AI agent trong Compasify"></a>
+      <br><strong>AI agent</strong> · như đồng đội
+      <br>Cấp cho agent tài khoản riêng và giao việc. Bạn quyết định thay đổi nào của agent phải có người duyệt.
+    </td>
+  </tr>
+</table>
 
 Compasify đáp ứng phần dùng hằng ngày của các công cụ này, không phải mọi tính năng. Ví dụ, mỗi lúc chỉ một người sửa một bảng tính, và macro cùng biểu đồ của Excel sẽ bị bỏ qua khi nhập.
 
-### Và phần kết nối tất cả
+### Và còn nữa
 
-| Mảng | Chi tiết |
-| :--- | :--- |
-| **Lập kế hoạch** | Timeline có phụ thuộc, đường găng và baseline; lịch; dạng bảng có cột công thức; kế hoạch nhiều dự án; tiến độ Microsoft Project, Primavera P6 và PDF; giá trị thu được và dự báo rủi ro |
-| **Bảng trắng** | Giấy nhớ, hình khối, đường nối, vẽ tay, bình luận và bỏ phiếu; đặt công việc lên bảng hoặc biến giấy nhớ thành công việc |
-| **Trợ lý AI** | Soạn công việc, sửa hoặc dịch văn bản, biến bản ghi lời họp thành biên bản, hỏi đáp trên tài liệu có dẫn nguồn |
-| **AI agent** | Kết nối Claude Code, Cursor, Codex hoặc VS Code qua MCP, hoặc cấp cho agent tài khoản riêng và duyệt việc nó làm |
-| **Tự động hóa** | Luật dựng bằng giao diện, chạy theo sự kiện, theo lịch hoặc từ một nút trên công việc |
-| **Cho lập trình viên** | Liên kết GitHub và GitLab kèm tự chuyển trạng thái, REST API có mô tả OpenAPI, webhook và công cụ dòng lệnh |
-| **Chat và email** | Gửi tin dự án tới Slack, Microsoft Teams, Mattermost hoặc Discord; tạo công việc từ chat hoặc email |
-| **Quản trị** | Tổ chức, bộ quyền, bảo mật từng công việc, LDAP và Active Directory, OpenID Connect, đăng nhập hai lớp và nhật ký kiểm toán |
+- **Trợ lý AI:** soạn công việc, sửa hoặc dịch văn bản, biến bản ghi lời họp thành biên bản, và hỏi đáp trên tài liệu có dẫn nguồn.
+- **Công cụ AI của bạn:** kết nối Claude Code, Cursor, Codex hoặc VS Code qua MCP.
+- **Tự động hóa:** luật dựng bằng giao diện, chạy theo sự kiện, theo lịch hoặc từ một nút trên công việc.
+- **Kế hoạch nhiều dự án:** lịch, dạng bảng có cột công thức, giá trị thu được và dự báo rủi ro.
+- **Ghi giờ làm:** nhật ký công việc và bảng chấm công theo tuần.
+- **Cho lập trình viên:** liên kết GitHub và GitLab kèm tự chuyển trạng thái, REST API có mô tả OpenAPI, webhook và công cụ dòng lệnh.
+- **Chat và email:** tin dự án trong Slack, Microsoft Teams, Mattermost hoặc Discord; tạo công việc từ chat hoặc email.
+- **Nhập và xuất:** tài liệu từ Confluence, Markdown, HTML và Word; xuất ra Word, PDF, HTML và Markdown.
+- **Quản trị:** tổ chức, bộ quyền, bảo mật từng công việc, LDAP và Active Directory, OpenID Connect, đăng nhập hai lớp và nhật ký kiểm toán.
 
-Giao diện có tiếng Việt và tiếng Anh, chế độ sáng và tối.
+Giao diện có tiếng Anh và tiếng Việt, nền sáng và nền tối.
 
 ## Chạy thử bằng Docker
 
