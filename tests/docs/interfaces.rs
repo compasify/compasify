@@ -99,7 +99,7 @@ async fn an_interface_design_keeps_its_file_versions_and_picture(app: Applicatio
     app.post(url.clone())
         .acting_as(&owner)
         .header("Accept", "application/json")
-        .form(&[("version", "5"), ("replaces", "true")])
+        .form([("version", "5"), ("replaces", "true")])
         .attach("file", Attachment::from_data(design_file("imported"), "design.fig"))
         .await
         .assert_status(200);
@@ -170,7 +170,7 @@ async fn a_public_link_opens_an_interface_design_but_nothing_else(app: Applicati
         app.post(format!("/docs/{page}/interface"))
             .acting_as(&owner)
             .header("Accept", "application/json")
-            .form(&[("version", "0"), ("text", "Pay now")])
+            .form([("version", "0"), ("text", "Pay now")])
             .attach("file", Attachment::from_data(design_file("shared"), "design.fig"))
             .await
             .assert_status(200);

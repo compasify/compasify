@@ -262,6 +262,7 @@ impl Period {
 }
 
 type Histories = HashMap<u64, Vec<IssueStatusHistory>>;
+type MeasuredGroup<'a> = (GroupKey, Vec<(&'a Issue, f64)>);
 
 pub struct WorkAnalysisService;
 
@@ -629,7 +630,7 @@ fn explore_report(
         .unwrap_or(0)
     };
 
-    let mut grouped: HashMap<Option<u64>, (GroupKey, Vec<(&Issue, f64)>)> = HashMap::new();
+    let mut grouped: HashMap<Option<u64>, MeasuredGroup<'_>> = HashMap::new();
     for (issue, value) in measured {
         let key = group_key(query.by, issue, names);
         grouped
