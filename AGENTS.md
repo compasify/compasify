@@ -16,7 +16,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 
 Project memory holds this project's basic principles in short form. It supplements this file, `DESIGN.md`, `DECISIONS.md` and the docs, and never replaces them.
 
-- **Read both**: When the `compasify` MCP server is connected, call `memories` for the PROJ project (find its ID with `projects`) before substantial work, and still read the files above.
+- **Read both**: When the `compasify` MCP server is connected, call `memories` for the project that tracks this repository (find its ID with `projects`) before substantial work, and still read the files above.
 - **Repository files win**: If an entry disagrees with them, follow the files and tell the user which entry is out of date.
 - **Keep it short**: Propose an entry only for a basic principle that people or agents need outside the repository. Details stay in the files.
 

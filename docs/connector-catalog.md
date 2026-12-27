@@ -22,7 +22,7 @@ The host owns storage, approvals, scheduling and the ledger. The bundled native 
 
 ### M13 acceptance: verify installation separately from provider access
 
-**Open, not a release.** The [Phase 03 record](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-03-sync-apps.md) has no runtime pass for either `project_sync sync_apps` or the complete `project_sync` binary. A successful type check, standalone SQL rehearsal or wizard unit test cannot close either gap. Record the revision and actual command results against [Phase 09, checks 15–16](../plans/261214-0336-m13-app-platform-and-opt-in-sync/phase-09-acceptance-rollout.md). Keep Redmine live acceptance and every other source's M12 limits below separate, even after the installation checks pass.
+**Open, not a release.** The Phase 03 record has no runtime pass for either `project_sync sync_apps` or the complete `project_sync` binary. A successful type check, standalone SQL rehearsal or wizard unit test cannot close either gap. Record the revision and actual command results against Phase 09, checks 15–16. Keep Redmine live acceptance and every other source's M12 limits below separate, even after the installation checks pass.
 
 Use an isolated copy of the candidate with `APP_ENV=testing`, a disposable PostgreSQL cluster and a test-only role allowed to create test databases. Rehearse backup and restore first. Use synthetic fixtures only, without operator credentials or production data. Run serially; the first command is a subset of the second, not extra coverage:
 
@@ -42,7 +42,7 @@ A fixture is not an authoritative provider inventory. The report links below ref
 
 | Source / target API profile | Mode implemented | Scope and evidence | Open gates |
 |---|---|---|---|
-| Redmine REST, actual version and plugins unknown | Read path; simulated conditional exchange only | [Phase 7 A](REDMINE_ACCEPTANCE.md) and [offline evidence](../plans/261213-1134-m12-redmine-sync-migration-hub/phase-07-redmine-acceptance.md) | Authorized instance, independent complete inventory, real conditional writes and recovery |
+| Redmine REST, actual version and plugins unknown | Read path; simulated conditional exchange only | [Phase 7 A](REDMINE_ACCEPTANCE.md) and offline evidence | Authorized instance, independent complete inventory, real conditional writes and recovery |
 | Redmine normalized PostgreSQL/MySQL export + same-point files | Isolated snapshot rehearsal | [Phase 7 B](REDMINE_ACCEPTANCE.md) | Verified source/schema, authors, lock, recovery, file and history parity, replay after mirror |
 | Jira Cloud v3 | Full and overlapping delta pilot | [Cloud](jira-sync-adapter.md), synthetic tests | Sandbox, file content, fidelity, writes |
 | Jira Data Center 10.x REST v2 | Full and overlapping delta pilot | [DC](jira-sync-adapter.md), synthetic tests | Version, permissions, sandbox, file content, writes |
@@ -71,7 +71,7 @@ The linked contracts describe the actual field allowlists, required scopes and u
 
 ### What the fixture suites exercise
 
-**Independent verification, 2026-12-14:** The seven adapters passed the bounded read-only review and offline test gate. All seven synthetic reports matched the independently calculated SHA-256 baselines: 37 records and 51 directed links in total, zero missing, extra or duplicate records, no new records on replay. No live site or real browser was exercised. The [Phase 10 run summary](../plans/261213-1134-m12-redmine-sync-migration-hub/phase-10-connector-catalog.md#kiểm-chứng-độc-lập-trên-máy-dot) records 36 adapter tests, 67 PostgreSQL integration tests (including eight catalog cases), 31 mocked and server-rendered UI tests, plus two separate Phase 5 profiles not rerun. Redmine Phase 7 remains open.
+**Independent verification, 2026-12-14:** The seven adapters passed the bounded read-only review and offline test gate. All seven synthetic reports matched the independently calculated SHA-256 baselines: 37 records and 51 directed links in total, zero missing, extra or duplicate records, no new records on replay. No live site or real browser was exercised. The Phase 10 run summary records 36 adapter tests, 67 PostgreSQL integration tests (including eight catalog cases), 31 mocked and server-rendered UI tests, plus two separate Phase 5 profiles not rerun. Redmine Phase 7 remains open.
 
 These are test scenarios, not provider acceptance. Each source has two layers. The adapter suite checks fixed wire responses against a golden graph, rejects unstable or partial reads and restarts the failed scan **from the beginning**. The matching `project_sync catalog_sync` case separately starts with that graph in PostgreSQL. It performs a dry-run, rejects a partial batch without a checkpoint, imports, checks the stored report and stable native ID, blocks an equal-clock edit, interrupts a newer edit, retries from the last committed batch and replays without duplication. Each case verifies that revoked access and attempted return enrollment fail. A separate configuration test checks that an unreadable ClickUp profile does not break Trello discovery.
 

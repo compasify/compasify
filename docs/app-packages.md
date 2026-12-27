@@ -318,7 +318,7 @@ execution disabled and remeasure on deployment-class hardware before any
 release decision.
 
 For the exact runtime, SDK example, PostgreSQL and browser checks see the
-[Phase 05 verification record](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-05-wasm-runtime.md).
+Phase 05 verification record.
 
 ## HTTP status example (Phase 06, quarantined)
 
@@ -423,7 +423,7 @@ request path before supporting this permission.
   reserves a non-replayable operation and records uncertainty before a
   mutating send; no in-place retry or automatic reconciliation is enabled.
 
-See [verification and remaining manual checks](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-06-wasm-http-egress.md).
+See verification and remaining manual checks.
 
 ## One source, two runtimes (Phase 07)
 
@@ -529,7 +529,7 @@ is not activation: import the actual signed file, check its digest, and
 complete normal review. Revoked signers do not qualify. Do not treat a
 self-build or an environment variable as verified native CI provenance.
 
-See [measured results and outstanding checks](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-07-dual-runtime-apps.md).
+See measured results and outstanding checks.
 
 ## Developer intake (Phase 08)
 
@@ -579,8 +579,8 @@ still apply.
 ## Acceptance and recovery (Phase 09)
 
 **Development validation only.** Use the
-[17 acceptance checks](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-09-acceptance-rollout.md)
-and [operator checklist](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-09-handoff.md).
+17 acceptance checks
+and operator checklist.
 In particular, a signed Test Cases transition is not evidence that a live
 sync connector has been converted. There is no production execution or HTTP
 release approval in this procedure.
