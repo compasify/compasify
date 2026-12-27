@@ -606,15 +606,26 @@ pub async fn save_brand_kit(organization_id: u64, kit: &BrandKit) -> laravel::Re
     Ok(())
 }
 
-/// The kit, its files and every font a design of the organization can use.
-pub async fn brand(organization_id: u64) -> laravel::Result<Value> {
+/// Every font a design of the organization can use. `url_of` says where to load one it added itself.
+pub async fn font_families(organization_id: u64, url_of: impl Fn(u64) -> String) -> laravel::Result<Vec<Value>> {
     let files = brand_files(organization_id).await?;
+    font_families_of(&files, url_of)
+}
+
+/// A font the organization added; `None` for its other files and those of others.
+pub async fn brand_font(organization_id: u64, id: u64) -> laravel::Result<Option<DesignBrandFile>> {
+    Ok(DesignBrandFile::find(id)
+        .await?
+        .filter(|file| file.organization_id == organization_id && file.kind == BrandFileKind::Font))
+}
+
+fn font_families_of(files: &[DesignBrandFile], url_of: impl Fn(u64) -> String) -> laravel::Result<Vec<Value>> {
     let mut families: Vec<Value> = Vec::new();
     for file in files.iter().filter(|file| file.kind == BrandFileKind::Font) {
         let entry = json!({
             "weight": file.weight,
             "italic": file.italic,
-            "url": format!("/design/brand/files/{}", file.id),
+            "url": url_of(file.id),
             "id": file.id,
         });
         match families.iter_mut().find(|family| family["family"] == file.name) {
@@ -640,6 +651,13 @@ pub async fn brand(organization_id: u64) -> laravel::Result<Value> {
             .collect();
         families.push(json!({ "family": family.family, "category": family.category, "files": files }));
     }
+    Ok(families)
+}
+
+/// The kit, its files and every font a design of the organization can use.
+pub async fn brand(organization_id: u64) -> laravel::Result<Value> {
+    let files = brand_files(organization_id).await?;
+    let families = font_families_of(&files, |id| format!("/design/brand/files/{id}"))?;
     let logos: Vec<Value> = files
         .iter()
         .filter(|file| file.kind == BrandFileKind::Logo)

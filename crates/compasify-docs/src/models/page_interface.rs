@@ -24,6 +24,8 @@ pub struct PageInterface {
     #[serde(skip)]
     pub thumbnail_path: Option<String>,
     pub size_bytes: i64,
+    /// What the design last published for other designs to use, when it did.
+    pub library_revision: Option<String>,
     pub created_by_id: Option<u64>,
     #[default]
     pub created_at: Timestamp,
@@ -32,4 +34,25 @@ pub struct PageInterface {
     pub page: BelongsTo<Page>,
     #[belongs_to(foreign_key = "created_by_id")]
     pub creator: BelongsTo<Option<User>>,
+}
+
+/// Something one open copy of an interface design tells the others. It is dropped after a while.
+#[model]
+pub struct PageInterfaceMessage {
+    pub id: u64,
+    pub page_id: u64,
+    /// The people who share one state of the design. Replacing the whole design starts a new room.
+    pub room: String,
+    /// The browser tab that sent it.
+    pub sender: String,
+    /// The only tab it is for; every other one when left out.
+    pub recipient: Option<String>,
+    pub kind: String,
+    /// Base64, read by the browsers only.
+    pub body: String,
+    #[default]
+    pub created_at: Timestamp,
+
+    #[belongs_to]
+    pub page: BelongsTo<Page>,
 }

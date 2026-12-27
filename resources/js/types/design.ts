@@ -220,6 +220,8 @@ export interface DesignSummary {
     url: string;
     /** `design` is made for print and posts, `interface` for screens. It never changes. */
     kind: DesignKind;
+    /** The version of the library an interface design publishes; null when it publishes none. */
+    library_revision: string | null;
     /** Null until an interface design is first saved. */
     thumbnail_url: string | null;
     version: number;

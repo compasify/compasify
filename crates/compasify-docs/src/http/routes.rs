@@ -29,6 +29,14 @@ pub fn public(route: &mut Router) {
         "/public/docs/{token}/design/{page}/{number}",
         page_public_links::show_design,
     );
+    route.get(
+        "/public/docs/{token}/interface/{page}/file",
+        page_public_links::show_interface,
+    );
+    route.get(
+        "/public/docs/{token}/interface/{page}/fonts/{file}",
+        page_public_links::show_interface_font,
+    );
 }
 
 /// Spaces, pages and their tools for signed-in people, guests included.
@@ -182,6 +190,13 @@ pub fn authenticated(route: &mut Router) {
     route
         .post("/docs/{page}/interface", page_interfaces::update)
         .middleware((LimitBody::bytes(520 * 1024 * 1024), Timeout::after(300.seconds())));
+    route.post("/docs/{page}/interface/room", page_interfaces::join_room);
+    route
+        .get("/docs/{page}/interface/room/messages", page_interfaces::read_room)
+        .middleware(Timeout::after(300.seconds()));
+    route
+        .post("/docs/{page}/interface/room/messages", page_interfaces::send_to_room)
+        .middleware((LimitBody::bytes(256 * 1024 * 1024), Timeout::after(300.seconds())));
     route.get("/docs/{page}/interface/thumbnail", page_interfaces::thumbnail);
     route.get("/docs/{page}/interface/versions", page_interfaces::versions);
     route

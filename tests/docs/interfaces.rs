@@ -159,3 +159,174 @@ async fn a_new_design_is_made_for_print_or_for_screens(app: Application) -> lara
         .assert_status(422);
     Ok(())
 }
+
+#[laravel::test(app = app::testing::create)]
+async fn a_public_link_opens_an_interface_design_but_nothing_else(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    create_organization_with_defaults(&owner, "Shared Interface Org", None).await?;
+    let id = new_interface(&app, &owner).await;
+    let other = new_interface(&app, &owner).await;
+    for page in [id, other] {
+        app.post(format!("/docs/{page}/interface"))
+            .acting_as(&owner)
+            .header("Accept", "application/json")
+            .form(&[("version", "0"), ("text", "Pay now")])
+            .attach("file", Attachment::from_data(design_file("shared"), "design.fig"))
+            .await
+            .assert_status(200);
+    }
+    let share = |password: Option<&str>| {
+        app.post(format!("/docs/{id}/public-links"))
+            .acting_as(&owner)
+            .header("Accept", "application/json")
+            .json(json!({ "password": password }))
+    };
+    let link: Value = share(None).await.assert_status(201).json();
+    let token = link["link"]["token"].as_str().unwrap().to_owned();
+
+    let shown: Value = app
+        .get(format!("/public/docs/{token}"))
+        .header("Accept", "application/json")
+        .await
+        .assert_status(200)
+        .json();
+    let file = shown["interface"]["file_url"].as_str().unwrap().to_owned();
+    assert!(!shown["interface"]["fonts"].as_array().unwrap().is_empty());
+    let answer = app.get(file).await;
+    answer.assert_status(200);
+    answer.assert_header("x-content-type-options", "nosniff");
+
+    app.get(format!("/public/docs/{token}/interface/{other}/file"))
+        .await
+        .assert_status(404);
+    app.get(format!("/public/docs/{token}/interface/{id}/fonts/999999"))
+        .await
+        .assert_status(404);
+
+    let locked: Value = share(Some("open sesame")).await.assert_status(201).json();
+    let locked = locked["link"]["token"].as_str().unwrap();
+    app.get(format!("/public/docs/{locked}/interface/{id}/file"))
+        .header("Accept", "application/json")
+        .await
+        .assert_status(401);
+
+    app.delete(format!("/docs/{id}/public-links/{}", link["link"]["id"]))
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .await
+        .assert_status(200);
+    app.get(format!("/public/docs/{token}/interface/{id}/file"))
+        .await
+        .assert_status(404);
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn people_who_edit_an_interface_design_together_hear_one_another(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    create_organization_with_defaults(&owner, "Room Org", None).await?;
+    let stranger = User::factory().create().await?;
+    let id = new_interface(&app, &owner).await;
+    let room_url = format!("/docs/{id}/interface/room");
+    let join = |user: &User, sender: &str, fresh: bool| {
+        app.post(room_url.clone())
+            .acting_as(user)
+            .header("Accept", "application/json")
+            .json(json!({ "sender": sender, "edits": true, "fresh": fresh }))
+    };
+    let send = |user: &User, room: &str, sender: &str, messages: Value| {
+        app.post(format!("{room_url}/messages"))
+            .acting_as(user)
+            .header("Accept", "application/json")
+            .json(json!({ "room": room, "sender": sender, "messages": messages }))
+    };
+    let read = |room: &str, reader: &str, after: &Value| {
+        app.get(format!("{room_url}/messages?room={room}&reader={reader}&after={after}"))
+            .acting_as(&owner)
+            .header("Accept", "application/json")
+    };
+
+    let refused = join(&stranger, "x", false).await.status().as_u16();
+    assert!(matches!(refused, 403 | 404), "a stranger got {refused}");
+
+    let first: Value = join(&owner, "one", false).await.assert_status(200).json();
+    let room = first["room"].as_str().unwrap().to_owned();
+    assert_eq!(first["editors"], json!([]));
+    let second: Value = join(&owner, "two", false).await.assert_status(200).json();
+    assert_eq!(second["room"], json!(room));
+    assert_eq!(second["editors"], json!(["one"]));
+
+    let said = json!([
+        { "kind": "yjs-update", "body": "AAA=" },
+        { "kind": "sync-reply", "body": "BBB=", "to": "three" },
+    ]);
+    send(&owner, &room, "two", said).await.assert_status(200);
+    send(&owner, &room, "two", json!([{ "kind": "replaced" }]))
+        .await
+        .assert_status(422);
+    let heard: Value = read(&room, "one", &first["after"]).await.assert_status(200).json();
+    let kinds: Vec<&str> = heard["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["join", "yjs-update"]);
+    let own: Value = read(&room, "two", &second["after"]).await.assert_status(200).json();
+    assert_eq!(own["messages"], json!([]));
+    let behind: Value = read(&room, "one", &json!(0)).await.assert_status(200).json();
+    assert_eq!(behind["is_behind"], true);
+
+    // Replacing the design moves everyone to a new room, and says so in the old one.
+    let next: Value = join(&owner, "two", true).await.assert_status(200).json();
+    assert_ne!(next["room"], json!(room));
+    let heard: Value = read(&room, "one", &first["after"]).await.assert_status(200).json();
+    assert_eq!(
+        heard["messages"].as_array().unwrap().last().unwrap()["kind"],
+        "replaced"
+    );
+
+    send(
+        &owner,
+        next["room"].as_str().unwrap(),
+        "two",
+        json!([{ "kind": "leave" }]),
+    )
+    .await
+    .assert_status(200);
+    let alone: Value = join(&owner, "one", false).await.assert_status(200).json();
+    assert_eq!(alone["editors"], json!([]));
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn a_design_that_publishes_a_library_is_listed_as_one(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    create_organization_with_defaults(&owner, "Library Org", None).await?;
+    let id = new_interface(&app, &owner).await;
+    let listed = || async {
+        let list: Value = app
+            .get("/designs")
+            .acting_as(&owner)
+            .header("Accept", "application/json")
+            .await
+            .assert_status(200)
+            .json();
+        let designs = list["designs"].as_array().unwrap();
+        let own = designs.iter().find(|design| design["id"] == json!(id)).unwrap();
+        own["library_revision"].clone()
+    };
+    for (version, library, expected) in [("0", None, Value::Null), ("1", Some("rev-1"), json!("rev-1"))] {
+        let mut fields = vec![("version", version), ("text", "")];
+        fields.extend(library.map(|revision| ("library", revision)));
+        app.post(format!("/docs/{id}/interface"))
+            .acting_as(&owner)
+            .header("Accept", "application/json")
+            .form(&fields)
+            .attach("file", Attachment::from_data(design_file(version), "design.fig"))
+            .await
+            .assert_status(200);
+        assert_eq!(listed().await, expected);
+    }
+    Ok(())
+}

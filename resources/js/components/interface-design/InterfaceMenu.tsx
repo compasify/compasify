@@ -11,7 +11,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useTranslation } from '@/i18n';
 import { keysOf, useCommandName } from './commands';
-import { observed, useEngine } from './engine';
+import { observed, useEngine, useInterfaceEditor } from './engine';
+import { selectSimilar } from '@/lib/interface-design/similar';
 
 function Entries({ entries }: { entries: readonly MenuEntry[] }) {
     const nameOf = useCommandName();
@@ -58,6 +59,7 @@ export const InterfaceMenu = observed(function InterfaceMenu({
     onClose: () => void;
 }) {
     const { t } = useTranslation();
+    const editor = useInterfaceEditor();
     const { canvasMenu, appMenu } = useEngine(useMenuModel);
     const entries = canvasMenu.value;
     const empty = entries.every((entry) => entry.separator || entry.disabled);
@@ -84,6 +86,9 @@ export const InterfaceMenu = observed(function InterfaceMenu({
                     <>
                         <DropdownMenuItem onSelect={onCopy}>{t('interface.menu.copy')}</DropdownMenuItem>
                         <DropdownMenuItem onSelect={onCut}>{t('interface.menu.cut')}</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => selectSimilar(editor)}>
+                            {t('interface.menu.similar')}
+                        </DropdownMenuItem>
                     </>
                 )}
                 <DropdownMenuItem onSelect={onPaste}>{t('interface.menu.paste')}</DropdownMenuItem>

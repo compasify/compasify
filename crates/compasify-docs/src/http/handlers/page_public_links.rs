@@ -15,10 +15,12 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::http::handlers::pages::wants_json;
-use crate::models::{Page, PageAccess, PageAsset, PageAssetKind, PagePolicy, PagePublicLink, PageViewSource, User};
+use crate::models::{
+    Page, PageAccess, PageAsset, PageAssetKind, PageContentType, PagePolicy, PagePublicLink, PageViewSource, User,
+};
 use crate::services::audit_logger::AuditLogger;
 use crate::services::docs_publishing::{self, PublicPage};
-use crate::services::{docs_analytics, docs_designs, docs_markdown, file_storage, tiptap};
+use crate::services::{docs_analytics, docs_designs, docs_interfaces, docs_markdown, file_storage, tiptap};
 
 const MAX_UNLOCK_ATTEMPTS: i32 = 5;
 const UNLOCK_WINDOW_SECS: i64 = 15 * 60;
@@ -509,6 +511,89 @@ async fn public_design(link: &PagePublicLink, page: &PublicPage) -> laravel::Res
         .collect())
 }
 
+/// The interface design a link opens, or the answer for those who may not see it.
+async fn shared_interface(
+    token: &str,
+    page_id: u64,
+    request: &Request,
+) -> laravel::Result<Result<(PagePublicLink, PublicPage), Response>> {
+    let Some((link, root_page)) = resolve_active_link(token).await? else {
+        return Ok(Err(public_not_found(request)));
+    };
+    if !is_unlocked(request, &link) {
+        return Ok(Err(render_password_prompt(
+            &link,
+            request,
+            StatusCode::UNAUTHORIZED,
+            false,
+        )));
+    }
+    let subtree = collect_public_subtree(&link, &root_page).await?;
+    Ok(subtree
+        .into_iter()
+        .find(|page| page.id == page_id && page.content_type == PageContentType::Interface)
+        .map(|page| (link, page))
+        .ok_or_else(|| public_not_found(request)))
+}
+
+/// The file of a shared interface design, which its readers draw themselves.
+pub async fn show_interface(
+    Params((token, page_id)): Params<(String, u64)>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let (link, page) = match shared_interface(&token, page_id, &request).await? {
+        Ok(found) => found,
+        Err(answer) => return Ok(answer),
+    };
+    // Read before it is checked: an edit in between then fails the check instead of slipping through.
+    let state = docs_interfaces::of_page(&page).await?;
+    if !docs_publishing::design_is_public(&page).await? {
+        return Ok(public_not_found(&request));
+    }
+    let Some(state) = state else {
+        return Ok(public_not_found(&request));
+    };
+    let response = Response::new(docs_interfaces::bytes(&state).await?)
+        .with_header("content-type", "application/octet-stream")
+        .with_header("x-content-type-options", "nosniff")
+        .with_header("cache-control", "private, max-age=300");
+    Ok(with_public_headers(response, link.allow_search_index))
+}
+
+/// A font of the organization, for the text of a shared interface design.
+pub async fn show_interface_font(
+    Params((token, page_id, file)): Params<(String, u64, u64)>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let (link, page) = match shared_interface(&token, page_id, &request).await? {
+        Ok(found) => found,
+        Err(answer) => return Ok(answer),
+    };
+    let Some(font) = docs_designs::brand_font(page.organization_id, file).await? else {
+        return Ok(public_not_found(&request));
+    };
+    let response = Response::new(docs_designs::brand_file_bytes(&font).await?)
+        .with_header("content-type", font.mime_type.clone())
+        .with_header("cache-control", "private, max-age=86400");
+    Ok(with_public_headers(response, link.allow_search_index))
+}
+
+/// How the public view opens an interface design: `null` for other pages, and no file while the
+/// design is empty or has changes nobody has approved.
+async fn public_interface(link: &PagePublicLink, page: &PublicPage) -> laravel::Result<Value> {
+    if page.content_type != PageContentType::Interface {
+        return Ok(Value::Null);
+    }
+    let base = format!("/public/docs/{}/interface/{}", link.token, page.id);
+    let state = docs_interfaces::of_page(page).await?;
+    let is_public = docs_publishing::design_is_public(page).await?;
+    Ok(json!({
+        "file_url": state.filter(|_| is_public).map(|state| format!("{base}/file?v={}", state.version)),
+        "is_waiting": !is_public,
+        "fonts": docs_designs::font_families(page.organization_id, |id| format!("{base}/fonts/{id}")).await?,
+    }))
+}
+
 async fn resolve_active_link(token: &str) -> laravel::Result<Option<(PagePublicLink, Page)>> {
     let trimmed = token.trim();
     if trimmed.is_empty() {
@@ -744,6 +829,7 @@ async fn render_public_page(
             "headings": headings,
         },
         "design": public_design(link, active_page).await?,
+        "interface": public_interface(link, active_page).await?,
         "subpagesTree": public_tree,
         "tree": public_tree,
         "headings": headings,

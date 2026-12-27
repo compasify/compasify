@@ -22,6 +22,7 @@ struct SizeRow {
 struct InterfaceRow {
     page_id: i64,
     version: i32,
+    library_revision: Option<String>,
 }
 
 /// The designs `user` may see in these places, newest change first.
@@ -130,13 +131,14 @@ async fn summaries(user: &User, designs: &[Page]) -> laravel::Result<Vec<Value>>
     .into_iter()
     .map(|row| (row.page_id as u64, row))
     .collect();
-    let interfaces: HashMap<u64, i32> = db::query!(
-        "SELECT page_id, MAX(version) AS version FROM page_interfaces WHERE page_id IN ({...ids}) GROUP BY page_id"
+    let interfaces: HashMap<u64, InterfaceRow> = db::query!(
+        "SELECT DISTINCT ON (page_id) page_id, version, library_revision
+         FROM page_interfaces WHERE page_id IN ({...ids}) ORDER BY page_id, version DESC"
     )
     .select_as::<InterfaceRow>()
     .await?
     .into_iter()
-    .map(|row| (row.page_id as u64, row.version))
+    .map(|row| (row.page_id as u64, row))
     .collect();
     let page_ids: Vec<u64> = designs.iter().map(|page| page.id).collect();
     let page_projects = page_search::project_ids_for_pages(&page_ids).await?;
@@ -169,7 +171,7 @@ async fn summaries(user: &User, designs: &[Page]) -> laravel::Result<Vec<Value>>
             let size = sizes.get(&page.id);
             let is_interface = page.content_type == PageContentType::Interface;
             let version = if is_interface {
-                interfaces.get(&page.id).copied().unwrap_or(0)
+                interfaces.get(&page.id).map_or(0, |row| row.version)
             } else {
                 size.map_or(0, |size| size.version)
             };
@@ -186,6 +188,7 @@ async fn summaries(user: &User, designs: &[Page]) -> laravel::Result<Vec<Value>>
                 "kind": page.content_type,
                 "thumbnail_url": thumbnail_url,
                 "version": version,
+                "library_revision": interfaces.get(&page.id).and_then(|row| row.library_revision.as_deref()),
                 "width": size.and_then(|size| size.width).unwrap_or(blank.width),
                 "height": size.and_then(|size| size.height).unwrap_or(blank.height),
                 "unit": size.and_then(|size| size.unit.as_deref()).unwrap_or("mm"),

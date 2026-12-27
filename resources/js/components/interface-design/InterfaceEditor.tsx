@@ -1,15 +1,21 @@
-import { Command, PanelLeft, PanelRight, Search, Variable } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Command, MessageCirclePlus, PanelLeft, PanelRight, Play, Search, Variable } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from '@/i18n';
 import { useIsDarkTheme } from '@/hooks/useIsDarkTheme';
 import { bindClipboard, copyLayers, cutLayers, pasteLayers } from '@/lib/interface-design/clipboard';
 import { fromHex } from '@/lib/interface-design/color';
+import { copyForPlaying, type Prototype } from '@/lib/interface-design/prototype';
+import { placeOf, readPin } from '@/lib/interface-design/pins';
+import type { DesignRoom } from '@/lib/interface-design/room';
 import type { InterfaceSession } from '@/lib/interface-design/session';
 import { cn } from '@/lib/utils';
 import { AssetsPanel } from './AssetsPanel';
+import { LibrariesDialog } from './LibrariesDialog';
 import { VariablesDialog } from './VariablesDialog';
 import { CodePanel } from './CodePanel';
+import { CommentPins, type PinnedThread } from './CommentPins';
+import { GuestCursors, GuestList } from './Guests';
 import { CommandPalette } from './CommandPalette';
 import { FindPanel } from './FindPanel';
 import { InterfaceContext } from './engine';
@@ -19,11 +25,14 @@ import { InterfaceMenu } from './InterfaceMenu';
 import { InterfaceToolbar } from './InterfaceToolbar';
 import { LayersPanel } from './LayersPanel';
 import { PropertiesPanel } from './PropertiesPanel';
+import { PrototypeLinks } from './PrototypeLinks';
+import { PrototypePanel } from './PrototypePanel';
+import { PrototypeView } from './PrototypeView';
 
 const PANEL =
     'flex w-60 shrink-0 flex-col bg-[var(--bg-elevated)] max-md:absolute max-md:inset-y-0 max-md:z-20 max-md:shadow-[var(--shadow-md)]';
 
-function Tabs<Name extends 'layers' | 'assets' | 'design' | 'code'>({
+function Tabs<Name extends 'layers' | 'assets' | 'design' | 'prototype' | 'code'>({
     names,
     shown,
     onShow,
@@ -54,28 +63,54 @@ function Tabs<Name extends 'layers' | 'assets' | 'design' | 'code'>({
     );
 }
 
+export interface InterfaceComments {
+    threads: PinnedThread[];
+    active: string | null;
+    canAdd: boolean;
+    /** The comment to show on the drawing; a new object shows it again. */
+    located: { anchorId: string } | null;
+    onOpen: (anchorId: string) => void;
+    onAdd: (anchorId: string, quote: string) => void;
+}
+
 /** The interface design of an open session: pages and layers, the canvas, and the settings of the selection. */
 export function InterfaceEditor({
     session,
+    pageId,
     title,
     editable,
     view = null,
+    room = null,
+    comments,
+    playsAtOnce = false,
     onFailed,
 }: {
     session: InterfaceSession;
+    /** The page it belongs to; left out for people without an account, who are offered no libraries. */
+    pageId?: number;
     title: string;
     editable: boolean;
     /** What to show first; the whole first page when left out. */
     view?: { page: string; panX: number; panY: number; zoom: number } | null;
+    /** The others who have it open. */
+    room?: DesignRoom | null;
+    comments?: InterfaceComments;
+    /** Opens as a prototype, as from a link to one. */
+    playsAtOnce?: boolean;
     onFailed: (reason: unknown) => void;
 }) {
     const { t } = useTranslation();
     const { editor } = session;
     const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
     const [tab, setTab] = useState<'layers' | 'assets'>('layers');
-    const [side, setSide] = useState<'design' | 'code'>('design');
+    const [side, setSide] = useState<'design' | 'prototype' | 'code'>('design');
     const [variablesOpen, setVariablesOpen] = useState(false);
+    const [librariesOpen, setLibrariesOpen] = useState(false);
     const [finding, setFinding] = useState(false);
+    const [playing, setPlaying] = useState<{ prototype: Prototype; pageId: string; startId: string } | null>(null);
+    const [commenting, setCommenting] = useState(false);
+    const stopCommenting = useCallback(() => setCommenting(false), []);
+    const [isShown, setIsShown] = useState(false);
     const [paletteOpen, setPaletteOpen] = useState(false);
     const isNarrow = window.matchMedia('(max-width: 767px)').matches;
     const [panels, setPanels] = useState({ left: !isNarrow, right: !isNarrow });
@@ -118,7 +153,50 @@ export function InterfaceEditor({
             Object.assign(session.state, { panX, panY, zoom });
             editor.requestRender();
         } else editor.zoomToFit();
+        setIsShown(true);
     };
+
+    const located = comments?.located;
+    useEffect(() => {
+        const pin = located && isShown ? readPin(located.anchorId) : null;
+        if (!pin) return;
+        const place = placeOf(editor.graph, pin);
+        if (!place) {
+            toast.info(t('interface.comments.gone'));
+            return;
+        }
+        void (async () => {
+            if (place.pageId !== session.state.currentPageId) await editor.switchPage(place.pageId);
+            // The layer it follows may only be known once its page is loaded.
+            const { x, y } = placeOf(editor.graph, pin) ?? place;
+            const at = session.middle();
+            const { state } = session;
+            state.panX += (at.x - x) * state.zoom;
+            state.panY += (at.y - y) * state.zoom;
+            editor.requestRender();
+        })();
+    }, [located, isShown, editor, session, t]);
+
+    /** Plays from the selected screen, or else from the first start, or the first screen. */
+    const play = (from?: string) => {
+        const { prototype } = session;
+        const pageId = editor.state.currentPageId;
+        const selected = editor.graph.getNode([...editor.state.selectedIds][0] ?? '');
+        const startId =
+            from ??
+            (selected && prototype.screenOf(selected)?.id) ??
+            prototype.flows(pageId)[0]?.id ??
+            prototype.screens(pageId)[0]?.id;
+        if (startId) setPlaying({ prototype: copyForPlaying(prototype), pageId, startId });
+        else toast.info(t('interface.prototype.noScreens'));
+    };
+
+    const playFirst = useRef(playsAtOnce);
+    useEffect(() => {
+        if (!isShown || !playFirst.current) return;
+        playFirst.current = false;
+        play();
+    });
 
     const openMenu = (event: React.MouseEvent) => {
         event.preventDefault();
@@ -176,19 +254,67 @@ export function InterfaceEditor({
                                 onClick={() => setVariablesOpen(true)}
                             />
                         </div>
-                        {tab === 'layers' ? <LayersPanel editable={editable} /> : <AssetsPanel editable={editable} />}
+                        {tab === 'layers' ? (
+                            <LayersPanel editable={editable} />
+                        ) : (
+                            <AssetsPanel
+                                editable={editable}
+                                onOpenLibraries={pageId ? () => setLibrariesOpen(true) : undefined}
+                            />
+                        )}
                     </aside>
                 )}
                 <div className="relative min-w-0 flex-1 bg-[var(--bg-subtle)]">
-                    <div className="absolute inset-0" onContextMenu={openMenu}>
-                        <InterfaceCanvas onReady={() => void showFirstView()} onFailed={onFailed} />
+                    <div
+                        className="absolute inset-0"
+                        onContextMenu={openMenu}
+                        onPointerMove={(event) => {
+                            if (!room) return;
+                            const box = event.currentTarget.getBoundingClientRect();
+                            room.point(editor.screenToCanvas(event.clientX - box.left, event.clientY - box.top));
+                        }}
+                        onPointerLeave={() => room?.point(null)}
+                    >
+                        <InterfaceCanvas onReady={() => void showFirstView()} onFailed={onFailed}>
+                            {side === 'prototype' && panels.right && <PrototypeLinks editable={editable} />}
+                            {room && <GuestCursors room={room} />}
+                            {comments && (
+                                <CommentPins
+                                    threads={comments.threads}
+                                    active={comments.active}
+                                    adding={commenting}
+                                    onOpen={comments.onOpen}
+                                    onAdd={(anchorId, quote) => {
+                                        setCommenting(false);
+                                        comments.onAdd(anchorId, quote);
+                                    }}
+                                    onStop={stopCommenting}
+                                />
+                            )}
+                        </InterfaceCanvas>
                     </div>
                     <div className="pointer-events-none absolute inset-x-7 top-7 z-10 flex justify-between">
                         {(['left', 'right'] as const).map((side) => (
                             <span
                                 key={side}
-                                className="pointer-events-auto rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-2xs"
+                                className="pointer-events-auto flex rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-2xs"
                             >
+                                {side === 'right' && room && <GuestList room={room} />}
+                                {side === 'right' && comments?.canAdd && (
+                                    <IconButton
+                                        icon={MessageCirclePlus}
+                                        label={t('interface.comments.add')}
+                                        active={commenting}
+                                        onClick={() => setCommenting((now) => !now)}
+                                    />
+                                )}
+                                {side === 'right' && (
+                                    <IconButton
+                                        icon={Play}
+                                        label={t('interface.prototype.play')}
+                                        onClick={() => play()}
+                                    />
+                                )}
                                 <IconButton
                                     icon={side === 'left' ? PanelLeft : PanelRight}
                                     label={t(`interface.panel.${side}`)}
@@ -211,13 +337,17 @@ export function InterfaceEditor({
                         data-testid="interface-properties"
                     >
                         <div className="sticky top-0 z-10 flex h-10 shrink-0 items-center border-b border-[var(--border-default)] bg-[var(--bg-elevated)] px-2">
-                            <Tabs names={['design', 'code']} shown={side} onShow={setSide} />
+                            <Tabs names={['design', 'prototype', 'code']} shown={side} onShow={setSide} />
                         </div>
                         {side === 'code' ? (
                             <CodePanel />
                         ) : (
                             <fieldset disabled={!editable} className="contents">
-                                <PropertiesPanel title={title} />
+                                {side === 'prototype' ? (
+                                    <PrototypePanel onPlay={play} />
+                                ) : (
+                                    <PropertiesPanel title={title} />
+                                )}
                             </fieldset>
                         )}
                     </aside>
@@ -225,6 +355,16 @@ export function InterfaceEditor({
             </div>
             <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
             <VariablesDialog open={variablesOpen} editable={editable} onClose={() => setVariablesOpen(false)} />
+            {pageId && (
+                <LibrariesDialog
+                    open={librariesOpen}
+                    pageId={pageId}
+                    title={title}
+                    editable={editable}
+                    onClose={() => setLibrariesOpen(false)}
+                />
+            )}
+            {playing && <PrototypeView {...playing} title={title} onClose={() => setPlaying(null)} />}
             {menu && (
                 <InterfaceMenu
                     at={menu}

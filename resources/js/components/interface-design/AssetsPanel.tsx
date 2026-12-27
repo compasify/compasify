@@ -1,8 +1,9 @@
 import { BUILTIN_IO_FORMATS, IORegistry } from '@open-pencil/core/io';
-import type { SceneNode } from '@open-pencil/scene-graph';
-import { Component, Search } from 'lucide-react';
+import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph';
+import { Component, Library, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@/i18n';
+import { loadEveryPage } from '@/lib/interface-design/pages';
 import { observed, useInterfaceEditor, useSession } from './engine';
 
 /** What the canvas takes a dropped component by. */
@@ -11,7 +12,7 @@ const PICTURE_SIZE = 160;
 const io = new IORegistry(BUILTIN_IO_FORMATS);
 
 /** The component drawn once it scrolls into view. */
-function Picture({ node }: { node: SceneNode }) {
+function Picture({ node, graph }: { node: SceneNode; graph: SceneGraph }) {
     const editor = useInterfaceEditor();
     const place = useRef<HTMLSpanElement>(null);
     const [url, setUrl] = useState<string | null>(null);
@@ -26,7 +27,7 @@ function Picture({ node }: { node: SceneNode }) {
             const scale = Math.min(2, PICTURE_SIZE / Math.max(node.width, node.height, 1));
             const { data } = await io.exportContent(
                 'png',
-                { graph: editor.graph, target: { scope: 'node', nodeId: node.id } },
+                { graph, target: { scope: 'node', nodeId: node.id } },
                 { scale },
                 { canvasKit: renderer.ck, renderer },
             );
@@ -45,7 +46,7 @@ function Picture({ node }: { node: SceneNode }) {
             watcher.disconnect();
             if (made) URL.revokeObjectURL(made);
         };
-    }, [editor, node.id, node.width, node.height]);
+    }, [editor, graph, node.id, node.width, node.height]);
     return (
         <span
             ref={place}
@@ -61,11 +62,18 @@ function Picture({ node }: { node: SceneNode }) {
 }
 
 /** Every component of the file. A click or a drag onto the canvas places one. */
-export const AssetsPanel = observed(function AssetsPanel({ editable }: { editable: boolean }) {
+export const AssetsPanel = observed(function AssetsPanel({
+    editable,
+    onOpenLibraries,
+}: {
+    editable: boolean;
+    onOpenLibraries?: () => void;
+}) {
     const { t, locale } = useTranslation();
-    const { editor, middle } = useSession();
+    const { editor, middle, libraries } = useSession();
     const [query, setQuery] = useState('');
     void editor.state.sceneVersion;
+    useEffect(() => void loadEveryPage(editor), [editor]);
     const { graph } = editor;
     const wanted = query.trim().toLocaleLowerCase();
 
@@ -89,6 +97,17 @@ export const AssetsPanel = observed(function AssetsPanel({ editable }: { editabl
             };
         })
         .filter(({ nodes }) => nodes.length > 0);
+
+    const shared = libraries
+        .list()
+        .map((revision) => ({
+            revision,
+            assets: libraries
+                .components(revision)
+                .filter(({ name }) => name.toLocaleLowerCase().includes(wanted))
+                .sort((a, b) => a.name.localeCompare(b.name, locale)),
+        }))
+        .filter(({ assets }) => assets.length > 0);
 
     const sourceOf = (node: SceneNode) =>
         node.type === 'COMPONENT_SET' ? (editor.getDefaultVariantForComponentSet(node.id)?.id ?? null) : node.id;
@@ -118,8 +137,18 @@ export const AssetsPanel = observed(function AssetsPanel({ editable }: { editabl
                     onChange={(event) => setQuery(event.target.value)}
                 />
             </label>
+            {onOpenLibraries && (
+                <button
+                    type="button"
+                    className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border-default)] px-3 text-left text-xs font-medium hover:bg-[var(--bg-hover)]"
+                    onClick={onOpenLibraries}
+                >
+                    <Library className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                    {t('interface.libraries.title')}
+                </button>
+            )}
             <div className="min-h-0 flex-1 overflow-y-auto p-3 scrollbar-thin">
-                {groups.length === 0 && (
+                {groups.length === 0 && shared.length === 0 && (
                     <p className="text-xs text-[var(--text-muted)]">
                         {t(wanted ? 'interface.assets.noMatch' : 'interface.assets.empty')}
                     </p>
@@ -145,11 +174,38 @@ export const AssetsPanel = observed(function AssetsPanel({ editable }: { editabl
                                         }}
                                         onClick={() => place(node)}
                                     >
-                                        <Picture node={node} />
+                                        <Picture node={node} graph={graph} />
                                         <span className="mt-1 block truncate text-xs">{node.name}</span>
                                     </button>
                                 </li>
                             ))}
+                        </ul>
+                    </section>
+                ))}
+                {shared.map(({ revision, assets }) => (
+                    <section key={revision.manifest.libraryId} className="mb-4">
+                        <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                            <Library className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">{revision.manifest.name}</span>
+                        </h3>
+                        <ul className="grid grid-cols-2 gap-2">
+                            {assets.map((asset) => {
+                                const node = revision.graph.getNode(asset.sourceId);
+                                return (
+                                    <li key={asset.key} className="min-w-0">
+                                        <button
+                                            type="button"
+                                            disabled={!editable}
+                                            title={asset.description || asset.name}
+                                            className="w-full rounded-lg p-1 text-left hover:bg-[var(--bg-hover)]"
+                                            onClick={() => libraries.place(revision, asset.key, middle())}
+                                        >
+                                            {node && <Picture node={node} graph={revision.graph} />}
+                                            <span className="mt-1 block truncate text-xs">{asset.name}</span>
+                                        </button>
+                                    </li>
+                                );
+                            })}
                         </ul>
                     </section>
                 ))}

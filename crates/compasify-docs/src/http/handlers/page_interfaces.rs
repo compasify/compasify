@@ -5,6 +5,7 @@ use laravel::validation::invalid;
 use serde_json::{Value, json};
 
 use crate::models::{Page, PageContentType, PageInterface, PagePolicy, User};
+use crate::services::docs_interface_rooms::{self, NewMessage};
 use crate::services::docs_interfaces::{self, Save};
 
 fn ensure_interface(page: &Page) -> laravel::Result<()> {
@@ -71,6 +72,9 @@ pub struct SaveInterfaceInput {
     /// Names the browser tab that saves.
     #[validate(max_length(64))]
     pub client: Option<String>,
+    /// The version of the library this design publishes, when it is one.
+    #[validate(max_length(128))]
+    pub library: Option<String>,
 }
 
 pub async fn update(
@@ -85,6 +89,7 @@ pub async fn update(
         based_on: input.version,
         replaces: input.replaces,
         client: input.client,
+        library_revision: input.library,
     };
     Ok(saved(docs_interfaces::save(&page, &user, save).await?))
 }
@@ -153,6 +158,105 @@ pub async fn restore_version(
         based_on: current,
         replaces: true,
         client: None,
+        library_revision: state.library_revision.clone(),
     };
     Ok(saved(docs_interfaces::save(&page, &user, save).await?))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct JoinRoomInput {
+    /// Names the browser tab.
+    #[validate(required, max_length(64))]
+    pub sender: String,
+    /// The tab lets its person change the design.
+    #[serde(default)]
+    pub edits: bool,
+    /// The design was just replaced, so people go on in a new room.
+    #[serde(default)]
+    pub fresh: bool,
+}
+
+pub async fn join_room(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    Valid(input): Valid<JoinRoomInput>,
+) -> laravel::Result<Json<Value>> {
+    may_view(&user, &page).await?;
+    if input.fresh {
+        may_edit(&user, &page).await?;
+    }
+    let is_editor = input.edits && may_edit(&user, &page).await.is_ok();
+    let joined = docs_interface_rooms::join(&page, &input.sender, is_editor, input.fresh).await?;
+    Ok(Json(json!(joined)))
+}
+
+#[laravel::query]
+pub struct ReadRoomQuery {
+    pub room: String,
+    pub reader: String,
+    pub after: i64,
+}
+
+pub async fn read_room(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    Query(query): Query<ReadRoomQuery>,
+) -> laravel::Result<Json<Value>> {
+    may_view(&user, &page).await?;
+    let heard = docs_interface_rooms::read(&page, &query.room, &query.reader, query.after).await?;
+    Ok(Json(json!(heard)))
+}
+
+#[derive(serde::Deserialize)]
+pub struct RoomMessage {
+    pub to: Option<String>,
+    pub kind: String,
+    #[serde(default)]
+    pub body: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct SendToRoomInput {
+    #[validate(required, max_length(64))]
+    pub room: String,
+    #[validate(required, max_length(64))]
+    pub sender: String,
+    /// A list of [`RoomMessage`].
+    pub messages: Value,
+}
+
+pub async fn send_to_room(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    Valid(input): Valid<SendToRoomInput>,
+) -> laravel::Result<Json<Value>> {
+    let Ok(messages) = serde_json::from_value::<Vec<RoomMessage>>(input.messages) else {
+        invalid!(messages => "These messages are not understood.");
+    };
+    let changes = messages
+        .iter()
+        .any(|message| docs_interface_rooms::needs_editor(&message.kind));
+    if changes {
+        may_edit(&user, &page).await?;
+    } else {
+        may_view(&user, &page).await?;
+    }
+    let is_valid = |message: &RoomMessage| {
+        docs_interface_rooms::is_known(&message.kind) && message.to.as_ref().is_none_or(|to| to.len() <= 64)
+    };
+    if messages.len() > 100 || !messages.iter().all(is_valid) {
+        invalid!(messages => "These messages are not understood.");
+    }
+    let messages = messages
+        .into_iter()
+        .map(|RoomMessage { to, kind, body }| NewMessage {
+            recipient: to,
+            kind,
+            body,
+        })
+        .collect();
+    docs_interface_rooms::send(&page, &input.room, &input.sender, messages).await?;
+    Ok(Json(json!({ "ok": true })))
 }

@@ -41,7 +41,7 @@ pub use page_governance::{
     PageViewEvent, PageViewSource, SearchZeroResult, SpaceRetentionPolicy, SpaceRetentionPolicyFactory,
 };
 pub use page_import::{PageImportBatch, PageImportBatchPolicy, PageRedirect};
-pub use page_interface::PageInterface;
+pub use page_interface::{PageInterface, PageInterfaceMessage};
 pub use page_space::{
     DocsPermission, PageContentType, PagePublicLink, PagePublicLinkFactory, PageSpace, PageSpaceFactory, PageSpaceKind,
     PageSpacePolicy, PublicLinkRateLimit, SpaceGuestMembership, SpaceGuestMembershipFactory, SpaceGuestRole,

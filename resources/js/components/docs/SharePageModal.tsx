@@ -6,6 +6,7 @@ import {
     Globe,
     Link2,
     Lock,
+    Play,
     SearchCheck,
     ShieldAlert,
     Trash2,
@@ -231,11 +232,14 @@ export function SharePageModal({
         }
     };
 
-    const copyPublicLinkUrl = async (link: PagePublicLinkDto) => {
-        const absolute = new URL(link.url || `/public/docs/${link.token}`, window.location.origin).toString();
+    const copyPublicLinkUrl = async (link: PagePublicLinkDto, plays = false) => {
+        const address = new URL(link.url || `/public/docs/${link.token}`, window.location.origin);
+        if (plays) address.searchParams.set('play', '1');
+        const absolute = address.toString();
         try {
             await navigator.clipboard.writeText(absolute);
-            setCopiedLinkId(link.id);
+            if (plays) toast.success(t('common.copied'));
+            else setCopiedLinkId(link.id);
             setTimeout(() => setCopiedLinkId(null), 1500);
         } catch {
             toast.error(t('docs.errors.generic'));
@@ -629,6 +633,18 @@ export function SharePageModal({
                                                         ? t('common.copied')
                                                         : t('docs.share.copyLink')}
                                                 </Button>
+                                                {page.content_type === 'interface' && (
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        className="h-7 text-xs"
+                                                        onClick={() => void copyPublicLinkUrl(link, true)}
+                                                    >
+                                                        <Play className="h-3 w-3" />
+                                                        {t('interface.public.copyPrototype')}
+                                                    </Button>
+                                                )}
                                                 <Button
                                                     type="button"
                                                     size="sm"

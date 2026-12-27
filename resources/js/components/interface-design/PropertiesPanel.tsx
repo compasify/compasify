@@ -41,14 +41,18 @@ import {
 } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
-import { useTranslation } from '@/i18n';
+import { type TranslationKey, useTranslation } from '@/i18n';
+import { en } from '@/i18n/en';
+import { statusPlacement } from '@open-pencil/scene-graph/statuses';
 import { fromHex, toHex } from '@/lib/interface-design/color';
 import { cn } from '@/lib/utils';
 import { observed, useEngine, useInterfaceEditor, useSession } from './engine';
 import { ExportSection } from './ExportSection';
 import { Choose, IconButton, IconChoice, NumberField, Section, TextField } from './fields';
 import { PaintSwatch } from './PaintField';
+import { GuidesSection } from './GuidesSection';
 import { SharedStyle } from './SharedStyle';
+import { VariablePicker } from './VariablePicker';
 import { TextSection } from './TextSection';
 
 const PositionSection = observed(function PositionSection() {
@@ -245,6 +249,7 @@ const LayoutSection = observed(function LayoutSection() {
                             mark={axis === 'width' ? 'W' : 'H'}
                             value={node[axis]}
                             min={0}
+                            follows={[axis]}
                             onPreview={(value) => layout.updateAxisSize(axis, value)}
                             onCommit={(value, previous) => layout.commitAxisSize(axis, value, previous)}
                             onCancel={layout.cancelPreview}
@@ -273,6 +278,7 @@ const LayoutSection = observed(function LayoutSection() {
                         mark="↔"
                         min={0}
                         value={node[limit] ?? 0}
+                        follows={[limit]}
                         onPreview={(value) => layout.updateSizeLimit(limit, value)}
                         onCommit={(value, previous) => layout.commitSizeLimit(limit, value, previous)}
                         onCancel={layout.cancelPreview}
@@ -325,6 +331,7 @@ const LayoutSection = observed(function LayoutSection() {
                                 )
                             }
                             disabled={layout.gapAuto.value}
+                            follows={layout.gapAuto.value ? undefined : ['itemSpacing']}
                             {...number('itemSpacing')}
                             min={-Infinity}
                         />
@@ -415,6 +422,7 @@ const LayoutSection = observed(function LayoutSection() {
                                             side
                                         ]
                                     }
+                                    follows={[side]}
                                     {...number(side)}
                                 />
                             ))
@@ -425,6 +433,7 @@ const LayoutSection = observed(function LayoutSection() {
                                     mark="↔"
                                     min={0}
                                     value={node.paddingLeft}
+                                    follows={['paddingLeft', 'paddingRight']}
                                     onPreview={layout.setHorizontalPadding}
                                     onCommit={layout.commitHorizontalPadding}
                                     onCancel={layout.cancelPreview}
@@ -434,6 +443,7 @@ const LayoutSection = observed(function LayoutSection() {
                                     mark="↕"
                                     min={0}
                                     value={node.paddingTop}
+                                    follows={['paddingTop', 'paddingBottom']}
                                     onPreview={layout.setVerticalPadding}
                                     onCommit={layout.commitVerticalPadding}
                                     onCancel={layout.cancelPreview}
@@ -486,6 +496,34 @@ const BLENDS = [
     'LUMINOSITY',
 ] as const satisfies readonly BlendMode[];
 
+const CORNERS = ['topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius'] as const;
+
+/** Whether a screen or section is ready to be built, for those who build it. */
+const StatusSection = observed(function StatusSection() {
+    const { t } = useTranslation();
+    const { editor, state } = useSession();
+    void state.sceneVersion;
+    const ids = [...state.selectedIds];
+    const nodes = ids.flatMap((id) => editor.graph.getNode(id) ?? []);
+    if (nodes.length === 0 || !nodes.every((node) => statusPlacement(editor.graph, node) === 'ok')) return null;
+    const shown = nodes.map(({ id }) => editor.getShownStatus(id)?.id ?? NO_STATUS);
+    const nameOf = ({ id, name }: { id: string; name: string }) =>
+        id in en.interface.status.kinds ? t(`interface.status.kinds.${id}` as TranslationKey) : name;
+    return (
+        <Section title={t('interface.status.title')}>
+            <Choose
+                label={t('interface.status.title')}
+                value={shown.every((id) => id === shown[0]) ? (shown[0] ?? NO_STATUS) : MIXED}
+                options={[
+                    [NO_STATUS, t('interface.status.none')],
+                    ...editor.statusWorkflow().states.map((status) => [status.id, nameOf(status)] as const),
+                ]}
+                onChange={(id) => editor.setStatus(ids, id === NO_STATUS ? null : id)}
+            />
+        </Section>
+    );
+});
+
 const AppearanceSection = observed(function AppearanceSection() {
     const { t } = useTranslation();
     const look = useEngine(useAppearance);
@@ -513,6 +551,7 @@ const AppearanceSection = observed(function AppearanceSection() {
                     min={0}
                     max={100}
                     value={look.opacityPercent.value}
+                    follows={['opacity']}
                     onPreview={(value) => look.updateProp('opacity', value / 100)}
                     onCommit={(value, previous) => look.commitProp('opacity', value / 100, previous / 100)}
                     onCancel={() => look.cancelProp('opacity')}
@@ -526,6 +565,7 @@ const AppearanceSection = observed(function AppearanceSection() {
                             min={0}
                             disabled={look.cornerRadiusDisabled.value}
                             value={look.cornerRadiusValue.value}
+                            follows={look.splitsCorners.value ? CORNERS : ['cornerRadius']}
                             onPreview={look.updateUniformRadius}
                             onCommit={look.commitUniformRadius}
                             onCancel={look.cancelUniformRadius}
@@ -543,27 +583,26 @@ const AppearanceSection = observed(function AppearanceSection() {
             </div>
             {look.hasCornerRadius.value && look.showIndependentCorners.value && node && (
                 <div className="grid grid-cols-2 gap-1.5">
-                    {(['topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius'] as const).map(
-                        (corner) => (
-                            <NumberField
-                                key={corner}
-                                label={t(`interface.appearance.${corner}`)}
-                                mark={
-                                    {
-                                        topLeftRadius: '◜',
-                                        topRightRadius: '◝',
-                                        bottomLeftRadius: '◟',
-                                        bottomRightRadius: '◞',
-                                    }[corner]
-                                }
-                                min={0}
-                                value={node[corner]}
-                                onPreview={(value) => look.updateCornerProp(corner, value)}
-                                onCommit={(value, previous) => look.commitCornerProp(corner, value, previous)}
-                                onCancel={() => look.cancelCornerProp(corner)}
-                            />
-                        ),
-                    )}
+                    {CORNERS.map((corner) => (
+                        <NumberField
+                            key={corner}
+                            label={t(`interface.appearance.${corner}`)}
+                            mark={
+                                {
+                                    topLeftRadius: '◜',
+                                    topRightRadius: '◝',
+                                    bottomLeftRadius: '◟',
+                                    bottomRightRadius: '◞',
+                                }[corner]
+                            }
+                            min={0}
+                            value={node[corner]}
+                            follows={[corner]}
+                            onPreview={(value) => look.updateCornerProp(corner, value)}
+                            onCommit={(value, previous) => look.commitCornerProp(corner, value, previous)}
+                            onCancel={() => look.cancelCornerProp(corner)}
+                        />
+                    ))}
                 </div>
             )}
             {(look.hasPointCount.value || look.hasStarRatio.value) && (
@@ -650,13 +689,13 @@ function PaintRow({
             ? t(`interface.paint.kinds.${paint.type as 'SOLID'}`)
             : paint.type;
     return (
-        <div className={cn('flex items-center gap-1', !paint.visible && 'opacity-50')}>
+        <div className={cn('flex items-center gap-0.5', !paint.visible && 'opacity-50')}>
             <PaintSwatch paint={paint} label={name} onChange={onPatch} onDone={onDone} />
             {paint.type === 'SOLID' ? (
                 <TextField
                     label={t('interface.paint.hex')}
                     value={toHex(paint.color)}
-                    className="min-w-0 flex-1 font-mono"
+                    className="min-w-0 flex-1 px-1 font-mono tracking-tighter"
                     onCommit={(text) => {
                         const color = fromHex(text);
                         if (color) onPatch({ color: { ...color, a: 1 }, ...(color.a < 1 && { opacity: color.a }) });
@@ -667,7 +706,7 @@ function PaintRow({
                 <span className="min-w-0 flex-1 truncate px-1 text-xs text-[var(--text-secondary)]">{name}</span>
             )}
             <NumberField
-                className="w-14 shrink-0"
+                className="w-[3.75rem] shrink-0"
                 label={t('interface.paint.opacity')}
                 mark="%"
                 min={0}
@@ -716,7 +755,9 @@ const FillSection = observed(function FillSection() {
                             onToggle={() => list.actions.toggleVisibility(index)}
                             onRemove={() => list.actions.remove(index)}
                         />
-                        {paint.type === 'SOLID' && <ColorVariable path={`fills/${index}/color`} />}
+                        {paint.type === 'SOLID' && (
+                            <VariablePicker wide type="COLOR" paths={[`fills/${index}/color`]} />
+                        )}
                     </div>
                 ))
             )}
@@ -757,7 +798,9 @@ const StrokeSection = observed(function StrokeSection() {
                             onToggle={() => list.actions.toggleVisibility(index)}
                             onRemove={() => list.actions.remove(index)}
                         />
-                        {paint.type === 'SOLID' && <ColorVariable path={`strokes/${index}/color`} />}
+                        {paint.type === 'SOLID' && (
+                            <VariablePicker wide type="COLOR" paths={[`strokes/${index}/color`]} />
+                        )}
                     </div>
                 ))
             )}
@@ -1077,6 +1120,7 @@ const SelectionColors = observed(function SelectionColors() {
 });
 
 const AUTO = 'auto';
+const NO_STATUS = 'none';
 
 /** The mode of each variable collection the selection, or the page, shows. */
 const ModesSection = observed(function ModesSection() {
@@ -1105,33 +1149,6 @@ const ModesSection = observed(function ModesSection() {
                 </div>
             ))}
         </Section>
-    );
-});
-
-/** Lets a color follow a variable, or shows the one it follows. */
-const ColorVariable = observed(function ColorVariable({ path }: { path: string }) {
-    const { t } = useTranslation();
-    const { editor, state } = useSession();
-    void state.sceneVersion;
-    const nodes = [...state.selectedIds].flatMap((id) => editor.graph.getNode(id) ?? []);
-    const colors = [...editor.graph.variables.values()].filter(({ type }) => type === 'COLOR');
-    const bound = editor.graph.variables.get(nodes[0]?.boundVariables[path] ?? '');
-    const isShared = bound && nodes.every((node) => node.boundVariables[path] === bound.id);
-    if (colors.length === 0) return null;
-    const each = (name: string, change: (id: string) => void) =>
-        editor.undo.runBatch(name, () => nodes.forEach(({ id }) => change(id)));
-    return (
-        <Choose
-            className="h-6"
-            label={t('interface.variables.follow')}
-            value={isShared ? bound.id : AUTO}
-            options={[[AUTO, t('interface.variables.none')], ...colors.map(({ id, name }) => [id, name] as const)]}
-            onChange={(id) =>
-                id === AUTO
-                    ? each('Unbind variable', (node) => editor.unbindVariable(node, path))
-                    : each('Bind variable', (node) => editor.bindVariable(node, path, id))
-            }
-        />
     );
 });
 
@@ -1182,6 +1199,7 @@ export const PropertiesPanel = observed(function PropertiesPanel({ title }: { ti
     const key = [...state.selectedIds].join();
     return (
         <div key={key}>
+            <StatusSection />
             <PositionSection />
             <ComponentSection />
             <LayoutSection />
@@ -1190,6 +1208,7 @@ export const PropertiesPanel = observed(function PropertiesPanel({ title }: { ti
             <FillSection />
             <StrokeSection />
             <EffectsSection />
+            <GuidesSection />
             <ModesSection />
             <SelectionColors />
             <ExportSection title={title} />

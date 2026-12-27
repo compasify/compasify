@@ -1,5 +1,5 @@
 import { CheckCircle2, MessageSquare, MoreHorizontal, Pencil, Quote, RotateCcw, SmilePlus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { TipTapEditor, TipTapRenderer } from '@/components/editor/TipTapEditor';
 import {
@@ -50,6 +50,7 @@ function Composer({
     onSubmit,
     onCancel,
     testId,
+    focused = false,
 }: {
     placeholder: string;
     submitLabel: string;
@@ -57,14 +58,26 @@ function Composer({
     onSubmit: (doc: TipTapDoc) => Promise<boolean>;
     onCancel?: () => void;
     testId?: string;
+    /** Whether people can type at once. */
+    focused?: boolean;
 }) {
     const { t } = useTranslation();
+    const box = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (!focused) return;
+        // After the panel has opened, which moves the focus to its first button.
+        const frame = setTimeout(
+            () => box.current?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus(),
+            80,
+        );
+        return () => clearTimeout(frame);
+    }, [focused]);
     const [doc, setDoc] = useState<TipTapDoc | null>(initial ?? null);
     const [busy, setBusy] = useState(false);
     const [version, setVersion] = useState(0);
 
     return (
-        <div className="space-y-2" data-testid={testId}>
+        <div ref={box} className="space-y-2" data-testid={testId}>
             <TipTapEditor key={version} value={doc} onChange={setDoc} placeholder={placeholder} minHeight="64px" />
             <div className="flex justify-end gap-2">
                 {onCancel && (
@@ -264,6 +277,7 @@ export function PageCommentsDrawer({
     onAnchorCommentCreated,
     activeAnchorId,
     onLocateAnchor,
+    onDesign = false,
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
@@ -277,6 +291,8 @@ export function PageCommentsDrawer({
     onAnchorCommentCreated: (anchor: PendingAnchor) => void;
     activeAnchorId: string | null;
     onLocateAnchor: (comment: PageCommentDto) => void;
+    /** Whether comments point at a drawing rather than at text. */
+    onDesign?: boolean;
 }) {
     const { t } = useTranslation();
     const [view, setView] = useState<'open' | 'resolved'>('open');
@@ -342,7 +358,9 @@ export function PageCommentsDrawer({
                         <MessageSquare className="h-4 w-4" />
                         {t('docs.comments.title')}
                     </SheetTitle>
-                    <SheetDescription>{t('docs.comments.description')}</SheetDescription>
+                    <SheetDescription>
+                        {t(onDesign ? 'interface.comments.description' : 'docs.comments.description')}
+                    </SheetDescription>
                     <Tabs value={view} onValueChange={(v) => setView(v as 'open' | 'resolved')}>
                         <TabsList>
                             <TabsTrigger value="open" className="text-xs">
@@ -366,7 +384,11 @@ export function PageCommentsDrawer({
                                 <span className="line-clamp-3">{pendingAnchor.quote}</span>
                             </p>
                             <Composer
-                                placeholder={t('docs.comments.inlinePlaceholder')}
+                                key={pendingAnchor.anchorId}
+                                focused
+                                placeholder={t(
+                                    onDesign ? 'interface.comments.placeholder' : 'docs.comments.inlinePlaceholder',
+                                )}
                                 submitLabel={t('docs.comments.comment')}
                                 onCancel={onClearPendingAnchor}
                                 testId="inline-comment-composer"
@@ -388,7 +410,9 @@ export function PageCommentsDrawer({
 
                     {visibleRoots.length === 0 ? (
                         <p className="py-8 text-center text-xs text-[var(--text-muted)]">
-                            {view === 'open' ? t('docs.comments.emptyOpen') : t('docs.comments.emptyResolved')}
+                            {view === 'resolved'
+                                ? t('docs.comments.emptyResolved')
+                                : t(onDesign ? 'interface.comments.empty' : 'docs.comments.emptyOpen')}
                         </p>
                     ) : (
                         visibleRoots.map((thread) => (

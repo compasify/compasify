@@ -1,15 +1,18 @@
-import { echoIsConfigured, useEcho } from '@laravel/echo-react';
+import { echo, echoIsConfigured, useEcho } from '@laravel/echo-react';
 import { CloudAlert, FileDown, FileUp, History } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/approvals/ConfirmDialog';
 import { EmptyState } from '@/components/empty/EmptyState';
-import { InterfaceEditor } from '@/components/interface-design/InterfaceEditor';
+import { type InterfaceComments, InterfaceEditor } from '@/components/interface-design/InterfaceEditor';
 import { InterfaceVersions } from '@/components/interface-design/InterfaceVersions';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useTranslation } from '@/i18n';
+import { pickCollabUserColor } from '@/components/editor/collab/yjsBridge';
+import { publishedRevision } from '@/lib/interface-design/libraries';
 import { MAX_INTERFACE_BYTES, saveInterface, SCREENS, type ScreenKey } from '@/lib/interface-design/file';
+import { type DesignRoom, openRoom } from '@/lib/interface-design/room';
 import { type InterfaceSession, openSession } from '@/lib/interface-design/session';
 import { apiRequest } from '@/lib/http';
 import { download, fileName } from '@/lib/whiteboard/export';
@@ -18,8 +21,9 @@ import type { SyncStatus } from './PresenceSyncBar';
 
 const SAVE_DELAY = 2000;
 const RETRY_AFTER = 5000;
-/** Tells this tab's saves from those of others. */
-const CLIENT = Math.random().toString(36).slice(2);
+/** How long the one who saves may take to tell the others which version it wrote. */
+const SETTLE_AFTER = 3000;
+const newTabName = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 type SaveState = 'saved' | 'saving' | 'error' | 'conflict';
 const HEADER_STATUS: Record<SaveState, SyncStatus> = {
@@ -41,6 +45,8 @@ interface Opened {
     version: number;
     /** Made here and not saved yet: an imported file, or the first screen of a new design. */
     isNew: boolean;
+    /** Takes the place of a design others may have open, who then move on to this one. */
+    replaces: boolean;
     view: View | null;
 }
 
@@ -48,7 +54,9 @@ interface Props {
     pageId: number;
     title: string;
     editable: boolean;
+    userId: number;
     userName: string;
+    comments: InterfaceComments;
     onStatusChange: (status: SyncStatus) => void;
     /** For the page menu, which holds import, download and versions. */
     onFileActions: (actions: PageFileAction[]) => void;
@@ -71,7 +79,7 @@ export function DocsInterface(props: Props) {
     const { pageId, editable, userName } = props;
     const [opened, setOpened] = useState<Opened | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const [request, setRequest] = useState<{ view: View | null }>({ view: null });
+    const [request, setRequest] = useState<{ view: View | null; replaces?: boolean }>({ view: null });
 
     useEffect(() => {
         let active = true;
@@ -95,6 +103,7 @@ export function DocsInterface(props: Props) {
                 session,
                 version,
                 isNew: version === 0 && editable && addFirstScreen(session),
+                replaces: request.replaces ?? false,
                 view: request.view,
             });
         };
@@ -134,23 +143,16 @@ export function DocsInterface(props: Props) {
             {...props}
             opened={opened}
             onReplace={setOpened}
-            onReload={(view) => {
+            onReload={(view, replaces) => {
                 setOpened(null);
-                setRequest({ view });
+                setRequest({ view, replaces });
             }}
         />
     );
 }
 
-function LiveSaves({ pageId, onSaved }: { pageId: number; onSaved: () => void }) {
-    useEcho<{ client?: string | null }>(
-        `pages.${pageId}`,
-        'PageInterfaceSaved',
-        (event) => {
-            if (event?.client !== CLIENT) onSaved();
-        },
-        [onSaved],
-    );
+function LiveRoom({ pageId, onNews }: { pageId: number; onNews: () => void }) {
+    useEcho(`pages.${pageId}`, 'PageInterfaceRoomChanged', onNews, [onNews]);
     return null;
 }
 
@@ -158,27 +160,32 @@ function OpenInterface({
     pageId,
     title,
     editable,
+    userId,
     userName,
+    comments,
     onStatusChange,
     onFileActions,
     opened,
     onReplace,
     onReload,
-}: Props & { opened: Opened; onReplace: (opened: Opened) => void; onReload: (view: View | null) => void }) {
+}: Props & {
+    opened: Opened;
+    onReplace: (opened: Opened) => void;
+    onReload: (view: View | null, replaces?: boolean) => void;
+}) {
     const { t } = useTranslation();
-    const { session, isNew, view } = opened;
+    const { session, isNew, replaces, view } = opened;
     const { editor } = session;
     const [saveState, setSaveState] = useState<SaveState>('saved');
+    const [room, setRoom] = useState<DesignRoom | null>(null);
     const [working, setWorking] = useState(false);
     const [pending, setPending] = useState<File | null>(null);
     const [versionsOpen, setVersionsOpen] = useState(false);
     const [failed, setFailed] = useState(false);
 
     const picker = useRef<HTMLInputElement>(null);
-    const version = useRef(opened.version);
-    /** Counts edits, so one made while a save runs is saved after it. */
-    const edits = useRef(isNew ? 1 : 0);
-    const savedEdits = useRef(0);
+    const current = useRef<DesignRoom | null>(null);
+    const hasReplaced = useRef(false);
     const timer = useRef<number | undefined>(undefined);
     const running = useRef<Promise<void> | null>(null);
     const stopped = useRef(false);
@@ -190,93 +197,132 @@ function OpenInterface({
         window.clearTimeout(timer.current);
         timer.current = undefined;
         const run = async () => {
-            while (!stopped.current && savedEdits.current !== edits.current) {
-                const upTo = edits.current;
+            const room = current.current;
+            while (room && !stopped.current && room.writes && !room.isSaved) {
+                const counts = room.counts();
+                const { version } = room;
                 let result: Awaited<ReturnType<typeof saveInterface>>;
                 try {
                     result = await saveInterface(pageId, {
                         file: new Blob([await session.write(name.current)]),
-                        version: version.current,
+                        version,
                         text: session.text(),
-                        client: CLIENT,
-                        replaces: isNew && savedEdits.current === 0,
+                        client: room.me,
+                        library: publishedRevision(editor, pageId),
+                        replaces: isNew && !hasReplaced.current,
                     });
                 } catch (reason) {
                     console.error(reason);
                     result = { ok: false, status: 0, version: null, message: null };
                 }
                 if (result.ok && result.version !== null) {
-                    version.current = result.version;
-                    savedEdits.current = upTo;
+                    hasReplaced.current = true;
+                    room.saved(counts, result.version);
                     continue;
                 }
-                stopped.current = result.status === 409;
+                if (result.status === 409) {
+                    // Whoever saved before may still be about to say so.
+                    await new Promise((resolve) => window.setTimeout(resolve, SETTLE_AFTER));
+                    if (room.version !== version) continue;
+                    stopped.current = true;
+                }
                 if (!mounted.current) return;
                 setSaveState(stopped.current ? 'conflict' : 'error');
                 if (!stopped.current) timer.current = window.setTimeout(() => void save(), RETRY_AFTER);
                 return;
             }
-            if (mounted.current && !stopped.current) setSaveState('saved');
+            if (mounted.current && !stopped.current && (!room || room.isSaved)) setSaveState('saved');
         };
         running.current ??= run().finally(() => {
             running.current = null;
         });
         return running.current;
-    }, [pageId, session, isNew]);
+    }, [pageId, session, editor, isNew]);
 
-    const scheduleSave = useCallback(() => {
-        if (stopped.current) return;
-        setSaveState('saving');
-        window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => void save(), SAVE_DELAY);
-    }, [save]);
+    const viewNow = useRef((): View => {
+        const { currentPageId, panX, panY, zoom } = editor.state;
+        return { page: currentPageId, panX, panY, zoom };
+    }).current;
 
-    useEffect(() => {
-        if (!editable) return;
-        const changed = () => {
-            edits.current++;
-            scheduleSave();
-        };
-        const stops = [
-            editor.onEditorEvent('history:changed', changed),
-            editor.onEditorEvent('edit:unrecorded', changed),
-        ];
-        if (edits.current !== savedEdits.current) scheduleSave();
-        return () => stops.forEach((stop) => stop());
-    }, [editor, editable, scheduleSave]);
-
+    const reload = useRef(onReload);
+    reload.current = onReload;
+    const person = useRef({ name: userName, color: pickCollabUserColor(userId) });
     useEffect(() => {
         mounted.current = true;
-        const warn = (event: BeforeUnloadEvent) => {
-            if (!stopped.current && edits.current !== savedEdits.current) event.preventDefault();
+        const changed = () => {
+            const room = current.current;
+            if (!room || !mounted.current || stopped.current) return;
+            if (room.isSaved) {
+                if (!running.current) setSaveState('saved');
+                return;
+            }
+            setSaveState((now) => (now === 'error' ? now : 'saving'));
+            if (!room.writes || timer.current !== undefined) return;
+            timer.current = window.setTimeout(() => void save(), SAVE_DELAY);
         };
+        const open = openRoom(session, pageId, {
+            me: newTabName(),
+            editable,
+            user: person.current,
+            version: opened.version,
+            isNew,
+            isLive: () => echoIsConfigured() && echo().connectionStatus() === 'connected',
+            onChange: changed,
+            onReplaced: () => {
+                stopped.current = true;
+                if (mounted.current) reload.current(viewNow());
+            },
+        });
+        current.current = open;
+        setRoom(open);
+        let entering: number | undefined;
+        const enter = async () => {
+            const answer = await open.enter(replaces);
+            if (!mounted.current || current.current !== open) return;
+            if (answer === 'outdated') {
+                stopped.current = true;
+                reload.current(viewNow());
+            } else if (answer === 'failed') {
+                if (editable && !open.isSaved) setSaveState('error');
+                entering = window.setTimeout(() => void enter(), RETRY_AFTER);
+            }
+        };
+        void enter();
+
+        const warn = (event: BeforeUnloadEvent) => {
+            if (editable && !stopped.current && !open.isSaved) event.preventDefault();
+        };
+        const goodbye = () => open.dispose();
         window.addEventListener('beforeunload', warn);
+        window.addEventListener('pagehide', goodbye);
         return () => {
             mounted.current = false;
             window.removeEventListener('beforeunload', warn);
+            window.removeEventListener('pagehide', goodbye);
             window.clearTimeout(timer.current);
+            window.clearTimeout(entering);
             // The last edits are written before the design is let go.
-            void save().finally(() => session.dispose());
+            void save().finally(() => {
+                open.dispose();
+                session.dispose();
+            });
         };
-    }, [save, session]);
+        // One room for as long as this design is open.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [session, pageId, editable, save]);
 
+    useEffect(() => void session.libraries.load(), [session]);
     useEffect(() => onStatusChange(HEADER_STATUS[saveState]), [saveState, onStatusChange]);
 
-    const viewNow = (): View => {
-        const { currentPageId, panX, panY, zoom } = editor.state;
-        return { page: currentPageId, panX, panY, zoom };
-    };
-    const someoneSaved = useRef(() => undefined as void);
-    someoneSaved.current = () => {
-        // With edits of our own, the save finds the conflict and asks.
-        if (edits.current === savedEdits.current) onReload(viewNow());
-    };
-    const onSomeoneSaved = useCallback(() => someoneSaved.current(), []);
+    const onNews = useCallback(() => current.current?.listen(), []);
 
     /** Whether everything drawn is safe on the server, so the design may be replaced. */
     const saveAll = async () => {
         await save();
-        const isSaved = edits.current === savedEdits.current;
+        const until = Date.now() + RETRY_AFTER;
+        // Someone else in the room may be the one who writes it.
+        while (!room?.isSaved && Date.now() < until) await new Promise((resolve) => window.setTimeout(resolve, 200));
+        const isSaved = room?.isSaved ?? false;
         if (!isSaved) toast.error(t('interface.file.saveFirst'));
         return isSaved;
     };
@@ -293,7 +339,13 @@ function OpenInterface({
                 return;
             }
             stopped.current = true;
-            onReplace({ session: next, version: version.current, isNew: true, view: null });
+            onReplace({
+                session: next,
+                version: room?.version ?? opened.version,
+                isNew: true,
+                replaces: true,
+                view: null,
+            });
             toast.success(t('interface.file.imported'));
         } catch (reason) {
             console.error(reason);
@@ -357,7 +409,7 @@ function OpenInterface({
 
     return (
         <div className="flex min-h-0 flex-1 flex-col" data-testid="docs-interface">
-            {echoIsConfigured() && <LiveSaves pageId={pageId} onSaved={onSomeoneSaved} />}
+            {echoIsConfigured() && <LiveRoom pageId={pageId} onNews={onNews} />}
             {saveState === 'error' && (
                 <div
                     role="alert"
@@ -387,9 +439,12 @@ function OpenInterface({
             ) : (
                 <InterfaceEditor
                     session={session}
+                    pageId={pageId}
                     title={title}
                     editable={editable}
                     view={view}
+                    room={room}
+                    comments={comments}
                     onFailed={(reason) => {
                         console.error(reason);
                         setFailed(true);
@@ -427,7 +482,7 @@ function OpenInterface({
                 beforeRestore={saveAll}
                 onRestored={() => {
                     stopped.current = true;
-                    onReload(null);
+                    onReload(null, true);
                 }}
             />
         </div>

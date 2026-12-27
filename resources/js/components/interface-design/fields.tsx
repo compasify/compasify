@@ -1,11 +1,13 @@
 import { evaluateNumberExpression } from '@open-pencil/vue/controls/number-expression';
 import { MIXED, type MixedValue } from '@open-pencil/vue/controls/node-props';
 import type { LucideIcon } from 'lucide-react';
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, use, useRef, useState } from 'react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
+import { InterfaceContext } from './engine';
+import { VariablePicker } from './VariablePicker';
 
 const FIELD =
     'flex h-7 min-w-0 items-center rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] text-xs text-[var(--text-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-primary)]';
@@ -73,6 +75,7 @@ export function NumberField({
     step = 1,
     disabled,
     className,
+    follows,
     onPreview,
     onCommit,
     onCancel,
@@ -87,6 +90,8 @@ export function NumberField({
     step?: number;
     disabled?: boolean;
     className?: string;
+    /** The fields of the selected layers this is, when they can follow a variable. */
+    follows?: readonly string[];
     onPreview: (value: number) => void;
     onCommit?: (value: number, previous: number) => void;
     onCancel?: () => void;
@@ -94,6 +99,13 @@ export function NumberField({
     const { t } = useTranslation();
     const [draft, setDraft] = useState<string | null>(null);
     const drag = useRef<{ x: number; from: number; now: number } | null>(null);
+    const session = use(InterfaceContext);
+    // What a variable sets is changed at the variable.
+    const isFollowing =
+        !!follows &&
+        !!session &&
+        [...session.state.selectedIds].some((id) => follows.some((path) => session.editor.getBoundVariable(id, path)));
+    const isFixed = disabled || isFollowing;
     const mixed = value === MIXED;
     const current = mixed ? 0 : (value as number);
     const clamp = (next: number) => Math.min(max, Math.max(min, next));
@@ -110,12 +122,12 @@ export function NumberField({
         setDraft(null);
         if (read.ok) set(read.value);
     };
-    return (
-        <label className={cn(FIELD, disabled && 'opacity-50', className)} title={label}>
+    const field = (
+        <label className={cn(FIELD, isFixed && 'opacity-60', follows ? 'flex-1' : className)} title={label}>
             <span
                 className="flex h-full min-w-6 shrink-0 cursor-ew-resize touch-none items-center justify-center pl-1 text-[var(--text-muted)] select-none"
                 onPointerDown={(event) => {
-                    if (disabled || event.button !== 0) return;
+                    if (isFixed || event.button !== 0) return;
                     event.preventDefault();
                     event.currentTarget.setPointerCapture(event.pointerId);
                     drag.current = { x: event.clientX, from: current, now: current };
@@ -144,7 +156,7 @@ export function NumberField({
             <input
                 className="h-full w-full min-w-0 bg-transparent px-1 tabular-nums outline-none"
                 aria-label={label}
-                disabled={disabled}
+                disabled={isFixed}
                 inputMode="decimal"
                 placeholder={mixed ? t('interface.mixed') : undefined}
                 value={draft ?? (mixed ? '' : `${round(current)}`)}
@@ -166,6 +178,13 @@ export function NumberField({
             />
             {unit && <span className="pr-1.5 text-[var(--text-muted)]">{unit}</span>}
         </label>
+    );
+    if (!follows) return field;
+    return (
+        <span className={cn('flex min-w-0 items-center', className)}>
+            {field}
+            <VariablePicker type="FLOAT" paths={follows} />
+        </span>
     );
 }
 

@@ -218,6 +218,8 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [paneOpen, setPaneOpen] = useState(Boolean(docs.page.view_props?.show_outline));
     const [commentsOpen, setCommentsOpen] = useState(false);
     const [pendingAnchor, setPendingAnchor] = useState<PendingAnchor | null>(null);
+    /** The comment to show on an interface design. */
+    const [locatedPin, setLocatedPin] = useState<{ anchorId: string } | null>(null);
     const [activeAnchorId, setActiveAnchorId] = useState<string | null>(null);
     const [shareOpen, setShareOpen] = useState(false);
     const [approvalsOpen, setApprovalsOpen] = useState(false);
@@ -1328,6 +1330,12 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
 
     const locateAnchor = (comment: PageCommentDto) => {
         if (comment.anchor_id) setActiveAnchorId(comment.anchor_id);
+        if (contentType === 'interface') {
+            if (!comment.anchor_id) return;
+            setLocatedPin({ anchorId: comment.anchor_id });
+            setCommentsOpen(false);
+            return;
+        }
         const el = comment.anchor_id
             ? document.querySelector<HTMLElement>(`.doc-prose [data-anchor-id="${CSS.escape(comment.anchor_id)}"]`)
             : null;
@@ -2357,7 +2365,35 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                             pageId={page.id}
                                             title={title}
                                             editable={effectiveCanEdit}
+                                            userId={currentUserId ?? 0}
                                             userName={props.auth?.user?.name ?? ''}
+                                            comments={{
+                                                threads: comments.flatMap(
+                                                    ({
+                                                        anchor_id,
+                                                        parent_comment_id,
+                                                        resolved_at,
+                                                        author,
+                                                        body_text,
+                                                    }) =>
+                                                        anchor_id && !parent_comment_id && !resolved_at
+                                                            ? {
+                                                                  anchorId: anchor_id,
+                                                                  author: author?.name ?? '',
+                                                                  text: body_text ?? '',
+                                                              }
+                                                            : [],
+                                                ),
+                                                active: activeAnchorId,
+                                                canAdd: permissions.canComment,
+                                                located: locatedPin,
+                                                onOpen: focusThread,
+                                                onAdd: (anchorId, quote) => {
+                                                    setPendingAnchor({ anchorId, quote, from: 0, to: 0 });
+                                                    setActiveAnchorId(anchorId);
+                                                    setCommentsOpen(true);
+                                                },
+                                            }}
                                             onStatusChange={setSyncStatus}
                                             onFileActions={setFileActions}
                                         />
@@ -2616,6 +2652,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 onAnchorCommentCreated={handleAnchorCreated}
                 activeAnchorId={activeAnchorId}
                 onLocateAnchor={locateAnchor}
+                onDesign={contentType === 'interface'}
             />
 
             <SharePageModal

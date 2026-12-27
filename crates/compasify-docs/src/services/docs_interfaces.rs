@@ -129,6 +129,8 @@ pub struct Save {
     pub replaces: bool,
     /// The browser tab that saved it.
     pub client: Option<String>,
+    /// The version of the library inside the file.
+    pub library_revision: Option<String>,
 }
 
 /// Saves the next state, or returns the current version when someone else saved in the meantime.
@@ -162,6 +164,7 @@ pub async fn save(page: &Page, actor: &User, save: Save) -> laravel::Result<Resu
             storage_path: &stored.path,
             thumbnail_path: stored.thumbnail_path.as_deref(),
             size_bytes: stored.size_bytes,
+            library_revision: save.library_revision.as_deref(),
             created_by_id: Some(actor.id),
             created_at: laravel::now(),
         })
@@ -299,6 +302,8 @@ pub async fn copy(source: &Page, target: &Page) -> laravel::Result<()> {
         storage_path: &stored.path,
         thumbnail_path: stored.thumbnail_path.as_deref(),
         size_bytes: stored.size_bytes,
+        // A copy publishes under its own name once someone asks for it.
+        library_revision: None,
         created_by_id: Some(target.owned_by_id),
         created_at: laravel::now(),
     })

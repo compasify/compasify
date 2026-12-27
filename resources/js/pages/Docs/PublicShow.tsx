@@ -1,16 +1,21 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { ChevronRight, Clock, Globe, Lock, Menu, Moon, Sun, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { PublicDocRenderer } from '@/components/docs/PublicDocRenderer';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useTranslation } from '@/i18n';
 import { docsRequest } from '@/lib/docsApi';
 import type { PublicDocsShowPayload, PublicSubpageTreeItem } from '@/types/docs';
 import { DocPageIcon, DocsIcon } from '@/components/icons/DocsIcons';
+
+const PublicInterface = lazy(() =>
+    import('@/components/docs/PublicInterface').then((m) => ({ default: m.PublicInterface })),
+);
 
 type PublicTreeNode = PublicSubpageTreeItem & { children: PublicTreeNode[] };
 
@@ -229,7 +234,9 @@ export default function PublicDocsShow({ publicDoc }: { publicDoc: PublicDocsSho
                     </Card>
                 </main>
             ) : page ? (
-                <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col md:flex-row">
+                <div
+                    className={`mx-auto flex w-full flex-1 flex-col md:flex-row ${publicDoc.interface ? '' : 'max-w-6xl'}`}
+                >
                     {hasSidebar && (
                         <aside
                             className={`w-full shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 md:sticky md:top-14 md:h-[calc(100dvh-3.5rem)] md:w-64 md:overflow-y-auto md:border-r md:border-b-0 ${
@@ -244,82 +251,100 @@ export default function PublicDocsShow({ publicDoc }: { publicDoc: PublicDocsSho
                         </aside>
                     )}
 
-                    <main className="min-w-0 flex-1 px-4 py-8 sm:px-10" data-testid="public-doc-reader">
-                        <article className="mx-auto max-w-3xl space-y-6">
-                            {page.cover_color && (
-                                <div className="h-24 w-full rounded-xl" style={{ backgroundColor: page.cover_color }} />
-                            )}
-                            <header className="space-y-2 border-b border-[var(--border-subtle)] pb-4">
-                                <div className="flex items-center gap-3">
-                                    {page.icon_emoji && (
-                                        <span className="text-4xl leading-none">{page.icon_emoji}</span>
-                                    )}
-                                    <h1 className="text-3xl font-bold tracking-tight text-[var(--text-primary)]">
-                                        {page.title || t('docs.untitled')}
-                                    </h1>
-                                </div>
-                                <p className="text-xs text-[var(--text-muted)]">
-                                    {t('docs.publicReader.updatedOn', {
-                                        date: new Date(page.updated_at).toLocaleDateString(
-                                            locale === 'vi' ? 'vi-VN' : 'en-US',
-                                            { dateStyle: 'long' },
-                                        ),
-                                    })}
-                                </p>
-                            </header>
-
-                            {publicDoc.headings && publicDoc.headings.length > 2 && (
-                                <nav
-                                    aria-label={t('docs.pane.outline')}
-                                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
-                                >
-                                    <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                        {t('docs.pane.outline')}
+                    {publicDoc.interface ? (
+                        <main
+                            className="flex h-[calc(100dvh-3.5rem)] min-w-0 flex-1 flex-col"
+                            data-testid="public-interface"
+                        >
+                            <Suspense fallback={<Skeleton className="min-h-0 w-full flex-1 rounded-none" />}>
+                                <PublicInterface
+                                    key={page.id}
+                                    design={publicDoc.interface}
+                                    title={page.title || t('docs.untitled')}
+                                />
+                            </Suspense>
+                        </main>
+                    ) : (
+                        <main className="min-w-0 flex-1 px-4 py-8 sm:px-10" data-testid="public-doc-reader">
+                            <article className="mx-auto max-w-3xl space-y-6">
+                                {page.cover_color && (
+                                    <div
+                                        className="h-24 w-full rounded-xl"
+                                        style={{ backgroundColor: page.cover_color }}
+                                    />
+                                )}
+                                <header className="space-y-2 border-b border-[var(--border-subtle)] pb-4">
+                                    <div className="flex items-center gap-3">
+                                        {page.icon_emoji && (
+                                            <span className="text-4xl leading-none">{page.icon_emoji}</span>
+                                        )}
+                                        <h1 className="text-3xl font-bold tracking-tight text-[var(--text-primary)]">
+                                            {page.title || t('docs.untitled')}
+                                        </h1>
+                                    </div>
+                                    <p className="text-xs text-[var(--text-muted)]">
+                                        {t('docs.publicReader.updatedOn', {
+                                            date: new Date(page.updated_at).toLocaleDateString(
+                                                locale === 'vi' ? 'vi-VN' : 'en-US',
+                                                { dateStyle: 'long' },
+                                            ),
+                                        })}
                                     </p>
-                                    <ul className="space-y-1 text-xs">
-                                        {publicDoc.headings.map((h) => (
-                                            <li key={h.id} style={{ paddingLeft: `${(h.level - 1) * 12}px` }}>
-                                                <a
-                                                    href={`#${h.id}`}
-                                                    className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--accent-fg)]"
-                                                >
-                                                    <ChevronRight className="h-3 w-3 opacity-60" />
-                                                    <span>{h.text}</span>
-                                                </a>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </nav>
-                            )}
+                                </header>
 
-                            {publicDoc.design ? (
-                                <div className="space-y-6" data-testid="public-design">
-                                    {publicDoc.design.length === 0 && (
-                                        <p className="text-sm text-[var(--text-secondary)]">
-                                            {t('design.waitsForApproval')}
+                                {publicDoc.headings && publicDoc.headings.length > 2 && (
+                                    <nav
+                                        aria-label={t('docs.pane.outline')}
+                                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
+                                    >
+                                        <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                            {t('docs.pane.outline')}
                                         </p>
-                                    )}
-                                    {publicDoc.design.map((sheet) => (
-                                        <img
-                                            key={sheet.number}
-                                            src={sheet.url}
-                                            alt={sheet.text || t('design.pages.number', { number: sheet.number })}
-                                            width={Math.round(sheet.width)}
-                                            height={Math.round(sheet.height)}
-                                            loading="lazy"
-                                            className="mx-auto h-auto max-w-full border border-[var(--border-default)]"
-                                        />
-                                    ))}
-                                </div>
-                            ) : (
-                                <PublicDocRenderer doc={page.content_json} allowedPageUrls={allowedPageUrls} />
-                            )}
+                                        <ul className="space-y-1 text-xs">
+                                            {publicDoc.headings.map((h) => (
+                                                <li key={h.id} style={{ paddingLeft: `${(h.level - 1) * 12}px` }}>
+                                                    <a
+                                                        href={`#${h.id}`}
+                                                        className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--accent-fg)]"
+                                                    >
+                                                        <ChevronRight className="h-3 w-3 opacity-60" />
+                                                        <span>{h.text}</span>
+                                                    </a>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </nav>
+                                )}
 
-                            <footer className="border-t border-[var(--border-subtle)] pt-6 text-center text-xs text-[var(--text-muted)]">
-                                {t('docs.publicReader.poweredBy')}
-                            </footer>
-                        </article>
-                    </main>
+                                {publicDoc.design ? (
+                                    <div className="space-y-6" data-testid="public-design">
+                                        {publicDoc.design.length === 0 && (
+                                            <p className="text-sm text-[var(--text-secondary)]">
+                                                {t('design.waitsForApproval')}
+                                            </p>
+                                        )}
+                                        {publicDoc.design.map((sheet) => (
+                                            <img
+                                                key={sheet.number}
+                                                src={sheet.url}
+                                                alt={sheet.text || t('design.pages.number', { number: sheet.number })}
+                                                width={Math.round(sheet.width)}
+                                                height={Math.round(sheet.height)}
+                                                loading="lazy"
+                                                className="mx-auto h-auto max-w-full border border-[var(--border-default)]"
+                                            />
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <PublicDocRenderer doc={page.content_json} allowedPageUrls={allowedPageUrls} />
+                                )}
+
+                                <footer className="border-t border-[var(--border-subtle)] pt-6 text-center text-xs text-[var(--text-muted)]">
+                                    {t('docs.publicReader.poweredBy')}
+                                </footer>
+                            </article>
+                        </main>
+                    )}
                 </div>
             ) : null}
         </div>

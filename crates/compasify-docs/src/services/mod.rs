@@ -16,6 +16,7 @@ pub mod docs_git_sync;
 pub mod docs_governance;
 pub mod docs_home;
 pub mod docs_import;
+pub mod docs_interface_rooms;
 pub mod docs_interfaces;
 pub mod docs_macros;
 pub mod docs_markdown;

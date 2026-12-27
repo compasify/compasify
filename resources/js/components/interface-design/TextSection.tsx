@@ -24,6 +24,7 @@ import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { observed, useEngine, useInterfaceEditor } from './engine';
 import { SharedStyle } from './SharedStyle';
+import { TextDetails, TextLink } from './TextDetails';
 import { Choose, IconButton, IconChoice, NumberField, Section } from './fields';
 
 function FontPicker({ value, onPick }: { value: string; onPick: (family: string) => void }) {
@@ -101,7 +102,7 @@ export const TextSection = observed(function TextSection() {
     const lineHeight = text.merged('lineHeight');
     const letterSpacing = text.merged('letterSpacing');
     return (
-        <Section title={t('interface.text.title')}>
+        <Section title={t('interface.text.title')} actions={<TextDetails text={text} />}>
             {missing.length > 0 && (
                 <p className="rounded-md bg-[var(--warning-bg)] px-2 py-1.5 text-xs text-[var(--warning-fg)]">
                     {t('interface.text.missing', { fonts: missing.join(', ') })}
@@ -121,6 +122,7 @@ export const TextSection = observed(function TextSection() {
                     mark="T"
                     min={1}
                     value={text.merged('fontSize')}
+                    follows={['fontSize']}
                     onPreview={(value) => text.updateProp('fontSize', value)}
                     onCommit={(value, previous) => text.commitProp('fontSize', value, previous)}
                     onCancel={() => text.cancelProp('fontSize')}
@@ -129,6 +131,7 @@ export const TextSection = observed(function TextSection() {
                     label={t('interface.text.lineHeight')}
                     mark="↕"
                     min={0}
+                    follows={['lineHeight']}
                     value={
                         lineHeight === MIXED
                             ? MIXED
@@ -144,6 +147,7 @@ export const TextSection = observed(function TextSection() {
                     label={t('interface.text.letterSpacing')}
                     mark="↔"
                     step={0.1}
+                    follows={['letterSpacing']}
                     value={letterSpacing === MIXED ? MIXED : textLengthPixels(letterSpacing, node.fontSize)}
                     onPreview={(value) => text.updateProp('letterSpacing', pixelLength(value))}
                     onCommit={(value, previous) =>
@@ -230,6 +234,7 @@ export const TextSection = observed(function TextSection() {
                     }
                 />
             </div>
+            {text.nodes.value.length === 1 && <TextLink nodeId={node.id} />}
         </Section>
     );
 });

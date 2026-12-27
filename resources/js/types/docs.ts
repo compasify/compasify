@@ -623,6 +623,12 @@ export interface PublicDocsShowPayload {
     } | null;
     /** The pages of a design; empty while its changes wait for approval. */
     design?: { number: number; width: number; height: number; text: string; url: string }[] | null;
+    /** An interface design; without a file while nothing is drawn or its changes wait for approval. */
+    interface?: {
+        file_url: string | null;
+        is_waiting: boolean;
+        fonts: { family: string; files: { weight: number; italic: boolean; url: string }[] }[];
+    } | null;
     subpagesTree?: PublicSubpageTreeItem[];
     headings?: DocHeading[];
 }

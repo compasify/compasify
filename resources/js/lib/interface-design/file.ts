@@ -26,6 +26,7 @@ export async function saveInterface(
         text,
         client,
         replaces,
+        library,
     }: {
         file: Blob;
         version: number;
@@ -33,6 +34,8 @@ export async function saveInterface(
         client?: string;
         /** The whole design was replaced, so the state before it is kept in the history. */
         replaces?: boolean;
+        /** What the design published as a library, when it did. */
+        library?: string | null;
     },
 ): Promise<Saved> {
     const form = new FormData();
@@ -40,6 +43,7 @@ export async function saveInterface(
     form.append('version', String(version));
     if (text !== undefined) form.append('text', text);
     if (replaces) form.append('replaces', 'true');
+    if (library) form.append('library', library);
     if (client) form.append('client', client);
     const res = await fetch(`/docs/${pageId}/interface`, {
         method: 'POST',

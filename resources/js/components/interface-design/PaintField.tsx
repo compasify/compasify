@@ -9,6 +9,7 @@ import { CHECKERS, css, fromHex, fromHsv, paintCss, toHex, toHsv } from '@/lib/i
 import { cn } from '@/lib/utils';
 import { useInterfaceEditor } from './engine';
 import { Choose, IconButton, NumberField, TextField } from './fields';
+import { ImageSettings } from './ImageSettings';
 
 /** Follows a press on `element` and tells where it is, as fractions of its size. */
 function track(event: React.PointerEvent<HTMLElement>, onMove: (x: number, y: number) => void) {
@@ -247,6 +248,7 @@ function ImagePaint({ paint, onChange }: { paint: Fill; onChange: (changes: Part
                 options={IMAGE_MODES.map((mode) => [mode, t(`interface.paint.mode.${mode}`)] as const)}
                 onChange={(imageScaleMode) => onChange({ imageScaleMode })}
             />
+            <ImageSettings paint={paint} onChange={onChange} />
         </>
     );
 }
@@ -286,7 +288,12 @@ export function PaintSwatch({
                     style={{ background: paintCss(paint) }}
                 />
             </PopoverTrigger>
-            <PopoverContent side="left" align="start" sideOffset={12} className="w-64 space-y-2.5 p-3">
+            <PopoverContent
+                side="left"
+                align="start"
+                sideOffset={12}
+                className="max-h-[80vh] w-64 space-y-2.5 overflow-y-auto p-3 scrollbar-thin"
+            >
                 {!solidOnly && (
                     <Choose
                         label={t('interface.paint.kind')}

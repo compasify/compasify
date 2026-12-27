@@ -42,6 +42,15 @@ pub struct PageInterfaceSaved {
     pub version: i32,
 }
 
+/// The people who have an interface design open have something new to read.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast(private = "pages.{page_id}"))]
+pub struct PageInterfaceRoomChanged {
+    pub page_id: u64,
+    pub room: String,
+    pub sender: String,
+}
+
 #[derive(Clone, Debug, Event)]
 #[event(broadcast(private = "pages.{page_id}"))]
 pub struct PageMetadataUpdated {
