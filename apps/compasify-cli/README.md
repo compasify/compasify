@@ -6,7 +6,7 @@
 compasify-cli identity
 compasify-cli work_queue '{"page":1}'
 compasify-cli projects
-compasify-cli search '{"jql":"project = QA"}'
+compasify-cli search '{"cql":"project = QA"}'
 compasify-cli context '{"project":42}'
 compasify-cli memories '{"project":42,"q":"runbook","page":2}'
 compasify-cli document '{"page":123}'
@@ -45,7 +45,7 @@ Choose one non-administrative role. Effective project administration, additional
 | `write:issues` | `claim_work`, `heartbeat` only |
 | `write:projects` | `propose_memory` only |
 
-Agent JQL accepts positive numeric IDs, `currentUser()` and `EMPTY` as user operands. Names, email addresses and group lookups are rejected, including in lists and history predicates. The raw description and full-text indexes include cached embed labels and URLs. Agents receive 422 for `description`, `text` and all custom fields, including sorting and negated filters. Search visible summaries instead: `compasify-cli search '{"jql":"summary ~ \"release\"","page":1,"per_page":25}'`. Project scope and Issue Security apply before counting or paging.
+Agent CQL accepts positive numeric IDs, `currentUser()` and `EMPTY` as user operands. Names, email addresses and group lookups are rejected, including in lists and history predicates. The raw description and full-text indexes include cached embed labels and URLs. Agents receive 422 for `description`, `text` and all custom fields, including sorting and negated filters. Search visible summaries instead: `compasify-cli search '{"cql":"summary ~ \"release\"","page":1,"per_page":25}'`. Project scope and Issue Security apply before counting or paging.
 
 ### Denial limits and audit
 

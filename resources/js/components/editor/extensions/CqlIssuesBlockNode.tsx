@@ -29,11 +29,11 @@ import { docsRequest } from '@/lib/docsApi';
 import type { StatusCategory } from '@/types/issue';
 import { getInitials } from '@/lib/utils';
 
-export type JqlIssuesViewMode = 'table' | 'board';
+export type CqlIssuesViewMode = 'table' | 'board';
 
-export type JqlIssueColumn = 'key' | 'summary' | 'status' | 'priority' | 'assignee' | 'story_points' | 'due_date';
+export type CqlIssueColumn = 'key' | 'summary' | 'status' | 'priority' | 'assignee' | 'story_points' | 'due_date';
 
-export const ALLOWED_JQL_COLUMNS: JqlIssueColumn[] = [
+export const ALLOWED_CQL_COLUMNS: CqlIssueColumn[] = [
     'key',
     'summary',
     'status',
@@ -43,11 +43,11 @@ export const ALLOWED_JQL_COLUMNS: JqlIssueColumn[] = [
     'due_date',
 ];
 
-export const DEFAULT_JQL_COLUMNS: JqlIssueColumn[] = ['key', 'summary', 'status', 'priority', 'assignee'];
-const MAX_JQL_LEN = 1000;
+export const DEFAULT_CQL_COLUMNS: CqlIssueColumn[] = ['key', 'summary', 'status', 'priority', 'assignee'];
+const MAX_CQL_LEN = 1000;
 const MAX_SAVED_FILTER_NAME_LEN = 120;
 
-export interface JqlIssuesMacroItem {
+export interface CqlIssuesMacroItem {
     id: number;
     key: string;
     summary: string;
@@ -81,55 +81,55 @@ export interface JqlIssuesMacroItem {
     };
 }
 
-export interface JqlSavedFilterOption {
+export interface CqlSavedFilterOption {
     id: number;
     name: string;
-    jql: string;
-    columns: JqlIssueColumn[];
+    cql: string;
+    columns: CqlIssueColumn[];
 }
 
-export interface JqlIssuesMacroResponse {
-    issues: JqlIssuesMacroItem[];
+export interface CqlIssuesMacroResponse {
+    issues: CqlIssuesMacroItem[];
     total: number;
-    jql: string;
+    cql: string;
     saved_filter_id: number | null;
-    columns: JqlIssueColumn[];
+    columns: CqlIssueColumn[];
     project_ids: number[];
-    jql_error?: string;
+    cql_error?: string;
 }
 
-export function sanitizeJqlViewMode(raw: unknown): JqlIssuesViewMode {
+export function sanitizeCqlViewMode(raw: unknown): CqlIssuesViewMode {
     return raw === 'board' ? 'board' : 'table';
 }
 
-export function sanitizeJqlLimit(raw: unknown): number {
+export function sanitizeCqlLimit(raw: unknown): number {
     const n = Number(raw ?? 20);
     if (!Number.isFinite(n)) return 20;
     return Math.min(50, Math.max(1, Math.round(n)));
 }
 
-export function sanitizeJqlColumns(raw: unknown): JqlIssueColumn[] {
-    if (!Array.isArray(raw)) return [...DEFAULT_JQL_COLUMNS];
-    const seen = new Set<JqlIssueColumn>();
-    const out: JqlIssueColumn[] = [];
+export function sanitizeCqlColumns(raw: unknown): CqlIssueColumn[] {
+    if (!Array.isArray(raw)) return [...DEFAULT_CQL_COLUMNS];
+    const seen = new Set<CqlIssueColumn>();
+    const out: CqlIssueColumn[] = [];
     for (const item of raw) {
         if (typeof item === 'string') {
-            const col = item.trim().toLowerCase() as JqlIssueColumn;
-            if (ALLOWED_JQL_COLUMNS.includes(col) && !seen.has(col)) {
+            const col = item.trim().toLowerCase() as CqlIssueColumn;
+            if (ALLOWED_CQL_COLUMNS.includes(col) && !seen.has(col)) {
                 seen.add(col);
                 out.push(col);
             }
         }
     }
-    return out.length > 0 ? out.slice(0, ALLOWED_JQL_COLUMNS.length) : [...DEFAULT_JQL_COLUMNS];
+    return out.length > 0 ? out.slice(0, ALLOWED_CQL_COLUMNS.length) : [...DEFAULT_CQL_COLUMNS];
 }
 
-function parseColumnsAttr(raw: string | null): JqlIssueColumn[] {
-    if (!raw) return [...DEFAULT_JQL_COLUMNS];
+function parseColumnsAttr(raw: string | null): CqlIssueColumn[] {
+    if (!raw) return [...DEFAULT_CQL_COLUMNS];
     try {
-        return sanitizeJqlColumns(JSON.parse(raw) as unknown);
+        return sanitizeCqlColumns(JSON.parse(raw) as unknown);
     } catch {
-        return sanitizeJqlColumns(raw.split(','));
+        return sanitizeCqlColumns(raw.split(','));
     }
 }
 
@@ -139,38 +139,38 @@ function statusBadgeVariant(category: StatusCategory): 'default' | 'primary' | '
     return 'default';
 }
 
-const COLUMN_LABEL_KEYS: Record<JqlIssueColumn, TranslationKey> = {
-    key: 'docs.jqlMacro.colKey',
-    summary: 'docs.jqlMacro.colSummary',
-    status: 'docs.jqlMacro.colStatus',
-    priority: 'docs.jqlMacro.colPriority',
-    assignee: 'docs.jqlMacro.colAssignee',
-    story_points: 'docs.jqlMacro.colStoryPoints',
-    due_date: 'docs.jqlMacro.colDueDate',
+const COLUMN_LABEL_KEYS: Record<CqlIssueColumn, TranslationKey> = {
+    key: 'docs.cqlMacro.colKey',
+    summary: 'docs.cqlMacro.colSummary',
+    status: 'docs.cqlMacro.colStatus',
+    priority: 'docs.cqlMacro.colPriority',
+    assignee: 'docs.cqlMacro.colAssignee',
+    story_points: 'docs.cqlMacro.colStoryPoints',
+    due_date: 'docs.cqlMacro.colDueDate',
 };
 
 const BOARD_CATEGORY_KEYS: { category: StatusCategory; labelKey: TranslationKey }[] = [
-    { category: 'to_do', labelKey: 'docs.jqlMacro.categoryToDo' },
-    { category: 'in_progress', labelKey: 'docs.jqlMacro.categoryInProgress' },
-    { category: 'done', labelKey: 'docs.jqlMacro.categoryDone' },
+    { category: 'to_do', labelKey: 'docs.cqlMacro.categoryToDo' },
+    { category: 'in_progress', labelKey: 'docs.cqlMacro.categoryInProgress' },
+    { category: 'done', labelKey: 'docs.cqlMacro.categoryDone' },
 ];
 
-function JqlIssueEchoSubscriber({ id, onEvent }: { id: number; onEvent: () => void }) {
+function CqlIssueEchoSubscriber({ id, onEvent }: { id: number; onEvent: () => void }) {
     useEcho(`issues.${id}`, 'IssueUpdated', onEvent, [onEvent]);
     return null;
 }
 
-function JqlBoardEchoSubscriber({ projectId, onEvent }: { projectId: number; onEvent: () => void }) {
+function CqlBoardEchoSubscriber({ projectId, onEvent }: { projectId: number; onEvent: () => void }) {
     useEcho(`projects.${projectId}.board`, ['BoardCardMoved', 'SprintUpdated'], onEvent, [onEvent]);
     return null;
 }
 
 type SortState = {
-    column: JqlIssueColumn;
+    column: CqlIssueColumn;
     direction: 'asc' | 'desc';
 } | null;
 
-function compareIssueRows(a: JqlIssuesMacroItem, b: JqlIssuesMacroItem, col: JqlIssueColumn): number {
+function compareIssueRows(a: CqlIssuesMacroItem, b: CqlIssuesMacroItem, col: CqlIssueColumn): number {
     switch (col) {
         case 'key':
             return a.key.localeCompare(b.key, undefined, { numeric: true });
@@ -189,32 +189,32 @@ function compareIssueRows(a: JqlIssuesMacroItem, b: JqlIssuesMacroItem, col: Jql
     }
 }
 
-export function JqlIssuesBlockCard({
-    jql,
+export function CqlIssuesBlockCard({
+    cql,
     savedFilterId = null,
     savedFilterName = null,
     viewMode = 'table',
-    columns = DEFAULT_JQL_COLUMNS,
+    columns = DEFAULT_CQL_COLUMNS,
     limit = 20,
     headerActions,
     onViewModeChange,
 }: {
-    jql: string;
+    cql: string;
     savedFilterId?: number | null;
     savedFilterName?: string | null;
-    viewMode?: JqlIssuesViewMode;
-    columns?: JqlIssueColumn[];
+    viewMode?: CqlIssuesViewMode;
+    columns?: CqlIssueColumn[];
     limit?: number;
     headerActions?: ReactNode;
-    onViewModeChange?: (mode: JqlIssuesViewMode) => void;
+    onViewModeChange?: (mode: CqlIssuesViewMode) => void;
 }) {
     const { t } = useTranslation();
-    const [localViewMode, setLocalViewMode] = useState<JqlIssuesViewMode>(viewMode);
+    const [localViewMode, setLocalViewMode] = useState<CqlIssuesViewMode>(viewMode);
     const [loading, setLoading] = useState(false);
-    const [issues, setIssues] = useState<JqlIssuesMacroItem[]>([]);
+    const [issues, setIssues] = useState<CqlIssuesMacroItem[]>([]);
     const [projectIds, setProjectIds] = useState<number[]>([]);
     const [total, setTotal] = useState<number>(0);
-    const [jqlError, setJqlError] = useState<string | null>(null);
+    const [cqlError, setCqlError] = useState<string | null>(null);
     const [revision, setRevision] = useState(0);
     const [sortState, setSortState] = useState<SortState>(null);
 
@@ -225,7 +225,7 @@ export function JqlIssuesBlockCard({
     }, [viewMode]);
 
     const activeViewMode = onViewModeChange ? viewMode : localViewMode;
-    const handleViewModeSwitch = (mode: JqlIssuesViewMode) => {
+    const handleViewModeSwitch = (mode: CqlIssuesViewMode) => {
         if (onViewModeChange) {
             onViewModeChange(mode);
         } else {
@@ -252,7 +252,7 @@ export function JqlIssuesBlockCard({
         };
     }, []);
 
-    const hasQuery = Boolean(savedFilterId && savedFilterId > 0) || jql.trim().length > 0;
+    const hasQuery = Boolean(savedFilterId && savedFilterId > 0) || cql.trim().length > 0;
     const columnsCsv = columns.join(',');
 
     const fetchIssues = useCallback(async () => {
@@ -260,7 +260,7 @@ export function JqlIssuesBlockCard({
             setIssues([]);
             setProjectIds([]);
             setTotal(0);
-            setJqlError(null);
+            setCqlError(null);
             setLoading(false);
             return;
         }
@@ -269,33 +269,33 @@ export function JqlIssuesBlockCard({
         if (savedFilterId && savedFilterId > 0) {
             qs.set('saved_filter_id', String(savedFilterId));
         } else {
-            qs.set('jql', jql.trim());
+            qs.set('cql', cql.trim());
         }
         if (columnsCsv) {
             qs.set('columns', columnsCsv);
         }
         qs.set('limit', String(limit));
 
-        const res = await docsRequest<JqlIssuesMacroResponse>('GET', `/docs/macros/jql-issues?${qs.toString()}`);
+        const res = await docsRequest<CqlIssuesMacroResponse>('GET', `/docs/macros/cql-issues?${qs.toString()}`);
         setLoading(false);
 
         if (res.ok && res.data) {
             setIssues(Array.isArray(res.data.issues) ? res.data.issues : []);
             setProjectIds(Array.isArray(res.data.project_ids) ? res.data.project_ids : []);
             setTotal(typeof res.data.total === 'number' ? res.data.total : 0);
-            setJqlError(null);
-        } else if (res.status === 422 && res.data?.jql_error) {
+            setCqlError(null);
+        } else if (res.status === 422 && res.data?.cql_error) {
             setIssues([]);
             setProjectIds([]);
             setTotal(0);
-            setJqlError(res.data.jql_error);
+            setCqlError(res.data.cql_error);
         } else {
             setIssues([]);
             setProjectIds([]);
             setTotal(0);
-            setJqlError(res.message || t('docs.jqlMacro.loadError'));
+            setCqlError(res.message || t('docs.cqlMacro.loadError'));
         }
-    }, [hasQuery, savedFilterId, jql, columnsCsv, limit, t]);
+    }, [hasQuery, savedFilterId, cql, columnsCsv, limit, t]);
 
     useEffect(() => {
         void fetchIssues();
@@ -324,7 +324,7 @@ export function JqlIssuesBlockCard({
         return copy;
     }, [issues, sortState]);
 
-    const toggleSort = (col: JqlIssueColumn) => {
+    const toggleSort = (col: CqlIssueColumn) => {
         setSortState((prev) => {
             if (!prev || prev.column !== col) return { column: col, direction: 'asc' };
             if (prev.direction === 'asc') return { column: col, direction: 'desc' };
@@ -336,35 +336,35 @@ export function JqlIssuesBlockCard({
 
     return (
         <div
-            data-testid="doc-jql-issues-block"
+            data-testid="doc-cql-issues-block"
             className="my-3 overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)]"
         >
             {echoReady &&
                 issues.map((issue) => (
-                    <JqlIssueEchoSubscriber key={`iss-${issue.id}`} id={issue.id} onEvent={scheduleRefresh} />
+                    <CqlIssueEchoSubscriber key={`iss-${issue.id}`} id={issue.id} onEvent={scheduleRefresh} />
                 ))}
             {echoReady &&
                 projectIds.map((pid) => (
-                    <JqlBoardEchoSubscriber key={`proj-${pid}`} projectId={pid} onEvent={scheduleRefresh} />
+                    <CqlBoardEchoSubscriber key={`proj-${pid}`} projectId={pid} onEvent={scheduleRefresh} />
                 ))}
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2">
                 <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
                     <ListFilter className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
-                    <span className="font-semibold text-[var(--text-primary)]">{t('docs.jqlMacro.title')}</span>
+                    <span className="font-semibold text-[var(--text-primary)]">{t('docs.cqlMacro.title')}</span>
                     {savedFilterId && savedFilterName ? (
                         <Badge variant="primary" className="max-w-[14rem] truncate text-[10px]">
                             <Filter className="h-2.5 w-2.5" />
                             <span className="truncate">{savedFilterName}</span>
                         </Badge>
-                    ) : jql.trim() ? (
+                    ) : cql.trim() ? (
                         <code className="max-w-[20rem] truncate rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]">
-                            {jql.trim()}
+                            {cql.trim()}
                         </code>
                     ) : null}
-                    {hasQuery && !jqlError && (
+                    {hasQuery && !cqlError && (
                         <Badge variant="outline" className="text-[10px]">
-                            {t('docs.jqlMacro.issueCount', { count: total })}
+                            {t('docs.cqlMacro.issueCount', { count: total })}
                         </Badge>
                     )}
                 </div>
@@ -373,12 +373,12 @@ export function JqlIssuesBlockCard({
                     <div
                         className="inline-flex items-center rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] p-0.5"
                         role="group"
-                        aria-label={t('docs.jqlMacro.viewModeLabel')}
+                        aria-label={t('docs.cqlMacro.viewModeLabel')}
                     >
                         <button
                             type="button"
                             onClick={() => handleViewModeSwitch('table')}
-                            data-testid="jql-view-table"
+                            data-testid="cql-view-table"
                             className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
                                 activeViewMode === 'table'
                                     ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
@@ -386,12 +386,12 @@ export function JqlIssuesBlockCard({
                             }`}
                         >
                             <Table2 className="h-3 w-3" />
-                            <span className="hidden sm:inline">{t('docs.jqlMacro.viewTable')}</span>
+                            <span className="hidden sm:inline">{t('docs.cqlMacro.viewTable')}</span>
                         </button>
                         <button
                             type="button"
                             onClick={() => handleViewModeSwitch('board')}
-                            data-testid="jql-view-board"
+                            data-testid="cql-view-board"
                             className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
                                 activeViewMode === 'board'
                                     ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
@@ -399,7 +399,7 @@ export function JqlIssuesBlockCard({
                             }`}
                         >
                             <KanbanSquare className="h-3 w-3" />
-                            <span className="hidden sm:inline">{t('docs.jqlMacro.viewBoard')}</span>
+                            <span className="hidden sm:inline">{t('docs.cqlMacro.viewBoard')}</span>
                         </button>
                     </div>
 
@@ -409,7 +409,7 @@ export function JqlIssuesBlockCard({
                         size="icon"
                         className="h-6 w-6 text-[var(--text-muted)]"
                         onClick={() => setRevision((r) => r + 1)}
-                        aria-label={t('docs.jqlMacro.refresh')}
+                        aria-label={t('docs.cqlMacro.refresh')}
                         disabled={!hasQuery}
                     >
                         <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
@@ -419,36 +419,36 @@ export function JqlIssuesBlockCard({
             </div>
 
             {!hasQuery ? (
-                <div className="px-3.5 py-4 text-xs text-[var(--text-muted)]" data-testid="jql-macro-empty-config">
-                    {t('docs.jqlMacro.emptyConfig')}
+                <div className="px-3.5 py-4 text-xs text-[var(--text-muted)]" data-testid="cql-macro-empty-config">
+                    {t('docs.cqlMacro.emptyConfig')}
                 </div>
-            ) : jqlError ? (
+            ) : cqlError ? (
                 <div
                     className="flex items-start gap-2 bg-[var(--danger-bg)]/40 px-3.5 py-3 text-xs text-[var(--danger-fg)]"
-                    data-testid="jql-macro-error"
+                    data-testid="cql-macro-error"
                 >
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>{jqlError}</span>
+                    <span>{cqlError}</span>
                 </div>
             ) : loading && issues.length === 0 ? (
-                <div className="space-y-2 px-3.5 py-3" data-testid="jql-macro-loading">
+                <div className="space-y-2 px-3.5 py-3" data-testid="cql-macro-loading">
                     <Skeleton className="h-6 w-full" />
                     <Skeleton className="h-6 w-full" />
                     <Skeleton className="h-6 w-3/4" />
                 </div>
             ) : issues.length === 0 ? (
-                <div className="px-3.5 py-4 text-xs text-[var(--text-muted)]" data-testid="jql-macro-no-results">
-                    {t('docs.jqlMacro.noResults')}
+                <div className="px-3.5 py-4 text-xs text-[var(--text-muted)]" data-testid="cql-macro-no-results">
+                    {t('docs.cqlMacro.noResults')}
                 </div>
             ) : activeViewMode === 'board' ? (
-                <div className="grid gap-2.5 p-3 md:grid-cols-3" data-testid="jql-macro-board">
+                <div className="grid gap-2.5 p-3 md:grid-cols-3" data-testid="cql-macro-board">
                     {BOARD_CATEGORY_KEYS.map(({ category, labelKey }) => {
                         const laneIssues = issues.filter((i) => i.status.category === category);
                         return (
                             <div
                                 key={category}
                                 className="flex flex-col gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/45 p-2"
-                                data-testid={`jql-board-lane-${category}`}
+                                data-testid={`cql-board-lane-${category}`}
                             >
                                 <div className="flex items-center justify-between px-1 py-0.5">
                                     <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
@@ -525,7 +525,7 @@ export function JqlIssuesBlockCard({
                     })}
                 </div>
             ) : (
-                <div className="overflow-x-auto" data-testid="jql-macro-table">
+                <div className="overflow-x-auto" data-testid="cql-macro-table">
                     <table className="w-full border-collapse text-xs">
                         <thead>
                             <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 text-left text-[11px] font-semibold text-[var(--text-secondary)]">
@@ -669,9 +669,9 @@ export function JqlIssuesBlockCard({
     );
 }
 
-function JqlIssuesBlockView({ node, updateAttributes, editor, deleteNode }: NodeViewProps) {
+function CqlIssuesBlockView({ node, updateAttributes, editor, deleteNode }: NodeViewProps) {
     const { t } = useTranslation();
-    const jql = String(node.attrs.jql ?? '').slice(0, MAX_JQL_LEN);
+    const cql = String(node.attrs.cql ?? '').slice(0, MAX_CQL_LEN);
     const savedFilterId =
         typeof node.attrs.saved_filter_id === 'number' && node.attrs.saved_filter_id > 0
             ? node.attrs.saved_filter_id
@@ -680,25 +680,25 @@ function JqlIssuesBlockView({ node, updateAttributes, editor, deleteNode }: Node
         typeof node.attrs.saved_filter_name === 'string'
             ? node.attrs.saved_filter_name.slice(0, MAX_SAVED_FILTER_NAME_LEN)
             : null;
-    const viewMode = sanitizeJqlViewMode(node.attrs.view_mode);
-    const columns = sanitizeJqlColumns(node.attrs.columns);
-    const limit = sanitizeJqlLimit(node.attrs.limit);
+    const viewMode = sanitizeCqlViewMode(node.attrs.view_mode);
+    const columns = sanitizeCqlColumns(node.attrs.columns);
+    const limit = sanitizeCqlLimit(node.attrs.limit);
 
     const [configOpen, setConfigOpen] = useState(false);
-    const [sourceMode, setSourceMode] = useState<'jql' | 'filter'>(savedFilterId ? 'filter' : 'jql');
-    const [jqlDraft, setJqlDraft] = useState(jql);
-    const [savedFilters, setSavedFilters] = useState<JqlSavedFilterOption[]>([]);
+    const [sourceMode, setSourceMode] = useState<'cql' | 'filter'>(savedFilterId ? 'filter' : 'cql');
+    const [cqlDraft, setCqlDraft] = useState(cql);
+    const [savedFilters, setSavedFilters] = useState<CqlSavedFilterOption[]>([]);
     const [loadingFilters, setLoadingFilters] = useState(false);
 
     useEffect(() => {
-        setJqlDraft(jql);
-    }, [jql]);
+        setCqlDraft(cql);
+    }, [cql]);
 
     useEffect(() => {
         if (!configOpen || !editor.isEditable) return;
         let active = true;
         setLoadingFilters(true);
-        void docsRequest<{ filters?: JqlSavedFilterOption[] }>('GET', '/docs/macros/saved-filters').then((res) => {
+        void docsRequest<{ filters?: CqlSavedFilterOption[] }>('GET', '/docs/macros/saved-filters').then((res) => {
             if (!active) return;
             setLoadingFilters(false);
             if (res.ok && res.data && Array.isArray(res.data.filters)) {
@@ -710,21 +710,21 @@ function JqlIssuesBlockView({ node, updateAttributes, editor, deleteNode }: Node
         };
     }, [configOpen, editor.isEditable]);
 
-    const applyJqlDraft = () => {
+    const applyCqlDraft = () => {
         updateAttributes({
-            jql: jqlDraft.trim().slice(0, MAX_JQL_LEN),
+            cql: cqlDraft.trim().slice(0, MAX_CQL_LEN),
             saved_filter_id: null,
             saved_filter_name: null,
         });
     };
 
-    const toggleColumn = (col: JqlIssueColumn) => {
+    const toggleColumn = (col: CqlIssueColumn) => {
         const exists = columns.includes(col);
         if (exists) {
             if (columns.length <= 1) return;
             updateAttributes({ columns: columns.filter((c) => c !== col) });
         } else {
-            const next = ALLOWED_JQL_COLUMNS.filter((c) => c === col || columns.includes(c));
+            const next = ALLOWED_CQL_COLUMNS.filter((c) => c === col || columns.includes(c));
             updateAttributes({ columns: next });
         }
     };
@@ -738,28 +738,28 @@ function JqlIssuesBlockView({ node, updateAttributes, editor, deleteNode }: Node
                         variant="ghost"
                         size="icon"
                         className="h-6 w-6 text-[var(--text-secondary)]"
-                        aria-label={t('docs.jqlMacro.configure')}
-                        data-testid="jql-issues-config"
+                        aria-label={t('docs.cqlMacro.configure')}
+                        data-testid="cql-issues-config"
                     >
                         <Settings2 className="h-3.5 w-3.5" />
                     </Button>
                 </PopoverTrigger>
                 <PopoverContent align="end" className="w-80 space-y-3 p-3.5">
                     <div className="text-xs font-semibold text-[var(--text-primary)]">
-                        {t('docs.jqlMacro.configure')}
+                        {t('docs.cqlMacro.configure')}
                     </div>
 
                     <div className="grid grid-cols-2 gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] p-0.5">
                         <button
                             type="button"
-                            onClick={() => setSourceMode('jql')}
+                            onClick={() => setSourceMode('cql')}
                             className={`cursor-pointer rounded px-2 py-1 text-xs font-medium transition-colors ${
-                                sourceMode === 'jql'
+                                sourceMode === 'cql'
                                     ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                             }`}
                         >
-                            {t('docs.jqlMacro.sourceJql')}
+                            {t('docs.cqlMacro.sourceCql')}
                         </button>
                         <button
                             type="button"
@@ -770,45 +770,45 @@ function JqlIssuesBlockView({ node, updateAttributes, editor, deleteNode }: Node
                                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                             }`}
                         >
-                            {t('docs.jqlMacro.sourceSavedFilter')}
+                            {t('docs.cqlMacro.sourceSavedFilter')}
                         </button>
                     </div>
 
-                    {sourceMode === 'jql' ? (
+                    {sourceMode === 'cql' ? (
                         <div className="space-y-1.5">
                             <label className="text-[11px] font-semibold text-[var(--text-secondary)]">
-                                {t('docs.jqlMacro.jqlLabel')}
+                                {t('docs.cqlMacro.cqlLabel')}
                             </label>
                             <div className="flex items-center gap-1.5">
                                 <Input
-                                    value={jqlDraft}
-                                    maxLength={MAX_JQL_LEN}
-                                    placeholder={t('docs.jqlMacro.jqlPlaceholder')}
-                                    onChange={(e) => setJqlDraft(e.target.value)}
+                                    value={cqlDraft}
+                                    maxLength={MAX_CQL_LEN}
+                                    placeholder={t('docs.cqlMacro.cqlPlaceholder')}
+                                    onChange={(e) => setCqlDraft(e.target.value)}
                                     onKeyDown={(e) => {
                                         if (e.key === 'Enter') {
                                             e.preventDefault();
-                                            applyJqlDraft();
+                                            applyCqlDraft();
                                         }
                                     }}
                                     className="h-8 font-mono text-xs"
-                                    data-testid="jql-macro-input"
+                                    data-testid="cql-macro-input"
                                 />
                                 <Button
                                     type="button"
                                     size="sm"
                                     className="h-8 shrink-0 px-2.5 text-xs"
-                                    onClick={applyJqlDraft}
-                                    data-testid="jql-macro-apply"
+                                    onClick={applyCqlDraft}
+                                    data-testid="cql-macro-apply"
                                 >
-                                    {t('docs.jqlMacro.apply')}
+                                    {t('docs.cqlMacro.apply')}
                                 </Button>
                             </div>
                         </div>
                     ) : (
                         <div className="space-y-1.5">
                             <label className="text-[11px] font-semibold text-[var(--text-secondary)]">
-                                {t('docs.jqlMacro.savedFilterLabel')}
+                                {t('docs.cqlMacro.savedFilterLabel')}
                             </label>
                             <Select
                                 value={savedFilterId ? String(savedFilterId) : ''}
@@ -818,26 +818,26 @@ function JqlIssuesBlockView({ node, updateAttributes, editor, deleteNode }: Node
                                     updateAttributes({
                                         saved_filter_id: picked.id,
                                         saved_filter_name: picked.name.slice(0, MAX_SAVED_FILTER_NAME_LEN),
-                                        jql: picked.jql.slice(0, MAX_JQL_LEN),
+                                        cql: picked.cql.slice(0, MAX_CQL_LEN),
                                         ...(Array.isArray(picked.columns) && picked.columns.length > 0
-                                            ? { columns: sanitizeJqlColumns(picked.columns) }
+                                            ? { columns: sanitizeCqlColumns(picked.columns) }
                                             : {}),
                                     });
                                 }}
                             >
-                                <SelectTrigger className="h-8 text-xs" data-testid="jql-macro-filter-select">
+                                <SelectTrigger className="h-8 text-xs" data-testid="cql-macro-filter-select">
                                     <SelectValue
                                         placeholder={
                                             loadingFilters
                                                 ? t('common.loading')
-                                                : t('docs.jqlMacro.savedFilterPlaceholder')
+                                                : t('docs.cqlMacro.savedFilterPlaceholder')
                                         }
                                     />
                                 </SelectTrigger>
                                 <SelectContent>
                                     {savedFilters.length === 0 ? (
                                         <div className="px-2.5 py-2 text-xs text-[var(--text-muted)]">
-                                            {loadingFilters ? t('common.loading') : t('docs.jqlMacro.noSavedFilters')}
+                                            {loadingFilters ? t('common.loading') : t('docs.cqlMacro.noSavedFilters')}
                                         </div>
                                     ) : (
                                         savedFilters.map((f) => (
@@ -853,10 +853,10 @@ function JqlIssuesBlockView({ node, updateAttributes, editor, deleteNode }: Node
 
                     <div className="space-y-1.5">
                         <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
-                            {t('docs.jqlMacro.columnsLabel')}
+                            {t('docs.cqlMacro.columnsLabel')}
                         </div>
                         <div className="grid grid-cols-2 gap-1.5">
-                            {ALLOWED_JQL_COLUMNS.map((col) => {
+                            {ALLOWED_CQL_COLUMNS.map((col) => {
                                 const checked = columns.includes(col);
                                 return (
                                     <label
@@ -880,7 +880,7 @@ function JqlIssuesBlockView({ node, updateAttributes, editor, deleteNode }: Node
                             min={1}
                             max={50}
                             value={limit}
-                            onChange={(e) => updateAttributes({ limit: sanitizeJqlLimit(e.target.value) })}
+                            onChange={(e) => updateAttributes({ limit: sanitizeCqlLimit(e.target.value) })}
                             className="h-7 text-xs"
                         />
                     </div>
@@ -902,8 +902,8 @@ function JqlIssuesBlockView({ node, updateAttributes, editor, deleteNode }: Node
 
     return (
         <NodeViewWrapper contentEditable={false}>
-            <JqlIssuesBlockCard
-                jql={jql}
+            <CqlIssuesBlockCard
+                cql={cql}
                 savedFilterId={savedFilterId}
                 savedFilterName={savedFilterName}
                 viewMode={viewMode}
@@ -916,8 +916,8 @@ function JqlIssuesBlockView({ node, updateAttributes, editor, deleteNode }: Node
     );
 }
 
-export const JqlIssuesBlockNode = Node.create({
-    name: 'jqlIssuesBlock',
+export const CqlIssuesBlockNode = Node.create({
+    name: 'cqlIssuesBlock',
     group: 'block',
     atom: true,
     selectable: true,
@@ -925,13 +925,13 @@ export const JqlIssuesBlockNode = Node.create({
 
     addAttributes() {
         return {
-            jql: {
+            cql: {
                 default: '',
-                parseHTML: (el) => (el.getAttribute('data-jql') ?? '').trim().slice(0, MAX_JQL_LEN),
+                parseHTML: (el) => (el.getAttribute('data-cql') ?? '').trim().slice(0, MAX_CQL_LEN),
                 renderHTML: (attrs) => ({
-                    'data-jql': String(attrs.jql ?? '')
+                    'data-cql': String(attrs.cql ?? '')
                         .trim()
-                        .slice(0, MAX_JQL_LEN),
+                        .slice(0, MAX_CQL_LEN),
                 }),
             },
             saved_filter_id: {
@@ -961,36 +961,36 @@ export const JqlIssuesBlockNode = Node.create({
             },
             view_mode: {
                 default: 'table',
-                parseHTML: (el) => sanitizeJqlViewMode(el.getAttribute('data-view-mode')),
-                renderHTML: (attrs) => ({ 'data-view-mode': sanitizeJqlViewMode(attrs.view_mode) }),
+                parseHTML: (el) => sanitizeCqlViewMode(el.getAttribute('data-view-mode')),
+                renderHTML: (attrs) => ({ 'data-view-mode': sanitizeCqlViewMode(attrs.view_mode) }),
             },
             columns: {
-                default: [...DEFAULT_JQL_COLUMNS],
+                default: [...DEFAULT_CQL_COLUMNS],
                 parseHTML: (el) => parseColumnsAttr(el.getAttribute('data-columns')),
                 renderHTML: (attrs) => ({
-                    'data-columns': JSON.stringify(sanitizeJqlColumns(attrs.columns)),
+                    'data-columns': JSON.stringify(sanitizeCqlColumns(attrs.columns)),
                 }),
             },
             limit: {
                 default: 20,
-                parseHTML: (el) => sanitizeJqlLimit(el.getAttribute('data-limit')),
-                renderHTML: (attrs) => ({ 'data-limit': String(sanitizeJqlLimit(attrs.limit)) }),
+                parseHTML: (el) => sanitizeCqlLimit(el.getAttribute('data-limit')),
+                renderHTML: (attrs) => ({ 'data-limit': String(sanitizeCqlLimit(attrs.limit)) }),
             },
         };
     },
 
     parseHTML() {
-        return [{ tag: 'div[data-jql-issues-block]' }];
+        return [{ tag: 'div[data-cql-issues-block]' }];
     },
 
     renderHTML({ HTMLAttributes }) {
         return [
             'div',
-            mergeAttributes({ 'data-jql-issues-block': 'true', class: 'macro-jql-issues-block' }, HTMLAttributes),
+            mergeAttributes({ 'data-cql-issues-block': 'true', class: 'macro-cql-issues-block' }, HTMLAttributes),
         ];
     },
 
     addNodeView() {
-        return ReactNodeViewRenderer(JqlIssuesBlockView);
+        return ReactNodeViewRenderer(CqlIssuesBlockView);
     },
 });

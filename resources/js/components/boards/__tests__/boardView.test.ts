@@ -6,7 +6,7 @@ import {
     canQuickCreateInBucket,
     issuesWithRankPreview,
     previewBoardRank,
-    quickFilterJqlMode,
+    quickFilterCqlMode,
     readWipLimits,
     resolveBoardTransition,
     toggleColumnStatus,
@@ -14,20 +14,20 @@ import {
 } from '../boardView';
 
 describe('board settings and rank moves', () => {
-    it('replaces only a preset-owned JQL automatically when quick filter rules change', () => {
+    it('replaces only a preset-owned CQL automatically when quick filter rules change', () => {
         const draft = {
             originalSpec: { preset: 'only_my_issues' },
             preset: 'recently_updated',
             priority: '',
             text: '',
-            jql: 'assignee = currentUser()',
+            cql: 'assignee = currentUser()',
         };
-        expect(quickFilterJqlMode(draft)).toBe('clear-default');
-        expect(quickFilterJqlMode({ ...draft, preset: 'only_my_issues' })).toBe('unchanged');
-        expect(quickFilterJqlMode({ ...draft, jql: 'assignee = currentUser() AND priority = High' })).toBe(
+        expect(quickFilterCqlMode(draft)).toBe('clear-default');
+        expect(quickFilterCqlMode({ ...draft, preset: 'only_my_issues' })).toBe('unchanged');
+        expect(quickFilterCqlMode({ ...draft, cql: 'assignee = currentUser() AND priority = High' })).toBe(
             'confirm-custom',
         );
-        expect(quickFilterJqlMode({ ...draft, preset: 'custom', originalSpec: { text: 'old' }, text: 'new' })).toBe(
+        expect(quickFilterCqlMode({ ...draft, preset: 'custom', originalSpec: { text: 'old' }, text: 'new' })).toBe(
             'confirm-custom',
         );
     });

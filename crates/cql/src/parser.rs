@@ -1,12 +1,12 @@
 use crate::ast::{
-    ComparisonOp, Expr, FieldRef, HistoryPredicate, JqlError, JqlQuery, Literal, OrderClause, OrderDirection, Span,
+    ComparisonOp, CqlError, CqlQuery, Expr, FieldRef, HistoryPredicate, Literal, OrderClause, OrderDirection, Span,
     Value, WasTarget,
 };
 use crate::lexer::{Keyword, Token, TokenKind, tokenize};
 
 const MAX_DEPTH: usize = 128;
 
-pub fn parse_jql(input: &str) -> Result<JqlQuery, JqlError> {
+pub fn parse_cql(input: &str) -> Result<CqlQuery, CqlError> {
     let tokens = tokenize(input)?;
     let mut parser = Parser::new(tokens);
     parser.parse_query()
@@ -60,12 +60,12 @@ impl Parser {
         }
     }
 
-    fn expect_keyword(&mut self, kw: Keyword) -> Result<(), JqlError> {
+    fn expect_keyword(&mut self, kw: Keyword) -> Result<(), CqlError> {
         if self.eat_keyword(kw) {
             Ok(())
         } else {
             let tok = self.peek();
-            Err(JqlError::Syntax {
+            Err(CqlError::Syntax {
                 line: tok.span.line,
                 column: tok.span.column,
                 message: format!("Expected '{}'", kw.as_str()),
@@ -73,17 +73,17 @@ impl Parser {
         }
     }
 
-    fn syntax_err<S: Into<String>>(&self, span: Span, msg: S) -> JqlError {
-        JqlError::Syntax {
+    fn syntax_err<S: Into<String>>(&self, span: Span, msg: S) -> CqlError {
+        CqlError::Syntax {
             line: span.line,
             column: span.column,
             message: msg.into(),
         }
     }
 
-    fn parse_query(&mut self) -> Result<JqlQuery, JqlError> {
+    fn parse_query(&mut self) -> Result<CqlQuery, CqlError> {
         if self.is_eof() {
-            return Ok(JqlQuery {
+            return Ok(CqlQuery {
                 filter: None,
                 order_by: Vec::new(),
             });
@@ -107,10 +107,10 @@ impl Parser {
             return Err(self.syntax_err(tok.span, format!("Unexpected token '{}'", describe_token(&tok.kind))));
         }
 
-        Ok(JqlQuery { filter, order_by })
+        Ok(CqlQuery { filter, order_by })
     }
 
-    fn parse_or(&mut self) -> Result<Expr, JqlError> {
+    fn parse_or(&mut self) -> Result<Expr, CqlError> {
         let mut left = self.parse_and()?;
         while self.eat_keyword(Keyword::Or) {
             let right = self.parse_and()?;
@@ -119,7 +119,7 @@ impl Parser {
         Ok(left)
     }
 
-    fn parse_and(&mut self) -> Result<Expr, JqlError> {
+    fn parse_and(&mut self) -> Result<Expr, CqlError> {
         let mut left = self.parse_not()?;
         while self.eat_keyword(Keyword::And) {
             let right = self.parse_not()?;
@@ -128,18 +128,18 @@ impl Parser {
         Ok(left)
     }
 
-    fn enter_depth(&mut self, span: Span) -> Result<(), JqlError> {
+    fn enter_depth(&mut self, span: Span) -> Result<(), CqlError> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             return Err(self.syntax_err(
                 span,
-                format!("JQL expression exceeds maximum nesting depth of {MAX_DEPTH}"),
+                format!("CQL expression exceeds maximum nesting depth of {MAX_DEPTH}"),
             ));
         }
         Ok(())
     }
 
-    fn parse_not(&mut self) -> Result<Expr, JqlError> {
+    fn parse_not(&mut self) -> Result<Expr, CqlError> {
         if self.is_keyword(Keyword::Not) {
             let span = self.peek().span;
             self.advance();
@@ -152,7 +152,7 @@ impl Parser {
         }
     }
 
-    fn parse_primary(&mut self) -> Result<Expr, JqlError> {
+    fn parse_primary(&mut self) -> Result<Expr, CqlError> {
         if matches!(self.peek().kind, TokenKind::LParen) {
             let open_span = self.peek().span;
             self.advance();
@@ -174,7 +174,7 @@ impl Parser {
         self.parse_predicate()
     }
 
-    fn parse_field(&mut self) -> Result<FieldRef, JqlError> {
+    fn parse_field(&mut self) -> Result<FieldRef, CqlError> {
         let tok = self.peek().clone();
         match tok.kind {
             TokenKind::CustomField(id) => {
@@ -193,7 +193,7 @@ impl Parser {
         }
     }
 
-    fn parse_predicate(&mut self) -> Result<Expr, JqlError> {
+    fn parse_predicate(&mut self) -> Result<Expr, CqlError> {
         let field = self.parse_field()?;
         let op_tok = self.peek().clone();
 
@@ -331,7 +331,7 @@ impl Parser {
         }
     }
 
-    fn parse_history_predicates(&mut self) -> Result<Vec<HistoryPredicate>, JqlError> {
+    fn parse_history_predicates(&mut self) -> Result<Vec<HistoryPredicate>, CqlError> {
         let mut predicates = Vec::new();
         loop {
             if self.eat_keyword(Keyword::From) {
@@ -372,7 +372,7 @@ impl Parser {
         Ok(predicates)
     }
 
-    fn parse_value_list(&mut self) -> Result<Vec<Value>, JqlError> {
+    fn parse_value_list(&mut self) -> Result<Vec<Value>, CqlError> {
         let open = self.peek().clone();
         if !matches!(open.kind, TokenKind::LParen) {
             if matches!(open.kind, TokenKind::Ident(_))
@@ -409,7 +409,7 @@ impl Parser {
         Ok(values)
     }
 
-    fn parse_value(&mut self, allow_empty: bool) -> Result<Value, JqlError> {
+    fn parse_value(&mut self, allow_empty: bool) -> Result<Value, CqlError> {
         let tok = self.peek().clone();
         match tok.kind {
             TokenKind::Ident(name) => {
@@ -450,7 +450,7 @@ impl Parser {
         }
     }
 
-    fn parse_function_args(&mut self) -> Result<Vec<String>, JqlError> {
+    fn parse_function_args(&mut self) -> Result<Vec<String>, CqlError> {
         let mut args = Vec::new();
         if matches!(self.peek().kind, TokenKind::RParen) {
             self.advance();
@@ -502,7 +502,7 @@ impl Parser {
         Ok(args)
     }
 
-    fn parse_order_by_list(&mut self) -> Result<Vec<OrderClause>, JqlError> {
+    fn parse_order_by_list(&mut self) -> Result<Vec<OrderClause>, CqlError> {
         let mut clauses = Vec::new();
         loop {
             let field = self.parse_field()?;

@@ -172,21 +172,21 @@ async fn project_access_request_and_inline_role_update_flow(app: Application) ->
 }
 
 #[laravel::test]
-async fn project_custom_filters_crud_and_jql_validation(app: Application) -> laravel::Result<()> {
+async fn project_custom_filters_crud_and_cql_validation(app: Application) -> laravel::Result<()> {
     let (owner, _member, _org_id, project) = create_fixture(&app, "PCFL").await?;
 
-    // Reject invalid JQL
+    // Reject invalid CQL
     app.post(format!("/projects/{}/custom-filters", project.id))
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({
             "name": "Broken",
-            "jql": "status ==== invalid ((("
+            "cql": "status ==== invalid ((("
         }))
         .await
         .assert_unprocessable();
 
-    // Create valid JQL custom filter
+    // Create valid CQL custom filter
     let create_res = app
         .post(format!("/projects/{}/custom-filters", project.id))
         .acting_as(&owner)
@@ -194,7 +194,7 @@ async fn project_custom_filters_crud_and_jql_validation(app: Application) -> lar
         .json(json!({
             "name": "Urgent bugs",
             "description": "High priority open work",
-            "jql": "priority = High"
+            "cql": "priority = High"
         }))
         .await;
     create_res.assert_created();
@@ -208,7 +208,7 @@ async fn project_custom_filters_crud_and_jql_validation(app: Application) -> lar
         .json(json!({
             "name": "Critical work",
             "description": "Updated description",
-            "jql": "priority in (High, Highest)"
+            "cql": "priority in (High, Highest)"
         }))
         .await
         .assert_ok();
@@ -216,7 +216,7 @@ async fn project_custom_filters_crud_and_jql_validation(app: Application) -> lar
     let updated = BoardQuickFilter::find_or_fail(filter_id).await?;
     assert_eq!(updated.name, "Critical work");
     assert_eq!(updated.description.as_deref(), Some("Updated description"));
-    assert_eq!(updated.jql.as_deref(), Some("priority in (High, Highest)"));
+    assert_eq!(updated.cql.as_deref(), Some("priority in (High, Highest)"));
 
     // Delete filter
     app.delete(format!("/projects/{}/custom-filters/{filter_id}", project.id))

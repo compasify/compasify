@@ -22,7 +22,7 @@ import { toast } from 'sonner';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { formatCustomFieldDisplay } from '@/components/issues/CustomFieldRenderer';
-import { JqlSearchBar } from '@/components/jql/JqlSearchBar';
+import { CqlSearchBar } from '@/components/cql/CqlSearchBar';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
@@ -52,8 +52,8 @@ import type {
 
 interface NavigatorProps extends SharedPageProps {
     organization: Organization;
-    jql: string;
-    jqlError: string | null;
+    cql: string;
+    cqlError: string | null;
     viewMode: string;
     selectedKey: string | null;
     activeFilter: SavedFilterDto | null;
@@ -69,8 +69,8 @@ type BulkOp = 'edit' | 'transition' | 'move' | 'watch' | 'unwatch' | 'delete';
 export default function IssuesNavigator() {
     const { t } = useTranslation();
     const {
-        jql: initialJql,
-        jqlError,
+        cql: initialCql,
+        cqlError,
         viewMode: initialViewMode,
         selectedKey: initialSelectedKey,
         activeFilter,
@@ -81,7 +81,7 @@ export default function IssuesNavigator() {
         canAccessAdmin,
     } = usePage<NavigatorProps>().props;
 
-    const [jql, setJql] = useState(initialJql ?? '');
+    const [cql, setCql] = useState(initialCql ?? '');
     const [viewMode, setViewMode] = useState<'list' | 'split'>(initialViewMode === 'split' ? 'split' : 'list');
     const [selectedIssueKey, setSelectedIssueKey] = useState<string | null>(
         initialSelectedKey ?? results.data[0]?.key ?? null,
@@ -119,11 +119,11 @@ export default function IssuesNavigator() {
     const [bulkTargetTypeId, setBulkTargetTypeId] = useState('');
     const [bulkStatusMap, setBulkStatusMap] = useState<Record<number, string>>({});
 
-    const navigateWithJql = (nextJql: string, page = 1, nextView = viewMode) => {
+    const navigateWithCql = (nextCql: string, page = 1, nextView = viewMode) => {
         router.get(
             '/issues',
             {
-                jql: nextJql || undefined,
+                cql: nextCql || undefined,
                 page: page > 1 ? page : undefined,
                 view: nextView,
             },
@@ -402,7 +402,7 @@ export default function IssuesNavigator() {
 
     const exportHref = (format: 'excel_csv' | 'csv' | 'json', visibleOnly = false) => {
         const params = new URLSearchParams();
-        if (jql) params.set('jql', jql);
+        if (cql) params.set('cql', cql);
         params.set('format', format);
         if (visibleOnly) {
             const visibleCols = table
@@ -446,7 +446,7 @@ export default function IssuesNavigator() {
                                     if (fid === '__none__') return;
                                     const f = savedFilters.find((x) => x.id === Number(fid));
                                     if (f) {
-                                        setJql(f.jql);
+                                        setCql(f.cql);
                                         router.get('/issues', { filter: f.id, view: viewMode });
                                     }
                                 }}
@@ -466,7 +466,7 @@ export default function IssuesNavigator() {
                         )}
 
                         <Button asChild size="sm" variant="outline" className="h-8 gap-1.5 text-xs">
-                            <Link href={`/filters?${new URLSearchParams({ new: '1', jql })}`}>
+                            <Link href={`/filters?${new URLSearchParams({ new: '1', cql })}`}>
                                 <BookmarkPlus className="h-3.5 w-3.5" />
                                 {t('search.navigator.saveFilter')}
                             </Link>
@@ -616,14 +616,14 @@ export default function IssuesNavigator() {
                     </div>
                 </div>
 
-                {/* JQL Search Bar */}
-                <JqlSearchBar
-                    value={jql}
-                    onChange={setJql}
-                    onSubmit={(nextJql) => navigateWithJql(nextJql, 1)}
+                {/* CQL Search Bar */}
+                <CqlSearchBar
+                    value={cql}
+                    onChange={setCql}
+                    onSubmit={(nextCql) => navigateWithCql(nextCql, 1)}
                     metadata={metadata}
                     schema={autocompleteSchema}
-                    serverError={jqlError}
+                    serverError={cqlError}
                 />
 
                 {/* Status / Bulk Action Bar */}
@@ -681,12 +681,12 @@ export default function IssuesNavigator() {
                                         <td colSpan={table.getVisibleLeafColumns().length} className="p-4">
                                             <EmptyState
                                                 variant="issues"
-                                                actionLabel={jql ? t('empty.issues.cta') : undefined}
+                                                actionLabel={cql ? t('empty.issues.cta') : undefined}
                                                 onAction={
-                                                    jql
+                                                    cql
                                                         ? () => {
-                                                              setJql('');
-                                                              navigateWithJql('', 1);
+                                                              setCql('');
+                                                              navigateWithCql('', 1);
                                                           }
                                                         : undefined
                                                 }
@@ -736,7 +736,7 @@ export default function IssuesNavigator() {
                                         size="sm"
                                         variant="outline"
                                         disabled={results.current_page <= 1}
-                                        onClick={() => navigateWithJql(jql, results.current_page - 1)}
+                                        onClick={() => navigateWithCql(cql, results.current_page - 1)}
                                         className="h-7 text-xs"
                                     >
                                         {t('common.previous')}
@@ -745,7 +745,7 @@ export default function IssuesNavigator() {
                                         size="sm"
                                         variant="outline"
                                         disabled={results.current_page >= results.last_page}
-                                        onClick={() => navigateWithJql(jql, results.current_page + 1)}
+                                        onClick={() => navigateWithCql(cql, results.current_page + 1)}
                                         className="h-7 text-xs"
                                     >
                                         {t('common.next')}

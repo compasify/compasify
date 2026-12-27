@@ -179,7 +179,7 @@ impl ScanTok {
     }
 }
 
-/// Produce context-aware JQL autocomplete suggestions for `input` at byte offset `cursor`.
+/// Produce context-aware CQL autocomplete suggestions for `input` at byte offset `cursor`.
 pub fn suggest(input: &str, cursor: usize, dict: &AutocompleteSchema) -> Vec<Suggestion> {
     let mut end = cursor.min(input.len());
     while end > 0 && !input.is_char_boundary(end) {

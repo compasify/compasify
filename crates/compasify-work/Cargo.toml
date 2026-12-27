@@ -18,7 +18,7 @@ cronexpr = "1"
 csv = "1"
 futures-util = "0.3"
 hex = "0.4"
-jql = { path = "../jql" }
+cql = { path = "../cql" }
 laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
 rand = "0.10"
 serde = { version = "1", features = ["derive"] }

@@ -67,7 +67,7 @@ pub struct SavedFilter {
     pub owner_id: u64,
     pub name: String,
     pub description: Option<String>,
-    pub jql: String,
+    pub cql: String,
     #[default]
     pub columns: Value,
     #[default]
@@ -367,7 +367,7 @@ impl SavedFilterFactory {
             organization: Organization::factory(),
             owner: User::factory(),
             name: format!("{} Filter", fake.word()),
-            jql: "ORDER BY updated DESC",
+            cql: "ORDER BY updated DESC",
             columns: json!(["key", "summary", "status", "priority", "assignee", "updated"]),
             share_scope: FilterShareScope::Private,
         })

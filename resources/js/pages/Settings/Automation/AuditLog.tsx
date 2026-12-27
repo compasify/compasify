@@ -18,7 +18,7 @@ import type { Project } from '@/types/org';
 
 /** Names for the node type at the end of a logged step such as `action_0_add_comment`. */
 const NODE_LABELS: Record<string, TranslationKey> = {
-    jql: 'ui.condJql',
+    cql: 'ui.condCql',
     issue_fields: 'ui.condIssueFields',
     user_condition: 'ui.condUserCondition',
     related_issues: 'ui.condRelatedIssues',

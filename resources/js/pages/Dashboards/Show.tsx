@@ -129,7 +129,7 @@ export default function DashboardsShow() {
     const [gadgetTitle, setGadgetTitle] = useState('');
     const [gadgetCol, setGadgetCol] = useState(0);
     const [cfgFilterId, setCfgFilterId] = useState('');
-    const [cfgJql, setCfgJql] = useState('');
+    const [cfgCql, setCfgCql] = useState('');
     const [cfgGroupBy, setCfgGroupBy] = useState('status');
     const [cfgXField, setCfgXField] = useState('status');
     const [cfgYField, setCfgYField] = useState('priority');
@@ -228,7 +228,7 @@ export default function DashboardsShow() {
         setGadgetTitle(t('search.dashboards.types.assigned_to_me'));
         setGadgetCol(0);
         setCfgFilterId('');
-        setCfgJql('');
+        setCfgCql('');
         setCfgGroupBy('status');
         setCfgXField('status');
         setCfgYField('priority');
@@ -248,7 +248,7 @@ export default function DashboardsShow() {
         const numStr = (v: unknown, fallback = ''): string =>
             typeof v === 'number' || typeof v === 'string' ? String(v) : fallback;
         setCfgFilterId(numStr(cfg.saved_filter_id));
-        setCfgJql(typeof cfg.jql === 'string' ? cfg.jql : '');
+        setCfgCql(typeof cfg.cql === 'string' ? cfg.cql : '');
         setCfgGroupBy(typeof cfg.group_by === 'string' ? cfg.group_by : 'status');
         setCfgXField(typeof cfg.x_field === 'string' ? cfg.x_field : 'status');
         setCfgYField(typeof cfg.y_field === 'string' ? cfg.y_field : 'priority');
@@ -264,7 +264,7 @@ export default function DashboardsShow() {
             limit: Number(cfgLimit) || 10,
         };
         if (cfgFilterId) config.saved_filter_id = Number(cfgFilterId);
-        if (cfgJql.trim()) config.jql = cfgJql.trim();
+        if (cfgCql.trim()) config.cql = cfgCql.trim();
         if (gadgetType === 'pie_chart') config.group_by = cfgGroupBy;
         if (gadgetType === 'two_dimensional') {
             config.x_field = cfgXField;
@@ -452,7 +452,7 @@ export default function DashboardsShow() {
                             gadgetType === 'two_dimensional' ||
                             gadgetType === 'created_vs_resolved') && (
                             <div>
-                                <label className="mb-1 block font-medium">{t('search.dashboards.filterOrJql')}</label>
+                                <label className="mb-1 block font-medium">{t('search.dashboards.filterOrCql')}</label>
                                 <Select
                                     value={cfgFilterId || '__custom__'}
                                     onValueChange={(val) => setCfgFilterId(val === '__custom__' ? '' : val)}
@@ -461,7 +461,7 @@ export default function DashboardsShow() {
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="__custom__">{t('ui.customJqlBelow')}</SelectItem>
+                                        <SelectItem value="__custom__">{t('ui.customCqlBelow')}</SelectItem>
                                         {savedFilters.map((f) => (
                                             <SelectItem key={f.id} value={String(f.id)}>
                                                 {f.name}
@@ -470,8 +470,8 @@ export default function DashboardsShow() {
                                     </SelectContent>
                                 </Select>
                                 <Input
-                                    value={cfgJql}
-                                    onChange={(e) => setCfgJql(e.target.value)}
+                                    value={cfgCql}
+                                    onChange={(e) => setCfgCql(e.target.value)}
                                     placeholder="project = DEMO"
                                     className="h-8 font-mono text-xs"
                                 />

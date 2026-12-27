@@ -41,7 +41,7 @@ pub enum CustomFieldEntityScope {
     Worklog,
 }
 
-impl From<CustomFieldType> for jql::CustomFieldType {
+impl From<CustomFieldType> for cql::CustomFieldType {
     fn from(value: CustomFieldType) -> Self {
         match value {
             CustomFieldType::ShortText => Self::ShortText,
@@ -170,7 +170,7 @@ pub struct CustomFieldStateMachine {
     pub to_value: String,
     #[default]
     pub allowed_role_ids: Value,
-    pub guard_jql: Option<String>,
+    pub guard_cql: Option<String>,
     #[default]
     pub require_comment: bool,
     pub created_at: Timestamp,

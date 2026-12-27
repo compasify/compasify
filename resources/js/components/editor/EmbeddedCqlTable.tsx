@@ -3,7 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 
-interface EmbeddedJqlIssue {
+interface EmbeddedCqlIssue {
     id: number;
     key: string;
     summary: string;
@@ -18,20 +18,20 @@ interface EmbeddedJqlIssue {
     custom_fields?: Record<string, unknown>;
 }
 
-export function EmbeddedJqlTable({
-    jql,
+export function EmbeddedCqlTable({
+    cql,
     savedFilterId,
     savedFilterName,
     columns,
     limit = 25,
 }: {
-    jql?: string;
+    cql?: string;
     savedFilterId?: number | null;
     savedFilterName?: string;
     columns?: string[];
     limit?: number;
 }) {
-    const [issues, setIssues] = useState<EmbeddedJqlIssue[]>([]);
+    const [issues, setIssues] = useState<EmbeddedCqlIssue[]>([]);
     const [total, setTotal] = useState(0);
     const [activeCols, setActiveCols] = useState<string[]>(
         columns && columns.length > 0 ? columns : ['key', 'summary', 'status', 'priority', 'assignee'],
@@ -40,24 +40,24 @@ export function EmbeddedJqlTable({
     const [error, setError] = useState<string | null>(null);
 
     const load = useCallback(async () => {
-        if (!jql && !savedFilterId) return;
+        if (!cql && !savedFilterId) return;
         setLoading(true);
         setError(null);
         try {
             const params = new URLSearchParams();
-            if (jql) params.set('jql', jql);
+            if (cql) params.set('cql', cql);
             if (savedFilterId) params.set('saved_filter_id', String(savedFilterId));
             if (columns && columns.length > 0) params.set('columns', columns.join(','));
             params.set('limit', String(limit));
-            const res = await fetch(`/docs/macros/jql?${params.toString()}`, {
+            const res = await fetch(`/docs/macros/cql?${params.toString()}`, {
                 headers: { Accept: 'application/json' },
             });
             if (!res.ok) {
-                setError('Could not evaluate embedded JQL query.');
+                setError('Could not evaluate embedded CQL query.');
                 return;
             }
             const data = (await res.json()) as {
-                issues?: EmbeddedJqlIssue[];
+                issues?: EmbeddedCqlIssue[];
                 total?: number;
                 columns?: string[];
             };
@@ -65,22 +65,22 @@ export function EmbeddedJqlTable({
             setTotal(data.total ?? 0);
             if (data.columns && data.columns.length > 0) setActiveCols(data.columns);
         } catch {
-            setError('Could not load embedded JQL results.');
+            setError('Could not load embedded CQL results.');
         } finally {
             setLoading(false);
         }
-    }, [jql, savedFilterId, columns, limit]);
+    }, [cql, savedFilterId, columns, limit]);
 
     useEffect(() => {
         void load();
     }, [load]);
 
-    const title = savedFilterName || jql || 'JQL Issues';
+    const title = savedFilterName || cql || 'CQL Issues';
 
     return (
         <div
-            data-testid="doc-jql-issues-block"
-            className="macro-jql-issues-block my-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] overflow-hidden"
+            data-testid="doc-cql-issues-block"
+            className="macro-cql-issues-block my-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] overflow-hidden"
         >
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
@@ -95,7 +95,7 @@ export function EmbeddedJqlTable({
                     type="button"
                     onClick={() => void load()}
                     className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                    aria-label="Refresh JQL block"
+                    aria-label="Refresh CQL block"
                 >
                     <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
                 </button>

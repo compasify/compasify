@@ -1,13 +1,13 @@
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{Issue, IssueType, Project, Sprint, SprintState, Status, StatusCategory, User, Version};
-use app::services::jql_executor::JqlExecutor;
+use app::services::cql_executor::CqlExecutor;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 
 async fn setup_scrum_project(app: &Application) -> laravel::Result<(User, Project, u64)> {
     let owner = User::factory().create().await?;
-    let org = create_organization_with_defaults(&owner, "Formulas JQL Cycles Org", None).await?;
+    let org = create_organization_with_defaults(&owner, "Formulas CQL Cycles Org", None).await?;
     app.post("/projects")
         .acting_as(&owner)
         .json(json!({"key": "LAB", "name": "Velocity Lab", "template": "scrum"}))
@@ -20,7 +20,7 @@ async fn setup_scrum_project(app: &Application) -> laravel::Result<(User, Projec
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn server_formula_and_rollup_custom_fields_materialize_and_query_via_jql(
+async fn server_formula_and_rollup_custom_fields_materialize_and_query_via_cql(
     app: Application,
 ) -> laravel::Result<()> {
     let (owner, project, org_id) = setup_scrum_project(&app).await?;
@@ -108,9 +108,9 @@ async fn server_formula_and_rollup_custom_fields_materialize_and_query_via_jql(
         Some(11.0)
     );
 
-    // 5. Query and sort via JQL on computed Formula field (Story B = 85, Story A = 35, Epic = 25)
-    let jql = format!("cf[{formula_cf_id}] >= 30 ORDER BY cf[{formula_cf_id}] DESC");
-    let page = JqlExecutor::search_paginated(&owner, org_id, &jql, 1, 20)
+    // 5. Query and sort via CQL on computed Formula field (Story B = 85, Story A = 35, Epic = 25)
+    let cql = format!("cf[{formula_cf_id}] >= 30 ORDER BY cf[{formula_cf_id}] DESC");
+    let page = CqlExecutor::search_paginated(&owner, org_id, &cql, 1, 20)
         .await
         .unwrap();
     let keys: Vec<String> = page.items().iter().map(|i| i.key.clone()).collect();
@@ -130,7 +130,7 @@ async fn server_formula_and_rollup_custom_fields_materialize_and_query_via_jql(
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn jql_v2_custom_field_history_dynamic_sprint_tokens_and_graph_functions_work(
+async fn cql_v2_custom_field_history_dynamic_sprint_tokens_and_graph_functions_work(
     app: Application,
 ) -> laravel::Result<()> {
     let (owner, project, org_id) = setup_scrum_project(&app).await?;
@@ -265,39 +265,39 @@ async fn jql_v2_custom_field_history_dynamic_sprint_tokens_and_graph_functions_w
 
     // 1. Custom field WAS & CHANGED history queries
     let q_was = format!(r#"cf[{risk_cf_id}] WAS "Low""#);
-    let was_res = JqlExecutor::search_paginated(&owner, org_id, &q_was, 1, 20)
+    let was_res = CqlExecutor::search_paginated(&owner, org_id, &q_was, 1, 20)
         .await
         .unwrap();
     assert_eq!(was_res.total(), 2); // Both LAB-1 and LAB-2 were Low
 
     let q_changed = format!(r#"cf[{risk_cf_id}] CHANGED FROM "Low" TO "High" BY currentUser()"#);
-    let chg_res = JqlExecutor::search_paginated(&owner, org_id, &q_changed, 1, 20)
+    let chg_res = CqlExecutor::search_paginated(&owner, org_id, &q_changed, 1, 20)
         .await
         .unwrap();
     assert_eq!(chg_res.items().len(), 1);
     assert_eq!(chg_res.items()[0].id, story_id);
 
     // 2. Dynamic sprint tokens (@current, @next, @previous)
-    let cur_res = JqlExecutor::search_paginated(&owner, org_id, "sprint = @current", 1, 20)
+    let cur_res = CqlExecutor::search_paginated(&owner, org_id, "sprint = @current", 1, 20)
         .await
         .unwrap();
     assert_eq!(cur_res.items().len(), 1);
     assert_eq!(cur_res.items()[0].id, story_id);
 
-    let next_res = JqlExecutor::search_paginated(&owner, org_id, "sprint = @next", 1, 20)
+    let next_res = CqlExecutor::search_paginated(&owner, org_id, "sprint = @next", 1, 20)
         .await
         .unwrap();
     assert_eq!(next_res.items().len(), 1);
     assert_eq!(next_res.items()[0].id, sub_id);
 
-    let prev_res = JqlExecutor::search_paginated(&owner, org_id, "sprint = @previous", 1, 20)
+    let prev_res = CqlExecutor::search_paginated(&owner, org_id, "sprint = @previous", 1, 20)
         .await
         .unwrap();
     assert_eq!(prev_res.items().len(), 1);
     assert_eq!(prev_res.items()[0].id, epic_id);
 
     // 3. Graph functions: childIssuesOf("LAB-1") returns BOTH Story and nested Subtask!
-    let child_res = JqlExecutor::search_paginated(&owner, org_id, r#"issue IN childIssuesOf("LAB-1")"#, 1, 20)
+    let child_res = CqlExecutor::search_paginated(&owner, org_id, r#"issue IN childIssuesOf("LAB-1")"#, 1, 20)
         .await
         .unwrap();
     let child_ids: Vec<u64> = child_res.items().iter().map(|i| i.id).collect();
@@ -305,14 +305,14 @@ async fn jql_v2_custom_field_history_dynamic_sprint_tokens_and_graph_functions_w
     assert!(child_ids.contains(&sub_id));
 
     // linkedIssues("LAB-1") and linkedIssues("LAB-1", "relates_to") return LAB-3
-    let linked_res = JqlExecutor::search_paginated(&owner, org_id, r#"issue IN linkedIssues("LAB-1")"#, 1, 20)
+    let linked_res = CqlExecutor::search_paginated(&owner, org_id, r#"issue IN linkedIssues("LAB-1")"#, 1, 20)
         .await
         .unwrap();
     assert_eq!(linked_res.items().len(), 1);
     assert_eq!(linked_res.items()[0].id, sub_id);
 
     let typed_linked_res =
-        JqlExecutor::search_paginated(&owner, org_id, r#"issue IN linkedIssues("LAB-1", "relates_to")"#, 1, 20)
+        CqlExecutor::search_paginated(&owner, org_id, r#"issue IN linkedIssues("LAB-1", "relates_to")"#, 1, 20)
             .await
             .unwrap();
     assert_eq!(typed_linked_res.items().len(), 1);

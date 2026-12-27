@@ -250,14 +250,14 @@ pub async fn validate_custom_field_state_machines(
             invalid!(custom_fields => format!("A comment is required to transition this field to '{target}'."));
         }
 
-        if let Some(ref jql) = rule.guard_jql
-            && !jql.trim().is_empty()
+        if let Some(ref cql) = rule.guard_cql
+            && !cql.trim().is_empty()
         {
-            let matched_ids = crate::services::jql_executor::JqlExecutor::search_ids(
+            let matched_ids = crate::services::cql_executor::CqlExecutor::search_ids(
                 user,
                 project.organization_id,
                 Some(&[project.id]),
-                jql,
+                cql,
                 500,
                 0,
                 false,
@@ -266,7 +266,7 @@ pub async fn validate_custom_field_state_machines(
             .map(|(ids, _)| ids)
             .unwrap_or_default();
             if !matched_ids.contains(&issue.id) {
-                invalid!(custom_fields => format!("Field transition to '{target}' failed JQL guard condition."));
+                invalid!(custom_fields => format!("Field transition to '{target}' failed CQL guard condition."));
             }
         }
     }

@@ -16,8 +16,8 @@ use crate::models::{
     SprintState, Status, StatusCategory, Team, User,
 };
 use crate::services::agile_reports::{BurndownPoint, BurndownReport, ScopeCreepItem};
+use crate::services::cql_executor::{CqlExecutor, NavigatorIssueDto};
 use crate::services::issue_security::IssueSecurityService;
-use crate::services::jql_executor::{JqlExecutor, NavigatorIssueDto};
 use crate::services::permissions::PermissionService;
 
 #[derive(Serialize)]
@@ -359,23 +359,23 @@ pub async fn destroy(
     Ok(Redirect::to("/dashboards").into_response())
 }
 
-async fn resolve_gadget_jql(user: &User, org_id: u64, config: &Value, default_jql: &str) -> laravel::Result<String> {
+async fn resolve_gadget_cql(user: &User, org_id: u64, config: &Value, default_cql: &str) -> laravel::Result<String> {
     if let Some(fid) = config.get("saved_filter_id").and_then(Value::as_u64)
         && let Some(filter) =
             SavedFilter::first_where(SavedFilter::id.eq(fid) & SavedFilter::organization_id.eq(org_id)).await?
         && user.can(SavedFilterPolicy::view, &filter).await?
     {
-        return Ok(filter.jql);
+        return Ok(filter.cql);
     }
-    if let Some(jql) = config
-        .get("jql")
+    if let Some(cql) = config
+        .get("cql")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        return Ok(jql.to_owned());
+        return Ok(cql.to_owned());
     }
-    Ok(default_jql.to_owned())
+    Ok(default_cql.to_owned())
 }
 
 pub async fn compute_gadget_data(user: &User, org_id: u64, gadget: &DashboardGadget) -> laravel::Result<Value> {
@@ -389,24 +389,24 @@ pub async fn compute_gadget_data(user: &User, org_id: u64, gadget: &DashboardGad
 
         match gadget.gadget_type {
             GadgetType::AssignedToMe => {
-                let jql = resolve_gadget_jql(
+                let cql = resolve_gadget_cql(
                     user,
                     org_id,
                     &gadget.config,
                     "assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC",
                 )
                 .await?;
-                match JqlExecutor::search_paginated(user, org_id, &jql, 1, limit).await {
+                match CqlExecutor::search_paginated(user, org_id, &cql, 1, limit).await {
                     Ok(page) => Ok(json!({ "items": page.items(), "total": page.total() })),
                     Err(_) => Ok(json!({ "items": [], "total": 0 })),
                 }
             }
             GadgetType::FilterResults => {
-                let jql = resolve_gadget_jql(user, org_id, &gadget.config, "ORDER BY updated DESC").await?;
-                match JqlExecutor::search_paginated(user, org_id, &jql, 1, limit).await {
-                    Ok(page) => Ok(json!({ "jql": jql, "items": page.items(), "total": page.total() })),
+                let cql = resolve_gadget_cql(user, org_id, &gadget.config, "ORDER BY updated DESC").await?;
+                match CqlExecutor::search_paginated(user, org_id, &cql, 1, limit).await {
+                    Ok(page) => Ok(json!({ "cql": cql, "items": page.items(), "total": page.total() })),
                     Err(e) => Ok(json!({
-                        "jql": jql,
+                        "cql": cql,
                         "items": [],
                         "total": 0,
                         "error": format!("{e:?}"),
@@ -414,13 +414,13 @@ pub async fn compute_gadget_data(user: &User, org_id: u64, gadget: &DashboardGad
                 }
             }
             GadgetType::PieChart => {
-                let jql = resolve_gadget_jql(user, org_id, &gadget.config, "").await?;
+                let cql = resolve_gadget_cql(user, org_id, &gadget.config, "").await?;
                 let group_by = gadget
                     .config
                     .get("group_by")
                     .and_then(Value::as_str)
                     .unwrap_or("status");
-                let items = JqlExecutor::export_issues(user, org_id, &jql, 2000)
+                let items = CqlExecutor::export_issues(user, org_id, &cql, 2000)
                     .await
                     .unwrap_or_default();
                 let total = items.len();
@@ -436,14 +436,14 @@ pub async fn compute_gadget_data(user: &User, org_id: u64, gadget: &DashboardGad
                 Ok(json!({ "group_by": group_by, "total": total, "slices": slices }))
             }
             GadgetType::TwoDimensional => {
-                let jql = resolve_gadget_jql(user, org_id, &gadget.config, "").await?;
+                let cql = resolve_gadget_cql(user, org_id, &gadget.config, "").await?;
                 let x_field = gadget.config.get("x_field").and_then(Value::as_str).unwrap_or("status");
                 let y_field = gadget
                     .config
                     .get("y_field")
                     .and_then(Value::as_str)
                     .unwrap_or("priority");
-                let items = JqlExecutor::export_issues(user, org_id, &jql, 2000)
+                let items = CqlExecutor::export_issues(user, org_id, &cql, 2000)
                     .await
                     .unwrap_or_default();
                 let mut x_set = std::collections::BTreeSet::new();
@@ -483,7 +483,7 @@ pub async fn compute_gadget_data(user: &User, org_id: u64, gadget: &DashboardGad
                     .and_then(Value::as_i64)
                     .unwrap_or(14)
                     .clamp(7, 90);
-                let jql = if let Some(pid) = gadget.config.get("project_id").and_then(Value::as_u64) {
+                let cql = if let Some(pid) = gadget.config.get("project_id").and_then(Value::as_u64) {
                     if let Some(p) =
                         Project::first_where(Project::id.eq(pid) & Project::organization_id.eq(org_id)).await?
                     {
@@ -492,9 +492,9 @@ pub async fn compute_gadget_data(user: &User, org_id: u64, gadget: &DashboardGad
                         String::new()
                     }
                 } else {
-                    resolve_gadget_jql(user, org_id, &gadget.config, "").await?
+                    resolve_gadget_cql(user, org_id, &gadget.config, "").await?
                 };
-                let items = JqlExecutor::export_issues(user, org_id, &jql, 5000)
+                let items = CqlExecutor::export_issues(user, org_id, &cql, 5000)
                     .await
                     .unwrap_or_default();
                 let today = laravel::now().date();
@@ -600,7 +600,7 @@ pub async fn compute_gadget_data(user: &User, org_id: u64, gadget: &DashboardGad
                 Ok(serde_json::to_value(report)?)
             }
             GadgetType::ActivityStream => {
-                let browsable_ids = JqlExecutor::project_browsable_ids(user, org_id).await?;
+                let browsable_ids = CqlExecutor::project_browsable_ids(user, org_id).await?;
                 if browsable_ids.is_empty() {
                     return Ok(json!({ "activities": [] }));
                 }

@@ -31,7 +31,7 @@ pub struct BoardQuickFilterInput {
     pub id: Option<u64>,
     pub name: String,
     pub filter_spec: Sometimes<Option<Value>>,
-    pub jql: Sometimes<Option<String>>,
+    pub cql: Sometimes<Option<String>>,
     #[serde(default)]
     pub position: i32,
 }
@@ -73,7 +73,7 @@ pub fn columns_fingerprint(board_id: u64, columns: &[BoardColumn]) -> String {
 fn quick_filters_fingerprint(board_id: u64, filters: &[BoardQuickFilter]) -> String {
     let snapshot: Vec<_> = filters
         .iter()
-        .map(|f| (&f.id, &f.name, f.position, &f.filter_spec, &f.jql))
+        .map(|f| (&f.id, &f.name, f.position, &f.filter_spec, &f.cql))
         .collect();
     hex::encode(Sha256::digest(json!([board_id, snapshot]).to_string().as_bytes()))
 }
@@ -262,21 +262,21 @@ pub async fn update(
                     .present()
                     .map(|spec| spec.clone().unwrap_or_else(|| json!({})));
                 let name = qf.name.trim();
-                let jql = qf
-                    .jql
+                let cql = qf
+                    .cql
                     .present()
-                    .map(|jql| jql.as_deref().map(str::trim).filter(|s| !s.is_empty()));
+                    .map(|cql| cql.as_deref().map(str::trim).filter(|s| !s.is_empty()));
                 let position = idx as i32;
                 if let Some(id) = qf.id {
                     let Some(mut filter) = existing_filters.remove(&id) else {
                         invalid!(quick_filters => "Quick-filter IDs must be distinct and belong to this board.");
                     };
                     let spec = spec.unwrap_or_else(|| filter.filter_spec.clone());
-                    let jql = jql.unwrap_or(filter.jql.as_deref()).map(str::to_owned);
+                    let cql = cql.unwrap_or(filter.cql.as_deref()).map(str::to_owned);
                     update!(filter {
                         name,
                         filter_spec: spec,
-                        jql,
+                        cql,
                         position
                     })
                     .await?;
@@ -285,7 +285,7 @@ pub async fn update(
                         board_id: board.id,
                         name,
                         filter_spec: spec.unwrap_or_else(|| json!({})),
-                        jql: jql.flatten(),
+                        cql: cql.flatten(),
                         position
                     })
                     .await?;

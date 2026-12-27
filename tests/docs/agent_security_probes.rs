@@ -221,7 +221,7 @@ fn tiptap_agent_document_and_public_sanitization_strip_private_embeds_and_deleti
             },
             { "type": "pageEmbed", "attrs": { "page_id": 999, "title": "Private M&A Plan" } },
             { "type": "issueEmbed", "attrs": { "issue_id": 77, "issue_key": "SEC-77", "summary": "Leaked Bug", "assignee": "ceo@corp.test" } },
-            { "type": "jqlIssuesBlock", "attrs": { "jql": "project = SECRET" } },
+            { "type": "cqlIssuesBlock", "attrs": { "cql": "project = SECRET" } },
             { "type": "inlineDatabase", "attrs": { "database_id": 42 } },
             { "type": "syncedBlock", "attrs": { "source_page_id": 999, "block_id": "sb_1" } },
             { "type": "smartLink", "attrs": { "url": "/docs/999", "title": "Private SmartLink" } }
@@ -826,7 +826,7 @@ async fn r2_agent_workspace_escape_cross_project_run_and_hitl_probes(app: Applic
         .assert_status(409);
     update!(space { settings: json!({}) }).await?;
 
-    // 4. Agent docs_diff must NOT leak private pageEmbed titles, suggestionDelete text, or jqlIssuesBlock
+    // 4. Agent docs_diff must NOT leak private pageEmbed titles, suggestionDelete text, or cqlIssuesBlock
     let priv_ws: Value = app
         .post("/api/v1/docs/pages")
         .token(&f.owner_token)
@@ -870,7 +870,7 @@ async fn r2_agent_workspace_escape_cross_project_run_and_hitl_probes(app: Applic
                         ]
                     },
                     { "type": "pageEmbed", "attrs": { "page_id": priv_ws_id, "title": "M&A Target Secret" } },
-                    { "type": "jqlIssuesBlock", "attrs": { "jql": "project = SECRET_EXEC" } }
+                    { "type": "cqlIssuesBlock", "attrs": { "cql": "project = SECRET_EXEC" } }
                 ]
             }
         }))
@@ -911,7 +911,7 @@ async fn r2_agent_workspace_escape_cross_project_run_and_hitl_probes(app: Applic
     );
     assert!(
         !diff_dump.contains("SECRET_EXEC"),
-        "docs_diff leaked jqlIssuesBlock: {diff_dump}"
+        "docs_diff leaked cqlIssuesBlock: {diff_dump}"
     );
 
     // 5. Released WorkLease & stale runtime generation AgentRun MUST NOT be able to write docs

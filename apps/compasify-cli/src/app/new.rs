@@ -41,7 +41,7 @@ fn id(name: &str) -> Result<String> {
     // that cannot also be Rust identifiers or portable directory names.
     const RESERVED: &str = "
         compasify native-apps http-probe test-cases app-runtime-wasm integration-sdk integration-sync
-        integration-chat integration-confluence integration-gitlab integration-ldap integration-mail-ingest jql
+        integration-chat integration-confluence integration-gitlab integration-ldap integration-mail-ingest cql
         slack-chatops confluence-wiki dev-gitlab ldap-directory email-ingest oidc-sso oauth2-apps dev-github outbound-webhooks
         as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut
         pub ref return self static struct super trait true type unsafe use where while abstract become box do final gen

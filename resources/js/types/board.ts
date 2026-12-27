@@ -66,7 +66,7 @@ export interface ExtendedBoardCardLayout extends BoardCardLayout {
 export interface SwimlaneQueryItem {
     name: string;
     filter_spec: Record<string, unknown>;
-    jql?: string | null;
+    cql?: string | null;
 }
 
 export type BoardColumnAxis = 'status' | 'assignee' | 'fix_version' | 'priority' | 'parent';
@@ -81,7 +81,7 @@ export interface BoardDto {
     swimlane_queries: SwimlaneQueryItem[];
     card_layout: ExtendedBoardCardLayout;
     saved_filter_id?: number | null;
-    filter_jql?: string | null;
+    filter_cql?: string | null;
     column_axis?: BoardColumnAxis;
     is_default?: boolean;
     position?: number;
@@ -102,7 +102,7 @@ export interface BoardQuickFilterDto {
     board_id: number;
     name: string;
     filter_spec: Record<string, unknown>;
-    jql: string | null;
+    cql: string | null;
     position: number;
 }
 
@@ -277,8 +277,8 @@ export interface BoardPageProps {
     querySwimlanes: { name: string; issue_ids: number[] }[];
     activeQuickFilterIds: number[];
     searchQuery: string;
-    jqlQuery?: string;
-    jqlError?: string | null;
+    cqlQuery?: string;
+    cqlError?: string | null;
     activeSprintCounts?: SprintCompletionCountsDto | null;
     statusTimeStats?: StatusTimeStatDto[];
     permissions: BoardPermissions;

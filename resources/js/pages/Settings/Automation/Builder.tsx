@@ -131,7 +131,7 @@ export default function AutomationBuilder({
         rule?.trigger_type ?? initialTemplate?.triggerType ?? queryPreset.trigger ?? 'issue_created',
     );
     const [cronExpr, setCronExpr] = useState(asStr(rule?.trigger_config?.cron, '0 * * * *'));
-    const [scheduledJql, setScheduledJql] = useState(asStr(rule?.trigger_config?.jql, ''));
+    const [scheduledCql, setScheduledCql] = useState(asStr(rule?.trigger_config?.cql, ''));
     const [transitionToStatusId, setTransitionToStatusId] = useState(asStr(rule?.trigger_config?.to_status_id, 'any'));
     const [watchedFields, setWatchedFields] = useState(
         Array.isArray(rule?.trigger_config?.fields) ? rule.trigger_config.fields.join(', ') : '',
@@ -149,8 +149,8 @@ export default function AutomationBuilder({
                 (queryPreset.trigger === 'manual_button' ? 'issue_card' : 'both'),
         ),
     );
-    const [manualJqlCondition, setManualJqlCondition] = useState(
-        asStr(rule?.trigger_config?.jql_condition, initialTemplate?.triggerConfig?.jql_condition ?? ''),
+    const [manualCqlCondition, setManualCqlCondition] = useState(
+        asStr(rule?.trigger_config?.cql_condition, initialTemplate?.triggerConfig?.cql_condition ?? ''),
     );
     const [conditions, setConditions] = useState<Record<string, unknown>[]>(
         (rule?.rule_tree?.conditions as Record<string, unknown>[]) ??
@@ -170,7 +170,7 @@ export default function AutomationBuilder({
 
     const triggerConfig = { ...rule?.trigger_config };
     delete triggerConfig.cron;
-    delete triggerConfig.jql;
+    delete triggerConfig.cql;
     delete triggerConfig.to_status_id;
     delete triggerConfig.fields;
     delete triggerConfig.space_id;
@@ -178,15 +178,15 @@ export default function AutomationBuilder({
     delete triggerConfig.cooldown_days;
     delete triggerConfig.button_label;
     delete triggerConfig.placement;
-    delete triggerConfig.jql_condition;
+    delete triggerConfig.cql_condition;
     if (triggerType === 'scheduled') {
         triggerConfig.cron = cronExpr;
-        if (scheduledJql.trim()) triggerConfig.jql = scheduledJql.trim();
+        if (scheduledCql.trim()) triggerConfig.cql = scheduledCql.trim();
     }
     if (triggerType === 'manual_button') {
         if (manualButtonLabel.trim()) triggerConfig.button_label = manualButtonLabel.trim();
         triggerConfig.placement = manualPlacement;
-        if (manualJqlCondition.trim()) triggerConfig.jql_condition = manualJqlCondition.trim();
+        if (manualCqlCondition.trim()) triggerConfig.cql_condition = manualCqlCondition.trim();
     }
     if (triggerType === 'issue_transitioned' && transitionToStatusId !== 'any') {
         triggerConfig.to_status_id = Number(transitionToStatusId);
@@ -221,7 +221,7 @@ export default function AutomationBuilder({
     };
 
     const addCondition = () => {
-        setConditions((prev) => [...prev, { type: 'jql', jql: 'statusCategory != Done' }]);
+        setConditions((prev) => [...prev, { type: 'cql', cql: 'statusCategory != Done' }]);
     };
 
     const addBranch = () => {
@@ -410,11 +410,11 @@ export default function AutomationBuilder({
                                         </SelectContent>
                                     </Select>
                                 </SettingsField>
-                                <SettingsField id={`${id}-jqlCondition`} label={t('automationV2.jqlCondition')}>
+                                <SettingsField id={`${id}-cqlCondition`} label={t('automationV2.cqlCondition')}>
                                     <Input
-                                        id={`${id}-jqlCondition`}
-                                        value={manualJqlCondition}
-                                        onChange={(e) => setManualJqlCondition(e.target.value)}
+                                        id={`${id}-cqlCondition`}
+                                        value={manualCqlCondition}
+                                        onChange={(e) => setManualCqlCondition(e.target.value)}
                                         placeholder="priority = High"
                                         className="font-mono"
                                     />
@@ -464,11 +464,11 @@ export default function AutomationBuilder({
                                         onChange={(e) => setCronExpr(e.target.value)}
                                     />
                                 </SettingsField>
-                                <SettingsField id={`${id}-jqlScopeLabel`} label={t('ui.jqlScopeLabel')}>
+                                <SettingsField id={`${id}-cqlScopeLabel`} label={t('ui.cqlScopeLabel')}>
                                     <Input
-                                        id={`${id}-jqlScopeLabel`}
-                                        value={scheduledJql}
-                                        onChange={(e) => setScheduledJql(e.target.value)}
+                                        id={`${id}-cqlScopeLabel`}
+                                        value={scheduledCql}
+                                        onChange={(e) => setScheduledCql(e.target.value)}
                                         placeholder="statusCategory != Done"
                                     />
                                 </SettingsField>
@@ -511,13 +511,13 @@ export default function AutomationBuilder({
                             <div key={idx} className="space-y-3 border-t border-[var(--border-subtle)] px-5 py-4">
                                 <div className="flex items-center justify-between gap-2">
                                     <Select
-                                        value={asStr(cond.type, 'jql')}
+                                        value={asStr(cond.type, 'cql')}
                                         onValueChange={(v) => {
                                             const next = [...conditions];
                                             next[idx] = isDocsConditionType(v)
                                                 ? defaultDocsCondition(v, metadata)
-                                                : v === 'jql'
-                                                  ? { type: 'jql', jql: '' }
+                                                : v === 'cql'
+                                                  ? { type: 'cql', cql: '' }
                                                   : v === 'issue_fields'
                                                     ? {
                                                           type: 'issue_fields',
@@ -535,7 +535,7 @@ export default function AutomationBuilder({
                                                             type: 'related_issues',
                                                             relation: 'sub_tasks',
                                                             match: 'all',
-                                                            jql: 'statusCategory = Done',
+                                                            cql: 'statusCategory = Done',
                                                         };
                                             setConditions(next);
                                         }}
@@ -547,7 +547,7 @@ export default function AutomationBuilder({
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="jql">{t('ui.condJql')}</SelectItem>
+                                            <SelectItem value="cql">{t('ui.condCql')}</SelectItem>
                                             <SelectItem value="issue_fields">{t('ui.condIssueFields')}</SelectItem>
                                             <SelectItem value="user_condition">{t('ui.condUserCondition')}</SelectItem>
                                             <SelectItem value="related_issues">{t('ui.condRelatedIssues')}</SelectItem>
@@ -571,12 +571,12 @@ export default function AutomationBuilder({
                                     </Button>
                                 </div>
 
-                                {cond.type === 'jql' && (
+                                {cond.type === 'cql' && (
                                     <Input
-                                        value={asStr(cond.jql)}
+                                        value={asStr(cond.cql)}
                                         onChange={(e) => {
                                             const next = [...conditions];
-                                            next[idx] = { ...cond, jql: e.target.value };
+                                            next[idx] = { ...cond, cql: e.target.value };
                                             setConditions(next);
                                         }}
                                         placeholder="priority = High AND statusCategory != Done"
@@ -771,13 +771,13 @@ export default function AutomationBuilder({
                                             </SelectContent>
                                         </Select>
                                         <Input
-                                            value={asStr(cond.jql)}
+                                            value={asStr(cond.cql)}
                                             onChange={(e) => {
                                                 const next = [...conditions];
-                                                next[idx] = { ...cond, jql: e.target.value };
+                                                next[idx] = { ...cond, cql: e.target.value };
                                                 setConditions(next);
                                             }}
-                                            placeholder={t('ui.automationJqlExample')}
+                                            placeholder={t('ui.automationCqlExample')}
                                             className="font-mono"
                                         />
                                     </div>
@@ -867,17 +867,17 @@ export default function AutomationBuilder({
                                     return (
                                         <div className="space-y-3">
                                             <Input
-                                                value={asStr(firstCond?.jql)}
+                                                value={asStr(firstCond?.cql)}
                                                 onChange={(e) => {
                                                     const next = [...branches];
                                                     const val = e.target.value;
                                                     next[idx] = {
                                                         ...br,
-                                                        conditions: val.trim() ? [{ type: 'jql', jql: val }] : [],
+                                                        conditions: val.trim() ? [{ type: 'cql', cql: val }] : [],
                                                     };
                                                     setBranches(next);
                                                 }}
-                                                placeholder={t('ui.branchJqlPlaceholder')}
+                                                placeholder={t('ui.branchCqlPlaceholder')}
                                                 className="font-mono"
                                             />
                                             <div className="grid gap-3 sm:grid-cols-2">
@@ -1085,7 +1085,7 @@ export default function AutomationBuilder({
                                                                 : v === 'lookup_issues'
                                                                   ? {
                                                                         type: 'lookup_issues',
-                                                                        jql: 'statusCategory != Done',
+                                                                        cql: 'statusCategory != Done',
                                                                     }
                                                                   : v === 'create_issue'
                                                                     ? {
@@ -1225,13 +1225,13 @@ export default function AutomationBuilder({
 
                             {act.type === 'lookup_issues' && (
                                 <Input
-                                    value={asStr(act.jql)}
+                                    value={asStr(act.cql)}
                                     onChange={(e) => {
                                         const next = [...actions];
-                                        next[idx] = { ...act, jql: e.target.value };
+                                        next[idx] = { ...act, cql: e.target.value };
                                         setActions(next);
                                     }}
-                                    placeholder={t('automationV2.lookupJqlPlaceholder')}
+                                    placeholder={t('automationV2.lookupCqlPlaceholder')}
                                     className="font-mono"
                                 />
                             )}

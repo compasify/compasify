@@ -61,7 +61,7 @@ Compasify follows a crisp, high-contrast, Jira/Atlassian-inspired visual languag
 ### Typography
 
 - **UI Sans (`--font-sans`)**: `Inter` (`400`, `500`, `600`, `700`). Body defaults to `text-sm` (`14px`); dense controls, tabs, and badges use `text-[13px]` or `text-xs` (`12px`).
-- **Monospace (`--font-mono`)**: `JetBrains Mono` (`400`, `500`) — always use `font-mono` for issue keys (`ENG-42`), JQL, keyboard shortcuts (`⌘K`), IDs, webhooks/tokens, and code snippets.
+- **Monospace (`--font-mono`)**: `JetBrains Mono` (`400`, `500`) — always use `font-mono` for issue keys (`ENG-42`), CQL, keyboard shortcuts (`⌘K`), IDs, webhooks/tokens, and code snippets.
 - **Section Eyebrows**: `text-[11px]` (`0.6875rem`), `font-semibold`, `uppercase`, `tracking-wider` (`0.05em`), `text-[var(--text-muted)]`.
 
 ### Elevation, Radii & Motion

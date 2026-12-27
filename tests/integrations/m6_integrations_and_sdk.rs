@@ -1292,7 +1292,7 @@ async fn oauth_3lo_authorize_token_scope_enforcement_and_refresh_rotation(app: A
         .assert_forbidden();
 
     // Missing read:issues -> 403 Forbidden
-    app.get("/api/v1/issues/search?jql=project%20%3D%20OA")
+    app.get("/api/v1/issues/search?cql=project%20%3D%20OA")
         .token(&access_token)
         .await
         .assert_forbidden();

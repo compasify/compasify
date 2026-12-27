@@ -17,7 +17,7 @@ pub struct StoreProjectCustomFilterInput {
     #[validate(max_length(500))]
     pub description: Option<String>,
     #[validate(required, max_length(2000))]
-    pub jql: String,
+    pub cql: String,
 }
 
 #[laravel::input]
@@ -28,16 +28,16 @@ pub struct UpdateProjectCustomFilterInput {
     #[validate(max_length(500))]
     pub description: Sometimes<Option<String>>,
     #[validate(required, max_length(2000))]
-    pub jql: Sometimes<String>,
+    pub cql: Sometimes<String>,
 }
 
-fn validate_jql(raw: &str) -> laravel::Result<String> {
+fn validate_cql(raw: &str) -> laravel::Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        invalid!(jql => "Filter query (JQL) is required.");
+        invalid!(cql => "Filter query (CQL) is required.");
     }
-    if let Err(err) = jql::parse_jql(trimmed) {
-        invalid!(jql => format!("Invalid JQL query: {err}"));
+    if let Err(err) = cql::parse_cql(trimmed) {
+        invalid!(cql => format!("Invalid CQL query: {err}"));
     }
     Ok(trimmed.to_owned())
 }
@@ -54,7 +54,7 @@ pub async fn store(
     if name.is_empty() {
         invalid!(name => "Filter name is required.");
     }
-    let jql_str = validate_jql(&form.jql)?;
+    let cql_str = validate_cql(&form.cql)?;
     let description = form.description.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
     let board = ensure_project_default_board(&project).await?;
@@ -70,7 +70,7 @@ pub async fn store(
         name,
         description,
         filter_spec: json!({}),
-        jql: Some(jql_str.as_str()),
+        cql: Some(cql_str.as_str()),
         position: next_pos,
     })
     .await?;
@@ -121,10 +121,10 @@ pub async fn update(
         let cleaned = desc.as_deref().map(str::trim).filter(|s| !s.is_empty());
         update!(filter { description: cleaned }).await?;
     }
-    if let Sometimes::Present(raw_jql) = &form.jql {
-        let jql_str = validate_jql(raw_jql)?;
+    if let Sometimes::Present(raw_cql) = &form.cql {
+        let cql_str = validate_cql(raw_cql)?;
         update!(filter {
-            jql: Some(jql_str.as_str()),
+            cql: Some(cql_str.as_str()),
             filter_spec: json!({}),
         })
         .await?;

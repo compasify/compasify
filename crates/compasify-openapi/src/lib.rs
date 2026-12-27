@@ -340,15 +340,15 @@ fn core_and_issue_paths() -> Value {
         },
         "/issues/search": {
             "get": {
-                "summary": "Search issues with JQL",
+                "summary": "Search issues with CQL",
                 "description": "Agent searches reject description, text and all custom fields (422); use summary for visible text. Agent user operands accept positive IDs, currentUser() and EMPTY only. Project restrictions apply before counting and pagination.",
                 "tags": ["Issues"],
                 "parameters": [
-                    { "name": "jql", "in": "query", "schema": { "type": "string" } },
+                    { "name": "cql", "in": "query", "schema": { "type": "string" } },
                     { "name": "page", "in": "query", "schema": { "type": "integer" } },
                     { "name": "per_page", "in": "query", "schema": { "type": "integer" } }
                 ],
-                "responses": { "200": { "description": "Paginated JQL search results" } }
+                "responses": { "200": { "description": "Paginated CQL search results" } }
             }
         },
         "/issues": {
@@ -2157,7 +2157,7 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
         "info": {
             "title": "Compasify REST API v1",
             "version": "1.1.0",
-            "description": "Multi-tenant project management, JQL search, agile boards, native docs, goals/OKRs, intake forms, calendar, portfolio planning & scheduling, automation, and webhook REST API for Compasify."
+            "description": "Multi-tenant project management, CQL search, agile boards, native docs, goals/OKRs, intake forms, calendar, portfolio planning & scheduling, automation, and webhook REST API for Compasify."
         },
         "servers": [
             { "url": format!("{base}/api/v1"), "description": "Compasify API v1" }

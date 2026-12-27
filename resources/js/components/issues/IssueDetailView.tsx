@@ -1023,7 +1023,7 @@ export function IssueDetailView({
     const canMove = permissions.canEdit && otherProjects.length > 0;
     const hasLifecycleActions = canAddParent || canClone || canMove || permissions.canEdit || permissions.canDelete;
     const exportHref = (format: 'excel_csv' | 'csv' | 'json') =>
-        `/issues/export?${new URLSearchParams({ jql: `key = "${issue.key}"`, format }).toString()}`;
+        `/issues/export?${new URLSearchParams({ cql: `key = "${issue.key}"`, format }).toString()}`;
 
     const shortcutHandlersRef = useRef<{ handle: (key: string) => boolean }>({
         handle: () => false,
@@ -2155,12 +2155,12 @@ export function IssueDetailView({
                                                         <DropdownMenuItem
                                                             data-testid="child-issues-bulk-change-item"
                                                             onSelect={() => {
-                                                                const childJql = isEpic
+                                                                const childCql = isEpic
                                                                     ? `epic = ${issue.key}`
                                                                     : `parent = ${issue.key}`;
                                                                 if (isOverlay) onClose?.();
                                                                 router.visit(
-                                                                    `/issues?jql=${encodeURIComponent(childJql)}&bulk=1`,
+                                                                    `/issues?cql=${encodeURIComponent(childCql)}&bulk=1`,
                                                                 );
                                                             }}
                                                         >
@@ -2169,12 +2169,12 @@ export function IssueDetailView({
                                                         <DropdownMenuItem
                                                             data-testid="child-issues-view-search-item"
                                                             onSelect={() => {
-                                                                const childJql = isEpic
+                                                                const childCql = isEpic
                                                                     ? `epic = ${issue.key}`
                                                                     : `parent = ${issue.key}`;
                                                                 if (isOverlay) onClose?.();
                                                                 router.visit(
-                                                                    `/issues?jql=${encodeURIComponent(childJql)}`,
+                                                                    `/issues?cql=${encodeURIComponent(childCql)}`,
                                                                 );
                                                             }}
                                                         >

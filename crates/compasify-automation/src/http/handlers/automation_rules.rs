@@ -978,7 +978,7 @@ pub struct ManualTriggerInput {
 }
 
 /// Lists enabled manual-button automation rules applicable to a project (and optionally
-/// filtered by `issue_id` via each rule's `jql_condition`).
+/// filtered by `issue_id` via each rule's `cql_condition`).
 pub async fn manual_buttons(
     Authenticated(user): Authenticated<User>,
     project: Project,
@@ -1023,19 +1023,19 @@ pub async fn manual_buttons(
         {
             continue;
         }
-        if let (Some(iid), Some(jql_cond)) = (
+        if let (Some(iid), Some(cql_cond)) = (
             issue_id_filter,
             rule.trigger_config
-                .get("jql_condition")
+                .get("cql_condition")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty()),
         ) {
-            let scoped_jql = format!("id = {iid} AND ({jql_cond})");
-            let matched = crate::services::jql_executor::JqlExecutor::search_paginated(
+            let scoped_cql = format!("id = {iid} AND ({cql_cond})");
+            let matched = crate::services::cql_executor::CqlExecutor::search_paginated(
                 &user,
                 project.organization_id,
-                &scoped_jql,
+                &scoped_cql,
                 1,
                 1,
             )

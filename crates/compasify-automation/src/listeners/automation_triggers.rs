@@ -725,7 +725,7 @@ pub fn valid_trigger_config(trigger_type: &str, config: &Value) -> bool {
     const MAX_TEXT_BYTES: usize = 16 * 1024;
     const MAX_WATCHED_FIELDS: usize = 64;
     const MAX_FIELD_BYTES: usize = 128;
-    const MAX_JQL_BYTES: usize = 4096;
+    const MAX_CQL_BYTES: usize = 4096;
     const CURSOR: &str = "round_robin_cursor";
 
     let cursor = config.get(CURSOR);
@@ -769,8 +769,8 @@ pub fn valid_trigger_config(trigger_type: &str, config: &Value) -> bool {
                 .get("cron")
                 .is_none_or(|value| value.as_str().is_some_and(|cron| cron.len() <= 128))
                 && config
-                    .get("jql")
-                    .is_none_or(|value| value.as_str().is_some_and(|jql| jql.len() <= MAX_JQL_BYTES))
+                    .get("cql")
+                    .is_none_or(|value| value.as_str().is_some_and(|cql| cql.len() <= MAX_CQL_BYTES))
         }
         "issue_created" | "comment_added" | "sprint_started" | "sprint_completed" | "incoming_webhook" => true,
         "manual_button" => {
@@ -782,8 +782,8 @@ pub fn valid_trigger_config(trigger_type: &str, config: &Value) -> bool {
                 .get("placement")
                 .is_none_or(|value| matches!(value.as_str(), Some("issue_card" | "board" | "both")))
                 && config
-                    .get("jql_condition")
-                    .is_none_or(|value| value.as_str().is_some_and(|j| j.len() <= MAX_JQL_BYTES))
+                    .get("cql_condition")
+                    .is_none_or(|value| value.as_str().is_some_and(|j| j.len() <= MAX_CQL_BYTES))
         }
         "page.created"
         | "page.updated"

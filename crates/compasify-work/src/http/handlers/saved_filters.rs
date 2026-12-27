@@ -14,7 +14,7 @@ use crate::models::{
     FilterFavorite, FilterShareScope, FilterSubscription, Group, OrganizationMember, Project, SavedFilter,
     SavedFilterPolicy, SavedFilterShareEntry, Team, User, UserSummary,
 };
-use crate::services::jql_executor::{JqlExecError, JqlExecutor};
+use crate::services::cql_executor::{CqlExecError, CqlExecutor};
 use crate::services::permissions::PermissionService;
 
 #[laravel::input]
@@ -46,7 +46,7 @@ pub struct SavedFilterDto {
     pub owner_name: String,
     pub name: String,
     pub description: Option<String>,
-    pub jql: String,
+    pub cql: String,
     pub columns: Value,
     pub share_scope: FilterShareScope,
     pub share_target_id: Option<u64>,
@@ -68,7 +68,7 @@ pub struct StoreSavedFilterInput {
     #[validate(max_length(500))]
     pub description: Option<String>,
     #[validate(required)]
-    pub jql: String,
+    pub cql: String,
     #[serde(default = "default_columns")]
     pub columns: Value,
     #[serde(default)]
@@ -97,7 +97,7 @@ pub struct UpdateSavedFilterInput {
     pub name: Sometimes<String>,
     #[validate(max_length(500))]
     pub description: Sometimes<Option<String>>,
-    pub jql: Sometimes<String>,
+    pub cql: Sometimes<String>,
     pub columns: Sometimes<Value>,
     pub share_scope: Sometimes<FilterShareScope>,
     pub share_target_id: Sometimes<Option<u64>>,
@@ -161,7 +161,7 @@ async fn load_visible_filter_dtos(
                 owner_name: f.owner.name.clone(),
                 name: f.name,
                 description: f.description,
-                jql: f.jql,
+                cql: f.cql,
                 columns: f.columns,
                 share_scope: f.share_scope,
                 share_target_id: f.share_target_id,
@@ -370,7 +370,7 @@ pub async fn store(
     let org = ensure_user_has_organization(&mut user).await?;
     let (form, request) = input.into_parts();
 
-    validate_jql(&user, org.id, &form.jql).await?;
+    validate_cql(&user, org.id, &form.cql).await?;
     let validated_target_id = validate_filter_share_target(org.id, form.share_scope, form.share_target_id).await?;
     let validated_shares = validate_share_entries(org.id, &form.shares).await?;
 
@@ -380,7 +380,7 @@ pub async fn store(
             owner_id: user.id,
             name: form.name.trim(),
             description: form.description.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-            jql: form.jql.trim(),
+            cql: form.cql.trim(),
             columns: form.columns,
             share_scope: form.share_scope,
             share_target_id: validated_target_id,
@@ -409,8 +409,8 @@ pub async fn update(
     user.authorize(SavedFilterPolicy::update, &filter).await?;
     let (form, request) = input.into_parts();
 
-    if let Sometimes::Present(ref jql) = form.jql {
-        validate_jql(&user, filter.organization_id, jql).await?;
+    if let Sometimes::Present(ref cql) = form.cql {
+        validate_cql(&user, filter.organization_id, cql).await?;
     }
     let changes_sharing = form.share_scope.present().is_some()
         || form.share_target_id.present().is_some()
@@ -451,9 +451,9 @@ pub async fn update(
             Sometimes::Present(name) => name.trim().to_owned(),
             Sometimes::Missing => filter.name.clone(),
         };
-        let jql = match form.jql {
-            Sometimes::Present(jql) => jql.trim().to_owned(),
-            Sometimes::Missing => filter.jql.clone(),
+        let cql = match form.cql {
+            Sometimes::Present(cql) => cql.trim().to_owned(),
+            Sometimes::Missing => filter.cql.clone(),
         };
         let description = match form.description {
             Sometimes::Present(description) => description
@@ -467,7 +467,7 @@ pub async fn update(
         };
         update!(filter {
             name: name.as_str(),
-            jql: jql.as_str(),
+            cql: cql.as_str(),
             description: description.as_deref(),
             columns: columns,
             share_scope: scope,
@@ -489,11 +489,11 @@ pub async fn update(
     Ok(Redirect::back().into_response())
 }
 
-pub async fn validate_jql(user: &User, org_id: u64, jql: &str) -> laravel::Result<()> {
-    match JqlExecutor::validate_jql(user, org_id, jql).await {
+pub async fn validate_cql(user: &User, org_id: u64, cql: &str) -> laravel::Result<()> {
+    match CqlExecutor::validate_cql(user, org_id, cql).await {
         Ok(()) => Ok(()),
-        Err(JqlExecError::Jql(err)) => invalid!(jql => err.to_string()),
-        Err(JqlExecError::Framework(err)) => Err(err),
+        Err(CqlExecError::Cql(err)) => invalid!(cql => err.to_string()),
+        Err(CqlExecError::Framework(err)) => Err(err),
     }
 }
 

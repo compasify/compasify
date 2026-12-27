@@ -317,7 +317,7 @@ pub fn routes(route: &mut Router) {
 
         route.get("/search/quick", quick_search::index);
 
-        // M3: Issue Navigator, JQL, Saved Filters, Bulk Ops, Dashboards, Custom Fields, Screens & Security
+        // M3: Issue Navigator, CQL, Saved Filters, Bulk Ops, Dashboards, Custom Fields, Screens & Security
         route.middleware(block_guest_workspace_routes).group(|route| {
             compasify_work::http::routes::search_and_governance(route);
 
@@ -422,7 +422,7 @@ pub fn routes(route: &mut Router) {
 
         compasify_docs::http::routes::pages(route);
         compasify_docs::http::routes::authenticated(route);
-        route.get("/docs/macros/jql-issues", page_issue_links::jql_issues);
+        route.get("/docs/macros/cql-issues", page_issue_links::cql_issues);
         route.get("/docs/macros/saved-filters", page_issue_links::saved_filters);
         route.middleware(block_guest_workspace_routes).group(|route| {
             compasify_docs::http::routes::workspace_pages(route);

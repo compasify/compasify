@@ -7,14 +7,14 @@ use app::models::{
     Priority, Project, ProjectRole, ProjectRoleAssignment, SecurityMemberType, Sprint, SprintState, Status,
     StatusCategory, SubjectType, User,
 };
-use app::services::jql_executor::JqlExecutor;
+use app::services::cql_executor::CqlExecutor;
 use laravel::db::{self, AssertSqlSafe, Value as DbValue};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::json;
 
 #[laravel::test(app = app::testing::create)]
-async fn jql_search_10k_issues_under_50ms_and_security_isolated(app: Application) -> laravel::Result<()> {
+async fn cql_search_10k_issues_under_50ms_and_security_isolated(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     let dev = User::factory().create().await?;
     let org = create_organization_with_defaults(&owner, "Perf Org", Some("perf-org")).await?;
@@ -267,15 +267,15 @@ async fn jql_search_10k_issues_under_50ms_and_security_isolated(app: Application
     ];
 
     // Warmup once
-    let _ = JqlExecutor::search_paginated(&dev, org.id, queries[0].1, 1, 25)
+    let _ = CqlExecutor::search_paginated(&dev, org.id, queries[0].1, 1, 25)
         .await
         .expect("warmup query succeeds");
 
-    for (label, jql) in &queries {
+    for (label, cql) in &queries {
         // Warmup buffer/plan cache for this query shape
-        let _ = JqlExecutor::search_paginated(&dev, org.id, jql, 1, 25)
+        let _ = CqlExecutor::search_paginated(&dev, org.id, cql, 1, 25)
             .await
-            .unwrap_or_else(|e| panic!("JQL `{label}` warmup failed: {e:?}"));
+            .unwrap_or_else(|e| panic!("CQL `{label}` warmup failed: {e:?}"));
 
         // A shared database and host add random delays, so the fastest of a few runs
         // is compared with the limit. A query that is really slow fails every run.
@@ -283,9 +283,9 @@ async fn jql_search_10k_issues_under_50ms_and_security_isolated(app: Application
         let mut page = None;
         for _ in 0..5 {
             let start = Instant::now();
-            let result = JqlExecutor::search_paginated(&dev, org.id, jql, 1, 25)
+            let result = CqlExecutor::search_paginated(&dev, org.id, cql, 1, 25)
                 .await
-                .unwrap_or_else(|e| panic!("JQL `{label}` failed: {e:?}"));
+                .unwrap_or_else(|e| panic!("CQL `{label}` failed: {e:?}"));
             samples.push(start.elapsed().as_secs_f64() * 1000.0);
             page = Some(result);
         }
@@ -298,21 +298,21 @@ async fn jql_search_10k_issues_under_50ms_and_security_isolated(app: Application
         );
         assert!(
             elapsed_ms < 50.0,
-            "JQL `{label}` (`{jql}`) took {elapsed_ms:.2} ms at best, runs {samples:.1?} (limit: 50.0 ms)"
+            "CQL `{label}` (`{cql}`) took {elapsed_ms:.2} ms at best, runs {samples:.1?} (limit: 50.0 ms)"
         );
         assert!(
             !page.items().is_empty(),
-            "JQL `{label}` (`{jql}`) expected non-empty matches"
+            "CQL `{label}` (`{cql}`) expected non-empty matches"
         );
     }
 
     // IssueSecurity isolation: dev must NEVER see secret_issue, owner MUST see it
-    let dev_secret = JqlExecutor::search_paginated(&dev, org.id, "key = PERF-10001", 1, 10)
+    let dev_secret = CqlExecutor::search_paginated(&dev, org.id, "key = PERF-10001", 1, 10)
         .await
         .unwrap();
     assert_eq!(dev_secret.total(), 0);
 
-    let owner_secret = JqlExecutor::search_paginated(&owner, org.id, "key = PERF-10001", 1, 10)
+    let owner_secret = CqlExecutor::search_paginated(&owner, org.id, "key = PERF-10001", 1, 10)
         .await
         .unwrap();
     assert_eq!(owner_secret.total(), 1);
@@ -328,7 +328,7 @@ async fn jql_search_10k_issues_under_50ms_and_security_isolated(app: Application
         &format!("cf[{}] = \"x' UNION SELECT * FROM users --\"", cf.id),
     ];
     for sqli in sqli_queries {
-        let res = JqlExecutor::search_paginated(&dev, org.id, sqli, 1, 10).await;
+        let res = CqlExecutor::search_paginated(&dev, org.id, sqli, 1, 10).await;
         assert!(res.is_ok(), "parameterized query should not crash for `{sqli}`");
         assert_eq!(res.unwrap().total(), 0);
     }
@@ -336,7 +336,7 @@ async fn jql_search_10k_issues_under_50ms_and_security_isolated(app: Application
 
     // Autocomplete & validation API
     let ac_ok = app
-        .get("/jql/autocomplete?q=project%20%3D%20&cursor=10&validate=1&include_schema=1")
+        .get("/cql/autocomplete?q=project%20%3D%20&cursor=10&validate=1&include_schema=1")
         .acting_as(&dev)
         .await;
     ac_ok.assert_ok();
@@ -345,7 +345,7 @@ async fn jql_search_10k_issues_under_50ms_and_security_isolated(app: Application
     assert!(ac_body["schema"]["projects"].as_array().is_some_and(|a| !a.is_empty()));
 
     let ac_invalid = app
-        .get("/jql/autocomplete?q=project%20%3D%3D%20PERF&validate=1")
+        .get("/cql/autocomplete?q=project%20%3D%3D%20PERF&validate=1")
         .acting_as(&dev)
         .await;
     ac_invalid.assert_ok();
@@ -355,12 +355,12 @@ async fn jql_search_10k_issues_under_50ms_and_security_isolated(app: Application
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn repair_iter1_jql_cf_date_bounds_was_empty_and_depth(app: Application) -> laravel::Result<()> {
+async fn repair_iter1_cql_cf_date_bounds_was_empty_and_depth(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
-    let org = create_organization_with_defaults(&owner, "JQL Repair Org", Some("jql-rep-org")).await?;
+    let org = create_organization_with_defaults(&owner, "CQL Repair Org", Some("cql-rep-org")).await?;
     app.post("/projects")
         .acting_as(&owner)
-        .json(json!({ "key": "JR", "name": "JQL Repair", "template": "scrum" }))
+        .json(json!({ "key": "JR", "name": "CQL Repair", "template": "scrum" }))
         .await
         .assert_redirect();
     let proj = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("JR"))
@@ -421,14 +421,14 @@ async fn repair_iter1_jql_cf_date_bounds_was_empty_and_depth(app: Application) -
     .await?;
 
     // cf[id] <= "2026-12-10" MUST match 2026-12-10T15:00:00Z
-    let dt_res = JqlExecutor::search_paginated(&owner, org.id, &format!("cf[{}] <= \"2026-12-10\"", cf_dt.id), 1, 10)
+    let dt_res = CqlExecutor::search_paginated(&owner, org.id, &format!("cf[{}] <= \"2026-12-10\"", cf_dt.id), 1, 10)
         .await
         .expect("cf date day-bounds query succeeds");
     assert_eq!(dt_res.total(), 1);
     assert_eq!(dt_res.items()[0].id, iss.id);
 
     // status WAS EMPTY MUST NOT match newly created baseline rows with action='created' & old_value=NULL
-    let was_empty = JqlExecutor::search_paginated(&owner, org.id, "status WAS EMPTY", 1, 10)
+    let was_empty = CqlExecutor::search_paginated(&owner, org.id, "status WAS EMPTY", 1, 10)
         .await
         .expect("was empty query succeeds");
     assert_eq!(was_empty.total(), 0);
@@ -440,7 +440,7 @@ async fn repair_iter1_jql_cf_date_bounds_was_empty_and_depth(app: Application) -
         todo_status.name,
         ")".repeat(140)
     );
-    let deep_res = JqlExecutor::search_paginated(&owner, org.id, &deep, 1, 10).await;
+    let deep_res = CqlExecutor::search_paginated(&owner, org.id, &deep, 1, 10).await;
     assert!(deep_res.is_err());
 
     Ok(())
@@ -498,28 +498,28 @@ async fn repair_iter2_issues_navigator_hydrates_labels_without_array_literal_err
         .insert()
         .await?;
 
-    // HTML / Inertia GET /issues and GET /issues?jql=... must succeed and hydrate label props
+    // HTML / Inertia GET /issues and GET /issues?cql=... must succeed and hydrate label props
     let html_all = app.get("/issues").acting_as(&owner).await;
     html_all.assert_ok();
     assert!(html_all.text().contains("LBL-1"));
     assert!(html_all.text().contains("backend"));
 
-    let html_jql = app
-        .get("/issues?jql=labels%20%3D%20%22backend%22")
+    let html_cql = app
+        .get("/issues?cql=labels%20%3D%20%22backend%22")
         .acting_as(&owner)
         .await;
-    html_jql.assert_ok();
-    assert!(html_jql.text().contains("LBL-1"));
-    assert!(html_jql.text().contains("backend"));
+    html_cql.assert_ok();
+    assert!(html_cql.text().contains("LBL-1"));
+    assert!(html_cql.text().contains("backend"));
 
     // JSON navigator response also verifies hydrated labels array
-    let json_jql = app
-        .get("/issues?jql=labels%20%3D%20%22backend%22")
+    let json_cql = app
+        .get("/issues?cql=labels%20%3D%20%22backend%22")
         .acting_as(&owner)
         .header("Accept", "application/json")
         .await;
-    json_jql.assert_ok();
-    let body = json_jql.json();
+    json_cql.assert_ok();
+    let body = json_cql.json();
     assert_eq!(body["results"]["total"], 1);
     assert_eq!(body["results"]["data"][0]["key"], "LBL-1");
     assert_eq!(body["results"]["data"][0]["labels"][0]["name"], "backend");

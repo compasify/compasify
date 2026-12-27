@@ -410,7 +410,7 @@ export function ProjectTabs({
         ? resolvePinnedView(url, currentView, pinnedViews)
         : {};
     const [pinDialog, setPinDialog] = useState<{ kind: PinnedViewKind; id?: string }>();
-    const pinBlocked = Boolean(pinDialog?.kind === 'board' && !pinDialog.id && boardFilters?.hasUnappliedJql);
+    const pinBlocked = Boolean(pinDialog?.kind === 'board' && !pinDialog.id && boardFilters?.hasUnappliedCql);
     const [pinName, setPinName] = useState('');
     const [savingPins, setSavingPins] = useState(false);
     const activeList =
@@ -462,8 +462,8 @@ export function ProjectTabs({
             initialSharedFilters(`?${tabQuery}`, settings.filters ?? preferences.filters) ??
             sharedFilters(EMPTY_FILTERS);
         if (kind === 'board' && boardFilters) {
-            const { filters, quickFilterIds, jql, search } = boardFilters;
-            settings.boardFilters = { filters, quickFilterIds, jql, search };
+            const { filters, quickFilterIds, cql, search } = boardFilters;
+            settings.boardFilters = { filters, quickFilterIds, cql, search };
         }
         if (!activePin && kind === 'timeline') settings.scale ??= preferences.scale;
         if (!activePin && kind === 'board') settings.boardVersion ??= preferences.boardVersion;
@@ -1338,7 +1338,7 @@ export function ProjectTabs({
                             />
                             {pinBlocked && (
                                 <p role="status" className="text-sm text-[var(--text-muted)]">
-                                    {t('projectUi.applyJqlBeforePin')}
+                                    {t('projectUi.applyCqlBeforePin')}
                                 </p>
                             )}
                             {!pinDialog?.id && savingPreferences && !savingPins && (

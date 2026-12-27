@@ -11,7 +11,7 @@ use crate::models::{
     FilterSubscription, Group, GroupMember, OrganizationMember, SavedFilter, SavedFilterPolicy, SubscriptionFrequency,
     SubscriptionRecipientType, User,
 };
-use crate::services::jql_executor::JqlExecutor;
+use crate::services::cql_executor::CqlExecutor;
 
 #[derive(Queueable)]
 pub struct SendFilterSubscription {
@@ -48,7 +48,7 @@ impl SendFilterSubscription {
             if !recipient.can(SavedFilterPolicy::view, &filter).await? {
                 continue;
             }
-            let page = match JqlExecutor::search_paginated(&recipient, filter.organization_id, &filter.jql, 1, 25).await
+            let page = match CqlExecutor::search_paginated(&recipient, filter.organization_id, &filter.cql, 1, 25).await
             {
                 Ok(p) => p,
                 Err(_) => continue,
@@ -86,7 +86,7 @@ impl SendFilterSubscription {
                     },
                     is_vietnamese,
                     filter_name: filter.name.clone(),
-                    jql: filter.jql.clone(),
+                    cql: filter.cql.clone(),
                     total_count,
                     filter_url: filter_url.clone(),
                     issues,

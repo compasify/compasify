@@ -84,7 +84,7 @@ Bảng màu **Compasify** kế thừa ngôn ngữ xanh dương chuyên nghiệp,
 ## 3. Hệ Thống Kiểu Chữ (Typography)
 
 - **Giao diện & Wordmark**: `Inter` (`400`, `500`, `600`, `700`) — Wordmark **Compasify** dùng `Inter Bold (700)`, `letter-spacing: -0.03em`.
-- **Mã công việc, JQL & Code**: `JetBrains Mono` (`400`, `500`) — dùng cho issue keys (`ENG-42`), phím tắt (`⌘K`), và khối mã nguồn.
+- **Mã công việc, CQL & Code**: `JetBrains Mono` (`400`, `500`) — dùng cho issue keys (`ENG-42`), phím tắt (`⌘K`), và khối mã nguồn.
 
 ---
 

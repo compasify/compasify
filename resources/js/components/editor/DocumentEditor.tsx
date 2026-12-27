@@ -96,7 +96,7 @@ import { useKeyboardInset } from './useKeyboardInset';
 import { EditorInsertMenu } from './EditorInsertMenu';
 import { InlineDatabaseNode } from './extensions/InlineDatabaseNode';
 import { IssueEmbedNode } from './extensions/IssueEmbedNode';
-import { JqlIssuesBlockNode } from './extensions/JqlIssuesBlockNode';
+import { CqlIssuesBlockNode } from './extensions/CqlIssuesBlockNode';
 import { LayoutColumnNode, LayoutColumnsNode } from './extensions/LayoutColumnsNode';
 import { MarkdownClipboardPlugin } from './extensions/MarkdownClipboardPlugin';
 import { MarkdownInputRules } from './extensions/MarkdownInputRules';
@@ -825,7 +825,7 @@ export function DocumentEditor({
                 isSuggesting: () => editorModeRef.current === 'suggesting',
                 getActor: () => actorRef.current,
             }),
-            JqlIssuesBlockNode,
+            CqlIssuesBlockNode,
             InlineDatabaseNode,
             SyncedBlockNode,
             OpenApiBlockNode,

@@ -5,7 +5,7 @@ pub mod lexer;
 pub mod parser;
 
 pub use ast::{
-    ComparisonOp, Expr, FieldRef, HistoryPredicate, JqlError, JqlQuery, Literal, OrderClause, OrderDirection, Span,
+    ComparisonOp, CqlError, CqlQuery, Expr, FieldRef, HistoryPredicate, Literal, OrderClause, OrderDirection, Span,
     Value, WasTarget,
 };
 pub use autocomplete::{
@@ -13,8 +13,8 @@ pub use autocomplete::{
     standard_fields, suggest,
 };
 pub use compiler::{
-    CompiledJql, CustomFieldMeta, CustomFieldType, JqlContext, JqlParam, compile, compile_jql, compile_jql_with_offset,
+    CompiledCql, CqlContext, CqlParam, CustomFieldMeta, CustomFieldType, compile, compile_cql, compile_cql_with_offset,
     compile_with_offset,
 };
 pub use lexer::{Keyword, Token, TokenKind, tokenize};
-pub use parser::parse_jql;
+pub use parser::parse_cql;

@@ -238,7 +238,7 @@ async fn quick_filter_edits_preserve_existing_ids_and_require_a_current_snapshot
             "settings": {
                 "pinnedViews": [{"id": pin, "kind": "board", "name": "Pinned board"}],
                 "viewSettings": {(pin): {"boardFilters": {
-                    "quickFilterIds": [keep], "jql": "", "search": "",
+                    "quickFilterIds": [keep], "cql": "", "search": "",
                     "filters": {
                         "text": "", "assigneeIds": [], "epicIds": [], "statusIds": [], "typeIds": [],
                         "labelIds": [], "priorityIds": [], "teamIds": [], "parentIds": [],
@@ -250,8 +250,8 @@ async fn quick_filter_edits_preserve_existing_ids_and_require_a_current_snapshot
         .await
         .assert_ok();
     let replacement = json!([
-        { "name": "New filter", "jql": "priority = High" },
-        { "id": keep, "name": "Renamed pinned filter", "filter_spec": { "text": "Card on the board" }, "jql": null }
+        { "name": "New filter", "cql": "priority = High" },
+        { "id": keep, "name": "Renamed pinned filter", "filter_spec": { "text": "Card on the board" }, "cql": null }
     ]);
     app.patch(&url)
         .acting_as(&f.owner)
@@ -263,7 +263,7 @@ async fn quick_filter_edits_preserve_existing_ids_and_require_a_current_snapshot
     let kept = BoardQuickFilter::find_or_fail(keep).await?;
     assert_eq!((kept.name.as_str(), kept.position), ("Renamed pinned filter", 1));
     assert_eq!(kept.filter_spec["text"], "Card on the board");
-    assert!(kept.jql.is_none());
+    assert!(kept.cql.is_none());
     let pinned = app
         .get(format!("/projects/{}/board?pinned={pin}", f.project.id))
         .acting_as(&f.dev)
@@ -353,25 +353,25 @@ async fn quick_filter_rename_preserves_omitted_rules_and_new_filters_default_to_
 }
 
 #[laravel::test]
-async fn changing_quick_filter_presets_only_clears_custom_jql_when_requested(app: Application) -> laravel::Result<()> {
+async fn changing_quick_filter_presets_only_clears_custom_cql_when_requested(app: Application) -> laravel::Result<()> {
     let f = fixture(&app, "COLJ").await?;
     let url = format!("/projects/{}/board/settings", f.project.id);
-    let jql = "summary ~ \"Card\"";
+    let cql = "summary ~ \"Card\"";
     let filter = create!(BoardQuickFilter {
         board_id: f.board.id,
-        name: "Custom JQL",
+        name: "Custom CQL",
         filter_spec: json!({"preset": "only_my_issues"}),
-        jql: Some(jql),
+        cql: Some(cql),
     })
     .await?;
-    for (edit, expected_jql) in [
-        (json!({ "preset": "recently_updated" }), Some(jql)),
-        (json!({ "preset": "blocked", "jql": jql }), Some(jql)),
-        (json!({ "preset": "only_my_issues", "jql": null }), None),
+    for (edit, expected_cql) in [
+        (json!({ "preset": "recently_updated" }), Some(cql)),
+        (json!({ "preset": "blocked", "cql": cql }), Some(cql)),
+        (json!({ "preset": "only_my_issues", "cql": null }), None),
     ] {
-        let mut row = json!({ "id": filter.id, "name": "Custom JQL", "filter_spec": {"preset": edit["preset"]} });
-        if let Some(jql) = edit.get("jql") {
-            row["jql"] = jql.clone();
+        let mut row = json!({ "id": filter.id, "name": "Custom CQL", "filter_spec": {"preset": edit["preset"]} });
+        if let Some(cql) = edit.get("cql") {
+            row["cql"] = cql.clone();
         }
         let snapshot = app.get(&url).acting_as(&f.owner).await.assert_inertia();
         app.patch(&url)
@@ -384,7 +384,7 @@ async fn changing_quick_filter_presets_only_clears_custom_jql_when_requested(app
             .assert_ok();
         let current = BoardQuickFilter::find_or_fail(filter.id).await?;
         assert_eq!(current.filter_spec["preset"], edit["preset"]);
-        assert_eq!(current.jql.as_deref(), expected_jql);
+        assert_eq!(current.cql.as_deref(), expected_cql);
     }
     Ok(())
 }

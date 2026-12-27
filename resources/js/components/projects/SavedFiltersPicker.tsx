@@ -19,11 +19,11 @@ interface SavedFiltersListResponse {
 }
 
 interface SavedFiltersPickerProps {
-    currentJql?: string;
-    onApplyJql?: (jql: string) => void;
+    currentCql?: string;
+    onApplyCql?: (cql: string) => void;
 }
 
-export function SavedFiltersPicker({ currentJql, onApplyJql }: SavedFiltersPickerProps) {
+export function SavedFiltersPicker({ currentCql, onApplyCql }: SavedFiltersPickerProps) {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     const [loading, setLoading] = useState(false);
@@ -60,7 +60,7 @@ export function SavedFiltersPicker({ currentJql, onApplyJql }: SavedFiltersPicke
         const needle = search.trim().toLowerCase();
         return data.filters.filter((f) => {
             if (tab === 'favorites' && !f.is_favorite) return false;
-            if (needle && !f.name.toLowerCase().includes(needle) && !f.jql.toLowerCase().includes(needle)) {
+            if (needle && !f.name.toLowerCase().includes(needle) && !f.cql.toLowerCase().includes(needle)) {
                 return false;
             }
             return true;
@@ -84,13 +84,13 @@ export function SavedFiltersPicker({ currentJql, onApplyJql }: SavedFiltersPicke
     };
 
     const handleSaveQuickFilter = async () => {
-        if (!name.trim() || !currentJql?.trim() || saving) return;
+        if (!name.trim() || !currentCql?.trim() || saving) return;
         setSaving(true);
         setError('');
         try {
             const payload = {
                 name: name.trim(),
-                jql: currentJql.trim(),
+                cql: currentCql.trim(),
                 share_scope: shareScope,
                 share_target_id:
                     shareScope === 'private' || shareScope === 'organization' || !shareTargetId
@@ -163,7 +163,7 @@ export function SavedFiltersPicker({ currentJql, onApplyJql }: SavedFiltersPicke
                             <span>{t('search.filters.favorites')}</span>
                         </button>
                     </div>
-                    {currentJql && (
+                    {currentCql && (
                         <Button
                             type="button"
                             size="sm"
@@ -177,7 +177,7 @@ export function SavedFiltersPicker({ currentJql, onApplyJql }: SavedFiltersPicke
                     )}
                 </div>
 
-                {creating && currentJql && (
+                {creating && currentCql && (
                     <div className="space-y-2 border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 p-3 text-xs">
                         <Input
                             value={name}
@@ -302,15 +302,15 @@ export function SavedFiltersPicker({ currentJql, onApplyJql }: SavedFiltersPicke
                                     >
                                         <Star className="h-3.5 w-3.5" fill={f.is_favorite ? 'currentColor' : 'none'} />
                                     </button>
-                                    {onApplyJql ? (
+                                    {onApplyCql ? (
                                         <button
                                             type="button"
                                             onClick={() => {
-                                                onApplyJql(f.jql);
+                                                onApplyCql(f.cql);
                                                 setOpen(false);
                                             }}
                                             className="min-w-0 flex-1 truncate text-left font-medium text-[var(--text-primary)] cursor-pointer"
-                                            title={f.jql}
+                                            title={f.cql}
                                         >
                                             {f.name}
                                         </button>
@@ -319,7 +319,7 @@ export function SavedFiltersPicker({ currentJql, onApplyJql }: SavedFiltersPicke
                                             href={`/issues?filter=${f.id}`}
                                             onClick={() => setOpen(false)}
                                             className="min-w-0 flex-1 truncate font-medium text-[var(--text-primary)] hover:underline"
-                                            title={f.jql}
+                                            title={f.cql}
                                         >
                                             {f.name}
                                         </Link>

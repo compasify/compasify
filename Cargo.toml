@@ -1,7 +1,7 @@
 [workspace]
 members = [
     ".",
-    "crates/jql",
+    "crates/cql",
     "crates/app-runtime-wasm",
     "crates/compasify-app-sdk",
     "crates/native-apps",
@@ -91,7 +91,7 @@ csv = "1"
 hex = "0.4"
 hmac = "0.13"
 integration-sdk = { path = "crates/integration-sdk" }
-jql = { path = "crates/jql" }
+cql = { path = "crates/cql" }
 laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
 mimalloc = "0.1"
 rand = "0.10"

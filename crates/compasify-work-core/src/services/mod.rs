@@ -1,10 +1,10 @@
 pub mod agile_reports;
 pub mod board_filters;
+pub mod cql_executor;
 pub mod custom_fields;
 pub mod field_rules;
 pub mod formula_engine;
 pub mod issue_security;
-pub mod jql_executor;
 pub mod project_hierarchy;
 pub mod quick_actions;
 pub mod work_analysis;

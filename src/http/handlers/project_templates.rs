@@ -329,7 +329,7 @@ async fn extract_blueprint_from_project(
                 .into_iter()
                 .map(|q| BlueprintBoardQuickFilter {
                     name: q.name,
-                    jql: q.jql,
+                    cql: q.cql,
                     filter_spec: q.filter_spec,
                 })
                 .collect(),

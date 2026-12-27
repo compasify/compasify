@@ -561,7 +561,7 @@ async fn openapi_spec_docs_and_rest_api_v1_end_to_end(app: Application) -> larav
         .await
         .assert_ok();
 
-    // Create issue via API v1, search via JQL, update, transition, comment, worklog
+    // Create issue via API v1, search via CQL, update, transition, comment, worklog
     let created_issue: serde_json::Value = app
         .post("/api/v1/issues")
         .header("Authorization", &owner_auth)
@@ -576,7 +576,7 @@ async fn openapi_spec_docs_and_rest_api_v1_end_to_end(app: Application) -> larav
     let issue_key = created_issue["key"].as_str().unwrap().to_owned();
 
     let search_res: serde_json::Value = app
-        .get("/api/v1/issues/search?jql=project%20%3D%20API")
+        .get("/api/v1/issues/search?cql=project%20%3D%20API")
         .header("Authorization", &owner_auth)
         .await
         .assert_ok()
@@ -655,7 +655,7 @@ async fn openapi_spec_docs_and_rest_api_v1_end_to_end(app: Application) -> larav
 
     app.post("/api/v1/filters")
         .header("Authorization", &owner_auth)
-        .json(json!({ "name": "API Open", "jql": "project = API" }))
+        .json(json!({ "name": "API Open", "cql": "project = API" }))
         .await
         .assert_status(201);
     app.get("/api/v1/filters")

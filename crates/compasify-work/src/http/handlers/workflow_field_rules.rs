@@ -32,7 +32,7 @@ pub struct StoreStateMachineRuleInput {
     #[serde(default)]
     pub allowed_role_ids: Vec<u64>,
     #[validate(max_length(1000))]
-    pub guard_jql: Option<String>,
+    pub guard_cql: Option<String>,
     #[serde(default)]
     pub require_comment: bool,
 }
@@ -135,7 +135,7 @@ pub async fn store_state_machine(
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
     let guard_clean = form
-        .guard_jql
+        .guard_cql
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -147,7 +147,7 @@ pub async fn store_state_machine(
         from_value: from_clean,
         to_value: form.to_value.trim(),
         allowed_role_ids: Value::Array(form.allowed_role_ids.into_iter().map(|id| json!(id)).collect()),
-        guard_jql: guard_clean,
+        guard_cql: guard_clean,
         require_comment: form.require_comment,
     })
     .await?;

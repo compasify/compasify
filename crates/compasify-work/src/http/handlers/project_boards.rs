@@ -24,7 +24,7 @@ pub struct StoreBoardInput {
     pub column_axis: Option<BoardColumnAxis>,
     pub saved_filter_id: Option<u64>,
     #[validate(max_length(2000))]
-    pub filter_jql: Option<String>,
+    pub filter_cql: Option<String>,
     pub is_default: Option<bool>,
 }
 
@@ -37,7 +37,7 @@ pub struct UpdateBoardInput {
     pub column_axis: Sometimes<BoardColumnAxis>,
     pub saved_filter_id: Sometimes<Option<u64>>,
     #[validate(max_length(2000))]
-    pub filter_jql: Sometimes<Option<String>>,
+    pub filter_cql: Sometimes<Option<String>>,
     pub is_default: Sometimes<bool>,
 }
 
@@ -129,8 +129,8 @@ pub async fn store(
     let (form, request) = input.into_parts();
     let name = form.name.trim().to_owned();
     let saved_filter_id = validate_saved_filter(&user, project.organization_id, form.saved_filter_id).await?;
-    let filter_jql = form
-        .filter_jql
+    let filter_cql = form
+        .filter_cql
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -162,7 +162,7 @@ pub async fn store(
                 "show_due_date": true,
             }),
             saved_filter_id,
-            filter_jql,
+            filter_cql,
             column_axis: form.column_axis.unwrap_or(BoardColumnAxis::Status),
             is_default: make_default,
             position: count as i32,
@@ -212,13 +212,13 @@ pub async fn update_board(
         if let Sometimes::Present(saved_filter_id) = validated_filter {
             update!(board { saved_filter_id }).await?;
         }
-        if let Sometimes::Present(jql) = form.filter_jql {
-            let cleaned = jql
+        if let Sometimes::Present(cql) = form.filter_cql {
+            let cleaned = cql
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned);
-            update!(board { filter_jql: cleaned }).await?;
+            update!(board { filter_cql: cleaned }).await?;
         }
         if let Sometimes::Present(true) = form.is_default {
             let pid = project.id as i64;
@@ -309,7 +309,7 @@ pub async fn org_index(Authenticated(mut user): Authenticated<User>, request: Re
             saved_filters.push(json!({
                 "id": sf.id,
                 "name": sf.name,
-                "jql": sf.jql,
+                "cql": sf.cql,
             }));
         }
     }
@@ -348,14 +348,14 @@ pub async fn org_store(
     let (form, request) = input.into_parts();
     let name = form.name.trim().to_owned();
     let saved_filter_id = validate_saved_filter(&user, org.id, form.saved_filter_id).await?;
-    let filter_jql = form
-        .filter_jql
+    let filter_cql = form
+        .filter_cql
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned);
-    if saved_filter_id.is_none() && filter_jql.is_none() {
-        invalid!(saved_filter_id => "Cross-project boards require a saved filter or JQL query.");
+    if saved_filter_id.is_none() && filter_cql.is_none() {
+        invalid!(saved_filter_id => "Cross-project boards require a saved filter or CQL query.");
     }
 
     let board = db::transaction(async |_| {
@@ -376,7 +376,7 @@ pub async fn org_store(
                 "show_due_date": true,
             }),
             saved_filter_id,
-            filter_jql,
+            filter_cql,
             column_axis: form.column_axis.unwrap_or(BoardColumnAxis::Status),
             is_default: false,
             position: 0,

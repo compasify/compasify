@@ -1,7 +1,7 @@
 import { Head, router } from '@inertiajs/react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { quickFilterJqlMode, readWipLimits, toggleColumnStatus } from '@/components/boards/boardView';
+import { quickFilterCqlMode, readWipLimits, toggleColumnStatus } from '@/components/boards/boardView';
 import { StatusCategoryIcon } from '@/components/issues/StatusWorkflowModals';
 import {
     SettingsBody,
@@ -83,8 +83,8 @@ export default function BoardSettingsPage({
             preset: string;
             priority: string;
             text: string;
-            jql: string;
-            clearCustomJql?: boolean;
+            cql: string;
+            clearCustomCql?: boolean;
             originalSpec?: BoardQuickFilterDto['filter_spec'];
         }[]
     >(
@@ -96,7 +96,7 @@ export default function BoardSettingsPage({
                 preset: typeof spec.preset === 'string' ? spec.preset : 'custom',
                 priority: typeof spec.priority === 'string' ? spec.priority : '',
                 text: typeof spec.text === 'string' ? spec.text : '',
-                jql: qf.jql ?? '',
+                cql: qf.cql ?? '',
                 originalSpec: spec,
             };
         }),
@@ -140,7 +140,7 @@ export default function BoardSettingsPage({
     const addQuickFilter = () => {
         setQuickFilters((prev) => [
             ...prev,
-            { name: t('ui.highPriorityDefault'), preset: 'custom', priority: 'high', text: '', jql: '' },
+            { name: t('ui.highPriorityDefault'), preset: 'custom', priority: 'high', text: '', cql: '' },
         ]);
     };
 
@@ -194,19 +194,19 @@ export default function BoardSettingsPage({
                             if (qf.text.trim()) filter_spec.text = qf.text.trim();
                         }
                     }
-                    const jqlMode = quickFilterJqlMode(qf);
-                    const clearJql = jqlMode === 'clear-default' || (jqlMode === 'confirm-custom' && qf.clearCustomJql);
-                    const customJql = qf.jql.trim();
-                    const jqlField = clearJql
-                        ? { jql: null }
+                    const cqlMode = quickFilterCqlMode(qf);
+                    const clearCql = cqlMode === 'clear-default' || (cqlMode === 'confirm-custom' && qf.clearCustomCql);
+                    const customCql = qf.cql.trim();
+                    const cqlField = clearCql
+                        ? { cql: null }
                         : qf.preset === 'custom'
-                          ? { jql: customJql || null }
+                          ? { cql: customCql || null }
                           : {};
                     return {
                         id: qf.id ?? null,
                         name: qf.name,
                         filter_spec,
-                        ...jqlField,
+                        ...cqlField,
                         position: idx,
                     };
                 }) as never,
@@ -335,13 +335,13 @@ export default function BoardSettingsPage({
                                                         }
                                                     />
                                                 </SettingsField>
-                                                <SettingsField id={`lane-jql-${idx}`} label={'JQL'}>
+                                                <SettingsField id={`lane-cql-${idx}`} label={'CQL'}>
                                                     <Input
-                                                        id={`lane-jql-${idx}`}
+                                                        id={`lane-cql-${idx}`}
                                                         disabled={!canAdminister}
-                                                        value={sq.jql ?? ''}
+                                                        value={sq.cql ?? ''}
                                                         onChange={(e) =>
-                                                            updateSwimlaneQuery(idx, { jql: e.target.value })
+                                                            updateSwimlaneQuery(idx, { cql: e.target.value })
                                                         }
                                                         placeholder="priority = High"
                                                         className="font-mono text-xs"
@@ -608,16 +608,16 @@ export default function BoardSettingsPage({
                                                     />
                                                 </SettingsField>
                                                 <SettingsField
-                                                    id={`filter-jql-${idx}`}
-                                                    label={'JQL'}
+                                                    id={`filter-cql-${idx}`}
+                                                    label={'CQL'}
                                                     className="sm:col-span-2"
                                                 >
                                                     <Input
-                                                        id={`filter-jql-${idx}`}
+                                                        id={`filter-cql-${idx}`}
                                                         disabled={!canAdminister}
-                                                        value={qf.jql}
+                                                        value={qf.cql}
                                                         onChange={(e) =>
-                                                            updateQuickFilter(idx, { jql: e.target.value })
+                                                            updateQuickFilter(idx, { cql: e.target.value })
                                                         }
                                                         placeholder="assignee = currentUser()"
                                                         className="font-mono text-xs"
@@ -625,15 +625,15 @@ export default function BoardSettingsPage({
                                                 </SettingsField>
                                             </>
                                         )}
-                                        {canAdminister && quickFilterJqlMode(qf) === 'confirm-custom' && (
+                                        {canAdminister && quickFilterCqlMode(qf) === 'confirm-custom' && (
                                             <label className="flex cursor-pointer items-start gap-2 text-xs text-[var(--text-secondary)] sm:col-span-2">
                                                 <Checkbox
-                                                    checked={qf.clearCustomJql ?? false}
+                                                    checked={qf.clearCustomCql ?? false}
                                                     onCheckedChange={(checked) =>
-                                                        updateQuickFilter(idx, { clearCustomJql: checked === true })
+                                                        updateQuickFilter(idx, { clearCustomCql: checked === true })
                                                     }
                                                 />
-                                                {t('agile.boardSettings.replaceCustomJql')}
+                                                {t('agile.boardSettings.replaceCustomCql')}
                                             </label>
                                         )}
                                     </div>

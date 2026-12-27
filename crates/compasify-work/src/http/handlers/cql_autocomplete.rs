@@ -3,7 +3,7 @@ use serde_json::json;
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::User;
-use crate::services::jql_executor::JqlExecutor;
+use crate::services::cql_executor::CqlExecutor;
 
 #[laravel::query]
 pub struct AutocompleteQuery {
@@ -21,17 +21,17 @@ pub async fn index(
     Query(query): Query<AutocompleteQuery>,
 ) -> laravel::Result<Json<serde_json::Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
-    let schema = JqlExecutor::build_autocomplete_schema(&user, org.id).await?;
+    let schema = CqlExecutor::build_autocomplete_schema(&user, org.id).await?;
     let cursor = query.cursor.unwrap_or(query.q.len()).min(query.q.len());
-    let suggestions = jql::suggest(&query.q, cursor, &schema);
+    let suggestions = cql::suggest(&query.q, cursor, &schema);
 
     let validation = if query.validate && !query.q.trim().is_empty() {
-        match JqlExecutor::validate_jql(&user, org.id, &query.q).await {
+        match CqlExecutor::validate_cql(&user, org.id, &query.q).await {
             Ok(()) => Some(json!({ "valid": true, "error": null })),
-            Err(crate::services::jql_executor::JqlExecError::Jql(err)) => {
+            Err(crate::services::cql_executor::CqlExecError::Cql(err)) => {
                 Some(json!({ "valid": false, "error": err.to_string() }))
             }
-            Err(crate::services::jql_executor::JqlExecError::Framework(e)) => return Err(e),
+            Err(crate::services::cql_executor::CqlExecError::Framework(e)) => return Err(e),
         }
     } else {
         None

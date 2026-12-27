@@ -93,7 +93,7 @@ flowchart TB
 ### 3.2 Specialized Protocol, Engine & Runtime Crates (23 Crates + CLI)
 | Category | Crates | Role |
 |---|---|---|
-| **Query & Scheduling Engines** | `crates/jql`, `crates/compasify-sched`, `crates/compasify-format`, `crates/compasify-wasm` | Pure JQL lexer/parser/compiler; critical-path/resource scheduling engine; MPP/MSPDI/PDF schedule import-export; browser WASM bindings for scheduling |
+| **Query & Scheduling Engines** | `crates/cql`, `crates/compasify-sched`, `crates/compasify-format`, `crates/compasify-wasm` | Pure CQL lexer/parser/compiler; critical-path/resource scheduling engine; MPP/MSPDI/PDF schedule import-export; browser WASM bindings for scheduling |
 | **App Platform** | `crates/compasify-app-sdk`, `crates/app-runtime-wasm`, `crates/native-apps`, `crates/test-cases` | Stable ABI/SDK for extensions, Wasmtime sandboxed app runtime, native built-in app bridge, reference native app (`test-cases`) |
 | **Integration SDK & Protocols** | `crates/integration-sdk`, `crates/integration-chat`, `crates/integration-confluence`, `crates/integration-gitlab`, `crates/integration-ldap`, `crates/integration-mail-ingest` | Shared SSRF-safe HTTP client (`SsrfPolicy`, DNS pinning, TLS config), crypto primitives, and stateless protocol adapters |
 | **External Issue Sync** | `crates/integration-sync`, `crates/sync-catalog`, `crates/sync-github`, `crates/sync-gitlab`, `crates/sync-jira`, `crates/sync-linear`, `crates/sync-redmine` | Shared bidirectional sync state-machine primitives and per-vendor connectors |
@@ -117,7 +117,7 @@ flowchart BT
         RichText["compasify-richtext (8.7k LOC)\nTipTap AST, Markdown, HTML, Diff, MacroRenderContext"]
         DocsExport["compasify-docs-export (6.4k LOC)\nPDF krilla, DOCX quick-xml/zip, OpenAPI, PDF/DOCX text extract"]
         OpenAPI["compasify-openapi (2.1k LOC)\nOpenAPI 3.x Spec Generator"]
-        Engines["jql / compasify-sched / compasify-format\nExisting pure engines"]
+        Engines["cql / compasify-sched / compasify-format\nExisting pure engines"]
     end
 
     subgraph L1["Layer 1 — Stable Thin Kernel"]
@@ -126,7 +126,7 @@ flowchart BT
 
     subgraph L15["Layer 1.5 — Core Work Entities & Shared Engines"]
         Approvals["compasify-approvals (1.2k LOC)\nApproval requests, steps, history,\nengine, ApprovalAdapter"]
-        WorkCore["compasify-work-core (10.6k LOC)\nIssue, Sprint, Board, Workflow, Metadata, CustomField, Filter,\nIssueSecurityService, WorkflowEngine, JqlExecutor, actions/issues/*,\nactions/projects/create, IssueNotificationMail, WorkHost"]
+        WorkCore["compasify-work-core (10.6k LOC)\nIssue, Sprint, Board, Workflow, Metadata, CustomField, Filter,\nIssueSecurityService, WorkflowEngine, CqlExecutor, actions/issues/*,\nactions/projects/create, IssueNotificationMail, WorkHost"]
     end
 
     subgraph L2["Layer 2 — Parallel Core Domain Crates"]
@@ -198,14 +198,14 @@ flowchart BT
 | `crates/compasify-openapi` | L0 Pure | 1 | 2,109 | OpenAPI 3.x specification generation (`agent-runtime` feature aware) | `serde_json` | **Done & Verified** |
 | `crates/compasify-core` | L1 Kernel | 35 | 3,612 | Tenant/Identity/RBAC models (`User`, `Organization`, `Group`, `Team`, `Project`, `PermissionScheme`, `PersonalApiToken`, `Notification`, `AuditLog`, `SystemSetting`, `ProjectMemory`, `PluginInstallation`), `PermissionService`, `AuditLogger`, `FileStorage`, `DevMailbox`, `org_context`, `url_safety`, `cron`, `provenance`, `lexorank`, `app_secret_cipher` | `laravel-rust`, `integration-sdk`, `sha2`, `hmac`, `url` | **Done & Verified** |
 | `crates/compasify-approvals` | L1.5 Shared | 5 | 1,151 | Approval requests for any item (`ApprovalRequest`, `ApprovalStage`, `ApprovalDecision`, `ApprovalEvent`), the engine (submit, decide, hand over, cancel, change reviewers or the due date, invalidate), hourly due reminders, approval flows per scope (`ApprovalFlow`, presets) and the resolver that finds their reviewers, the `ApprovalAdapter` port, `ApprovalRequested` / `ApprovalFinished` events; names no page, issue or project type | none beyond `compasify-core` | **Engine and Docs adapter done; Work adapter pending** |
-| `crates/compasify-work-core` | L1.5 Core PM | 41 | 10,604 | Core PM models (`Issue`, `Sprint`, `Board`, `Workflow`, `Metadata`, `CustomField`, `Filter`, `Collaboration`, `IssueChecklist`, `IssueTemplate`, `Planning`, `SecurityScheme`), `IssueSecurityService`, `WorkflowEngine`, `JqlExecutor`, `AgileReports`, `BoardFilters`, `actions/issues/*`, `actions/projects/create`, `IssueNotificationMail`, `WorkHost` | `jql` | **Done & Verified** |
+| `crates/compasify-work-core` | L1.5 Core PM | 41 | 10,604 | Core PM models (`Issue`, `Sprint`, `Board`, `Workflow`, `Metadata`, `CustomField`, `Filter`, `Collaboration`, `IssueChecklist`, `IssueTemplate`, `Planning`, `SecurityScheme`), `IssueSecurityService`, `WorkflowEngine`, `CqlExecutor`, `AgileReports`, `BoardFilters`, `actions/issues/*`, `actions/projects/create`, `IssueNotificationMail`, `WorkHost` | `cql` | **Done & Verified** |
 | `crates/compasify-docs` | L2 Domain | 71 | 36,846 | All 9 Docs models/policies (`Page*`, `PageSpace*`, `PageDatabase*`, `PageChangeRequest`, `PageGovernance`, `PageEmbedding`, `SpaceGitSync`), 19 Docs services (`yrs` CRDT, CQL, import, git-sync, AI/RAG, macros, spaces, permissions, search, analytics, notifications), 4 Docs jobs, `PageNotificationMail`, guest isolation middleware, 25 web & API v1 handlers, `DocsHost` | `yrs`, `compasify-docs-export` | **Done & Verified** |
 | `crates/compasify-apps` | L2 Domain | 45 | 7,923 | App Platform actions (`actions/apps/**` + host profile assets), `managed_apps`/`system_apps`/`wasm_apps` handlers, `apply_apps`/`scan_package` jobs, `console/apps`, `native_registry()`, `AppsHost` | `app-runtime-wasm`, `compasify-app-sdk`, `native-apps` | **Done & Verified** |
 | `crates/compasify-work` | L2 Domain | 98 | 23,992 | Higher-level Work models (`Dashboard`, `Goal`, `ProjectForm`, `ProjectParity`, `ProjectTemplate`, `TableView`), `project_blueprints*`, `actions/{forms,goals,sprints}`, `FilterSubscriptionMail`, `SendFilterSubscription` job, 61 web & API v1 handlers | `compasify-format`, `compasify-sched`, `csv`, `cronexpr` | **Done & Verified** |
 | `crates/compasify-enterprise` | L2 Domain | 101 | 29,746 | Enterprise & Sync models (`Directory`, `OAuthApp`, `SocialAuth`, `DevIntegration`, `EnterpriseIntegrations`, `Importer`, `Sync`), 6 services (`oidc`, `oauth`, `directory_auth`, `dev_webhooks`, `enterprise_integrations`, `plugin_registry`), `actions/{directory,importer,sync}/**`, 9 background jobs, 17 HTTP handlers, Redmine CLI commands, `bridges/docs_confluence` | `integration-{ldap,gitlab,chat,confluence,mail-ingest}`, `sync-{catalog,github,gitlab,jira,linear,redmine}`, `jsonwebtoken`, `quick-xml`, `compasify-sched`, `csv`, `zip` | **Done & Verified** |
 | `crates/compasify-agents` | L2 Domain | 37 | 8,341 | Agent models (`AgentAccount`, `AgentApproval`, `AgentDelivery`, `AgentRun`, `WorkLease`), `project_assistant` config, 4 services (`agent_limits`, `agent_runner`, `agent_runtime_settings`, `project_memory_sources`), 5 actions (`agent_{approvals,continuations,dead_letters,runs,webhooks}`), `agent_events` listener, `VerifiedAgent` guard, 9 web & API v1 handlers, `AgentsHost` | `compasify-agent-runtime`, `reqwest`, `rustls` (gated via `agent-runtime` feature) | **Done & Verified** |
 | `crates/compasify-chat` | L2 Domain | 19 | 2,000 | Conversations between people (`ChatConversation`, `ChatMember`, `ChatMessage`, `ChatAttachment`), access rules (`access.rs`), delivery, search, `/chat` routes and presence channel; issue and page cards come from the app through `ChatHost` | `compasify-core`, `compasify-richtext` | **Done & Verified** |
-| `crates/compasify-automation` | L2.5 Domain | 24 | 6,940 | `AutomationRule`/`AutomationRuleRun` models & policy, `docs_automation`, `AutomationRunWorkflow`, `automation_triggers` & `chatops_notifications` listeners, `docs_stale` console runner, `automation_rules` & `automation_webhooks` handlers, `AutomationHost` | `integration-chat`, `integration-confluence`, `jql` | **Done & Verified** |
+| `crates/compasify-automation` | L2.5 Domain | 24 | 6,940 | `AutomationRule`/`AutomationRuleRun` models & policy, `docs_automation`, `AutomationRunWorkflow`, `automation_triggers` & `chatops_notifications` listeners, `docs_stale` console runner, `automation_rules` & `automation_webhooks` handlers, `AutomationHost` | `integration-chat`, `integration-confluence`, `cql` | **Done & Verified** |
 | `compasify` (Root) | L3 Shell | 102 | 21,461 | `app.rs` (`DomainCratesProvider` + 5 Host bridges), `routes/*`, `http/guards.rs`, `middleware/*`, multi-domain Inertia orchestrators (`issues`, `projects`, `boards`, `backlog`, `releases`, `sprints`, `project_views`, `trash`, `auth/*`, `mcp`, `quick_search`), `database/migrations/`, `database/schema/`, compatibility re-exports | Composes all domain crates (`-88.0%` LOC vs baseline) | **Done & Verified** |
 
 ---
@@ -230,7 +230,7 @@ Every future feature or crate addition MUST follow these 6 rules so the workspac
 - Items are sent through `compasify_approvals::resolver::submit`, never `engine::submit` directly: it adds the steps of the flow configured for the item's scope (`ApprovalAdapter::flow_scope`: a docs space or a project). Reviewers are settled when the request is sent. `ApprovalAdapter::reviewer_refusal` narrows who may review; phase gates use it to accept project administrators only, both when reviewers are picked and when they decide.
 
 ### Rule 3 — Isolate Heavy Pure Libraries in Layer-0 Crates
-- Parsing, rendering, diffing, export, and query compilation (`pulldown-cmark`, `scraper`, `krilla`, `lopdf`, `quick-xml`, `jql`, `compasify-sched`) belong in zero-DB crates with zero `laravel-rust` dependency.
+- Parsing, rendering, diffing, export, and query compilation (`pulldown-cmark`, `scraper`, `krilla`, `lopdf`, `quick-xml`, `cql`, `compasify-sched`) belong in zero-DB crates with zero `laravel-rust` dependency.
 - Editing HTTP handlers or business services inside any domain crate **never** recompiles PDF fonts, HTML/Markdown parsers, or XML writers.
 
 ### Rule 4 — Standard Domain Crate Layout
@@ -283,7 +283,7 @@ Verified against `laravel-rust 0.3.0` proc-macro expansions and PostgreSQL integ
 - **Provenance & Audit**: Every actor action records provenance (`ActorType`: human vs. agent, correlation IDs) and writes structured entries through `AuditLogger`.
 
 ### 6.2 Search, AI & Realtime
-- **Vietnamese-aware Full-Text Search**: PostgreSQL `unaccent` + custom `compasify_search` text search configuration, `pg_trgm` trigram similarity, attachment text indexing (`page_asset_search_texts`), and structured query parsers (`jql` for Issues, `docs_cql` for Docs).
+- **Vietnamese-aware Full-Text Search**: PostgreSQL `unaccent` + custom `compasify_search` text search configuration, `pg_trgm` trigram similarity, attachment text indexing (`page_asset_search_texts`), and structured query parsers (`cql` for Issues, `docs_cql` for Docs).
 - **Permission-Safe Hybrid AI / RAG**: Pre-retrieval authorization filter before vector/FTS Reciprocal Rank Fusion (RRF), portable `DOUBLE PRECISION[]` embeddings (with optional `pgvector`), supporting both Cloud BYOK and self-hosted Ollama/vLLM endpoints.
 - **Realtime & Co-editing**: Laravel Reverb WebSockets + in-process Rust `yrs` CRDT synchronization on `pages.content_crdt` inside `compasify-docs` with per-delta `PagePolicy::update`, lock, archive, and change-request guards.
 - **Chat**: `ChatChanged` goes to the private channel of every person who can read the conversation at that moment, sent immediately and without message text. Browsers then ask `/chat/{id}/changes?after=N`. Message numbers are handed out while the conversation row is locked, so a change can never appear behind a number a browser already has. The presence channel `chat.{id}` carries only who is there and who is typing. Access to it is checked when it is joined, so a tab that never hears about its removal can still see who is there until it reconnects.
@@ -310,7 +310,7 @@ Verified against `laravel-rust 0.3.0` proc-macro expansions and PostgreSQL integ
    - `cargo test --target-dir target-tests -p compasify-agents --lib`
 2. **Consolidated Integration Test Binaries (7 Domain Binaries)**:
    All HTTP/DB feature tests under `tests/` are organized into 7 root test binaries (never add new top-level `tests/*.rs` files):
-   - `tests/core.rs` (`tests/core/*`) — Auth, orgs, permissions, projects, issues, bulk authorization, boards, sprints, JQL, forms, goals, calendar, table views
+   - `tests/core.rs` (`tests/core/*`) — Auth, orgs, permissions, projects, issues, bulk authorization, boards, sprints, CQL, forms, goals, calendar, table views
    - `tests/docs.rs` (`tests/docs/*`) — Docs lifecycle, Markdown/import/export, macros, spaces, permissions, public links, CQL, CRDT, databases, git-sync, REST parity, MCP, AI RAG, automation & security probes
    - `tests/integrations.rs` (`tests/integrations/*`) — Automation rules/replay, webhooks, LDAP, ChatOps, GitLab, Confluence, importer
    - `tests/agents.rs` (`tests/agents/*`) — Agent accounts, runs, approvals, limits, work protocol, project memory

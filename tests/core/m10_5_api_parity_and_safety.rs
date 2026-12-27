@@ -705,7 +705,7 @@ async fn sponsored_agent_is_a_scoped_actor_not_a_sponsor_or_a_web_user(app: Appl
     assert_eq!(human["assignee"]["email"], actor.email);
     let detail: Value = app.get(&issue_path).token(token).await.assert_ok().json();
     let search: Value = app
-        .get(format!("/api/v1/issues/search?jql=project%20%3D%20{}", project.key))
+        .get(format!("/api/v1/issues/search?cql=project%20%3D%20{}", project.key))
         .token(token)
         .await
         .assert_ok()
@@ -719,7 +719,7 @@ async fn sponsored_agent_is_a_scoped_actor_not_a_sponsor_or_a_web_user(app: Appl
     let subtasks: Value = app.get(&children).token(token).await.assert_ok().json();
     let queue = "/api/v1/issues/work-queue";
     app.get(queue).token(&owner_token).await.assert_status(403);
-    app.get(format!("{queue}?jql=project%20%3D%20API"))
+    app.get(format!("{queue}?cql=project%20%3D%20API"))
         .token(token)
         .await
         .assert_status(422);
@@ -1974,7 +1974,7 @@ async fn agent_cannot_search_hidden_embeds_in_an_otherwise_visible_issue(app: Ap
     }
     let search = |q: &str| {
         format!(
-            "/api/v1/issues/search?jql={}",
+            "/api/v1/issues/search?cql={}",
             url::form_urlencoded::byte_serialize(q.as_bytes()).collect::<String>()
         )
     };
@@ -2004,7 +2004,7 @@ async fn agent_cannot_search_hidden_embeds_in_an_otherwise_visible_issue(app: Ap
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn agent_jql_rejects_directory_probes_even_inside_boolean_and_history_clauses(
+async fn agent_cql_rejects_directory_probes_even_inside_boolean_and_history_clauses(
     app: Application,
 ) -> laravel::Result<()> {
     let (owner, _, _, org, project, human, _, _) = setup_workspace(&app).await?;
@@ -2025,7 +2025,7 @@ async fn agent_jql_rejects_directory_probes_even_inside_boolean_and_history_clau
     app.post("/api/v1/issues").token(&human).json(json!({"project_id":project.id,"issue_type_id":task.id,"summary":"Probe control","assignee_id":issued["agent"]["user_id"]})).await.assert_created();
     let path = |q: &str| {
         format!(
-            "/api/v1/issues/search?jql={}",
+            "/api/v1/issues/search?cql={}",
             url::form_urlencoded::byte_serialize(q.as_bytes()).collect::<String>()
         )
     };
@@ -2047,13 +2047,13 @@ async fn agent_jql_rejects_directory_probes_even_inside_boolean_and_history_clau
         ] {
             app.get(path(&q))
                 .token(token)
-                .header("x-correlation-id", "blocked-jql")
+                .header("x-correlation-id", "blocked-cql")
                 .await
                 .assert_unprocessable();
         }
     }
     let logs = AuditLog::query()
-        .filter(AuditLog::correlation_id.eq("blocked-jql") & AuditLog::action.eq("agent.request_denied"))
+        .filter(AuditLog::correlation_id.eq("blocked-cql") & AuditLog::action.eq("agent.request_denied"))
         .get()
         .await?;
     assert_eq!(logs.len(), 10);
@@ -2840,7 +2840,7 @@ async fn project_tokens_must_cover_every_plan_source_and_link_endpoint(app: Appl
     }
     let local = issues[0]["key"].as_str().unwrap();
     let remote = issues[1]["key"].as_str().unwrap();
-    let search = "/api/v1/issues/search?jql=summary%20~%20%22Dependency%22%20ORDER%20BY%20created%20ASC&per_page=1";
+    let search = "/api/v1/issues/search?cql=summary%20~%20%22Dependency%22%20ORDER%20BY%20created%20ASC&per_page=1";
     let all: Value = app.get(search).header("authorization", &full).await.assert_ok().json();
     assert_eq!(all["total"], 3);
     let mut seen = Vec::new();

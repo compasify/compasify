@@ -49,7 +49,7 @@ interface Props {
         board: BoardDto;
         columns: BoardColumnDto[];
         issues: CrossProjectIssue[];
-        jql: string;
+        cql: string;
         statuses?: StatusDto[];
         priorities?: PriorityDto[];
         members?: UserSummary[];
@@ -64,7 +64,7 @@ export default function CrossProjectBoard({ boardData }: Props) {
         board,
         columns,
         issues,
-        jql,
+        cql,
         statuses = [],
         priorities = [],
         members = [],
@@ -237,9 +237,9 @@ export default function CrossProjectBoard({ boardData }: Props) {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                        {jql && (
+                        {cql && (
                             <code className="max-w-xs truncate rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-xs text-[var(--text-secondary)]">
-                                {jql}
+                                {cql}
                             </code>
                         )}
                         <div className="relative w-60">

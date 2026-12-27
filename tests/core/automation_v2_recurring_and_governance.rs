@@ -109,7 +109,7 @@ async fn manual_trigger_smart_values_lookup_if_else_cross_project_and_durable_de
                 "actions": [
                     {
                         "type": "lookup_issues",
-                        "jql": "project = ENG"
+                        "cql": "project = ENG"
                     },
                     {
                         "type": "if_else",

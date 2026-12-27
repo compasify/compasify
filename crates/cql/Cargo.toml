@@ -1,8 +1,8 @@
 [package]
-name = "jql"
+name = "cql"
 version = "0.1.0"
 edition = "2024"
-description = "Pure-Rust JQL lexer, parser, parameterized PostgreSQL compiler, and context-aware autocomplete engine"
+description = "Pure-Rust CQL lexer, parser, parameterized PostgreSQL compiler, and context-aware autocomplete engine"
 
 [dependencies]
 thiserror = "2"

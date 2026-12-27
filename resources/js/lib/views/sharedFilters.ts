@@ -10,11 +10,11 @@ export type SharedFilters = ReturnType<typeof sharedFilters>;
 export interface BoardFilterSnapshot {
     filters: BoardFilters;
     quickFilterIds: number[];
-    jql: string;
+    cql: string;
     search: string;
 }
 
-export function hasUnappliedBoardJql(draft: string, applied: string, invalid: boolean) {
+export function hasUnappliedBoardCql(draft: string, applied: string, invalid: boolean) {
     return draft.trim() !== applied.trim() || invalid;
 }
 
@@ -32,9 +32,9 @@ export function boardQueryNeedsRefresh(
     saved: BoardFilterSnapshot,
     applied: Omit<BoardFilterSnapshot, 'filters'>,
 ) {
-    if (['board_query', 'qf', 'q', 'jql'].some((key) => params.has(key))) return false;
+    if (['board_query', 'qf', 'q', 'cql'].some((key) => params.has(key))) return false;
     return (
-        saved.jql.trim() !== applied.jql.trim() ||
+        saved.cql.trim() !== applied.cql.trim() ||
         saved.search !== applied.search ||
         saved.quickFilterIds.length !== applied.quickFilterIds.length ||
         saved.quickFilterIds.some((id) => !applied.quickFilterIds.includes(id))
@@ -48,7 +48,7 @@ export function sharedQuery(filters: BoardFilters) {
     }).toString();
 }
 
-export function sharedFilterJql(projectId: number, filters: BoardFilters, hasAdditionalConditions = false) {
+export function sharedFilterCql(projectId: number, filters: BoardFilters, hasAdditionalConditions = false) {
     const localOnly = { ...filters, ...sharedFilters(EMPTY_FILTERS) };
     if (hasAdditionalConditions || hasAnyFilter(localOnly)) return null;
     const fields = {

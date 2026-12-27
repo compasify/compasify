@@ -132,7 +132,7 @@ export interface SavedFilterDto {
     owner_name?: string;
     name: string;
     description: string | null;
-    jql: string;
+    cql: string;
     columns: string[];
     share_scope: FilterShareScope;
     share_target_id: number | null;
@@ -195,7 +195,7 @@ export interface PaginatedResult<T> {
     total: number;
 }
 
-export interface JqlSuggestion {
+export interface CqlSuggestion {
     label: string;
     insert_text: string;
     kind: 'field' | 'operator' | 'value' | 'function' | 'keyword';

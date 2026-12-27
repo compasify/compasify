@@ -34,7 +34,7 @@ interface CrossProjectBoardListItem extends BoardDto {
 interface SavedFilterOption {
     id: number;
     name: string;
-    jql: string;
+    cql: string;
 }
 
 export default function BoardsIndex({
@@ -52,7 +52,7 @@ export default function BoardsIndex({
     const [boardType, setBoardType] = useState<BoardType>('kanban');
     const [columnAxis, setColumnAxis] = useState<BoardColumnAxis>('status');
     const [savedFilterId, setSavedFilterId] = useState<string>('none');
-    const [filterJql, setFilterJql] = useState('');
+    const [filterCql, setFilterCql] = useState('');
     const [submitting, setSubmitting] = useState(false);
 
     const [deleteTarget, setDeleteTarget] = useState<CrossProjectBoardListItem | null>(null);
@@ -69,12 +69,12 @@ export default function BoardsIndex({
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault();
         const trimmedName = name.trim();
-        const trimmedJql = filterJql.trim();
+        const trimmedCql = filterCql.trim();
         const selectedFilterId = savedFilterId !== 'none' ? Number(savedFilterId) : null;
 
         if (!trimmedName) return;
-        if (!selectedFilterId && !trimmedJql) {
-            toast.error(t('planning.jqlOrFilterRequired'));
+        if (!selectedFilterId && !trimmedCql) {
+            toast.error(t('planning.cqlOrFilterRequired'));
             return;
         }
 
@@ -87,7 +87,7 @@ export default function BoardsIndex({
                     board_type: boardType,
                     column_axis: columnAxis,
                     saved_filter_id: selectedFilterId,
-                    filter_jql: trimmedJql || null,
+                    filter_cql: trimmedCql || null,
                 },
                 fallbackError: t('errors.serverErrorTitle'),
             });
@@ -98,7 +98,7 @@ export default function BoardsIndex({
             toast.success(t('planning.boardCreatedToast'));
             setCreateOpen(false);
             setName('');
-            setFilterJql('');
+            setFilterCql('');
             setSavedFilterId('none');
             router.visit(`/boards/${res.data.id}`);
         } finally {
@@ -182,9 +182,9 @@ export default function BoardsIndex({
                                     </CardDescription>
                                 </CardHeader>
                                 <CardContent className="space-y-3">
-                                    {board.filter_jql && (
+                                    {board.filter_cql && (
                                         <code className="block truncate rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1 text-xs text-[var(--text-secondary)]">
-                                            {board.filter_jql}
+                                            {board.filter_cql}
                                         </code>
                                     )}
                                     <div className="flex items-center justify-between gap-2">
@@ -274,12 +274,12 @@ export default function BoardsIndex({
                             </Select>
                         </div>
                         <div className="space-y-1.5">
-                            <Label htmlFor="board-jql">{t('planning.customJqlLabel')}</Label>
+                            <Label htmlFor="board-cql">{t('planning.customCqlLabel')}</Label>
                             <Input
-                                id="board-jql"
-                                value={filterJql}
-                                onChange={(e) => setFilterJql(e.target.value)}
-                                placeholder={t('agile.board.jqlPlaceholder')}
+                                id="board-cql"
+                                value={filterCql}
+                                onChange={(e) => setFilterCql(e.target.value)}
+                                placeholder={t('agile.board.cqlPlaceholder')}
                                 className="font-mono text-xs"
                             />
                         </div>

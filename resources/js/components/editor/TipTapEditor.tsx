@@ -23,7 +23,7 @@ import {
 } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Suggestion, { type SuggestionOptions, type SuggestionProps } from '@tiptap/suggestion';
-import { EmbeddedJqlTable } from './EmbeddedJqlTable';
+import { EmbeddedCqlTable } from './EmbeddedCqlTable';
 import { common, createLowlight } from 'lowlight';
 import {
     Activity,
@@ -1590,8 +1590,8 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
                 </FootnoteDefinitionCard>
             );
         }
-        case 'jqlIssuesBlock': {
-            const jql = typeof node.attrs?.jql === 'string' ? node.attrs.jql : undefined;
+        case 'cqlIssuesBlock': {
+            const cql = typeof node.attrs?.cql === 'string' ? node.attrs.cql : undefined;
             const savedFilterId = typeof node.attrs?.saved_filter_id === 'number' ? node.attrs.saved_filter_id : null;
             const savedFilterName =
                 typeof node.attrs?.saved_filter_name === 'string' ? node.attrs.saved_filter_name : undefined;
@@ -1600,9 +1600,9 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
                 : undefined;
             const limit = typeof node.attrs?.limit === 'number' ? node.attrs.limit : 25;
             return (
-                <EmbeddedJqlTable
+                <EmbeddedCqlTable
                     key={idx}
-                    jql={jql}
+                    cql={cql}
                     savedFilterId={savedFilterId}
                     savedFilterName={savedFilterName}
                     columns={columns}

@@ -37,7 +37,7 @@ fn valid_ids(value: &Value, allow_none: bool) -> bool {
 fn valid_board_filters(snapshot: &Value) -> bool {
     snapshot.as_object().is_some_and(|fields| fields.len() == 4)
         && valid_ids(&snapshot["quickFilterIds"], false)
-        && snapshot["jql"].as_str().is_some_and(|text| text.len() <= 16_384)
+        && snapshot["cql"].as_str().is_some_and(|text| text.len() <= 16_384)
         && snapshot["search"].as_str().is_some_and(|text| text.len() <= 2_000)
         && snapshot["filters"].as_object().is_some_and(|filters| {
             filters.len() == 13
@@ -54,7 +54,7 @@ fn valid_board_filters(snapshot: &Value) -> bool {
         })
 }
 
-/// Request input arrives with empty strings turned into null, but an empty search or JQL is a
+/// Request input arrives with empty strings turned into null, but an empty search or CQL is a
 /// normal part of a board snapshot, which is stored and read back as text.
 fn restore_empty_board_text(settings: &mut Value) {
     let Some(views) = settings.get_mut("viewSettings").and_then(Value::as_object_mut) else {
@@ -62,7 +62,7 @@ fn restore_empty_board_text(settings: &mut Value) {
     };
     for view in views.values_mut() {
         for path in [
-            "/boardFilters/jql",
+            "/boardFilters/cql",
             "/boardFilters/search",
             "/boardFilters/filters/text",
         ] {

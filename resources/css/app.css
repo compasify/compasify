@@ -979,7 +979,7 @@ body[data-doc-focus-mode='true'] div:has(> [aria-controls='docs-layout-tree']) {
         border-bottom: 0 !important;
     }
 
-    .doc-prose .macro-jql-issues-block,
+    .doc-prose .macro-cql-issues-block,
     .doc-prose .inline-database,
     .doc-prose .synced-block,
     .doc-prose .openapi-block {

@@ -724,18 +724,18 @@ async fn complete_sprint_counts_reflect_whole_sprint_regardless_of_filters(app: 
         })
     );
 
-    // 3. Query board with ?jql=assignee=currentUser() -> 2 filtered issues, activeSprintCounts = {5, 2, 3}
-    let jql_page = app
-        .get(format!("/projects/{}/board?jql=assignee=currentUser()", f.project.id))
+    // 3. Query board with ?cql=assignee=currentUser() -> 2 filtered issues, activeSprintCounts = {5, 2, 3}
+    let cql_page = app
+        .get(format!("/projects/{}/board?cql=assignee=currentUser()", f.project.id))
         .acting_as(&f.user_a)
         .header("x-inertia", "true")
         .header("x-inertia-version", &inertia_version)
         .await
         .assert_inertia();
-    assert_eq!(jql_page.page().props["issues"].as_array().unwrap().len(), 2);
-    assert_eq!(jql_page.page().props["jqlError"], serde_json::Value::Null);
+    assert_eq!(cql_page.page().props["issues"].as_array().unwrap().len(), 2);
+    assert_eq!(cql_page.page().props["cqlError"], serde_json::Value::Null);
     assert_eq!(
-        jql_page.page().props["activeSprintCounts"],
+        cql_page.page().props["activeSprintCounts"],
         json!({
             "sprint_id": sp1_id,
             "total_count": 5,
@@ -787,7 +787,7 @@ async fn complete_sprint_counts_reflect_whole_sprint_regardless_of_filters(app: 
 }
 
 #[laravel::test]
-async fn board_jql_filter_insights_status_time_flagged_and_swimlane_settings_work(
+async fn board_cql_filter_insights_status_time_flagged_and_swimlane_settings_work(
     app: Application,
 ) -> laravel::Result<()> {
     let f = setup_board_fixture(&app, "BP").await?;
@@ -833,31 +833,31 @@ async fn board_jql_filter_insights_status_time_flagged_and_swimlane_settings_wor
         .assert_inertia();
     let inertia_version = initial_bp.page().version.clone();
 
-    // 1. Board JQL Filter: valid JQL filters issues & sets jqlError: null; invalid JQL returns 200 with non-null jqlError
-    let valid_jql_page = app
-        .get(format!("/projects/{}/board?jql=priority%20%3D%20High", f.project.id))
+    // 1. Board CQL Filter: valid CQL filters issues & sets cqlError: null; invalid CQL returns 200 with non-null cqlError
+    let valid_cql_page = app
+        .get(format!("/projects/{}/board?cql=priority%20%3D%20High", f.project.id))
         .acting_as(&f.owner)
         .header("x-inertia", "true")
         .header("x-inertia-version", &inertia_version)
         .await
         .assert_inertia();
-    let jql_issues = valid_jql_page.page().props["issues"].as_array().unwrap();
-    assert_eq!(jql_issues.len(), 1);
-    assert_eq!(jql_issues[0]["id"], high_issue.id);
-    assert_eq!(valid_jql_page.page().props["jqlError"], serde_json::Value::Null);
+    let cql_issues = valid_cql_page.page().props["issues"].as_array().unwrap();
+    assert_eq!(cql_issues.len(), 1);
+    assert_eq!(cql_issues[0]["id"], high_issue.id);
+    assert_eq!(valid_cql_page.page().props["cqlError"], serde_json::Value::Null);
 
-    let invalid_jql_page = app
-        .get(format!("/projects/{}/board?jql=invalidField%20%3D%20foo", f.project.id))
+    let invalid_cql_page = app
+        .get(format!("/projects/{}/board?cql=invalidField%20%3D%20foo", f.project.id))
         .acting_as(&f.owner)
         .header("x-inertia", "true")
         .header("x-inertia-version", &inertia_version)
         .await
         .assert_inertia();
     assert!(
-        invalid_jql_page.page().props["jqlError"]
+        invalid_cql_page.page().props["cqlError"]
             .as_str()
             .is_some_and(|s| !s.is_empty()),
-        "expected non-empty jqlError"
+        "expected non-empty cqlError"
     );
 
     // 2. Insights: IssueStatusHistory + Flagged + DevLink + resolved_at

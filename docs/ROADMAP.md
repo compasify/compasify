@@ -7,7 +7,7 @@
 - List: tạo nhanh tại dòng và thu gọn phân cấp. Backlog: chọn nhiều công việc và đổi ưu tiên. Issue preview dùng chung kiểm tra quyền theo dự án và công việc.
 - List: ghim tối đa 12 danh sách đã lưu làm tab riêng cho từng người dùng, sắp xếp và gỡ ghim. Tên và quyền được kiểm tra lại khi mở dự án.
 - Summary: tiến độ Epic theo bộ lọc và liên kết tới List. Timeline: tạo công việc tại dòng cho người có quyền. Calendar: kéo hai đầu thanh hoặc dùng phím mũi tên để điều chỉnh ngày.
-- Hoàn thiện P0 & P1 (`plans/261213-0230-compasify-p0-p3`): đồng bộ tạo/sửa issue 3 chế độ (kèm worklogs & linked docs ở preview), bộ lọc chia sẻ nhiều người/nhóm có quyền xem/sửa + picker trên các tab dự án, chuẩn hóa `ViewSettingsPanel`, mở rộng bulk edit/multi-cell/context menu trên List, Quick Filters/JQL/Versions panel/reorder sprint trên Backlog, màu sắc & ngày nghỉ trên Timeline, điều kiện Custom Field & xuất CSV phản hồi Forms, và chỉnh sửa/lưu Release Notes kèm xuất sang Native Docs. Cần thêm 2 migration mới: `2026_12_13_000011_create_saved_filter_shares` và `2026_12_13_000012_add_release_notes_to_versions`.
+- Hoàn thiện P0 & P1 (`plans/261213-0230-compasify-p0-p3`): đồng bộ tạo/sửa issue 3 chế độ (kèm worklogs & linked docs ở preview), bộ lọc chia sẻ nhiều người/nhóm có quyền xem/sửa + picker trên các tab dự án, chuẩn hóa `ViewSettingsPanel`, mở rộng bulk edit/multi-cell/context menu trên List, Quick Filters/CQL/Versions panel/reorder sprint trên Backlog, màu sắc & ngày nghỉ trên Timeline, điều kiện Custom Field & xuất CSV phản hồi Forms, và chỉnh sửa/lưu Release Notes kèm xuất sang Native Docs. Cần thêm 2 migration mới: `2026_12_13_000011_create_saved_filter_shares` và `2026_12_13_000012_add_release_notes_to_versions`.
 
 > **Tôn chỉ phát triển:** Xây dựng **Compasify** trở thành nền tảng **Dual-Native (Human + Autonomous Agent) Enterprise Work OS** chạy chung một codebase cho cả **SaaS & Self-Hosted**: tốc độ phản hồi tức thì của **Rust + PostgreSQL**, trải nghiệm gọn sắc kiểu **Linear**, độ sâu quy trình ngang **Jira Software / MS Project / Pipedrive**, **chuyển đổi không đau đớn từ Redmine & các đối thủ**, kiến trúc **User-Uploadable Apps & Custom Tools** an toàn bằng sandbox, và **cơ chế nền tảng tổng quát để các AI Agent vận hành, đọc Docs, lưu Project Memory, phân rã công việc và phối hợp tự chủ bên cạnh con người**.
 
@@ -28,7 +28,7 @@ Thay vì chạy đua nhồi nhét tính năng gây phình giao diện (*feature 
 
 ---
 
-## 2. Cấu trúc Workspace & Reference Repositories (``)
+## 2. Cấu trúc Workspace & Reference Repositories
 
 Các dự án tham khảo đã được checkout ngang cấp với `compasify` để tra cứu trực tiếp trong quá trình thiết kế và triển khai:
 
@@ -52,7 +52,7 @@ Lõi `compasify` được thiết kế theo **3 nguyên tắc kiến trúc xuyê
 flowchart TD
     subgraph HumanUI["Human Surface — Fast Linear/Jira-Grade Web Client"]
         ONB["Setup Wizard + Templates + Progressive Modules"]
-        CORE_UI["Board / Backlog / Issues / JQL / Dashboards / CRM Pipeline"]
+        CORE_UI["Board / Backlog / Issues / CQL / Dashboards / CRM Pipeline"]
         DOCS_UI["M8 Native Docs + Project Memory Viewer + Proofing"]
         LENS_UI["M9–M10 Lenses: Dynamic Table / Interactive Gantt + compasify-wasm"]
         APP_UI["M13 Sandboxed Iframe UI Slots (User-Uploaded App Views + MCP UI)"]
@@ -84,7 +84,7 @@ flowchart TD
     end
 
     subgraph Engines["Pure Rust Domain Crates (crates/)"]
-        JQL["crates/jql (Done: JQL -> SQL <50ms)"]
+        CQL["crates/cql (Done: CQL -> SQL <50ms)"]
         SCHED["crates/compasify-sched + compasify-wasm (M10: CPM, Levelling, EVM, Monte Carlo)"]
         FMT["crates/compasify-format (M10: .mpp, MSPDI, P6 XER, PDF Gantt)"]
     end
@@ -110,7 +110,7 @@ flowchart TD
     DOMAIN --> DB
     DOMAIN --> RT
     DOMAIN --> AUTO
-    DOMAIN --> JQL
+    DOMAIN --> CQL
     DOMAIN --> SCHED
     DOMAIN --> FMT
     AUTH --> BUILT
@@ -125,12 +125,12 @@ flowchart TD
 
 ## 4. PHẦN I — 100% JIRA SOFTWARE PARITY (`M0–M4`) — ✅ HOÀN THÀNH
 
-> Đã hoàn thiện, kiểm duyệt **Gate 1 & Gate 2 PASS**, **99/99** workspace tests, JQL **21.68–35.22 ms** trên 10.001 issues, Playwright E2E dual-session 0 lỗi, `docker-compose.yml` 6 services `/up` smoke check PASS, và đã commit lên nhánh `main` (`9ff424c`, `fb44b31`, `bc4a3c7`).
+> Đã hoàn thiện, kiểm duyệt **Gate 1 & Gate 2 PASS**, **99/99** workspace tests, CQL **21.68–35.22 ms** trên 10.001 issues, Playwright E2E dual-session 0 lỗi, `docker-compose.yml` 6 services `/up` smoke check PASS, và đã commit lên nhánh `main` (`9ff424c`, `fb44b31`, `bc4a3c7`).
 
 - [x] **M0 — Multi-Account Identity, Organizations, Teams, Permission Schemes & App Shell:** Session/DB Auth, OAuth cấu hình được, Personal API Tokens, Multi-tenant Organizations, Invites, Groups, `@team-...`, Project Roles, 17-capability Permission Schemes (`403`/`404` isolation), Jira Cloud Shell (Dark/Light, EN/VI, `/`, Global Create, Notification Bell).
 - [x] **M1 — Projects, Unified Issue Core, Rich Collaboration & Real-Time Presence:** Scrum/Kanban projects, atomic keys (`/browse/KEY-N` + move redirects), `Epic → Story/Task/Bug → Sub-task`, TipTap editor, Comments/Reactions, Watchers/Voters, Activity Stream, Attachments/Lightbox, Issue Links, Worklogs, `409 Conflict` concurrency, Reverb Presence & Notification Schemes.
 - [x] **M2 — Customizable Workflows, Scrum Backlog, Active Boards, Releases & Agile Reports:** Workflow Engine (`To Do`/`In Progress`/`Done`, Conditions/Validators/Post-functions/Transition Screens), LexoRank Backlog & Sprints, real-time `@dnd-kit` Boards (WIP limits, Swimlanes, Quick Filters, `IssueSlideOver`), Releases/Components, 5 Apache ECharts Agile reports.
-- [x] **M3 — `crates/jql`, Saved Filters, Custom Fields, Bulk Ops & Dashboards:** Pure Rust `crates/jql` compiler (`< 50 ms` on 10k issues), Issue Navigator (List/Split, Basic/JQL autocomplete), Saved Filters + scheduled email subscriptions + CSV/JSON export, 100-issue Bulk Ops, 13 Custom Field types + Field Screens, Issue Security Schemes (`404`), Multi-column Dashboards + 8 Gadgets.
+- [x] **M3 — `crates/cql`, Saved Filters, Custom Fields, Bulk Ops & Dashboards:** Pure Rust `crates/cql` compiler (`< 50 ms` on 10k issues), Issue Navigator (List/Split, Basic/CQL autocomplete), Saved Filters + scheduled email subscriptions + CSV/JSON export, 100-issue Bulk Ops, 13 Custom Field types + Field Screens, Issue Security Schemes (`404`), Multi-column Dashboards + 8 Gadgets.
 - [x] **M4 — Automation Rules, Dev Panel, Importer, Enterprise Admin & Docker Packaging:** Durable Automation Rules + Visual Builder + Audit Log, GitHub/GitLab webhook DevPanel + Smart Transitions, Jira JSON/CSV Importer + live Reverb progress, Global Audit Log, SSRF-safe HMAC Outbound Webhooks, OpenAPI 3.1 REST API v1, `Dockerfile` + `docker-compose.yml`.
 
 ---
@@ -190,7 +190,7 @@ flowchart TD
 - [x] **Menu `…` của dự án:** Star, Add people, Save as template, Set background, Project settings, Archive/Restore và xóa vĩnh viễn có xác nhận/phân quyền.
 - [x] **Header actions:** Share người/nhóm và Copy link, Automation (Create rule / Manage rules / Audit log), Give feedback và Full screen.
 - [x] **Tabs dự án:** Nút `+` quản lý view, đổi tên/ẩn/di chuyển tab; thêm Summary, Archived work items, Attachments, Development và Shortcuts.
-- [x] **Board:** Basic/Advanced/JQL, nhóm theo Labels/Subtask/Team/Project, Insights Flagged và Time spent in status, Hide done, cột Fixed/Flexible, chế độ cuộn, toggle Flagged/Development và Stand-up. Complete sprint lấy số đếm toàn sprint từ server, kể cả khi Board đang lọc.
+- [x] **Board:** Basic/Advanced/CQL, nhóm theo Labels/Subtask/Team/Project, Insights Flagged và Time spent in status, Hide done, cột Fixed/Flexible, chế độ cuộn, toggle Flagged/Development và Stand-up. Complete sprint lấy số đếm toàn sprint từ server, kể cả khi Board đang lọc.
 - **Chuyển tiếp:** Forms, Calendar, Goals → M9; Plan, Timeline, Capacity → M10. Inbox đã hoãn, chưa gán milestone.
 
 ---
@@ -395,7 +395,7 @@ flowchart TD
   - **Unified Approval Gates:** Khi Agent chạm bước rủi ro cao (ví dụ Deploy Production, sửa Workflow/Permission, duyệt chi ngân sách, gửi phản hồi ra khách hàng), hệ thống tự tạm dừng run, đẩy bản xem trước (diff + lý do + evidence) vào **Approval Queue** để con người 1-click *Approve / Request Changes / Reject*, rồi tự nối lại trạng thái.
   - **Agent Run Ledger & Live Control:** Theo dõi mọi phiên làm việc của Agent ngay trên Activity Stream & Agent Console (trigger, Docs/Memories đã đọc, tool calls, artifacts, thời lượng, ước tính chi phí) kèm nút **Pause / Cancel / Rollback** tức thì.
 - [x] **Permission-Aware MCP Server (`crates/compasify-mcp`), CLI (`apps/compasify-cli`) & Dual-Surface Parity:** *(Đã hoàn tất & xác minh `compasify-mcp` `12/12` + `8/8` `--no-default-features`, `compasify-agent-runtime` `7/7`, `compasify-cli` `10` passed / `1` ignored, `agent_work_protocol_and_parity` `4/4`: đồng bộ đầy đủ stdio MCP, Streamable HTTP `/mcp` và `compasify-cli` gồm `stream` SSE qua Issues/Sub-tasks/Comments/Transitions, Native Docs read/write/search, Workflows & Handoff Schemas, DevPanel/Confluence/GitLab links, CPM/What-If/Explain-Date/EVM, M13 App/Tool discovery và Agent Webhook, cùng built-in `agent_runner` với Ollama/OpenAI BYOK qua mock).*
-  - Giao thức **MCP (Streamable HTTP & stdio)** và **CLI** xác thực bằng Scoped API/Agent Token, hỗ trợ batch & `dry_run`, phơi bày trọn vẹn năng lực của Compasify (JQL, Issues/Sub-tasks, Workflows/Transitions, Native Docs, Project Memory, DevPanel/Confluence/GitLab, CPM/What-If/EVM, và các **User-Uploaded Tools ở M13**).
+  - Giao thức **MCP (Streamable HTTP & stdio)** và **CLI** xác thực bằng Scoped API/Agent Token, hỗ trợ batch & `dry_run`, phơi bày trọn vẹn năng lực của Compasify (CQL, Issues/Sub-tasks, Workflows/Transitions, Native Docs, Project Memory, DevPanel/Confluence/GitLab, CPM/What-If/EVM, và các **User-Uploaded Tools ở M13**).
   - **Runtime-Agnostic:** Kết nối trực tiếp mọi Agent harness bên ngoài (Claude Code, Codex, Antigravity, OpenHands, LangGraph, CrewAI, n8n, custom workers nội bộ) song song với tùy chọn **Built-in Triggered Agent Runners** (BYOK Cloud LLM hoặc **Local Ollama/vLLM** cho môi trường Self-Hosted air-gapped).
 
 ---
@@ -516,7 +516,7 @@ flowchart TD
 #### M15.2 — Service Management (ITSM), Intake Triage, SLAs & Approvals *(Jira Service Management, Linear Triage/Asks, YouTrack)*
 - [ ] **Project Tab `Inbox` & Triage Queue (hợp nhất từ Backlog hoãn):** Gom toàn bộ yêu cầu từ Email-to-Issue, ChatOps (`Asks`), Public Forms và Customer Portal vào hàng đợi duyệt (**Accept**, **Link / Merge Duplicate**, **Snooze**, **Decline** kèm lý do) cùng **Triage Routing Rules** (có thể giao cho Triage Agent M11 hỗ trợ phân loại).
 - [ ] **Branded Customer / Help Center Portal & KB Deflection:** Cổng hỗ trợ riêng tùy biến thương hiệu cho **Portal Requester** (tách biệt Agent seat), phân loại theo **Request Types** & **Service Queues**, tự động gợi ý bài viết công khai từ **M8 Native Docs** để giảm ticket trùng và tách bạch **Public Reply** vs **Internal Note**.
-- [ ] **Calendar-Aware SLA Engine:** Thiết lập mục tiêu SLA (*Time to First Response*, *Time to Resolution*, *Time to Triage*) theo JQL/Priority/Request Type, tính giờ chính xác theo **Business Hours Calendar & Ngày lễ** (dùng chung M10), hỗ trợ **Start / Pause / Stop** và **Automation Escalation** khi sắp quá hạn hoặc vi phạm.
+- [ ] **Calendar-Aware SLA Engine:** Thiết lập mục tiêu SLA (*Time to First Response*, *Time to Resolution*, *Time to Triage*) theo CQL/Priority/Request Type, tính giờ chính xác theo **Business Hours Calendar & Ngày lễ** (dùng chung M10), hỗ trợ **Start / Pause / Stop** và **Automation Escalation** khi sắp quá hạn hoặc vi phạm.
 - [ ] **ITSM Links, Multi-Step Approvals & Lightweight Assets/CMDB:** Tái sử dụng **Unified Approval Gates (M11)** cho phê duyệt thay đổi/CAB/Line Manager qua Web, Portal, Email hoặc ChatOps; hỗ trợ chuỗi **Incident ↔ Problem ↔ Change Request** và danh mục **Lightweight Assets / Services (CMDB)** gắn trực tiếp vào ticket.
 
 #### M15.3 — Financial Tracking, Timesheets, Visual Proofing & PMO Governance *(OpenProject, ClickUp, Asana, Wrike)*

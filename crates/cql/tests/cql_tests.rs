@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 
-use jiff::Timestamp;
-use jql::{
-    AutocompleteCustomField, AutocompleteSchema, ComparisonOp, CustomFieldMeta, CustomFieldType, Expr, FieldRef,
-    JqlContext, JqlError, JqlParam, OrderDirection, SuggestionKind, TokenKind, compile, compile_jql_with_offset,
-    compile_with_offset, parse_jql, suggest, tokenize,
+use cql::{
+    AutocompleteCustomField, AutocompleteSchema, ComparisonOp, CqlContext, CqlError, CqlParam, CustomFieldMeta,
+    CustomFieldType, Expr, FieldRef, OrderDirection, SuggestionKind, TokenKind, compile, compile_cql_with_offset,
+    compile_with_offset, parse_cql, suggest, tokenize,
 };
+use jiff::Timestamp;
 use serde_json::json;
 
 #[test]
@@ -37,7 +37,7 @@ fn agent_search_cannot_test_redacted_fields_through_filters_history_or_sorting()
         "\"ARR\" = 5",
     ] {
         assert!(
-            matches!(compile(query, &ctx), Err(JqlError::InvalidValue { .. })),
+            matches!(compile(query, &ctx), Err(CqlError::InvalidValue { .. })),
             "{query}: {:?}",
             compile(query, &ctx)
         );
@@ -92,14 +92,14 @@ fn restricted_user_operands_never_reach_directory_or_sql_fallbacks() {
         "assignee = Alice",
     ] {
         assert!(
-            matches!(compile(query, &ctx), Err(JqlError::InvalidValue { .. })),
+            matches!(compile(query, &ctx), Err(CqlError::InvalidValue { .. })),
             "{query}: {:?}",
             compile(query, &ctx)
         );
     }
     assert!(matches!(
         compile("cf[501] ~ \"hidden\"", &ctx),
-        Err(JqlError::UnsupportedOperator { .. })
+        Err(CqlError::UnsupportedOperator { .. })
     ));
     for query in [
         "reporter = \"23\" AND (assignee = currentUser() OR assignee IS EMPTY)",
@@ -113,7 +113,7 @@ fn restricted_user_operands_never_reach_directory_or_sql_fallbacks() {
     }
 }
 
-fn sample_ctx() -> JqlContext {
+fn sample_ctx() -> CqlContext {
     let mut groups = HashMap::new();
     groups.insert("developers".into(), vec![10, 11]);
     groups.insert("qa".into(), vec![20, 21, 22]);
@@ -201,7 +201,7 @@ fn sample_ctx() -> JqlContext {
         },
     );
 
-    JqlContext {
+    CqlContext {
         organization_id: 1,
         current_user_id: 10,
         now: "2026-12-10T15:30:00Z".parse::<Timestamp>().unwrap(),
@@ -263,7 +263,7 @@ fn lexer_reports_accurate_error_spans() {
     let err = tokenize("status = \"To Do\"\nAND summary ~ \"unterminated").unwrap_err();
     assert_eq!(
         err,
-        JqlError::Syntax {
+        CqlError::Syntax {
             line: 2,
             column: 15,
             message: "Unterminated string literal".into(),
@@ -271,15 +271,15 @@ fn lexer_reports_accurate_error_spans() {
     );
 
     let err_cf = tokenize("cf[abc] = 1").unwrap_err();
-    assert!(matches!(err_cf, JqlError::Syntax { line: 1, column: 1, .. }));
+    assert!(matches!(err_cf, CqlError::Syntax { line: 1, column: 1, .. }));
 
     let err_bang = tokenize("status ! Done").unwrap_err();
-    assert!(matches!(err_bang, JqlError::Syntax { line: 1, column: 8, .. }));
+    assert!(matches!(err_bang, CqlError::Syntax { line: 1, column: 8, .. }));
 }
 
 #[test]
 fn parser_enforces_operator_precedence_and_parentheses() {
-    let q = parse_jql("status = \"To Do\" OR priority = High AND NOT assignee IS EMPTY").unwrap();
+    let q = parse_cql("status = \"To Do\" OR priority = High AND NOT assignee IS EMPTY").unwrap();
     // Expect Or(status = "To Do", And(priority = High, Not(IsEmpty(assignee))))
     match q.filter.unwrap() {
         Expr::Or(left, right) => {
@@ -301,17 +301,17 @@ fn parser_enforces_operator_precedence_and_parentheses() {
         other => panic!("Expected Or at root, got {other:?}"),
     }
 
-    let q2 = parse_jql("(status = \"To Do\" OR status = \"In Progress\") AND project = ORION").unwrap();
+    let q2 = parse_cql("(status = \"To Do\" OR status = \"In Progress\") AND project = ORION").unwrap();
     assert!(matches!(q2.filter.unwrap(), Expr::And(_, _)));
 }
 
 #[test]
 fn parser_supports_empty_and_order_by_only_queries() {
-    let empty = parse_jql("   ").unwrap();
+    let empty = parse_cql("   ").unwrap();
     assert!(empty.filter.is_none());
     assert!(empty.order_by.is_empty());
 
-    let ordered = parse_jql("ORDER BY priority DESC, cf[124] ASC, created").unwrap();
+    let ordered = parse_cql("ORDER BY priority DESC, cf[124] ASC, created").unwrap();
     assert!(ordered.filter.is_none());
     assert_eq!(ordered.order_by.len(), 3);
     assert_eq!(ordered.order_by[0].direction, OrderDirection::Desc);
@@ -322,20 +322,20 @@ fn parser_supports_empty_and_order_by_only_queries() {
 
 #[test]
 fn parser_rejects_invalid_syntax_with_line_column() {
-    let err = parse_jql("status IN ()").unwrap_err();
+    let err = parse_cql("status IN ()").unwrap_err();
     assert!(matches!(
         err,
-        JqlError::Syntax {
+        CqlError::Syntax {
             line: 1,
             column: 11,
             ..
         }
     ));
 
-    let err2 = parse_jql("status = Done extra_token").unwrap_err();
+    let err2 = parse_cql("status = Done extra_token").unwrap_err();
     assert!(matches!(
         err2,
-        JqlError::Syntax {
+        CqlError::Syntax {
             line: 1,
             column: 15,
             ..
@@ -346,12 +346,12 @@ fn parser_rejects_invalid_syntax_with_line_column() {
 #[test]
 fn compiler_supports_standard_fields_and_bind_offset() {
     let ctx = sample_ctx();
-    let q = parse_jql(
+    let q = parse_cql(
         "project = ORION AND status IN (\"To Do\", \"In Progress\") AND priority != Low AND issuetype = Bug AND resolution IS EMPTY ORDER BY priority DESC, created ASC",
     )
     .unwrap();
 
-    let compiled = compile_jql_with_offset(&q, &ctx, 3).unwrap();
+    let compiled = compile_cql_with_offset(&q, &ctx, 3).unwrap();
     assert!(compiled.where_sql.contains("i.project_id = $3"));
     assert!(compiled.where_sql.contains("i.status_id = $4"));
     assert!(compiled.where_sql.contains("i.status_id = $5"));
@@ -361,11 +361,11 @@ fn compiler_supports_standard_fields_and_bind_offset() {
     assert_eq!(
         compiled.params,
         vec![
-            JqlParam::U64(100),
-            JqlParam::U64(1),
-            JqlParam::U64(2),
-            JqlParam::U64(4),
-            JqlParam::U64(3),
+            CqlParam::U64(100),
+            CqlParam::U64(1),
+            CqlParam::U64(2),
+            CqlParam::U64(4),
+            CqlParam::U64(3),
         ]
     );
     assert_eq!(
@@ -392,15 +392,15 @@ fn compiler_supports_multiple_members_of_and_sprint_functions() {
     assert_eq!(
         compiled.params,
         vec![
-            JqlParam::U64(10),
-            JqlParam::U64(10),
-            JqlParam::U64(11),
-            JqlParam::U64(20),
-            JqlParam::U64(21),
-            JqlParam::U64(22),
-            JqlParam::U64(50),
-            JqlParam::U64(51),
-            JqlParam::U64(52),
+            CqlParam::U64(10),
+            CqlParam::U64(10),
+            CqlParam::U64(11),
+            CqlParam::U64(20),
+            CqlParam::U64(21),
+            CqlParam::U64(22),
+            CqlParam::U64(50),
+            CqlParam::U64(51),
+            CqlParam::U64(52),
         ]
     );
 }
@@ -417,30 +417,30 @@ fn compiler_supports_relative_durations_and_time_functions() {
     assert_eq!(compiled.params.len(), 7);
     assert_eq!(
         compiled.params[0],
-        JqlParam::Timestamp("2026-12-03T15:30:00Z".parse().unwrap())
+        CqlParam::Timestamp("2026-12-03T15:30:00Z".parse().unwrap())
     );
     assert_eq!(
         compiled.params[1],
-        JqlParam::Timestamp("2026-12-24T15:30:00Z".parse().unwrap())
+        CqlParam::Timestamp("2026-12-24T15:30:00Z".parse().unwrap())
     );
     assert_eq!(
         compiled.params[2],
-        JqlParam::Timestamp("2026-12-09T00:00:00Z".parse().unwrap())
+        CqlParam::Timestamp("2026-12-09T00:00:00Z".parse().unwrap())
     );
     assert_eq!(
         compiled.params[3],
-        JqlParam::Timestamp("2026-12-10T23:59:59.999999999Z".parse().unwrap())
+        CqlParam::Timestamp("2026-12-10T23:59:59.999999999Z".parse().unwrap())
     );
     // 2026-12-10 is Thursday -> Monday is 2026-12-07
     assert_eq!(
         compiled.params[4],
-        JqlParam::Timestamp("2026-12-07T00:00:00Z".parse().unwrap())
+        CqlParam::Timestamp("2026-12-07T00:00:00Z".parse().unwrap())
     );
     assert_eq!(
         compiled.params[5],
-        JqlParam::Timestamp("2026-12-31T23:59:59.999999999Z".parse().unwrap())
+        CqlParam::Timestamp("2026-12-31T23:59:59.999999999Z".parse().unwrap())
     );
-    assert_eq!(compiled.params[6], JqlParam::Date("2026-12-15".parse().unwrap()));
+    assert_eq!(compiled.params[6], CqlParam::Date("2026-12-15".parse().unwrap()));
 }
 
 #[test]
@@ -455,9 +455,9 @@ fn compiler_supports_fts_and_escaped_trigram_like() {
     );
     assert!(compiled.where_sql.contains("i.summary ILIKE $2 ESCAPE '\\'"));
     assert!(compiled.where_sql.contains("i.summary NOT ILIKE $3 ESCAPE '\\'"));
-    assert_eq!(compiled.params[0], JqlParam::Str("login bug".into()));
-    assert_eq!(compiled.params[1], JqlParam::Str("%login bug%".into()));
-    assert_eq!(compiled.params[2], JqlParam::Str("%100\\%\\_test\\\\path%".into()));
+    assert_eq!(compiled.params[0], CqlParam::Str("login bug".into()));
+    assert_eq!(compiled.params[1], CqlParam::Str("%login bug%".into()));
+    assert_eq!(compiled.params[2], CqlParam::Str("%100\\%\\_test\\\\path%".into()));
 }
 
 #[test]
@@ -480,10 +480,10 @@ fn compiler_supports_was_and_changed_history_operators() {
             .where_sql
             .contains("NOT EXISTS (SELECT 1 FROM issue_activities a")
     );
-    assert_eq!(compiled.params[0], JqlParam::Str("status_id".into()));
-    assert_eq!(compiled.params[1], JqlParam::Json(json!(1)));
-    assert_eq!(compiled.params[2], JqlParam::Json(json!(1)));
-    assert_eq!(compiled.params[3], JqlParam::U64(10));
+    assert_eq!(compiled.params[0], CqlParam::Str("status_id".into()));
+    assert_eq!(compiled.params[1], CqlParam::Json(json!(1)));
+    assert_eq!(compiled.params[2], CqlParam::Json(json!(1)));
+    assert_eq!(compiled.params[3], CqlParam::U64(10));
 }
 
 #[test]
@@ -496,7 +496,7 @@ fn compiler_supports_custom_fields_and_junction_tables() {
     .unwrap();
 
     assert!(compiled.where_sql.contains("i.custom_fields @> $1"));
-    assert_eq!(compiled.params[0], JqlParam::Json(json!({"cf_123": "Enterprise"})));
+    assert_eq!(compiled.params[0], CqlParam::Json(json!({"cf_123": "Enterprise"})));
     assert!(
         compiled
             .where_sql
@@ -508,7 +508,7 @@ fn compiler_supports_custom_fields_and_junction_tables() {
             .contains("cfv.custom_field_id = $4 AND cfv.value_date < $5")
     );
     assert!(compiled.where_sql.contains("i.custom_fields @> $6"));
-    assert_eq!(compiled.params[5], JqlParam::Json(json!({"cf_126": ["APAC"]})));
+    assert_eq!(compiled.params[5], CqlParam::Json(json!({"cf_126": ["APAC"]})));
     assert!(compiled.where_sql.contains("FROM issue_labels il"));
     assert!(compiled.where_sql.contains("FROM issue_components ic"));
     assert!(compiled.where_sql.contains("FROM issue_fix_versions ifv"));
@@ -535,32 +535,32 @@ fn compiler_neutralizes_all_sql_injection_payloads() {
         "assignee IN membersOf(\"admins' OR '1'='1\")",
     ];
 
-    for jql in payloads {
-        let compiled = compile_with_offset(jql, &ctx, 2).unwrap();
+    for cql in payloads {
+        let compiled = compile_with_offset(cql, &ctx, 2).unwrap();
         let upper_sql = compiled.where_sql.to_ascii_uppercase();
         assert!(
             !upper_sql.contains("DROP TABLE"),
-            "SQL injection leaked into SQL for {jql}: {}",
+            "SQL injection leaked into SQL for {cql}: {}",
             compiled.where_sql
         );
         assert!(
             !upper_sql.contains("UNION SELECT"),
-            "SQL injection leaked into SQL for {jql}: {}",
+            "SQL injection leaked into SQL for {cql}: {}",
             compiled.where_sql
         );
         assert!(
             !upper_sql.contains("DELETE FROM"),
-            "SQL injection leaked into SQL for {jql}: {}",
+            "SQL injection leaked into SQL for {cql}: {}",
             compiled.where_sql
         );
         assert!(
             !upper_sql.contains("TRUNCATE"),
-            "SQL injection leaked into SQL for {jql}: {}",
+            "SQL injection leaked into SQL for {cql}: {}",
             compiled.where_sql
         );
         assert!(
             !upper_sql.contains("1=1"),
-            "SQL injection leaked into SQL for {jql}: {}",
+            "SQL injection leaked into SQL for {cql}: {}",
             compiled.where_sql
         );
         assert!(!compiled.where_sql.contains("$1"));
@@ -569,15 +569,15 @@ fn compiler_neutralizes_all_sql_injection_payloads() {
     // 2. Injection attempts in field names or ORDER BY are strictly rejected
     assert!(matches!(
         compile("evil_column = 1", &ctx),
-        Err(JqlError::UnknownField { .. })
+        Err(CqlError::UnknownField { .. })
     ));
     assert!(matches!(
         compile("status = \"To Do\" ORDER BY \"(SELECT 1 FROM users)\" DESC", &ctx),
-        Err(JqlError::UnknownField { .. })
+        Err(CqlError::UnknownField { .. })
     ));
     assert!(matches!(
         compile("cf[1; DROP TABLE issues] = 1", &ctx),
-        Err(JqlError::Syntax { .. })
+        Err(CqlError::Syntax { .. })
     ));
 }
 
@@ -668,8 +668,8 @@ fn compiler_supports_estimates_hierarchy_watchers_and_status_category() {
     assert!(compiled.where_sql.contains("i.original_estimate_minutes >= $"));
     assert!(compiled.where_sql.contains("i.team_id = $"));
     assert!(compiled.where_sql.contains("UPPER(i.key) = $"));
-    assert!(compiled.params.contains(&JqlParam::I64(120)));
-    assert!(compiled.params.contains(&JqlParam::Str("ORION-5".into())));
+    assert!(compiled.params.contains(&CqlParam::I64(120)));
+    assert!(compiled.params.contains(&CqlParam::Str("ORION-5".into())));
 }
 
 #[test]
@@ -681,7 +681,7 @@ fn compiler_expands_day_bounds_for_cf_date_and_datetime() {
     assert!(
         c_lte
             .params
-            .contains(&JqlParam::Timestamp("2026-12-11T00:00:00Z".parse().unwrap()))
+            .contains(&CqlParam::Timestamp("2026-12-11T00:00:00Z".parse().unwrap()))
     );
 
     let c_eq = compile("cf[125] = \"2026-12-10\"", &ctx).unwrap();
@@ -689,18 +689,18 @@ fn compiler_expands_day_bounds_for_cf_date_and_datetime() {
     assert!(c_eq.where_sql.contains("cfv.value_date < $"));
     assert!(
         c_eq.params
-            .contains(&JqlParam::Timestamp("2026-12-10T00:00:00Z".parse().unwrap()))
+            .contains(&CqlParam::Timestamp("2026-12-10T00:00:00Z".parse().unwrap()))
     );
     assert!(
         c_eq.params
-            .contains(&JqlParam::Timestamp("2026-12-11T00:00:00Z".parse().unwrap()))
+            .contains(&CqlParam::Timestamp("2026-12-11T00:00:00Z".parse().unwrap()))
     );
 
     let c_gt = compile("cf[125] > \"2026-12-10\"", &ctx).unwrap();
     assert!(c_gt.where_sql.contains("cfv.value_date >= $"));
     assert!(
         c_gt.params
-            .contains(&JqlParam::Timestamp("2026-12-11T00:00:00Z".parse().unwrap()))
+            .contains(&CqlParam::Timestamp("2026-12-11T00:00:00Z".parse().unwrap()))
     );
 }
 
@@ -720,13 +720,13 @@ fn compiler_was_empty_and_from_empty_exclude_created_baseline_old_value() {
 #[test]
 fn parser_rejects_excessive_nesting_depth() {
     let deep_parens = format!("{}status = \"Done\"{}", "(".repeat(200), ")".repeat(200));
-    let err = parse_jql(&deep_parens).unwrap_err();
-    assert!(matches!(err, JqlError::Syntax { .. }));
+    let err = parse_cql(&deep_parens).unwrap_err();
+    assert!(matches!(err, CqlError::Syntax { .. }));
 
     let deep_nots = format!("{}status = \"Done\"", "NOT ".repeat(200));
-    let err_not = parse_jql(&deep_nots).unwrap_err();
-    assert!(matches!(err_not, JqlError::Syntax { .. }));
+    let err_not = parse_cql(&deep_nots).unwrap_err();
+    assert!(matches!(err_not, CqlError::Syntax { .. }));
 
     let ok_parens = format!("{}status = \"Done\"{}", "(".repeat(32), ")".repeat(32));
-    assert!(parse_jql(&ok_parens).is_ok());
+    assert!(parse_cql(&ok_parens).is_ok());
 }

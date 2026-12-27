@@ -53,8 +53,8 @@ use crate::models::{
     IssueType, MailIngestConfig, OrgRole, OrganizationMember, Priority, Project, ProjectPermission, Sprint, Status,
     StatusCategory, User, Version,
 };
+use crate::services::cql_executor::CqlExecutor;
 use crate::services::file_storage;
-use crate::services::jql_executor::JqlExecutor;
 use crate::services::permissions::PermissionService;
 use crate::services::tiptap;
 use crate::services::workflow_engine::{TransitionInput, WorkflowEngine};
@@ -4731,7 +4731,7 @@ impl ChatOpsService {
                 ))
             }
             ChatCommandAction::Search { query } => {
-                let (issue_ids, _) = JqlExecutor::search_ids(
+                let (issue_ids, _) = CqlExecutor::search_ids(
                     &user,
                     conn.organization_id,
                     None,

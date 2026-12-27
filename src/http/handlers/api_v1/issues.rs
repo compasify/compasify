@@ -25,8 +25,8 @@ use crate::models::{
     ActivityAction, Attachment, Comment, Issue, IssueActivity, IssueKeyRedirect, IssueLink, IssueLinkType, IssuePolicy,
     IssueType, IssueWatcher, OrganizationMember, Project, ProjectPolicy, Status, User, Worklog,
 };
+use crate::services::cql_executor::{CqlExecError, CqlExecutor, NavigatorIssueDto};
 use crate::services::file_storage::{self, UploadPolicy};
-use crate::services::jql_executor::{JqlExecError, JqlExecutor, NavigatorIssueDto};
 use crate::services::tiptap;
 use crate::services::workflow_engine::{TransitionError, TransitionInput, WorkflowEngine};
 
@@ -42,7 +42,7 @@ fn text_document(markdown: Option<String>, plain: Option<String>) -> Option<Valu
 #[laravel::query]
 pub struct ApiIssueSearchQuery {
     #[default]
-    pub jql: String,
+    pub cql: String,
     #[default = 1]
     #[validate(min_value(1), max_value(100000000))]
     pub page: u64,
@@ -220,21 +220,21 @@ pub async fn work_queue(
     request: Request,
 ) -> laravel::Result<Response> {
     laravel::abort_unless(user.is_agent(), 403)?;
-    laravel::abort_unless(q.jql.is_empty(), 422)?;
+    laravel::abort_unless(q.cql.is_empty(), 422)?;
     if let Some(after) = q.after_id {
         laravel::abort_unless(q.page == 1 && after <= i64::MAX as u64, 422)?;
         let org = ensure_user_has_organization(&mut user).await?;
         let allowed = guards::token_allowed_project_ids(&request).or_abort(403)?;
-        let (items, next) = JqlExecutor::assignment_batch(&user, org.id, allowed, after, q.per_page)
+        let (items, next) = CqlExecutor::assignment_batch(&user, org.id, allowed, after, q.per_page)
             .await
             .map_err(|err| match err {
-                JqlExecError::Framework(error) => error,
-                JqlExecError::Jql(_) => laravel::abort(500),
+                CqlExecError::Framework(error) => error,
+                CqlExecError::Cql(_) => laravel::abort(500),
             })?;
         let rows = items.iter().map(agent_search_row).collect::<Vec<_>>();
         return Ok(Json(json!({"data":rows,"next_after_id":next})).into_response());
     }
-    q.jql = "assignee = currentUser() AND resolution IS EMPTY ORDER BY updated ASC".to_owned();
+    q.cql = "assignee = currentUser() AND resolution IS EMPTY ORDER BY updated ASC".to_owned();
     issue_page(user, q, request).await
 }
 
@@ -251,7 +251,7 @@ async fn issue_page(mut user: User, q: ApiIssueSearchQuery, request: Request) ->
     let org = ensure_user_has_organization(&mut user).await?;
     let allowed = guards::token_allowed_project_ids(&request);
     laravel::abort_unless(!user.is_agent() || allowed.is_some(), 403)?;
-    match JqlExecutor::search_paginated_scoped(&user, org.id, allowed, &q.jql, q.page, q.per_page).await {
+    match CqlExecutor::search_paginated_scoped(&user, org.id, allowed, &q.cql, q.page, q.per_page).await {
         Ok(page) => {
             if user.is_agent() {
                 let rows = page.items().iter().map(agent_search_row).collect::<Vec<_>>();
@@ -261,12 +261,12 @@ async fn issue_page(mut user: User, q: ApiIssueSearchQuery, request: Request) ->
             }
             Ok(Json::<Paginator<NavigatorIssueDto>>(page).into_response())
         }
-        Err(JqlExecError::Jql(err)) => Ok((
+        Err(CqlExecError::Cql(err)) => Ok((
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({ "message": err.to_string() })),
         )
             .into_response()),
-        Err(JqlExecError::Framework(err)) => Err(err),
+        Err(CqlExecError::Framework(err)) => Err(err),
     }
 }
 

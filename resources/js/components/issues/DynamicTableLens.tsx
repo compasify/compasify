@@ -107,7 +107,7 @@ import { SavedFiltersPicker } from '@/components/projects/SavedFiltersPicker';
 import { openIssueCreate } from '@/layouts/AppShell';
 import { buildJsonHeaders } from '@/lib/http';
 import { childIssueTypeId, defaultIssueType, issueTypesForProject } from '@/lib/project-issue-types';
-import { sharedFilterJql } from '@/lib/views/sharedFilters';
+import { sharedFilterCql } from '@/lib/views/sharedFilters';
 import { evaluateConditionalFormatting } from '@/lib/views/conditionalFormatting';
 import { evaluateAllFormulaColumns, formatFormulaValue } from '@/lib/views/formulaEngine';
 import { computeAllRollups, formatRollupValue } from '@/lib/views/rollupEngine';
@@ -2397,16 +2397,16 @@ export function DynamicTableLens({
         hideDone ||
         !showHierarchy;
 
-    const sharedExportJql = sharedFilterJql(project.id, filters, false);
-    const hasLocalOnlyExportFilters = sharedExportJql === null;
-    const listExportJql = (() => {
-        const base = sharedExportJql ?? `project = ${project.id} ORDER BY updated DESC`;
+    const sharedExportCql = sharedFilterCql(project.id, filters, false);
+    const hasLocalOnlyExportFilters = sharedExportCql === null;
+    const listExportCql = (() => {
+        const base = sharedExportCql ?? `project = ${project.id} ORDER BY updated DESC`;
         if (!hideDone) return base;
         return base.replace(/ ORDER BY /i, ' AND statusCategory != "Done" ORDER BY ');
     })();
     const buildExportHref = (format: 'excel_csv' | 'csv' | 'json', visibleOnly = false) => {
         const params = new URLSearchParams();
-        params.set('jql', listExportJql);
+        params.set('cql', listExportCql);
         params.set('format', format);
         if (visibleOnly) {
             const visibleCols = table
@@ -2598,7 +2598,7 @@ export function DynamicTableLens({
                             {toolbarTier >= 3 && (
                                 <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] pb-2">
                                     <SavedFiltersPicker
-                                        currentJql={sharedFilterJql(project.id, filters, false) || undefined}
+                                        currentCql={sharedFilterCql(project.id, filters, false) || undefined}
                                     />
                                     <IssueModePicker projectId={project.id} showLabel />
                                     {toolbarTier >= 4 && (
@@ -2902,7 +2902,7 @@ export function DynamicTableLens({
                                     className="h-8 w-full justify-start gap-2 text-xs"
                                 >
                                     <Link
-                                        href={`/issues?${new URLSearchParams({ jql: listExportJql }).toString()}`}
+                                        href={`/issues?${new URLSearchParams({ cql: listExportCql }).toString()}`}
                                         onClick={() => setToolbarMoreOpen(false)}
                                     >
                                         <ExternalLink className="size-3.5 shrink-0 text-[var(--text-muted)]" />

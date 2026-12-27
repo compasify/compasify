@@ -662,7 +662,7 @@ async fn create_issue_with_options_inner(
         })
         .await?;
 
-        // Creation baseline rows for JQL WAS / CHANGED queries
+        // Creation baseline rows for CQL WAS / CHANGED queries
         create!(IssueActivity {
             issue_id: issue.id,
             actor_id: Some(params.reporter.id),

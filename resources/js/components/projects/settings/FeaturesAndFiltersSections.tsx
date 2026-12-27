@@ -367,11 +367,11 @@ export function FeaturesSettingsSection({ project, canAdminister }: { project: P
     );
 }
 
-const JQL_SNIPPETS: { labelKey: TranslationKey; jql: string }[] = [
-    { labelKey: 'projects.customFilters.snippets.mine', jql: 'assignee = currentUser()' },
-    { labelKey: 'projects.customFilters.snippets.highPriority', jql: 'priority in (High, Highest)' },
-    { labelKey: 'projects.customFilters.snippets.recent', jql: 'updated >= -7d' },
-    { labelKey: 'projects.customFilters.snippets.unassigned', jql: 'assignee is EMPTY' },
+const CQL_SNIPPETS: { labelKey: TranslationKey; cql: string }[] = [
+    { labelKey: 'projects.customFilters.snippets.mine', cql: 'assignee = currentUser()' },
+    { labelKey: 'projects.customFilters.snippets.highPriority', cql: 'priority in (High, Highest)' },
+    { labelKey: 'projects.customFilters.snippets.recent', cql: 'updated >= -7d' },
+    { labelKey: 'projects.customFilters.snippets.unassigned', cql: 'assignee is EMPTY' },
 ];
 
 export function CustomFiltersSection({
@@ -386,7 +386,7 @@ export function CustomFiltersSection({
     const { t } = useTranslation();
     const [name, setName] = useState('');
     const [description, setDescription] = useState('');
-    const [jql, setJql] = useState('');
+    const [cql, setCql] = useState('');
     const [editingId, setEditingId] = useState<number | null>(null);
     const [formOpen, setFormOpen] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState<ProjectCustomFilterDto | null>(null);
@@ -395,7 +395,7 @@ export function CustomFiltersSection({
     const resetForm = () => {
         setName('');
         setDescription('');
-        setJql('');
+        setCql('');
         setEditingId(null);
     };
 
@@ -408,18 +408,18 @@ export function CustomFiltersSection({
         setEditingId(filter.id);
         setName(filter.name);
         setDescription(filter.description ?? '');
-        setJql(filter.jql ?? '');
+        setCql(filter.cql ?? '');
         setFormOpen(true);
     };
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        if (!name.trim() || !jql.trim() || submitting) return;
+        if (!name.trim() || !cql.trim() || submitting) return;
         setSubmitting(true);
         const payload = {
             name: name.trim(),
             description: description.trim() || null,
-            jql: jql.trim(),
+            cql: cql.trim(),
         };
         const options = {
             preserveScroll: true,
@@ -480,14 +480,14 @@ export function CustomFiltersSection({
                                 data-testid={`custom-filter-row-${filter.id}`}
                                 icon={Filter}
                                 title={filter.name}
-                                meta={!filter.jql && <Badge>{t('projects.customFilters.presetBadge')}</Badge>}
+                                meta={!filter.cql && <Badge>{t('projects.customFilters.presetBadge')}</Badge>}
                                 description={
-                                    (filter.description || filter.jql) && (
+                                    (filter.description || filter.cql) && (
                                         <>
                                             {filter.description && <p>{filter.description}</p>}
-                                            {filter.jql && (
+                                            {filter.cql && (
                                                 <code className="mt-0.5 block font-mono text-[var(--text-secondary)]">
-                                                    {filter.jql}
+                                                    {filter.cql}
                                                 </code>
                                             )}
                                         </>
@@ -560,12 +560,12 @@ export function CustomFiltersSection({
                                 placeholder={t('projects.customFilters.descriptionPlaceholder')}
                             />
                         </SettingsField>
-                        <SettingsField id="cf-jql" label={`${t('projects.customFilters.queryLabel')} *`}>
+                        <SettingsField id="cf-cql" label={`${t('projects.customFilters.queryLabel')} *`}>
                             <Textarea
-                                id="cf-jql"
-                                data-testid="custom-filter-jql-input"
-                                value={jql}
-                                onChange={(e) => setJql(e.target.value)}
+                                id="cf-cql"
+                                data-testid="custom-filter-cql-input"
+                                value={cql}
+                                onChange={(e) => setCql(e.target.value)}
                                 placeholder={t('projects.customFilters.queryPlaceholder')}
                                 rows={3}
                                 className="font-mono text-xs"
@@ -575,14 +575,14 @@ export function CustomFiltersSection({
                                 <span className="text-xs text-[var(--text-muted)]">
                                     {t('projects.customFilters.examples')}:
                                 </span>
-                                {JQL_SNIPPETS.map((snippet) => (
+                                {CQL_SNIPPETS.map((snippet) => (
                                     <Button
-                                        key={snippet.jql}
+                                        key={snippet.cql}
                                         type="button"
                                         size="sm"
                                         variant="secondary"
                                         className="h-7 px-2 max-sm:h-10"
-                                        onClick={() => setJql(snippet.jql)}
+                                        onClick={() => setCql(snippet.cql)}
                                     >
                                         {t(snippet.labelKey)}
                                     </Button>
@@ -595,7 +595,7 @@ export function CustomFiltersSection({
                             </Button>
                             <Button
                                 type="submit"
-                                disabled={submitting || !name.trim() || !jql.trim()}
+                                disabled={submitting || !name.trim() || !cql.trim()}
                                 data-testid="custom-filter-submit-btn"
                             >
                                 {editingId ? t('common.save') : t('common.create')}

@@ -46,8 +46,8 @@
 
     {{ mail.button("Mở danh sách công việc" if is_vietnamese else "Open in Issue Navigator", filter_url) }}
 
-    {% if jql | trim %}
-        {% call mail.subcopy() %}JQL: {{ mail.code(jql) }}{% endcall %}
+    {% if cql | trim %}
+        {% call mail.subcopy() %}CQL: {{ mail.code(cql) }}{% endcall %}
     {% endif %}
 {% endblock %}
 

@@ -1483,7 +1483,7 @@ async fn a_key_offers_the_tools_its_owner_turned_on(app: Application) -> laravel
         .json(json!({ "mcp_tools": ["issue"] }))
         .await
         .assert_ok();
-    let off = call(200, "search", json!({ "jql": "project = DOCS" })).await;
+    let off = call(200, "search", json!({ "cql": "project = DOCS" })).await;
     assert!(
         off["error"]["message"]
             .as_str()

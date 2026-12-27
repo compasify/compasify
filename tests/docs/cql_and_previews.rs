@@ -5,7 +5,8 @@ use app::models::{
     Organization, OrganizationMember, Page, Project, ProjectRole, ProjectRoleAssignment, SavedFilter,
     SecurityMemberType, SubjectType, User,
 };
-use app::services::tiptap;
+use app::services::{docs_collab, tiptap};
+use laravel::db;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -64,8 +65,8 @@ async fn fixture(app: &Application) -> laravel::Result<Fixture> {
     let viewer = User::factory().create().await?;
     let stranger = User::factory().create().await?;
 
-    let org = create_organization_with_defaults(&owner, "JQL Preview Org", Some("jql-preview-org")).await?;
-    create_organization_with_defaults(&stranger, "Stranger JQL Org", Some("stranger-jql-org")).await?;
+    let org = create_organization_with_defaults(&owner, "CQL Preview Org", Some("cql-preview-org")).await?;
+    create_organization_with_defaults(&stranger, "Stranger CQL Org", Some("stranger-cql-org")).await?;
 
     for user in [&dev, &viewer] {
         add_member(&org, user).await?;
@@ -137,7 +138,7 @@ async fn create_page(app: &Application, user: &User, body: Value) -> Value {
 }
 
 #[laravel::test]
-async fn jql_macro_executes_with_columns_saved_filters_and_enforces_issue_policy(
+async fn cql_macro_executes_with_columns_saved_filters_and_enforces_issue_policy(
     app: Application,
 ) -> laravel::Result<()> {
     let f = fixture(&app).await?;
@@ -198,11 +199,11 @@ async fn jql_macro_executes_with_columns_saved_filters_and_enforces_issue_policy
     })
     .await?;
 
-    // 1. Direct JQL query via GET /docs/macros/jql-issues with all 7 columns
+    // 1. Direct CQL query via GET /docs/macros/cql-issues with all 7 columns
     let all_cols = "key,summary,status,priority,assignee,story_points,due_date";
     let viewer_res: Value = app
         .get(format!(
-            "/docs/macros/jql-issues?jql={}&columns={all_cols}",
+            "/docs/macros/cql-issues?cql={}&columns={all_cols}",
             url::form_urlencoded::byte_serialize(b"summary ~ \"tracker\"").collect::<String>()
         ))
         .acting_as(&f.viewer)
@@ -245,10 +246,10 @@ async fn jql_macro_executes_with_columns_saved_filters_and_enforces_issue_policy
     assert!(!viewer_dump.contains("Secret security audit tracker"));
     assert!(!viewer_dump.contains("Confidential PUB tracker"));
 
-    // Cross-project JQL targeting unauthorized SEC returns 0 issues for viewer
+    // Cross-project CQL targeting unauthorized SEC returns 0 issues for viewer
     let sec_only_viewer: Value = app
         .get(format!(
-            "/docs/macros/jql-issues?jql={}",
+            "/docs/macros/cql-issues?cql={}",
             url::form_urlencoded::byte_serialize(b"project = SEC").collect::<String>()
         ))
         .acting_as(&f.viewer)
@@ -262,7 +263,7 @@ async fn jql_macro_executes_with_columns_saved_filters_and_enforces_issue_policy
     // Owner sees all 3 issues (PUB public, PUB confidential, SEC)
     let owner_res: Value = app
         .get(format!(
-            "/docs/macros/jql-issues?jql={}",
+            "/docs/macros/cql-issues?cql={}",
             url::form_urlencoded::byte_serialize(b"summary ~ \"tracker\"").collect::<String>()
         ))
         .acting_as(&f.owner)
@@ -272,22 +273,22 @@ async fn jql_macro_executes_with_columns_saved_filters_and_enforces_issue_policy
         .json();
     assert_eq!(owner_res["issues"].as_array().unwrap().len(), 3);
 
-    // Invalid JQL returns 422 with jql_error
-    let bad_jql: Value = app
-        .get("/docs/macros/jql-issues?jql=status%20%3D%3D%3D%20invalid")
+    // Invalid CQL returns 422 with cql_error
+    let bad_cql: Value = app
+        .get("/docs/macros/cql-issues?cql=status%20%3D%3D%3D%20invalid")
         .acting_as(&f.viewer)
         .header("accept", "application/json")
         .await
         .assert_status(422)
         .json();
-    assert!(bad_jql["jql_error"].as_str().is_some());
+    assert!(bad_cql["cql_error"].as_str().is_some());
 
     // 2. Saved Filters: private vs org-shared
     let private_filter = create!(SavedFilter {
         organization_id: f.org.id,
         owner_id: f.owner.id,
         name: "Owner Secret SEC Filter",
-        jql: "project = SEC AND summary ~ \"Secret\"",
+        cql: "project = SEC AND summary ~ \"Secret\"",
         columns: json!(["key", "summary", "status"]),
         share_scope: FilterShareScope::Private,
     })
@@ -297,7 +298,7 @@ async fn jql_macro_executes_with_columns_saved_filters_and_enforces_issue_policy
         organization_id: f.org.id,
         owner_id: f.owner.id,
         name: "Org Shared Tracker Filter",
-        jql: "summary ~ \"tracker\"",
+        cql: "summary ~ \"tracker\"",
         columns: json!(["key", "summary", "priority", "story_points"]),
         share_scope: FilterShareScope::Organization,
     })
@@ -320,24 +321,24 @@ async fn jql_macro_executes_with_columns_saved_filters_and_enforces_issue_policy
     assert!(filter_ids.contains(&org_filter.id));
     assert!(!filter_ids.contains(&private_filter.id));
 
-    // Executing owner's private Saved Filter as viewer returns 404 and leaks zero JQL/issues
+    // Executing owner's private Saved Filter as viewer returns 404 and leaks zero CQL/issues
     let priv_exec = app
-        .get(format!("/docs/macros/jql-issues?saved_filter_id={}", private_filter.id))
+        .get(format!("/docs/macros/cql-issues?saved_filter_id={}", private_filter.id))
         .acting_as(&f.viewer)
         .header("accept", "application/json")
         .await;
     priv_exec.assert_status(404);
 
     // Cross-org user executing org_filter also gets 404
-    app.get(format!("/docs/macros/jql-issues?saved_filter_id={}", org_filter.id))
+    app.get(format!("/docs/macros/cql-issues?saved_filter_id={}", org_filter.id))
         .acting_as(&f.stranger)
         .header("accept", "application/json")
         .await
         .assert_status(404);
 
-    // Executing shared Saved Filter as viewer runs its JQL with IssuePolicy::view filtering
+    // Executing shared Saved Filter as viewer runs its CQL with IssuePolicy::view filtering
     let shared_exec: Value = app
-        .get(format!("/docs/macros/jql-issues?saved_filter_id={}", org_filter.id))
+        .get(format!("/docs/macros/cql-issues?saved_filter_id={}", org_filter.id))
         .acting_as(&f.viewer)
         .header("accept", "application/json")
         .await
@@ -352,8 +353,8 @@ async fn jql_macro_executes_with_columns_saved_filters_and_enforces_issue_policy
     assert_eq!(shared_issues.len(), 1);
     assert_eq!(shared_issues[0]["key"], pub_issue.key);
 
-    // 3. Page containing jqlIssuesBlock sanitizes & serializes safely without cached rows
-    let jql_page = create_page(
+    // 3. Page containing cqlIssuesBlock sanitizes & serializes safely without cached rows
+    let cql_page = create_page(
         &app,
         &f.dev,
         json!({
@@ -361,9 +362,9 @@ async fn jql_macro_executes_with_columns_saved_filters_and_enforces_issue_policy
             "content_json": {
                 "type": "doc",
                 "content": [{
-                    "type": "jqlIssuesBlock",
+                    "type": "cqlIssuesBlock",
                     "attrs": {
-                        "jql": "project = PUB",
+                        "cql": "project = PUB",
                         "view_mode": "board",
                         "columns": ["key", "summary", "status", "bogus_col"],
                         "limit": 999
@@ -373,9 +374,9 @@ async fn jql_macro_executes_with_columns_saved_filters_and_enforces_issue_policy
         }),
     )
     .await;
-    let saved_page = Page::find_or_fail(jql_page["id"].as_u64().unwrap()).await?;
+    let saved_page = Page::find_or_fail(cql_page["id"].as_u64().unwrap()).await?;
     let block = &saved_page.content_json["content"][0];
-    assert_eq!(block["type"], "jqlIssuesBlock");
+    assert_eq!(block["type"], "cqlIssuesBlock");
     assert_eq!(block["attrs"]["view_mode"], "board");
     assert_eq!(block["attrs"]["limit"], 100);
     assert_eq!(block["attrs"]["columns"], json!(["key", "summary", "status"]));
@@ -539,5 +540,84 @@ async fn hover_link_preview_returns_badge_metadata_redacts_guest_email_and_hides
         .await
         .assert_status(404);
 
+    Ok(())
+}
+
+#[path = "../../database/migrations/2026_12_27_002000_rename_jql_to_cql.rs"]
+mod rename_migration;
+
+#[laravel::test]
+async fn saved_pages_and_rules_keep_working_after_the_query_language_was_renamed(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let page = create_page(
+        &app,
+        &f.owner,
+        json!({ "title": "Old names", "project_id": f.pub_project.id }),
+    )
+    .await;
+    let page_id = page["id"].as_i64().or(page["page"]["id"].as_i64()).expect("page id");
+
+    let old = json!({ "type": "doc", "content": [
+        { "type": "paragraph", "content": [{ "type": "text", "text": "We used \"jql\": before" }] },
+        { "type": "jqlIssuesBlock", "attrs": { "jql": "project = PUB", "view_mode": "table", "limit": 20 } }
+    ]});
+    let crdt = docs_collab::tiptap_json_to_yrs_bytes(&old).expect("encode");
+    let size = crdt.len();
+    let owner_id = f.owner.id;
+    let (row, state) = db::transaction(async |tx| {
+        for statement in [
+            "ALTER TABLE board_quick_filters RENAME COLUMN cql TO jql",
+            "ALTER TABLE saved_filters RENAME COLUMN cql TO jql",
+            "ALTER TABLE boards RENAME COLUMN filter_cql TO filter_jql",
+            "ALTER TABLE custom_field_state_machines RENAME COLUMN guard_cql TO guard_jql",
+            "ALTER TABLE service_queues RENAME COLUMN cql_filter TO jql_filter",
+        ] {
+            tx.query(statement).statement().await?;
+        }
+        tx.query("UPDATE pages SET content_json = $1::jsonb, content_crdt = $2 WHERE id = $3")
+            .bind(old.to_string())
+            .bind(crdt.clone())
+            .bind(page_id)
+            .update()
+            .await?;
+        tx.query("UPDATE users SET onboarding_state = $1::jsonb WHERE id = $2")
+            .bind(json!({ "conditions": [{ "type": "jql", "jql": "key = 1" }], "note": "jql" }).to_string())
+            .bind(owner_id)
+            .update()
+            .await?;
+        rename_migration::migrate(tx).await?;
+        let row = tx
+            .query("SELECT content_json, content_crdt FROM pages WHERE id = $1")
+            .bind(page_id)
+            .select()
+            .await?;
+        let state = tx
+            .query("SELECT onboarding_state FROM users WHERE id = $1")
+            .bind(owner_id)
+            .select()
+            .await?;
+        Ok((row, state))
+    })
+    .await?;
+
+    let expected = json!({ "type": "doc", "content": [
+        { "type": "paragraph", "content": [{ "type": "text", "text": "We used \"jql\": before" }] },
+        { "type": "cqlIssuesBlock", "attrs": { "cql": "project = PUB", "view_mode": "table", "limit": 20 } }
+    ]});
+    assert_eq!(row[0].try_get::<Value>("content_json")?, expected);
+    let crdt: Vec<u8> = row[0].try_get("content_crdt")?;
+    assert_eq!(crdt.len(), size);
+    let decoded = docs_collab::yrs_bytes_to_tiptap_json(&crdt).expect("decode");
+    assert_eq!(decoded["content"][0], expected["content"][0]);
+    assert_eq!(decoded["content"][1]["type"], "cqlIssuesBlock");
+    assert_eq!(decoded["content"][1]["attrs"]["cql"], "project = PUB");
+    assert!(decoded["content"][1]["attrs"].get("jql").is_none());
+
+    assert_eq!(
+        state[0].try_get::<Value>("onboarding_state")?,
+        json!({ "conditions": [{ "type": "cql", "cql": "key = 1" }], "note": "jql" })
+    );
     Ok(())
 }

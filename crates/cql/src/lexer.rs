@@ -1,6 +1,6 @@
-use crate::ast::{JqlError, Span};
+use crate::ast::{CqlError, Span};
 
-/// JQL keywords (matched case-insensitively).
+/// CQL keywords (matched case-insensitively).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keyword {
     And,
@@ -104,7 +104,7 @@ pub struct Token {
     pub span: Span,
 }
 
-pub fn tokenize(input: &str) -> Result<Vec<Token>, JqlError> {
+pub fn tokenize(input: &str) -> Result<Vec<Token>, CqlError> {
     let mut lexer = Lexer::new(input);
     lexer.tokenize_all()
 }
@@ -158,7 +158,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn tokenize_all(&mut self) -> Result<Vec<Token>, JqlError> {
+    fn tokenize_all(&mut self) -> Result<Vec<Token>, CqlError> {
         let mut tokens = Vec::new();
         loop {
             self.skip_whitespace();
@@ -207,7 +207,7 @@ impl<'a> Lexer<'a> {
                             TokenKind::NotContains
                         }
                         _ => {
-                            return Err(JqlError::Syntax {
+                            return Err(CqlError::Syntax {
                                 line,
                                 column,
                                 message: "Unexpected '!'; expected '!=', '!~', or 'NOT'".into(),
@@ -238,7 +238,7 @@ impl<'a> Lexer<'a> {
                 c if c.is_ascii_digit() => self.lex_number_duration_or_iso_date(line, column)?,
                 c if is_ident_start(c) => self.lex_ident_keyword_or_cf(line, column)?,
                 other => {
-                    return Err(JqlError::Syntax {
+                    return Err(CqlError::Syntax {
                         line,
                         column,
                         message: format!("Unexpected character '{other}'"),
@@ -254,12 +254,12 @@ impl<'a> Lexer<'a> {
         Ok(tokens)
     }
 
-    fn lex_string(&mut self, quote: char, start_line: usize, start_col: usize) -> Result<TokenKind, JqlError> {
+    fn lex_string(&mut self, quote: char, start_line: usize, start_col: usize) -> Result<TokenKind, CqlError> {
         self.advance_char(); // opening quote
         let mut out = String::new();
         loop {
             let Some(ch) = self.advance_char() else {
-                return Err(JqlError::Syntax {
+                return Err(CqlError::Syntax {
                     line: start_line,
                     column: start_col,
                     message: "Unterminated string literal".into(),
@@ -270,7 +270,7 @@ impl<'a> Lexer<'a> {
             }
             if ch == '\\' {
                 let Some(esc) = self.advance_char() else {
-                    return Err(JqlError::Syntax {
+                    return Err(CqlError::Syntax {
                         line: start_line,
                         column: start_col,
                         message: "Unterminated escape sequence in string literal".into(),
@@ -291,11 +291,11 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn lex_signed_number_or_duration(&mut self, line: usize, column: usize) -> Result<TokenKind, JqlError> {
+    fn lex_signed_number_or_duration(&mut self, line: usize, column: usize) -> Result<TokenKind, CqlError> {
         let start = self.pos;
         let sign = self.advance_char().expect("sign char checked");
         if !matches!(self.peek_char(), Some(c) if c.is_ascii_digit()) {
-            return Err(JqlError::Syntax {
+            return Err(CqlError::Syntax {
                 line,
                 column,
                 message: format!("Unexpected '{sign}'; expected a number or relative duration"),
@@ -304,7 +304,7 @@ impl<'a> Lexer<'a> {
         self.lex_unsigned_number_or_duration(start, line, column, true)
     }
 
-    fn lex_number_duration_or_iso_date(&mut self, line: usize, column: usize) -> Result<TokenKind, JqlError> {
+    fn lex_number_duration_or_iso_date(&mut self, line: usize, column: usize) -> Result<TokenKind, CqlError> {
         let start = self.pos;
         // Check for unquoted ISO-8601 date YYYY-MM-DD (optionally YYYY-MM-DDTHH:MM:SSZ)
         if self.looks_like_iso_date() {
@@ -340,7 +340,7 @@ impl<'a> Lexer<'a> {
         line: usize,
         column: usize,
         has_sign: bool,
-    ) -> Result<TokenKind, JqlError> {
+    ) -> Result<TokenKind, CqlError> {
         // Consume leading digits
         while matches!(self.peek_char(), Some(c) if c.is_ascii_digit()) {
             self.advance_char();
@@ -359,7 +359,7 @@ impl<'a> Lexer<'a> {
                         self.advance_char();
                     }
                     if !matches!(self.peek_char(), Some(c) if is_duration_unit(c)) {
-                        return Err(JqlError::Syntax {
+                        return Err(CqlError::Syntax {
                             line,
                             column,
                             message: format!("Invalid duration literal '{}'", &self.src[start..self.pos]),
@@ -370,7 +370,7 @@ impl<'a> Lexer<'a> {
                 }
             }
             if matches!(self.peek_char(), Some(c) if c.is_ascii_alphabetic() || c == '_') {
-                return Err(JqlError::Syntax {
+                return Err(CqlError::Syntax {
                     line,
                     column,
                     message: format!("Invalid duration literal starting at '{}'", &self.src[start..self.pos]),
@@ -391,7 +391,7 @@ impl<'a> Lexer<'a> {
 
         if matches!(self.peek_char(), Some(c) if c.is_ascii_alphabetic() || c == '_') {
             let prefix = if has_sign { "signed number" } else { "number" };
-            return Err(JqlError::Syntax {
+            return Err(CqlError::Syntax {
                 line,
                 column,
                 message: format!("Invalid {prefix} literal '{}'", &self.src[start..self.pos]),
@@ -400,14 +400,14 @@ impl<'a> Lexer<'a> {
 
         let raw = &self.src[start..self.pos];
         if is_float {
-            let val = raw.parse::<f64>().map_err(|_| JqlError::Syntax {
+            let val = raw.parse::<f64>().map_err(|_| CqlError::Syntax {
                 line,
                 column,
                 message: format!("Invalid float literal '{raw}'"),
             })?;
             Ok(TokenKind::Float(val))
         } else {
-            let val = raw.parse::<i64>().map_err(|_| JqlError::Syntax {
+            let val = raw.parse::<i64>().map_err(|_| CqlError::Syntax {
                 line,
                 column,
                 message: format!("Invalid integer literal '{raw}'"),
@@ -416,7 +416,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn lex_ident_keyword_or_cf(&mut self, line: usize, column: usize) -> Result<TokenKind, JqlError> {
+    fn lex_ident_keyword_or_cf(&mut self, line: usize, column: usize) -> Result<TokenKind, CqlError> {
         let start = self.pos;
 
         // Check cf[123] custom field syntax (case-insensitive `cf` followed by `[`)
@@ -439,7 +439,7 @@ impl<'a> Lexer<'a> {
                 self.advance_char();
             }
             if self.peek_char() != Some(']') || num_start == num_end {
-                return Err(JqlError::Syntax {
+                return Err(CqlError::Syntax {
                     line,
                     column,
                     message: "Invalid custom field reference; expected cf[<numeric_id>]".into(),
@@ -447,7 +447,7 @@ impl<'a> Lexer<'a> {
             }
             self.advance_char(); // ]
             let id_str = &self.src[num_start..num_end];
-            let id = id_str.parse::<u64>().map_err(|_| JqlError::Syntax {
+            let id = id_str.parse::<u64>().map_err(|_| CqlError::Syntax {
                 line,
                 column,
                 message: format!("Invalid custom field ID '{id_str}'"),

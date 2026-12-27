@@ -4,11 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { PublicDocRenderer } from '@/components/docs/PublicDocRenderer';
 import { PagePreviewCardContent } from '@/components/docs/PageLinkPreviewPopover';
 import {
-    JqlIssuesBlockCard,
-    sanitizeJqlColumns,
-    sanitizeJqlLimit,
-    sanitizeJqlViewMode,
-} from '@/components/editor/extensions/JqlIssuesBlockNode';
+    CqlIssuesBlockCard,
+    sanitizeCqlColumns,
+    sanitizeCqlLimit,
+    sanitizeCqlViewMode,
+} from '@/components/editor/extensions/CqlIssuesBlockNode';
 import { TipTapRenderer } from '@/components/editor/TipTapEditor';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import {
@@ -39,23 +39,23 @@ vi.mock('@/i18n', () => ({
     }),
 }));
 
-describe('JqlIssuesBlock and PageLinkPreview', () => {
+describe('CqlIssuesBlock and PageLinkPreview', () => {
     beforeEach(() => {
         clearPagePreviewCache();
         vi.restoreAllMocks();
     });
 
-    it('sanitizes JQL macro attributes and renders Table/Board cards plus TipTap & Public redaction', () => {
-        expect(sanitizeJqlViewMode('board')).toBe('board');
-        expect(sanitizeJqlViewMode('unknown')).toBe('table');
-        expect(sanitizeJqlLimit(0)).toBe(1);
-        expect(sanitizeJqlLimit(999)).toBe(50);
-        expect(sanitizeJqlColumns(['key', 'invalid', 'due_date', 'key'])).toEqual(['key', 'due_date']);
+    it('sanitizes CQL macro attributes and renders Table/Board cards plus TipTap & Public redaction', () => {
+        expect(sanitizeCqlViewMode('board')).toBe('board');
+        expect(sanitizeCqlViewMode('unknown')).toBe('table');
+        expect(sanitizeCqlLimit(0)).toBe(1);
+        expect(sanitizeCqlLimit(999)).toBe(50);
+        expect(sanitizeCqlColumns(['key', 'invalid', 'due_date', 'key'])).toEqual(['key', 'due_date']);
 
         const tableHtml = renderToStaticMarkup(
             <TooltipProvider>
-                <JqlIssuesBlockCard
-                    jql="project = ENG ORDER BY updated DESC"
+                <CqlIssuesBlockCard
+                    cql="project = ENG ORDER BY updated DESC"
                     viewMode="table"
                     columns={['key', 'summary', 'status', 'story_points', 'due_date']}
                 />
@@ -65,7 +65,7 @@ describe('JqlIssuesBlock and PageLinkPreview', () => {
 
         const boardHtml = renderToStaticMarkup(
             <TooltipProvider>
-                <JqlIssuesBlockCard jql="" savedFilterId={12} savedFilterName="Critical Bugs" viewMode="board" />
+                <CqlIssuesBlockCard cql="" savedFilterId={12} savedFilterName="Critical Bugs" viewMode="board" />
             </TooltipProvider>,
         );
         expect(boardHtml).toContain('Critical Bugs');
@@ -74,9 +74,9 @@ describe('JqlIssuesBlock and PageLinkPreview', () => {
             type: 'doc',
             content: [
                 {
-                    type: 'jqlIssuesBlock',
+                    type: 'cqlIssuesBlock',
                     attrs: {
-                        jql: 'project = ENG',
+                        cql: 'project = ENG',
                         saved_filter_name: 'Eng Sprint Filter',
                         view_mode: 'table',
                         columns: ['key', 'summary'],
@@ -89,7 +89,7 @@ describe('JqlIssuesBlock and PageLinkPreview', () => {
                 <TipTapRenderer doc={doc} />
             </TooltipProvider>,
         );
-        expect(renderedHtml).toContain('data-testid="doc-jql-issues-block"');
+        expect(renderedHtml).toContain('data-testid="doc-cql-issues-block"');
         expect(renderedHtml).toContain('Eng Sprint Filter');
 
         const publicHtml = renderToStaticMarkup(<PublicDocRenderer doc={doc} />);

@@ -4,12 +4,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
-import type { AutocompleteSchemaDto, JqlSuggestion, NavigatorMetadataDto } from '@/types/search';
+import type { AutocompleteSchemaDto, CqlSuggestion, NavigatorMetadataDto } from '@/types/search';
 
-interface JqlSearchBarProps {
+interface CqlSearchBarProps {
     value: string;
-    onChange: (jql: string) => void;
-    onSubmit: (jql: string) => void;
+    onChange: (cql: string) => void;
+    onSubmit: (cql: string) => void;
     metadata: NavigatorMetadataDto;
     schema?: AutocompleteSchemaDto | null;
     serverError?: string | null;
@@ -20,7 +20,7 @@ interface HighlightToken {
     kind: 'keyword' | 'operator' | 'string' | 'function' | 'field' | 'plain';
 }
 
-function tokenizeJql(input: string): HighlightToken[] {
+function tokenizeCql(input: string): HighlightToken[] {
     if (!input) return [];
     const tokens: HighlightToken[] = [];
     const regex =
@@ -72,16 +72,16 @@ function tokenClassName(kind: HighlightToken['kind']): string {
     }
 }
 
-function quoteJqlValue(v: string): string {
+function quoteCqlValue(v: string): string {
     if (/^[A-Za-z0-9_.-]+$/.test(v)) return v;
     return `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
-export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError }: JqlSearchBarProps) {
+export function CqlSearchBar({ value, onChange, onSubmit, metadata, serverError }: CqlSearchBarProps) {
     const { t } = useTranslation();
-    const [mode, setMode] = useState<'basic' | 'jql'>(() => (value.trim() ? 'jql' : 'basic'));
+    const [mode, setMode] = useState<'basic' | 'cql'>(() => (value.trim() ? 'cql' : 'basic'));
 
-    // Basic filter state (compiled to JQL on change)
+    // Basic filter state (compiled to CQL on change)
     const [basicProject, setBasicProject] = useState('');
     const [basicType, setBasicType] = useState('');
     const [basicStatus, setBasicStatus] = useState('');
@@ -89,9 +89,9 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
     const [basicAssignee, setBasicAssignee] = useState('');
     const [basicText, setBasicText] = useState('');
 
-    // JQL Autocomplete & Validation state
+    // CQL Autocomplete & Validation state
     const inputRef = useRef<HTMLInputElement | null>(null);
-    const [suggestions, setSuggestions] = useState<JqlSuggestion[]>([]);
+    const [suggestions, setSuggestions] = useState<CqlSuggestion[]>([]);
     const [showSuggestions, setShowSuggestions] = useState(false);
     const [activeIdx, setActiveIdx] = useState(0);
     const [validationMsg, setValidationMsg] = useState<string | null>(serverError ?? null);
@@ -103,7 +103,7 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
     }, [serverError]);
 
     useEffect(() => {
-        if (mode !== 'jql') return;
+        if (mode !== 'cql') return;
         const timer = setTimeout(async () => {
             const cursor = inputRef.current?.selectionStart ?? value.length;
             try {
@@ -112,12 +112,12 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                     cursor: String(cursor),
                     validate: '1',
                 });
-                const res = await fetch(`/jql/autocomplete?${params.toString()}`, {
+                const res = await fetch(`/cql/autocomplete?${params.toString()}`, {
                     headers: { Accept: 'application/json' },
                 });
                 if (!res.ok) return;
                 const data = (await res.json()) as {
-                    suggestions: JqlSuggestion[];
+                    suggestions: CqlSuggestion[];
                     validation?: { valid: boolean; error: string | null };
                 };
                 setSuggestions(data.suggestions ?? []);
@@ -133,9 +133,9 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
         return () => clearTimeout(timer);
     }, [value, mode]);
 
-    const highlightedTokens = useMemo(() => tokenizeJql(value), [value]);
+    const highlightedTokens = useMemo(() => tokenizeCql(value), [value]);
 
-    const buildBasicJql = (next: {
+    const buildBasicCql = (next: {
         project?: string;
         type?: string;
         status?: string;
@@ -151,26 +151,26 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
         const txt = next.text ?? basicText;
 
         const parts: string[] = [];
-        if (p) parts.push(`project = ${quoteJqlValue(p)}`);
-        if (it) parts.push(`issuetype = ${quoteJqlValue(it)}`);
-        if (st) parts.push(`status = ${quoteJqlValue(st)}`);
-        if (pr) parts.push(`priority = ${quoteJqlValue(pr)}`);
+        if (p) parts.push(`project = ${quoteCqlValue(p)}`);
+        if (it) parts.push(`issuetype = ${quoteCqlValue(it)}`);
+        if (st) parts.push(`status = ${quoteCqlValue(st)}`);
+        if (pr) parts.push(`priority = ${quoteCqlValue(pr)}`);
         if (asg === '__unassigned__') {
             parts.push('assignee is EMPTY');
         } else if (asg === '__me__') {
             parts.push('assignee = currentUser()');
         } else if (asg) {
-            parts.push(`assignee = ${quoteJqlValue(asg)}`);
+            parts.push(`assignee = ${quoteCqlValue(asg)}`);
         }
         if (txt.trim()) {
-            parts.push(`text ~ ${quoteJqlValue(txt.trim())}`);
+            parts.push(`text ~ ${quoteCqlValue(txt.trim())}`);
         }
         const compiled = parts.length > 0 ? `${parts.join(' AND ')} ORDER BY updated DESC` : '';
         onChange(compiled);
         return compiled;
     };
 
-    const applySuggestion = (s: JqlSuggestion) => {
+    const applySuggestion = (s: CqlSuggestion) => {
         const el = inputRef.current;
         const cursor = el?.selectionStart ?? value.length;
         const before = value.slice(0, cursor);
@@ -258,15 +258,15 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                     </button>
                     <button
                         type="button"
-                        onClick={() => setMode('jql')}
+                        onClick={() => setMode('cql')}
                         className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                            mode === 'jql'
+                            mode === 'cql'
                                 ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
                                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                         }`}
                     >
                         <Code2 className="h-3.5 w-3.5" />
-                        {t('search.navigator.modeJql')}
+                        {t('search.navigator.modeCql')}
                     </button>
                 </div>
 
@@ -277,11 +277,11 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                             onChange={(e) => {
                                 const txt = e.target.value;
                                 setBasicText(txt);
-                                buildBasicJql({ text: txt });
+                                buildBasicCql({ text: txt });
                             }}
                             onKeyDown={(e) => {
                                 if (e.key === 'Enter') {
-                                    onSubmit(buildBasicJql({}));
+                                    onSubmit(buildBasicCql({}));
                                 }
                             }}
                             placeholder={t('search.navigator.searchText')}
@@ -293,7 +293,7 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                             onValueChange={(raw) => {
                                 const v = raw === '__all__' ? '' : raw;
                                 setBasicProject(v);
-                                const j = buildBasicJql({ project: v });
+                                const j = buildBasicCql({ project: v });
                                 onSubmit(j);
                             }}
                         >
@@ -315,7 +315,7 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                             onValueChange={(raw) => {
                                 const v = raw === '__all__' ? '' : raw;
                                 setBasicType(v);
-                                const j = buildBasicJql({ type: v });
+                                const j = buildBasicCql({ type: v });
                                 onSubmit(j);
                             }}
                         >
@@ -337,7 +337,7 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                             onValueChange={(raw) => {
                                 const v = raw === '__all__' ? '' : raw;
                                 setBasicStatus(v);
-                                const j = buildBasicJql({ status: v });
+                                const j = buildBasicCql({ status: v });
                                 onSubmit(j);
                             }}
                         >
@@ -359,7 +359,7 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                             onValueChange={(raw) => {
                                 const v = raw === '__all__' ? '' : raw;
                                 setBasicPriority(v);
-                                const j = buildBasicJql({ priority: v });
+                                const j = buildBasicCql({ priority: v });
                                 onSubmit(j);
                             }}
                         >
@@ -381,7 +381,7 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                             onValueChange={(raw) => {
                                 const v = raw === '__all__' ? '' : raw;
                                 setBasicAssignee(v);
-                                const j = buildBasicJql({ assignee: v });
+                                const j = buildBasicCql({ assignee: v });
                                 onSubmit(j);
                             }}
                         >
@@ -416,7 +416,7 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                                     ))
                                 ) : (
                                     <span className="text-[var(--text-muted)]">
-                                        {t('search.navigator.jqlPlaceholder')}
+                                        {t('search.navigator.cqlPlaceholder')}
                                     </span>
                                 )}
                             </div>
@@ -434,20 +434,20 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                                 spellCheck={false}
                                 autoComplete="off"
                                 className="relative z-10 w-full bg-transparent font-mono text-xs leading-5 text-transparent caret-[var(--text-primary)] outline-none"
-                                aria-label={t('ui.jqlQuery')}
+                                aria-label={t('ui.cqlQuery')}
                             />
                             <div className="relative z-10 ml-2 flex shrink-0 items-center gap-1">
                                 {value.trim() &&
                                     (isValid ? (
                                         <span
-                                            title={t('search.navigator.validJql')}
+                                            title={t('search.navigator.validCql')}
                                             className="inline-flex items-center text-emerald-500"
                                         >
                                             <CheckCircle2 className="h-3.5 w-3.5" />
                                         </span>
                                     ) : (
                                         <span
-                                            title={validationMsg ?? t('search.navigator.invalidJql')}
+                                            title={validationMsg ?? t('search.navigator.invalidCql')}
                                             className="inline-flex items-center text-rose-500"
                                         >
                                             <AlertCircle className="h-3.5 w-3.5" />
@@ -500,7 +500,7 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                 </div>
             </div>
 
-            {mode === 'jql' && !isValid && validationMsg && (
+            {mode === 'cql' && !isValid && validationMsg && (
                 <p className="mt-1.5 flex items-center gap-1.5 text-xs text-rose-500">
                     <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                     <span>{validationMsg}</span>

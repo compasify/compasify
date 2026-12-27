@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use jql::{
-    AutocompleteCustomField, AutocompleteSchema, CustomFieldMeta, JqlContext, JqlError, JqlParam, JqlQuery,
-    compile_jql_with_offset, parse_jql,
+use cql::{
+    AutocompleteCustomField, AutocompleteSchema, CqlContext, CqlError, CqlParam, CqlQuery, CustomFieldMeta,
+    compile_cql_with_offset, parse_cql,
 };
 use laravel::db::{self, AssertSqlSafe, Query, Value as DbValue, col};
 use laravel::pagination::Paginator;
@@ -20,18 +20,18 @@ use crate::services::issue_security::IssueSecurityService;
 use crate::services::permissions::PermissionService;
 
 #[derive(Debug)]
-pub enum JqlExecError {
-    Jql(JqlError),
+pub enum CqlExecError {
+    Cql(CqlError),
     Framework(laravel::Error),
 }
 
-impl From<JqlError> for JqlExecError {
-    fn from(value: JqlError) -> Self {
-        Self::Jql(value)
+impl From<CqlError> for CqlExecError {
+    fn from(value: CqlError) -> Self {
+        Self::Cql(value)
     }
 }
 
-impl From<laravel::Error> for JqlExecError {
+impl From<laravel::Error> for CqlExecError {
     fn from(value: laravel::Error) -> Self {
         Self::Framework(value)
     }
@@ -84,14 +84,14 @@ struct HydrateLookups {
     labels: HashMap<u64, Label>,
 }
 
-pub struct JqlExecutor;
+pub struct CqlExecutor;
 
-impl JqlExecutor {
+impl CqlExecutor {
     pub async fn build_context(
         user: &User,
         organization_id: u64,
         browsable_projects: &[Project],
-    ) -> laravel::Result<JqlContext> {
+    ) -> laravel::Result<CqlContext> {
         let (ctx, _) = Self::build_context_with_lookups(user, organization_id, browsable_projects).await?;
         Ok(ctx)
     }
@@ -100,8 +100,8 @@ impl JqlExecutor {
         user: &User,
         organization_id: u64,
         browsable_projects: &[Project],
-    ) -> laravel::Result<(JqlContext, HydrateLookups)> {
-        let mut ctx = JqlContext {
+    ) -> laravel::Result<(CqlContext, HydrateLookups)> {
+        let mut ctx = CqlContext {
             organization_id,
             current_user_id: user.id,
             restrict_user_operands: user.is_agent(),
@@ -368,11 +368,11 @@ impl JqlExecutor {
         Ok(schema)
     }
 
-    pub async fn validate_jql(user: &User, organization_id: u64, jql_str: &str) -> Result<(), JqlExecError> {
+    pub async fn validate_cql(user: &User, organization_id: u64, cql_str: &str) -> Result<(), CqlExecError> {
         let browsable = PermissionService::browsable_projects(user, organization_id).await?;
         let ctx = Self::build_context(user, organization_id, &browsable).await?;
-        let parsed = parse_jql(jql_str)?;
-        compile_jql_with_offset(&parsed, &ctx, 1)?;
+        let parsed = parse_cql(cql_str)?;
+        compile_cql_with_offset(&parsed, &ctx, 1)?;
         Ok(())
     }
 
@@ -380,16 +380,16 @@ impl JqlExecutor {
         user: &User,
         organization_id: u64,
         scoped_project_ids: Option<&[u64]>,
-        jql_str: &str,
+        cql_str: &str,
         limit: u64,
         offset: u64,
         with_count: bool,
-    ) -> Result<(Vec<u64>, u64), JqlExecError> {
+    ) -> Result<(Vec<u64>, u64), CqlExecError> {
         let (ids, total, _) = Self::search_ids_with_lookups(
             user,
             organization_id,
             scoped_project_ids,
-            jql_str,
+            cql_str,
             limit,
             offset,
             with_count,
@@ -402,11 +402,11 @@ impl JqlExecutor {
         user: &User,
         organization_id: u64,
         scoped_project_ids: Option<&[u64]>,
-        jql_str: &str,
+        cql_str: &str,
         limit: u64,
         offset: u64,
         with_count: bool,
-    ) -> Result<(Vec<u64>, u64, HydrateLookups), JqlExecError> {
+    ) -> Result<(Vec<u64>, u64, HydrateLookups), CqlExecError> {
         let all_browsable = PermissionService::browsable_projects(user, organization_id).await?;
         let all_browsable_ids: Vec<u64> = all_browsable.iter().map(|p| p.id).collect();
         let mut browsable = all_browsable.clone();
@@ -463,8 +463,8 @@ impl JqlExecutor {
             }
         )?;
 
-        let parsed = parse_jql(jql_str)?;
-        let compiled = compile_jql_with_offset(&parsed, &ctx, next_idx)?;
+        let parsed = parse_cql(cql_str)?;
+        let compiled = compile_cql_with_offset(&parsed, &ctx, next_idx)?;
 
         let full_where = format!("{prefix_sql} AND ({})", compiled.where_sql);
         let order_sql = if compiled.order_by_sql.is_empty() {
@@ -483,7 +483,7 @@ impl JqlExecutor {
         let data_fut = async {
             let mut data_query = conn.query(AssertSqlSafe(data_sql));
             data_query = bind_db_values(data_query, &prefix_binds);
-            data_query = bind_jql_params(data_query, &compiled.params);
+            data_query = bind_cql_params(data_query, &compiled.params);
             data_query = data_query.bind(limit as i64).bind(offset as i64);
             let raw_ids = data_query.select_as::<i64>().await?;
             Ok::<Vec<u64>, laravel::Error>(raw_ids.into_iter().map(|id| id as u64).collect())
@@ -493,8 +493,8 @@ impl JqlExecutor {
             let count_compiled = if parsed.order_by.is_empty() {
                 compiled.clone()
             } else {
-                compile_jql_with_offset(
-                    &JqlQuery {
+                compile_cql_with_offset(
+                    &CqlQuery {
                         filter: parsed.filter,
                         order_by: Vec::new(),
                     },
@@ -507,7 +507,7 @@ impl JqlExecutor {
             let count_fut = async {
                 let mut count_query = conn.query(AssertSqlSafe(count_sql));
                 count_query = bind_db_values(count_query, &prefix_binds);
-                count_query = bind_jql_params(count_query, &count_compiled.params);
+                count_query = bind_cql_params(count_query, &count_compiled.params);
                 Ok::<u64, laravel::Error>(count_query.scalar::<i64>().await?.unwrap_or(0) as u64)
             };
             tokio::try_join!(data_fut, count_fut)?
@@ -528,7 +528,7 @@ impl JqlExecutor {
         projects: &[u64],
         after: u64,
         limit: u64,
-    ) -> Result<(Vec<NavigatorIssueDto>, Option<u64>), JqlExecError> {
+    ) -> Result<(Vec<NavigatorIssueDto>, Option<u64>), CqlExecError> {
         let query = format!("assignee = currentUser() AND resolution IS EMPTY AND id > {after} ORDER BY id ASC");
         let (mut ids, _, lookups) =
             Self::search_ids_with_lookups(user, organization_id, Some(projects), &query, limit + 1, 0, false).await?;
@@ -554,21 +554,21 @@ impl JqlExecutor {
     pub async fn search_paginated(
         user: &User,
         organization_id: u64,
-        jql_str: &str,
+        cql_str: &str,
         page: u64,
         per_page: u64,
-    ) -> Result<Paginator<NavigatorIssueDto>, JqlExecError> {
-        Self::search_paginated_scoped(user, organization_id, None, jql_str, page, per_page).await
+    ) -> Result<Paginator<NavigatorIssueDto>, CqlExecError> {
+        Self::search_paginated_scoped(user, organization_id, None, cql_str, page, per_page).await
     }
 
     pub async fn search_paginated_scoped(
         user: &User,
         organization_id: u64,
         scoped_project_ids: Option<&[u64]>,
-        jql_str: &str,
+        cql_str: &str,
         page: u64,
         per_page: u64,
-    ) -> Result<Paginator<NavigatorIssueDto>, JqlExecError> {
+    ) -> Result<Paginator<NavigatorIssueDto>, CqlExecError> {
         let per_page = per_page.clamp(1, 200);
         let page = page.max(1);
         let offset = (page - 1) * per_page;
@@ -577,7 +577,7 @@ impl JqlExecutor {
             user,
             organization_id,
             scoped_project_ids,
-            jql_str,
+            cql_str,
             per_page,
             offset,
             true,
@@ -596,14 +596,14 @@ impl JqlExecutor {
     pub async fn export_issues(
         user: &User,
         organization_id: u64,
-        jql_str: &str,
+        cql_str: &str,
         limit: u64,
-    ) -> Result<Vec<NavigatorIssueDto>, JqlExecError> {
+    ) -> Result<Vec<NavigatorIssueDto>, CqlExecError> {
         let (ids, _, lookups) = Box::pin(Self::search_ids_with_lookups(
             user,
             organization_id,
             None,
-            jql_str,
+            cql_str,
             limit,
             0,
             false,
@@ -617,21 +617,21 @@ impl JqlExecutor {
         user: &User,
         organization_id: u64,
         project_id: u64,
-        jql_str: &str,
-    ) -> Result<HashSet<u64>, JqlExecError> {
-        let (ids, _) = Self::search_ids(user, organization_id, Some(&[project_id]), jql_str, 5000, 0, false).await?;
+        cql_str: &str,
+    ) -> Result<HashSet<u64>, CqlExecError> {
+        let (ids, _) = Self::search_ids(user, organization_id, Some(&[project_id]), cql_str, 5000, 0, false).await?;
         Ok(ids.into_iter().collect())
     }
 
-    pub async fn issue_matches_jql(user: &User, issue: &Issue, jql_str: &str) -> Result<bool, JqlExecError> {
-        let trimmed = jql_str.trim();
+    pub async fn issue_matches_cql(user: &User, issue: &Issue, cql_str: &str) -> Result<bool, CqlExecError> {
+        let trimmed = cql_str.trim();
         if trimmed.is_empty() {
             return Ok(true);
         }
         let browsable = PermissionService::browsable_projects(user, issue.organization_id).await?;
         let ctx = Self::build_context(user, issue.organization_id, &browsable).await?;
-        let parsed = parse_jql(trimmed)?;
-        let compiled = compile_jql_with_offset(&parsed, &ctx, 3)?;
+        let parsed = parse_cql(trimmed)?;
+        let compiled = compile_cql_with_offset(&parsed, &ctx, 3)?;
         let sql = format!(
             "SELECT 1 FROM issues i WHERE i.id = $1 AND i.organization_id = $2 AND i.archived_at IS NULL AND i.deleted_at IS NULL AND ({}) LIMIT 1",
             compiled.where_sql
@@ -641,7 +641,7 @@ impl JqlExecutor {
             .query(AssertSqlSafe(sql))
             .bind(issue.id as i64)
             .bind(issue.organization_id as i64);
-        query = bind_jql_params(query, &compiled.params);
+        query = bind_cql_params(query, &compiled.params);
         let hit = query.scalar::<i32>().await?.is_some();
         Ok(hit)
     }
@@ -976,17 +976,17 @@ fn bind_db_values<'a>(mut query: Query<'a>, values: &[DbValue<'static>]) -> Quer
     query
 }
 
-fn bind_jql_params<'a>(mut query: Query<'a>, params: &[JqlParam]) -> Query<'a> {
+fn bind_cql_params<'a>(mut query: Query<'a>, params: &[CqlParam]) -> Query<'a> {
     for p in params {
         query = match p {
-            JqlParam::Bool(b) => query.bind(*b),
-            JqlParam::I64(n) => query.bind(*n),
-            JqlParam::U64(n) => query.bind(*n),
-            JqlParam::F64(f) => query.bind(*f),
-            JqlParam::Str(s) => query.bind(s.clone()),
-            JqlParam::Timestamp(ts) => query.bind(*ts),
-            JqlParam::Date(d) => query.bind(*d),
-            JqlParam::Json(v) => query.bind(DbValue::json(v)),
+            CqlParam::Bool(b) => query.bind(*b),
+            CqlParam::I64(n) => query.bind(*n),
+            CqlParam::U64(n) => query.bind(*n),
+            CqlParam::F64(f) => query.bind(*f),
+            CqlParam::Str(s) => query.bind(s.clone()),
+            CqlParam::Timestamp(ts) => query.bind(*ts),
+            CqlParam::Date(d) => query.bind(*d),
+            CqlParam::Json(v) => query.bind(DbValue::json(v)),
         };
     }
     query

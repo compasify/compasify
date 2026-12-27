@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::ast::{
-    ComparisonOp, Expr, FieldRef, HistoryPredicate, JqlError, JqlQuery, Literal, OrderClause, OrderDirection, Value,
+    ComparisonOp, CqlError, CqlQuery, Expr, FieldRef, HistoryPredicate, Literal, OrderClause, OrderDirection, Value,
     WasTarget,
 };
 
@@ -42,9 +42,9 @@ pub struct CustomFieldMeta {
     pub field_type: CustomFieldType,
 }
 
-/// Resolution context supplied by the caller for compiling a JQL AST into parameterized SQL.
+/// Resolution context supplied by the caller for compiling a CQL AST into parameterized SQL.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct JqlContext {
+pub struct CqlContext {
     pub organization_id: u64,
     pub current_user_id: u64,
     /// Restrict every user operand, including history and nested comparisons,
@@ -83,7 +83,7 @@ pub struct JqlContext {
     pub priority_ranks: HashMap<u64, i32>,
 }
 
-impl Default for JqlContext {
+impl Default for CqlContext {
     fn default() -> Self {
         Self {
             organization_id: 0,
@@ -117,7 +117,7 @@ impl Default for JqlContext {
 
 /// Parameter values bound sequentially as `$1`, `$2`, ...
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum JqlParam {
+pub enum CqlParam {
     Bool(bool),
     I64(i64),
     U64(u64),
@@ -128,38 +128,38 @@ pub enum JqlParam {
     Json(serde_json::Value),
 }
 
-/// Parameterized PostgreSQL fragments compiled from a JQL query.
+/// Parameterized PostgreSQL fragments compiled from a CQL query.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CompiledJql {
+pub struct CompiledCql {
     pub where_sql: String,
     pub order_by_sql: String,
-    pub params: Vec<JqlParam>,
+    pub params: Vec<CqlParam>,
 }
 
-/// Convenience helper: parse and compile a JQL string starting at `$1`.
-pub fn compile(input: &str, ctx: &JqlContext) -> Result<CompiledJql, JqlError> {
-    let query = crate::parser::parse_jql(input)?;
-    compile_jql(&query, ctx)
+/// Convenience helper: parse and compile a CQL string starting at `$1`.
+pub fn compile(input: &str, ctx: &CqlContext) -> Result<CompiledCql, CqlError> {
+    let query = crate::parser::parse_cql(input)?;
+    compile_cql(&query, ctx)
 }
 
-/// Convenience helper: parse and compile a JQL string starting at `$start_index`.
-pub fn compile_with_offset(input: &str, ctx: &JqlContext, start_index: usize) -> Result<CompiledJql, JqlError> {
-    let query = crate::parser::parse_jql(input)?;
-    compile_jql_with_offset(&query, ctx, start_index)
+/// Convenience helper: parse and compile a CQL string starting at `$start_index`.
+pub fn compile_with_offset(input: &str, ctx: &CqlContext, start_index: usize) -> Result<CompiledCql, CqlError> {
+    let query = crate::parser::parse_cql(input)?;
+    compile_cql_with_offset(&query, ctx, start_index)
 }
 
-/// Compile a parsed `JqlQuery` into parameterized SQL starting at `$1`.
-pub fn compile_jql(query: &JqlQuery, ctx: &JqlContext) -> Result<CompiledJql, JqlError> {
-    compile_jql_with_offset(query, ctx, 1)
+/// Compile a parsed `CqlQuery` into parameterized SQL starting at `$1`.
+pub fn compile_cql(query: &CqlQuery, ctx: &CqlContext) -> Result<CompiledCql, CqlError> {
+    compile_cql_with_offset(query, ctx, 1)
 }
 
-/// Compile a parsed `JqlQuery` into parameterized SQL starting at `$start_index`
+/// Compile a parsed `CqlQuery` into parameterized SQL starting at `$start_index`
 /// so callers can prepend mandatory tenant/permission/security `$1..$k` predicates.
-pub fn compile_jql_with_offset(
-    query: &JqlQuery,
-    ctx: &JqlContext,
+pub fn compile_cql_with_offset(
+    query: &CqlQuery,
+    ctx: &CqlContext,
     start_index: usize,
-) -> Result<CompiledJql, JqlError> {
+) -> Result<CompiledCql, CqlError> {
     let mut compiler = Compiler {
         ctx,
         params: Vec::new(),
@@ -173,7 +173,7 @@ pub fn compile_jql_with_offset(
 
     let order_by_sql = compiler.compile_order_by(&query.order_by)?;
 
-    Ok(CompiledJql {
+    Ok(CompiledCql {
         where_sql,
         order_by_sql,
         params: compiler.params,
@@ -249,20 +249,20 @@ enum DateOrTimestamp {
 }
 
 struct Compiler<'a> {
-    ctx: &'a JqlContext,
-    params: Vec<JqlParam>,
+    ctx: &'a CqlContext,
+    params: Vec<CqlParam>,
     next_index: usize,
 }
 
 impl<'a> Compiler<'a> {
-    fn bind(&mut self, param: JqlParam) -> String {
+    fn bind(&mut self, param: CqlParam) -> String {
         let idx = self.next_index;
         self.next_index += 1;
         self.params.push(param);
         format!("${idx}")
     }
 
-    fn resolve_field(&self, field: &FieldRef) -> Result<ResolvedField, JqlError> {
+    fn resolve_field(&self, field: &FieldRef) -> Result<ResolvedField, CqlError> {
         let resolved = self.lookup_field(field)?;
         // Apply after alias/custom-name resolution, before any predicate or sort is compiled.
         if self.ctx.restrict_redacted_fields
@@ -271,7 +271,7 @@ impl<'a> Compiler<'a> {
                 ResolvedField::Description | ResolvedField::Text | ResolvedField::Custom(..)
             )
         {
-            return Err(JqlError::InvalidValue {
+            return Err(CqlError::InvalidValue {
                 field: field.display_name(),
                 message: "Field unavailable for agent searches; use summary for visible text".into(),
             });
@@ -279,7 +279,7 @@ impl<'a> Compiler<'a> {
         Ok(resolved)
     }
 
-    fn lookup_field(&self, field: &FieldRef) -> Result<ResolvedField, JqlError> {
+    fn lookup_field(&self, field: &FieldRef) -> Result<ResolvedField, CqlError> {
         match field {
             FieldRef::CustomField(id) => {
                 let meta = self.find_custom_field_by_id(*id);
@@ -328,7 +328,7 @@ impl<'a> Compiler<'a> {
                         if let Some(meta) = self.find_custom_field_by_name(name) {
                             return Ok(ResolvedField::Custom(meta.id, Some(meta)));
                         }
-                        return Err(JqlError::UnknownField {
+                        return Err(CqlError::UnknownField {
                             field: name.clone(),
                             line: 1,
                             column: 1,
@@ -368,7 +368,7 @@ impl<'a> Compiler<'a> {
             .map(|(_, m)| m.clone())
     }
 
-    fn compile_expr(&mut self, expr: &Expr) -> Result<String, JqlError> {
+    fn compile_expr(&mut self, expr: &Expr) -> Result<String, CqlError> {
         match expr {
             Expr::And(l, r) => {
                 let ls = self.compile_expr(l)?;
@@ -394,7 +394,7 @@ impl<'a> Compiler<'a> {
                     return match op {
                         ComparisonOp::Eq => self.compile_is_empty(&rf, false, &field.display_name()),
                         ComparisonOp::Ne => self.compile_is_empty(&rf, true, &field.display_name()),
-                        _ => Err(JqlError::UnsupportedOperator {
+                        _ => Err(CqlError::UnsupportedOperator {
                             field: field.display_name(),
                             operator: op.as_str().into(),
                         }),
@@ -422,7 +422,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn compile_is_empty(&mut self, field: &ResolvedField, negated: bool, display: &str) -> Result<String, JqlError> {
+    fn compile_is_empty(&mut self, field: &ResolvedField, negated: bool, display: &str) -> Result<String, CqlError> {
         let null_cond = if negated { "IS NOT NULL" } else { "IS NULL" };
         match field {
             ResolvedField::Project => Ok(format!("i.project_id {null_cond}")),
@@ -496,13 +496,13 @@ impl<'a> Compiler<'a> {
                 ))
             }
             ResolvedField::Custom(cf_id, _) => {
-                let p = self.bind(JqlParam::U64(*cf_id));
+                let p = self.bind(CqlParam::U64(*cf_id));
                 let prefix = if negated { "EXISTS" } else { "NOT EXISTS" };
                 Ok(format!(
                     "{prefix} (SELECT 1 FROM issue_custom_field_values cfv WHERE cfv.issue_id = i.id AND cfv.custom_field_id = {p} AND cfv.value_json IS NOT NULL AND cfv.value_json <> 'null'::jsonb)"
                 ))
             }
-            _ => Err(JqlError::UnsupportedOperator {
+            _ => Err(CqlError::UnsupportedOperator {
                 field: display.into(),
                 operator: if negated { "IS NOT EMPTY" } else { "IS EMPTY" }.into(),
             }),
@@ -515,7 +515,7 @@ impl<'a> Compiler<'a> {
         op: ComparisonOp,
         value: &Value,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         match field {
             ResolvedField::Project => {
                 self.compile_fk_eq("i.project_id", "projects", &self.ctx.projects, true, op, value, display)
@@ -530,7 +530,7 @@ impl<'a> Compiler<'a> {
                     let ids = self.ctx.status_categories.get(&norm).cloned().unwrap_or_default();
                     return self.compile_id_list_predicate("i.status_id", &ids, op == ComparisonOp::Ne);
                 }
-                let p = self.bind(JqlParam::Str(s));
+                let p = self.bind(CqlParam::Str(s));
                 match op {
                     ComparisonOp::Eq => Ok(format!(
                         "EXISTS (SELECT 1 FROM statuses s WHERE s.id = i.status_id AND LOWER(s.category) = LOWER({p}))"
@@ -538,7 +538,7 @@ impl<'a> Compiler<'a> {
                     ComparisonOp::Ne => Ok(format!(
                         "NOT EXISTS (SELECT 1 FROM statuses s WHERE s.id = i.status_id AND LOWER(s.category) = LOWER({p}))"
                     )),
-                    _ => Err(JqlError::UnsupportedOperator {
+                    _ => Err(CqlError::UnsupportedOperator {
                         field: display.into(),
                         operator: op.as_str().into(),
                     }),
@@ -553,18 +553,18 @@ impl<'a> Compiler<'a> {
                     let sql_op = op.as_str();
                     return match target {
                         LookupTarget::Id(id) => {
-                            let p = self.bind(JqlParam::U64(id));
+                            let p = self.bind(CqlParam::U64(id));
                             Ok(format!(
                                 "EXISTS (SELECT 1 FROM priorities p1 JOIN priorities p2 ON p2.id = {p} WHERE p1.id = i.priority_id AND p1.rank {sql_op} p2.rank)"
                             ))
                         }
                         LookupTarget::Name(name) => {
-                            let p = self.bind(JqlParam::Str(name));
+                            let p = self.bind(CqlParam::Str(name));
                             Ok(format!(
                                 "EXISTS (SELECT 1 FROM priorities p1 JOIN priorities p2 ON (LOWER(p2.name) = LOWER({p}) OR LOWER(p2.slug) = LOWER({p})) WHERE p1.id = i.priority_id AND p1.rank {sql_op} p2.rank)"
                             ))
                         }
-                        _ => Err(JqlError::InvalidValue {
+                        _ => Err(CqlError::InvalidValue {
                             field: display.into(),
                             message: "Expected single priority value for comparison".into(),
                         }),
@@ -597,7 +597,7 @@ impl<'a> Compiler<'a> {
                     return match op {
                         ComparisonOp::Eq => Ok("i.resolution_id IS NULL".into()),
                         ComparisonOp::Ne => Ok("i.resolution_id IS NOT NULL".into()),
-                        _ => Err(JqlError::UnsupportedOperator {
+                        _ => Err(CqlError::UnsupportedOperator {
                             field: display.into(),
                             operator: op.as_str().into(),
                         }),
@@ -624,7 +624,7 @@ impl<'a> Compiler<'a> {
             ResolvedField::Key => self.compile_key_comparison(op, value, display),
             ResolvedField::Id => {
                 let id = self.eval_u64_value(value, display)?;
-                let p = self.bind(JqlParam::U64(id));
+                let p = self.bind(CqlParam::U64(id));
                 let sql_op = numeric_sql_op(op, display)?;
                 Ok(format!("i.id {sql_op} {p}"))
             }
@@ -678,7 +678,7 @@ impl<'a> Compiler<'a> {
             ResolvedField::StartDate => self.compile_date_col("i.start_date", op, value, display),
             ResolvedField::StoryPoints => {
                 let n = self.eval_f64_value(value, display)?;
-                let p = self.bind(JqlParam::F64(n));
+                let p = self.bind(CqlParam::F64(n));
                 let sql_op = numeric_sql_op(op, display)?;
                 Ok(format!("i.story_points {sql_op} {p}"))
             }
@@ -702,7 +702,7 @@ impl<'a> Compiler<'a> {
         negated: bool,
         values: &[Value],
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         let mut parts = Vec::with_capacity(values.len());
         for val in values {
             if matches!(val, Value::Literal(Literal::Empty)) {
@@ -735,9 +735,9 @@ impl<'a> Compiler<'a> {
         op: ComparisonOp,
         value: &Value,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         if !matches!(op, ComparisonOp::Eq | ComparisonOp::Ne) {
-            return Err(JqlError::UnsupportedOperator {
+            return Err(CqlError::UnsupportedOperator {
                 field: display.into(),
                 operator: op.as_str().into(),
             });
@@ -752,13 +752,13 @@ impl<'a> Compiler<'a> {
                 }
             }
             LookupTarget::Id(id) => {
-                let p = self.bind(JqlParam::U64(id));
+                let p = self.bind(CqlParam::U64(id));
                 let sql_op = if op == ComparisonOp::Eq { "=" } else { "<>" };
                 Ok(format!("{col} {sql_op} {p}"))
             }
             LookupTarget::Ids(ids) => self.compile_id_list_predicate(col, &ids, op == ComparisonOp::Ne),
             LookupTarget::Name(name) => {
-                let p = self.bind(JqlParam::Str(name));
+                let p = self.bind(CqlParam::Str(name));
                 let exists = if has_key_col {
                     format!(
                         "EXISTS (SELECT 1 FROM {table} r WHERE r.id = {col} AND (UPPER(r.key) = UPPER({p}) OR LOWER(r.name) = LOWER({p})))"
@@ -783,9 +783,9 @@ impl<'a> Compiler<'a> {
         op: ComparisonOp,
         value: &Value,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         if !matches!(op, ComparisonOp::Eq | ComparisonOp::Ne) {
-            return Err(JqlError::UnsupportedOperator {
+            return Err(CqlError::UnsupportedOperator {
                 field: display.into(),
                 operator: op.as_str().into(),
             });
@@ -800,13 +800,13 @@ impl<'a> Compiler<'a> {
                 }
             }
             LookupTarget::Id(id) => {
-                let p = self.bind(JqlParam::U64(id));
+                let p = self.bind(CqlParam::U64(id));
                 let sql_op = if op == ComparisonOp::Eq { "=" } else { "<>" };
                 Ok(format!("{col} {sql_op} {p}"))
             }
             LookupTarget::Ids(ids) => self.compile_id_list_predicate(col, &ids, op == ComparisonOp::Ne),
             LookupTarget::Name(name) => {
-                let p = self.bind(JqlParam::Str(name));
+                let p = self.bind(CqlParam::Str(name));
                 let exists = format!(
                     "EXISTS (SELECT 1 FROM users u WHERE u.id = {col} AND (LOWER(u.email) = LOWER({p}) OR LOWER(u.name) = LOWER({p})))"
                 );
@@ -826,9 +826,9 @@ impl<'a> Compiler<'a> {
         op: ComparisonOp,
         value: &Value,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         if !matches!(op, ComparisonOp::Eq | ComparisonOp::Ne) {
-            return Err(JqlError::UnsupportedOperator {
+            return Err(CqlError::UnsupportedOperator {
                 field: display.into(),
                 operator: op.as_str().into(),
             });
@@ -837,7 +837,7 @@ impl<'a> Compiler<'a> {
         let prefix = if op == ComparisonOp::Ne { "NOT EXISTS" } else { "EXISTS" };
         match target {
             LookupTarget::Id(id) => {
-                let p = self.bind(JqlParam::U64(id));
+                let p = self.bind(CqlParam::U64(id));
                 Ok(format!(
                     "{prefix} (SELECT 1 FROM {table} {alias} WHERE {alias}.issue_id = i.id AND {alias}.user_id = {p})"
                 ))
@@ -848,7 +848,7 @@ impl<'a> Compiler<'a> {
                 }
                 let mut placeholders = Vec::with_capacity(ids.len());
                 for id in ids {
-                    placeholders.push(self.bind(JqlParam::U64(id)));
+                    placeholders.push(self.bind(CqlParam::U64(id)));
                 }
                 Ok(format!(
                     "{prefix} (SELECT 1 FROM {table} {alias} WHERE {alias}.issue_id = i.id AND {alias}.user_id IN ({}))",
@@ -856,12 +856,12 @@ impl<'a> Compiler<'a> {
                 ))
             }
             LookupTarget::Name(name) => {
-                let p = self.bind(JqlParam::Str(name));
+                let p = self.bind(CqlParam::Str(name));
                 Ok(format!(
                     "{prefix} (SELECT 1 FROM {table} {alias} JOIN users u ON u.id = {alias}.user_id WHERE {alias}.issue_id = i.id AND (LOWER(u.email) = LOWER({p}) OR LOWER(u.name) = LOWER({p})))"
                 ))
             }
-            LookupTarget::Null => Err(JqlError::InvalidValue {
+            LookupTarget::Null => Err(CqlError::InvalidValue {
                 field: display.into(),
                 message: "Unexpected EMPTY value".into(),
             }),
@@ -873,9 +873,9 @@ impl<'a> Compiler<'a> {
         op: ComparisonOp,
         value: &Value,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         if !matches!(op, ComparisonOp::Eq | ComparisonOp::Ne) {
-            return Err(JqlError::UnsupportedOperator {
+            return Err(CqlError::UnsupportedOperator {
                 field: display.into(),
                 operator: op.as_str().into(),
             });
@@ -886,7 +886,7 @@ impl<'a> Compiler<'a> {
                 self.compile_id_list_predicate("i.sprint_id", &ids, op == ComparisonOp::Ne)
             }
             Value::Literal(Literal::Int(n)) if *n >= 0 => {
-                let p = self.bind(JqlParam::U64(*n as u64));
+                let p = self.bind(CqlParam::U64(*n as u64));
                 let sql_op = if op == ComparisonOp::Eq { "=" } else { "<>" };
                 Ok(format!("i.sprint_id {sql_op} {p}"))
             }
@@ -917,11 +917,11 @@ impl<'a> Compiler<'a> {
                     return self.compile_id_list_predicate("i.sprint_id", &ids, op == ComparisonOp::Ne);
                 }
                 if let Ok(id) = s.parse::<u64>() {
-                    let p = self.bind(JqlParam::U64(id));
+                    let p = self.bind(CqlParam::U64(id));
                     let sql_op = if op == ComparisonOp::Eq { "=" } else { "<>" };
                     Ok(format!("i.sprint_id {sql_op} {p}"))
                 } else {
-                    let p = self.bind(JqlParam::Str(s.clone()));
+                    let p = self.bind(CqlParam::Str(s.clone()));
                     let exists = format!(
                         "EXISTS (SELECT 1 FROM sprints sp WHERE sp.id = i.sprint_id AND LOWER(sp.name) = LOWER({p}))"
                     );
@@ -939,7 +939,7 @@ impl<'a> Compiler<'a> {
                     Ok("i.sprint_id IS NOT NULL".into())
                 }
             }
-            _ => Err(JqlError::InvalidValue {
+            _ => Err(CqlError::InvalidValue {
                 field: display.into(),
                 message: "Expected sprint name, ID, or sprint function (openSprints, futureSprints, closedSprints)"
                     .into(),
@@ -953,27 +953,27 @@ impl<'a> Compiler<'a> {
         op: ComparisonOp,
         value: &Value,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         if !matches!(op, ComparisonOp::Eq | ComparisonOp::Ne) {
-            return Err(JqlError::UnsupportedOperator {
+            return Err(CqlError::UnsupportedOperator {
                 field: display.into(),
                 operator: op.as_str().into(),
             });
         }
         match value {
             Value::Literal(Literal::Int(n)) if *n >= 0 => {
-                let p = self.bind(JqlParam::U64(*n as u64));
+                let p = self.bind(CqlParam::U64(*n as u64));
                 let sql_op = if op == ComparisonOp::Eq { "=" } else { "<>" };
                 Ok(format!("{col} {sql_op} {p}"))
             }
             Value::Literal(Literal::String(s)) => {
                 if let Ok(id) = s.parse::<u64>() {
-                    let p = self.bind(JqlParam::U64(id));
+                    let p = self.bind(CqlParam::U64(id));
                     let sql_op = if op == ComparisonOp::Eq { "=" } else { "<>" };
                     Ok(format!("{col} {sql_op} {p}"))
                 } else {
-                    let p_key = self.bind(JqlParam::Str(s.to_ascii_uppercase()));
-                    let p_org = self.bind(JqlParam::U64(self.ctx.organization_id));
+                    let p_key = self.bind(CqlParam::Str(s.to_ascii_uppercase()));
+                    let p_org = self.bind(CqlParam::U64(self.ctx.organization_id));
                     let exists = format!(
                         "EXISTS (SELECT 1 FROM issues ref_i WHERE ref_i.id = {col} AND ref_i.organization_id = {p_org} AND UPPER(ref_i.key) = {p_key})"
                     );
@@ -984,17 +984,17 @@ impl<'a> Compiler<'a> {
                     }
                 }
             }
-            _ => Err(JqlError::InvalidValue {
+            _ => Err(CqlError::InvalidValue {
                 field: display.into(),
                 message: "Expected issue key or ID".into(),
             }),
         }
     }
 
-    fn compile_key_comparison(&mut self, op: ComparisonOp, value: &Value, display: &str) -> Result<String, JqlError> {
+    fn compile_key_comparison(&mut self, op: ComparisonOp, value: &Value, display: &str) -> Result<String, CqlError> {
         if let Value::FunctionCall(name, args) = value {
             if !matches!(op, ComparisonOp::Eq | ComparisonOp::Ne) {
-                return Err(JqlError::UnsupportedOperator {
+                return Err(CqlError::UnsupportedOperator {
                     field: display.into(),
                     operator: op.as_str().into(),
                 });
@@ -1003,17 +1003,17 @@ impl<'a> Compiler<'a> {
             let expr = match lower.as_str() {
                 "linkedissues" => {
                     if args.is_empty() || args.len() > 2 {
-                        return Err(JqlError::InvalidFunction {
+                        return Err(CqlError::InvalidFunction {
                             name: name.clone(),
                             message: "linkedIssues expects 1 or 2 arguments: linkedIssues(issueKey[, linkType])".into(),
                         });
                     }
                     let target_key = args[0].trim();
-                    let p_org = self.bind(JqlParam::U64(self.ctx.organization_id));
-                    let p_key = self.bind(JqlParam::Str(target_key.to_ascii_uppercase()));
+                    let p_org = self.bind(CqlParam::U64(self.ctx.organization_id));
+                    let p_key = self.bind(CqlParam::Str(target_key.to_ascii_uppercase()));
                     if let Some(link_type_arg) = args.get(1) {
                         let normalized_lt = link_type_arg.trim().to_ascii_lowercase().replace([' ', '-'], "_");
-                        let p_lt = self.bind(JqlParam::Str(normalized_lt));
+                        let p_lt = self.bind(CqlParam::Str(normalized_lt));
                         format!(
                             "EXISTS (SELECT 1 FROM issue_links il JOIN issues ref_i ON ref_i.organization_id = {p_org} AND UPPER(ref_i.key) = {p_key} WHERE LOWER(il.link_type) = {p_lt} AND ((il.source_issue_id = ref_i.id AND il.target_issue_id = i.id) OR (il.target_issue_id = ref_i.id AND il.source_issue_id = i.id)))"
                         )
@@ -1025,20 +1025,20 @@ impl<'a> Compiler<'a> {
                 }
                 "childissuesof" => {
                     if args.len() != 1 {
-                        return Err(JqlError::InvalidFunction {
+                        return Err(CqlError::InvalidFunction {
                             name: name.clone(),
                             message: "childIssuesOf expects 1 argument: childIssuesOf(issueKey)".into(),
                         });
                     }
                     let root_key = args[0].trim();
-                    let p_org = self.bind(JqlParam::U64(self.ctx.organization_id));
-                    let p_key = self.bind(JqlParam::Str(root_key.to_ascii_uppercase()));
+                    let p_org = self.bind(CqlParam::U64(self.ctx.organization_id));
+                    let p_key = self.bind(CqlParam::Str(root_key.to_ascii_uppercase()));
                     format!(
                         "i.id IN (WITH RECURSIVE tree AS (SELECT c.id, ARRAY[c.id] AS visited, 1 AS depth FROM issues c JOIN issues root ON (root.id = c.parent_id OR root.id = c.epic_id) WHERE root.organization_id = {p_org} AND UPPER(root.key) = {p_key} AND c.organization_id = {p_org} AND c.deleted_at IS NULL UNION ALL SELECT nxt.id, tree.visited || nxt.id, tree.depth + 1 FROM issues nxt JOIN tree ON nxt.parent_id = tree.id WHERE nxt.organization_id = {p_org} AND nxt.deleted_at IS NULL AND tree.depth < 8 AND NOT (nxt.id = ANY(tree.visited))) SELECT id FROM tree)"
                     )
                 }
                 _ => {
-                    return Err(JqlError::InvalidFunction {
+                    return Err(CqlError::InvalidFunction {
                         name: name.clone(),
                         message: "Expected linkedIssues(issueKey[, linkType]) or childIssuesOf(issueKey)".into(),
                     });
@@ -1054,23 +1054,23 @@ impl<'a> Compiler<'a> {
         let s = self.eval_string_value(value, display)?;
         match op {
             ComparisonOp::Eq => {
-                let p = self.bind(JqlParam::Str(s.to_ascii_uppercase()));
+                let p = self.bind(CqlParam::Str(s.to_ascii_uppercase()));
                 Ok(format!("UPPER(i.key) = {p}"))
             }
             ComparisonOp::Ne => {
-                let p = self.bind(JqlParam::Str(s.to_ascii_uppercase()));
+                let p = self.bind(CqlParam::Str(s.to_ascii_uppercase()));
                 Ok(format!("UPPER(i.key) <> {p}"))
             }
             ComparisonOp::Contains => {
-                let p = self.bind(JqlParam::Str(wrap_ilike_pattern(&s)));
+                let p = self.bind(CqlParam::Str(wrap_ilike_pattern(&s)));
                 Ok(format!("i.key ILIKE {p} ESCAPE '\\'"))
             }
             ComparisonOp::NotContains => {
-                let p = self.bind(JqlParam::Str(wrap_ilike_pattern(&s)));
+                let p = self.bind(CqlParam::Str(wrap_ilike_pattern(&s)));
                 Ok(format!("i.key NOT ILIKE {p} ESCAPE '\\'"))
             }
             ComparisonOp::Gt | ComparisonOp::Gte | ComparisonOp::Lt | ComparisonOp::Lte => {
-                let p = self.bind(JqlParam::Str(s.to_ascii_uppercase()));
+                let p = self.bind(CqlParam::Str(s.to_ascii_uppercase()));
                 let sql_op = op.as_str();
                 Ok(format!("UPPER(i.key) {sql_op} {p}"))
             }
@@ -1084,15 +1084,15 @@ impl<'a> Compiler<'a> {
         op: ComparisonOp,
         value: &Value,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         let s = self.eval_string_value(value, display)?;
         match op {
             ComparisonOp::Eq => {
-                let p = self.bind(JqlParam::Str(s));
+                let p = self.bind(CqlParam::Str(s));
                 Ok(format!("{col} = {p}"))
             }
             ComparisonOp::Ne => {
-                let p = self.bind(JqlParam::Str(s));
+                let p = self.bind(CqlParam::Str(s));
                 if nullable {
                     Ok(format!("({col} IS NULL OR {col} <> {p})"))
                 } else {
@@ -1100,11 +1100,11 @@ impl<'a> Compiler<'a> {
                 }
             }
             ComparisonOp::Contains => {
-                let p = self.bind(JqlParam::Str(wrap_ilike_pattern(&s)));
+                let p = self.bind(CqlParam::Str(wrap_ilike_pattern(&s)));
                 Ok(format!("{col} ILIKE {p} ESCAPE '\\'"))
             }
             ComparisonOp::NotContains => {
-                let p = self.bind(JqlParam::Str(wrap_ilike_pattern(&s)));
+                let p = self.bind(CqlParam::Str(wrap_ilike_pattern(&s)));
                 if nullable {
                     Ok(format!("({col} IS NULL OR {col} NOT ILIKE {p} ESCAPE '\\')"))
                 } else {
@@ -1112,31 +1112,31 @@ impl<'a> Compiler<'a> {
                 }
             }
             ComparisonOp::Gt | ComparisonOp::Gte | ComparisonOp::Lt | ComparisonOp::Lte => {
-                let p = self.bind(JqlParam::Str(s));
+                let p = self.bind(CqlParam::Str(s));
                 let sql_op = op.as_str();
                 Ok(format!("{col} {sql_op} {p}"))
             }
         }
     }
 
-    fn compile_fts_text(&mut self, op: ComparisonOp, value: &Value, display: &str) -> Result<String, JqlError> {
+    fn compile_fts_text(&mut self, op: ComparisonOp, value: &Value, display: &str) -> Result<String, CqlError> {
         let s = self.eval_string_value(value, display)?;
         match op {
             ComparisonOp::Contains | ComparisonOp::Eq => {
-                let p_fts = self.bind(JqlParam::Str(s.clone()));
-                let p_like = self.bind(JqlParam::Str(wrap_ilike_pattern(&s)));
+                let p_fts = self.bind(CqlParam::Str(s.clone()));
+                let p_like = self.bind(CqlParam::Str(wrap_ilike_pattern(&s)));
                 Ok(format!(
                     "(i.fts_vector @@ websearch_to_tsquery('english', {p_fts}) OR i.summary ILIKE {p_like} ESCAPE '\\' OR i.key ILIKE {p_like} ESCAPE '\\')"
                 ))
             }
             ComparisonOp::NotContains | ComparisonOp::Ne => {
-                let p_fts = self.bind(JqlParam::Str(s.clone()));
-                let p_like = self.bind(JqlParam::Str(wrap_ilike_pattern(&s)));
+                let p_fts = self.bind(CqlParam::Str(s.clone()));
+                let p_like = self.bind(CqlParam::Str(wrap_ilike_pattern(&s)));
                 Ok(format!(
                     "NOT (i.fts_vector @@ websearch_to_tsquery('english', {p_fts}) OR i.summary ILIKE {p_like} ESCAPE '\\' OR i.key ILIKE {p_like} ESCAPE '\\')"
                 ))
             }
-            _ => Err(JqlError::UnsupportedOperator {
+            _ => Err(CqlError::UnsupportedOperator {
                 field: display.into(),
                 operator: op.as_str().into(),
             }),
@@ -1154,9 +1154,9 @@ impl<'a> Compiler<'a> {
         op: ComparisonOp,
         value: &Value,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         if !matches!(op, ComparisonOp::Eq | ComparisonOp::Ne) {
-            return Err(JqlError::UnsupportedOperator {
+            return Err(CqlError::UnsupportedOperator {
                 field: display.into(),
                 operator: op.as_str().into(),
             });
@@ -1165,18 +1165,18 @@ impl<'a> Compiler<'a> {
         let prefix = if op == ComparisonOp::Ne { "NOT EXISTS" } else { "EXISTS" };
         match target {
             LookupTarget::Id(id) => {
-                let p = self.bind(JqlParam::U64(id));
+                let p = self.bind(CqlParam::U64(id));
                 Ok(format!(
                     "{prefix} (SELECT 1 FROM {junction_table} {alias} WHERE {alias}.issue_id = i.id AND {alias}.{fk_col} = {p})"
                 ))
             }
             LookupTarget::Name(name) => {
-                let p = self.bind(JqlParam::Str(name));
+                let p = self.bind(CqlParam::Str(name));
                 Ok(format!(
                     "{prefix} (SELECT 1 FROM {junction_table} {alias} JOIN {ref_table} r ON r.id = {alias}.{fk_col} WHERE {alias}.issue_id = i.id AND LOWER(r.name) = LOWER({p}))"
                 ))
             }
-            _ => Err(JqlError::InvalidValue {
+            _ => Err(CqlError::InvalidValue {
                 field: display.into(),
                 message: "Expected single value".into(),
             }),
@@ -1189,11 +1189,11 @@ impl<'a> Compiler<'a> {
         op: ComparisonOp,
         value: &Value,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         let dt = self.eval_date_or_timestamp(value, display)?;
         match dt {
             DateOrTimestamp::Timestamp(ts) => {
-                let p = self.bind(JqlParam::Timestamp(ts));
+                let p = self.bind(CqlParam::Timestamp(ts));
                 let sql_op = numeric_sql_op(op, display)?;
                 Ok(format!("{col} {sql_op} {p}"))
             }
@@ -1201,32 +1201,32 @@ impl<'a> Compiler<'a> {
                 let (day_start, next_day_start) = date_day_bounds(date, display)?;
                 match op {
                     ComparisonOp::Eq => {
-                        let p1 = self.bind(JqlParam::Timestamp(day_start));
-                        let p2 = self.bind(JqlParam::Timestamp(next_day_start));
+                        let p1 = self.bind(CqlParam::Timestamp(day_start));
+                        let p2 = self.bind(CqlParam::Timestamp(next_day_start));
                         Ok(format!("({col} >= {p1} AND {col} < {p2})"))
                     }
                     ComparisonOp::Ne => {
-                        let p1 = self.bind(JqlParam::Timestamp(day_start));
-                        let p2 = self.bind(JqlParam::Timestamp(next_day_start));
+                        let p1 = self.bind(CqlParam::Timestamp(day_start));
+                        let p2 = self.bind(CqlParam::Timestamp(next_day_start));
                         Ok(format!("({col} < {p1} OR {col} >= {p2})"))
                     }
                     ComparisonOp::Gt => {
-                        let p = self.bind(JqlParam::Timestamp(next_day_start));
+                        let p = self.bind(CqlParam::Timestamp(next_day_start));
                         Ok(format!("{col} >= {p}"))
                     }
                     ComparisonOp::Gte => {
-                        let p = self.bind(JqlParam::Timestamp(day_start));
+                        let p = self.bind(CqlParam::Timestamp(day_start));
                         Ok(format!("{col} >= {p}"))
                     }
                     ComparisonOp::Lt => {
-                        let p = self.bind(JqlParam::Timestamp(day_start));
+                        let p = self.bind(CqlParam::Timestamp(day_start));
                         Ok(format!("{col} < {p}"))
                     }
                     ComparisonOp::Lte => {
-                        let p = self.bind(JqlParam::Timestamp(next_day_start));
+                        let p = self.bind(CqlParam::Timestamp(next_day_start));
                         Ok(format!("{col} < {p}"))
                     }
-                    _ => Err(JqlError::UnsupportedOperator {
+                    _ => Err(CqlError::UnsupportedOperator {
                         field: display.into(),
                         operator: op.as_str().into(),
                     }),
@@ -1241,13 +1241,13 @@ impl<'a> Compiler<'a> {
         op: ComparisonOp,
         value: &Value,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         let dt = self.eval_date_or_timestamp(value, display)?;
         let date = match dt {
             DateOrTimestamp::Date(d) => d,
             DateOrTimestamp::Timestamp(ts) => ts.to_zoned_datetime(TimeZone::UTC).date(),
         };
-        let p = self.bind(JqlParam::Date(date));
+        let p = self.bind(CqlParam::Date(date));
         let sql_op = numeric_sql_op(op, display)?;
         Ok(format!("{col} {sql_op} {p}"))
     }
@@ -1258,7 +1258,7 @@ impl<'a> Compiler<'a> {
         op: ComparisonOp,
         value: &Value,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         let mins = match value {
             Value::Literal(Literal::Int(n)) => *n,
             Value::Literal(Literal::Float(f)) => f.round() as i64,
@@ -1271,13 +1271,13 @@ impl<'a> Compiler<'a> {
                 }
             }
             _ => {
-                return Err(JqlError::InvalidValue {
+                return Err(CqlError::InvalidValue {
                     field: display.into(),
                     message: "Expected integer minutes or duration (e.g. 2h, 30m)".into(),
                 });
             }
         };
-        let p = self.bind(JqlParam::I64(mins));
+        let p = self.bind(CqlParam::I64(mins));
         let sql_op = numeric_sql_op(op, display)?;
         Ok(format!("{col} {sql_op} {p}"))
     }
@@ -1289,7 +1289,7 @@ impl<'a> Compiler<'a> {
         op: ComparisonOp,
         value: &Value,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         let inferred_type = meta.map(|m| m.field_type).unwrap_or_else(|| match value {
             Value::Literal(Literal::Int(_) | Literal::Float(_)) => CustomFieldType::Number,
             Value::Literal(Literal::Duration(_)) => CustomFieldType::Datetime,
@@ -1304,7 +1304,7 @@ impl<'a> Compiler<'a> {
             )
             && !matches!(op, ComparisonOp::Eq | ComparisonOp::Ne)
         {
-            return Err(JqlError::UnsupportedOperator {
+            return Err(CqlError::UnsupportedOperator {
                 field: display.into(),
                 operator: op.as_str().into(),
             });
@@ -1313,8 +1313,8 @@ impl<'a> Compiler<'a> {
         match op {
             ComparisonOp::Contains | ComparisonOp::NotContains => {
                 let s = self.eval_string_value(value, display)?;
-                let p_id = self.bind(JqlParam::U64(cf_id));
-                let p_like = self.bind(JqlParam::Str(wrap_ilike_pattern(&s)));
+                let p_id = self.bind(CqlParam::U64(cf_id));
+                let p_like = self.bind(CqlParam::Str(wrap_ilike_pattern(&s)));
                 if op == ComparisonOp::Contains {
                     Ok(format!(
                         "EXISTS (SELECT 1 FROM issue_custom_field_values cfv WHERE cfv.issue_id = i.id AND cfv.custom_field_id = {p_id} AND cfv.value_text ILIKE {p_like} ESCAPE '\\')"
@@ -1329,7 +1329,7 @@ impl<'a> Compiler<'a> {
                 let sql_op = op.as_str();
                 match inferred_type {
                     CustomFieldType::Date | CustomFieldType::Datetime => {
-                        let p_id = self.bind(JqlParam::U64(cf_id));
+                        let p_id = self.bind(CqlParam::U64(cf_id));
                         let cond = self.compile_cf_date_predicate("cfv.value_date", op, value, display)?;
                         Ok(format!(
                             "EXISTS (SELECT 1 FROM issue_custom_field_values cfv WHERE cfv.issue_id = i.id AND cfv.custom_field_id = {p_id} AND {cond})"
@@ -1337,8 +1337,8 @@ impl<'a> Compiler<'a> {
                     }
                     _ => {
                         let n = self.eval_f64_value(value, display)?;
-                        let p_id = self.bind(JqlParam::U64(cf_id));
-                        let p_val = self.bind(JqlParam::F64(n));
+                        let p_id = self.bind(CqlParam::U64(cf_id));
+                        let p_val = self.bind(CqlParam::F64(n));
                         Ok(format!(
                             "EXISTS (SELECT 1 FROM issue_custom_field_values cfv WHERE cfv.issue_id = i.id AND cfv.custom_field_id = {p_id} AND cfv.value_number {sql_op} {p_val})"
                         ))
@@ -1350,15 +1350,15 @@ impl<'a> Compiler<'a> {
                 match inferred_type {
                     CustomFieldType::Number | CustomFieldType::Currency | CustomFieldType::ProgressBar => {
                         let n = self.eval_f64_value(value, display)?;
-                        let p_id = self.bind(JqlParam::U64(cf_id));
-                        let p_val = self.bind(JqlParam::F64(n));
+                        let p_id = self.bind(CqlParam::U64(cf_id));
+                        let p_val = self.bind(CqlParam::F64(n));
                         let sql_op = if op == ComparisonOp::Eq { "=" } else { "<>" };
                         Ok(format!(
                             "EXISTS (SELECT 1 FROM issue_custom_field_values cfv WHERE cfv.issue_id = i.id AND cfv.custom_field_id = {p_id} AND cfv.value_number {sql_op} {p_val})"
                         ))
                     }
                     CustomFieldType::Date | CustomFieldType::Datetime => {
-                        let p_id = self.bind(JqlParam::U64(cf_id));
+                        let p_id = self.bind(CqlParam::U64(cf_id));
                         let cond = self.compile_cf_date_predicate("cfv.value_date", op, value, display)?;
                         Ok(format!(
                             "EXISTS (SELECT 1 FROM issue_custom_field_values cfv WHERE cfv.issue_id = i.id AND cfv.custom_field_id = {p_id} AND {cond})"
@@ -1376,7 +1376,7 @@ impl<'a> Compiler<'a> {
                                     for id in ids {
                                         let mut obj = serde_json::Map::new();
                                         obj.insert(cf_key.clone(), json!([id]));
-                                        let p = self.bind(JqlParam::Json(serde_json::Value::Object(obj)));
+                                        let p = self.bind(CqlParam::Json(serde_json::Value::Object(obj)));
                                         branches.push(format!("i.custom_fields @> {p}"));
                                     }
                                     let joined = format!("({})", branches.join(" OR "));
@@ -1396,7 +1396,7 @@ impl<'a> Compiler<'a> {
                         };
                         let mut obj = serde_json::Map::new();
                         obj.insert(cf_key, json_item);
-                        let p = self.bind(JqlParam::Json(serde_json::Value::Object(obj)));
+                        let p = self.bind(CqlParam::Json(serde_json::Value::Object(obj)));
                         if op == ComparisonOp::Eq {
                             Ok(format!("i.custom_fields @> {p}"))
                         } else {
@@ -1415,7 +1415,7 @@ impl<'a> Compiler<'a> {
                         };
                         let mut obj = serde_json::Map::new();
                         obj.insert(cf_key, json_val);
-                        let p = self.bind(JqlParam::Json(serde_json::Value::Object(obj)));
+                        let p = self.bind(CqlParam::Json(serde_json::Value::Object(obj)));
                         if op == ComparisonOp::Eq {
                             Ok(format!("i.custom_fields @> {p}"))
                         } else {
@@ -1426,7 +1426,7 @@ impl<'a> Compiler<'a> {
                         LookupTarget::Id(id) => {
                             let mut obj = serde_json::Map::new();
                             obj.insert(cf_key, json!(id));
-                            let p = self.bind(JqlParam::Json(serde_json::Value::Object(obj)));
+                            let p = self.bind(CqlParam::Json(serde_json::Value::Object(obj)));
                             if op == ComparisonOp::Eq {
                                 Ok(format!("i.custom_fields @> {p}"))
                             } else {
@@ -1441,7 +1441,7 @@ impl<'a> Compiler<'a> {
                             for id in ids {
                                 let mut obj = serde_json::Map::new();
                                 obj.insert(cf_key.clone(), json!(id));
-                                let p = self.bind(JqlParam::Json(serde_json::Value::Object(obj)));
+                                let p = self.bind(CqlParam::Json(serde_json::Value::Object(obj)));
                                 branches.push(format!("i.custom_fields @> {p}"));
                             }
                             let joined = format!("({})", branches.join(" OR "));
@@ -1454,7 +1454,7 @@ impl<'a> Compiler<'a> {
                         LookupTarget::Name(s) => {
                             let mut obj = serde_json::Map::new();
                             obj.insert(cf_key, json!(s));
-                            let p = self.bind(JqlParam::Json(serde_json::Value::Object(obj)));
+                            let p = self.bind(CqlParam::Json(serde_json::Value::Object(obj)));
                             if op == ComparisonOp::Eq {
                                 Ok(format!("i.custom_fields @> {p}"))
                             } else {
@@ -1470,8 +1470,8 @@ impl<'a> Compiler<'a> {
                     CustomFieldType::Formula | CustomFieldType::Rollup => match value {
                         Value::Literal(Literal::Int(_) | Literal::Float(_)) => {
                             let n = self.eval_f64_value(value, display)?;
-                            let p_id = self.bind(JqlParam::U64(cf_id));
-                            let p_val = self.bind(JqlParam::F64(n));
+                            let p_id = self.bind(CqlParam::U64(cf_id));
+                            let p_val = self.bind(CqlParam::F64(n));
                             let sql_op = if op == ComparisonOp::Eq { "=" } else { "<>" };
                             Ok(format!(
                                 "EXISTS (SELECT 1 FROM issue_custom_field_values cfv WHERE cfv.issue_id = i.id AND cfv.custom_field_id = {p_id} AND cfv.value_number {sql_op} {p_val})"
@@ -1479,8 +1479,8 @@ impl<'a> Compiler<'a> {
                         }
                         _ => {
                             let s = self.eval_string_value(value, display)?;
-                            let p_id = self.bind(JqlParam::U64(cf_id));
-                            let p_val = self.bind(JqlParam::Str(s));
+                            let p_id = self.bind(CqlParam::U64(cf_id));
+                            let p_val = self.bind(CqlParam::Str(s));
                             let exists = format!(
                                 "EXISTS (SELECT 1 FROM issue_custom_field_values cfv WHERE cfv.issue_id = i.id AND cfv.custom_field_id = {p_id} AND LOWER(cfv.value_text) = LOWER({p_val}))"
                             );
@@ -1502,7 +1502,7 @@ impl<'a> Compiler<'a> {
                         let s = self.eval_string_value(value, display)?;
                         let mut obj = serde_json::Map::new();
                         obj.insert(cf_key, json!(s));
-                        let p = self.bind(JqlParam::Json(serde_json::Value::Object(obj)));
+                        let p = self.bind(CqlParam::Json(serde_json::Value::Object(obj)));
                         if op == ComparisonOp::Eq {
                             Ok(format!("i.custom_fields @> {p}"))
                         } else {
@@ -1521,15 +1521,15 @@ impl<'a> Compiler<'a> {
         target: &WasTarget,
         predicates: &[HistoryPredicate],
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         let Some(field_name) = field.history_field_name() else {
-            return Err(JqlError::UnsupportedOperator {
+            return Err(CqlError::UnsupportedOperator {
                 field: display.into(),
                 operator: "WAS".into(),
             });
         };
 
-        let p_field = self.bind(JqlParam::Str(field_name.to_string()));
+        let p_field = self.bind(CqlParam::Str(field_name.to_string()));
         let mut conds = vec![format!("a.issue_id = i.id AND a.field_name = {p_field}")];
 
         let target_cond = match target {
@@ -1562,15 +1562,15 @@ impl<'a> Compiler<'a> {
         field: &ResolvedField,
         predicates: &[HistoryPredicate],
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         let Some(field_name) = field.history_field_name() else {
-            return Err(JqlError::UnsupportedOperator {
+            return Err(CqlError::UnsupportedOperator {
                 field: display.into(),
                 operator: "CHANGED".into(),
             });
         };
 
-        let p_field = self.bind(JqlParam::Str(field_name.to_string()));
+        let p_field = self.bind(CqlParam::Str(field_name.to_string()));
         let mut conds = vec![format!(
             "a.issue_id = i.id AND a.field_name = {p_field} AND a.action <> 'created'"
         )];
@@ -1589,7 +1589,7 @@ impl<'a> Compiler<'a> {
         predicates: &[HistoryPredicate],
         conds: &mut Vec<String>,
         display: &str,
-    ) -> Result<(), JqlError> {
+    ) -> Result<(), CqlError> {
         for pred in predicates {
             match pred {
                 HistoryPredicate::From(val) => {
@@ -1619,7 +1619,7 @@ impl<'a> Compiler<'a> {
                 }
                 HistoryPredicate::By(val) => match self.resolve_user_target(val, display)? {
                     LookupTarget::Id(id) => {
-                        let p = self.bind(JqlParam::U64(id));
+                        let p = self.bind(CqlParam::U64(id));
                         conds.push(format!("a.actor_id = {p}"));
                     }
                     LookupTarget::Ids(ids) => {
@@ -1627,7 +1627,7 @@ impl<'a> Compiler<'a> {
                         conds.push(c);
                     }
                     LookupTarget::Name(name) => {
-                        let p = self.bind(JqlParam::Str(name));
+                        let p = self.bind(CqlParam::Str(name));
                         conds.push(format!(
                                 "EXISTS (SELECT 1 FROM users u WHERE u.id = a.actor_id AND (LOWER(u.email) = LOWER({p}) OR LOWER(u.name) = LOWER({p})))"
                             ));
@@ -1644,25 +1644,25 @@ impl<'a> Compiler<'a> {
                             date_day_bounds(d, display)?
                         }
                     };
-                    let p1 = self.bind(JqlParam::Timestamp(start));
-                    let p2 = self.bind(JqlParam::Timestamp(end));
+                    let p1 = self.bind(CqlParam::Timestamp(start));
+                    let p2 = self.bind(CqlParam::Timestamp(end));
                     conds.push(format!("(a.created_at >= {p1} AND a.created_at < {p2})"));
                 }
                 HistoryPredicate::Before(val) => {
                     let ts = self.eval_as_timestamp(val, false, display)?;
-                    let p = self.bind(JqlParam::Timestamp(ts));
+                    let p = self.bind(CqlParam::Timestamp(ts));
                     conds.push(format!("a.created_at < {p}"));
                 }
                 HistoryPredicate::After(val) => {
                     let ts = self.eval_as_timestamp(val, true, display)?;
-                    let p = self.bind(JqlParam::Timestamp(ts));
+                    let p = self.bind(CqlParam::Timestamp(ts));
                     conds.push(format!("a.created_at > {p}"));
                 }
                 HistoryPredicate::During(start_val, end_val) => {
                     let start_ts = self.eval_as_timestamp(start_val, false, display)?;
                     let end_ts = self.eval_as_timestamp(end_val, true, display)?;
-                    let p1 = self.bind(JqlParam::Timestamp(start_ts));
-                    let p2 = self.bind(JqlParam::Timestamp(end_ts));
+                    let p1 = self.bind(CqlParam::Timestamp(start_ts));
+                    let p2 = self.bind(CqlParam::Timestamp(end_ts));
                     conds.push(format!("(a.created_at >= {p1} AND a.created_at <= {p2})"));
                 }
             }
@@ -1676,7 +1676,7 @@ impl<'a> Compiler<'a> {
         value: &Value,
         match_either_side: bool,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         if !match_either_side {
             return self.compile_history_column_match(field, "a.new_value", "a.new_display", value, display);
         }
@@ -1697,7 +1697,7 @@ impl<'a> Compiler<'a> {
         op: ComparisonOp,
         value: &Value,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         self.compile_timestamp_col(col, op, value, display)
     }
 
@@ -1708,7 +1708,7 @@ impl<'a> Compiler<'a> {
         display_col: &str,
         value: &Value,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         if matches!(value, Value::Literal(Literal::Empty)) {
             return Ok(format!("({json_col} IS NULL OR {json_col} = 'null'::jsonb)"));
         }
@@ -1728,7 +1728,7 @@ impl<'a> Compiler<'a> {
             ResolvedField::Assignee => match self.resolve_user_target(value, display)? {
                 LookupTarget::Null => Ok(format!("({json_col} IS NULL OR {json_col} = 'null'::jsonb)")),
                 LookupTarget::Id(id) => {
-                    let p = self.bind(JqlParam::Json(json!(id)));
+                    let p = self.bind(CqlParam::Json(json!(id)));
                     Ok(format!("{json_col} = {p}"))
                 }
                 LookupTarget::Ids(ids) => {
@@ -1737,24 +1737,24 @@ impl<'a> Compiler<'a> {
                     }
                     let mut branches = Vec::with_capacity(ids.len());
                     for id in ids {
-                        let p = self.bind(JqlParam::Json(json!(id)));
+                        let p = self.bind(CqlParam::Json(json!(id)));
                         branches.push(format!("{json_col} = {p}"));
                     }
                     Ok(format!("({})", branches.join(" OR ")))
                 }
                 LookupTarget::Name(name) => {
-                    let p = self.bind(JqlParam::Str(name));
+                    let p = self.bind(CqlParam::Str(name));
                     Ok(format!("LOWER({display_col}) = LOWER({p})"))
                 }
             },
             ResolvedField::StoryPoints => {
                 let n = self.eval_f64_value(value, display)?;
-                let p = self.bind(JqlParam::Json(json!(n)));
+                let p = self.bind(CqlParam::Json(json!(n)));
                 Ok(format!("{json_col} = {p}"))
             }
             ResolvedField::Summary => {
                 let s = self.eval_string_value(value, display)?;
-                let p = self.bind(JqlParam::Json(json!(s)));
+                let p = self.bind(CqlParam::Json(json!(s)));
                 Ok(format!("{json_col} = {p}"))
             }
             ResolvedField::Custom(_, meta) => {
@@ -1762,7 +1762,7 @@ impl<'a> Compiler<'a> {
                 match cf_type {
                     Some(CustomFieldType::Number) => {
                         let n = self.eval_f64_value(value, display)?;
-                        let p = self.bind(JqlParam::Json(json!(n)));
+                        let p = self.bind(CqlParam::Json(json!(n)));
                         Ok(format!("{json_col} = {p}"))
                     }
                     Some(CustomFieldType::Checkbox) => {
@@ -1771,13 +1771,13 @@ impl<'a> Compiler<'a> {
                             Value::Literal(Literal::String(s)) if s.eq_ignore_ascii_case("false") => json!(false),
                             _ => json!(self.eval_string_value(value, display)?),
                         };
-                        let p = self.bind(JqlParam::Json(json_val));
+                        let p = self.bind(CqlParam::Json(json_val));
                         Ok(format!("{json_col} = {p}"))
                     }
                     Some(CustomFieldType::UserPicker) => match self.resolve_user_target(value, display)? {
                         LookupTarget::Null => Ok(format!("({json_col} IS NULL OR {json_col} = 'null'::jsonb)")),
                         LookupTarget::Id(id) => {
-                            let p = self.bind(JqlParam::Json(json!(id)));
+                            let p = self.bind(CqlParam::Json(json!(id)));
                             Ok(format!("{json_col} = {p}"))
                         }
                         LookupTarget::Ids(ids) => {
@@ -1786,35 +1786,35 @@ impl<'a> Compiler<'a> {
                             }
                             let mut branches = Vec::with_capacity(ids.len());
                             for id in ids {
-                                let p = self.bind(JqlParam::Json(json!(id)));
+                                let p = self.bind(CqlParam::Json(json!(id)));
                                 branches.push(format!("{json_col} = {p}"));
                             }
                             Ok(format!("({})", branches.join(" OR ")))
                         }
                         LookupTarget::Name(name) => {
-                            let p = self.bind(JqlParam::Str(name));
+                            let p = self.bind(CqlParam::Str(name));
                             Ok(format!("LOWER({display_col}) = LOWER({p})"))
                         }
                     },
                     _ => match value {
                         Value::Literal(Literal::Int(n)) => {
-                            let p_json = self.bind(JqlParam::Json(json!(n)));
-                            let p_str = self.bind(JqlParam::Str(n.to_string()));
+                            let p_json = self.bind(CqlParam::Json(json!(n)));
+                            let p_str = self.bind(CqlParam::Str(n.to_string()));
                             Ok(format!(
                                 "({json_col} = {p_json} OR LOWER({display_col}) = LOWER({p_str}))"
                             ))
                         }
                         Value::Literal(Literal::Float(f)) => {
-                            let p_json = self.bind(JqlParam::Json(json!(f)));
-                            let p_str = self.bind(JqlParam::Str(f.to_string()));
+                            let p_json = self.bind(CqlParam::Json(json!(f)));
+                            let p_str = self.bind(CqlParam::Str(f.to_string()));
                             Ok(format!(
                                 "({json_col} = {p_json} OR LOWER({display_col}) = LOWER({p_str}))"
                             ))
                         }
                         _ => {
                             let s = self.eval_string_value(value, display)?;
-                            let p_json = self.bind(JqlParam::Json(json!(s)));
-                            let p_str = self.bind(JqlParam::Str(s));
+                            let p_json = self.bind(CqlParam::Json(json!(s)));
+                            let p_str = self.bind(CqlParam::Str(s));
                             Ok(format!(
                                 "({json_col} = {p_json} OR LOWER({display_col}) = LOWER({p_str}))"
                             ))
@@ -1824,15 +1824,15 @@ impl<'a> Compiler<'a> {
             }
             ResolvedField::Sprint | ResolvedField::Epic => match value {
                 Value::Literal(Literal::Int(n)) if *n >= 0 => {
-                    let p = self.bind(JqlParam::Json(json!(*n as u64)));
+                    let p = self.bind(CqlParam::Json(json!(*n as u64)));
                     Ok(format!("{json_col} = {p}"))
                 }
                 Value::Literal(Literal::String(s)) => {
                     if let Ok(id) = s.parse::<u64>() {
-                        let p = self.bind(JqlParam::Json(json!(id)));
+                        let p = self.bind(CqlParam::Json(json!(id)));
                         Ok(format!("{json_col} = {p}"))
                     } else {
-                        let p = self.bind(JqlParam::Str(s.clone()));
+                        let p = self.bind(CqlParam::Str(s.clone()));
                         Ok(format!("LOWER({display_col}) = LOWER({p})"))
                     }
                 }
@@ -1843,17 +1843,17 @@ impl<'a> Compiler<'a> {
                     }
                     let mut branches = Vec::with_capacity(ids.len());
                     for id in ids {
-                        let p = self.bind(JqlParam::Json(json!(id)));
+                        let p = self.bind(CqlParam::Json(json!(id)));
                         branches.push(format!("{json_col} = {p}"));
                     }
                     Ok(format!("({})", branches.join(" OR ")))
                 }
-                _ => Err(JqlError::InvalidValue {
+                _ => Err(CqlError::InvalidValue {
                     field: display.into(),
                     message: "Invalid history comparison value".into(),
                 }),
             },
-            _ => Err(JqlError::UnsupportedOperator {
+            _ => Err(CqlError::UnsupportedOperator {
                 field: display.into(),
                 operator: "WAS/CHANGED".into(),
             }),
@@ -1867,39 +1867,39 @@ impl<'a> Compiler<'a> {
         map: &HashMap<String, u64>,
         value: &Value,
         display: &str,
-    ) -> Result<String, JqlError> {
+    ) -> Result<String, CqlError> {
         match self.resolve_lookup_value(value, map, display)? {
             LookupTarget::Null => Ok(format!("({json_col} IS NULL OR {json_col} = 'null'::jsonb)")),
             LookupTarget::Id(id) => {
-                let p = self.bind(JqlParam::Json(json!(id)));
+                let p = self.bind(CqlParam::Json(json!(id)));
                 Ok(format!("{json_col} = {p}"))
             }
             LookupTarget::Name(name) => {
-                let p = self.bind(JqlParam::Str(name));
+                let p = self.bind(CqlParam::Str(name));
                 Ok(format!("LOWER({display_col}) = LOWER({p})"))
             }
             LookupTarget::Ids(_) => unreachable!(),
         }
     }
 
-    fn compile_id_list_predicate(&mut self, col: &str, ids: &[u64], negated: bool) -> Result<String, JqlError> {
+    fn compile_id_list_predicate(&mut self, col: &str, ids: &[u64], negated: bool) -> Result<String, CqlError> {
         if ids.is_empty() {
             return Ok(if negated { "TRUE" } else { "FALSE" }.into());
         }
         if ids.len() == 1 {
-            let p = self.bind(JqlParam::U64(ids[0]));
+            let p = self.bind(CqlParam::U64(ids[0]));
             let sql_op = if negated { "<>" } else { "=" };
             return Ok(format!("{col} {sql_op} {p}"));
         }
         let mut placeholders = Vec::with_capacity(ids.len());
         for id in ids {
-            placeholders.push(self.bind(JqlParam::U64(*id)));
+            placeholders.push(self.bind(CqlParam::U64(*id)));
         }
         let op = if negated { "NOT IN" } else { "IN" };
         Ok(format!("{col} {op} ({})", placeholders.join(", ")))
     }
 
-    fn compile_order_by(&mut self, clauses: &[OrderClause]) -> Result<String, JqlError> {
+    fn compile_order_by(&mut self, clauses: &[OrderClause]) -> Result<String, CqlError> {
         if clauses.is_empty() {
             return Ok(String::new());
         }
@@ -1927,8 +1927,8 @@ impl<'a> Compiler<'a> {
                         pairs.sort_by_key(|(id, _)| *id);
                         let mut cases = String::from("CASE i.priority_id");
                         for (pid, rank) in pairs {
-                            let p_id = self.bind(JqlParam::U64(pid));
-                            let p_rank = self.bind(JqlParam::I64(i64::from(rank)));
+                            let p_id = self.bind(CqlParam::U64(pid));
+                            let p_rank = self.bind(CqlParam::I64(i64::from(rank)));
                             cases.push_str(&format!(" WHEN {p_id} THEN {p_rank}"));
                         }
                         cases.push_str(" ELSE 0 END");
@@ -1956,7 +1956,7 @@ impl<'a> Compiler<'a> {
                 ResolvedField::OriginalEstimate => "i.original_estimate_minutes".to_string(),
                 ResolvedField::RemainingEstimate => "i.remaining_estimate_minutes".to_string(),
                 ResolvedField::Custom(cf_id, meta) => {
-                    let p = self.bind(JqlParam::U64(cf_id));
+                    let p = self.bind(CqlParam::U64(cf_id));
                     let col = match meta.as_ref().map(|m| m.field_type) {
                         Some(CustomFieldType::Number | CustomFieldType::Currency | CustomFieldType::ProgressBar) => {
                             "cfv.value_number"
@@ -1972,7 +1972,7 @@ impl<'a> Compiler<'a> {
                     )
                 }
                 _ => {
-                    return Err(JqlError::UnsupportedOperator {
+                    return Err(CqlError::UnsupportedOperator {
                         field: clause.field.display_name(),
                         operator: "ORDER BY".into(),
                     });
@@ -1988,7 +1988,7 @@ impl<'a> Compiler<'a> {
         value: &Value,
         map: &HashMap<String, u64>,
         display: &str,
-    ) -> Result<LookupTarget, JqlError> {
+    ) -> Result<LookupTarget, CqlError> {
         match value {
             Value::Literal(Literal::Empty) => Ok(LookupTarget::Null),
             Value::Literal(Literal::Int(n)) if *n >= 0 => Ok(LookupTarget::Id(*n as u64)),
@@ -2001,14 +2001,14 @@ impl<'a> Compiler<'a> {
                     Ok(LookupTarget::Name(s.clone()))
                 }
             }
-            _ => Err(JqlError::InvalidValue {
+            _ => Err(CqlError::InvalidValue {
                 field: display.into(),
                 message: "Expected identifier or string value".into(),
             }),
         }
     }
 
-    fn resolve_user_target(&self, value: &Value, display: &str) -> Result<LookupTarget, JqlError> {
+    fn resolve_user_target(&self, value: &Value, display: &str) -> Result<LookupTarget, CqlError> {
         if self.ctx.restrict_user_operands {
             let id = match value {
                 Value::Literal(Literal::Empty) => return Ok(LookupTarget::Null),
@@ -2022,7 +2022,7 @@ impl<'a> Compiler<'a> {
             return id
                 .filter(|n| *n > 0)
                 .map(|n| LookupTarget::Id(n as u64))
-                .ok_or_else(|| JqlError::InvalidValue {
+                .ok_or_else(|| CqlError::InvalidValue {
                     field: display.into(),
                     message: "Use a positive user ID, currentUser(), or EMPTY".into(),
                 });
@@ -2044,7 +2044,7 @@ impl<'a> Compiler<'a> {
                 match lower.as_str() {
                     "currentuser" => {
                         if !args.is_empty() {
-                            return Err(JqlError::InvalidFunction {
+                            return Err(CqlError::InvalidFunction {
                                 name: name.clone(),
                                 message: "currentUser() takes 0 arguments".into(),
                             });
@@ -2053,7 +2053,7 @@ impl<'a> Compiler<'a> {
                     }
                     "membersof" => {
                         if args.len() != 1 {
-                            return Err(JqlError::InvalidFunction {
+                            return Err(CqlError::InvalidFunction {
                                 name: name.clone(),
                                 message: "membersOf(group) takes exactly 1 argument".into(),
                             });
@@ -2062,22 +2062,22 @@ impl<'a> Compiler<'a> {
                         let ids = lookup_vec_ci(&self.ctx.groups, group_name).unwrap_or_default();
                         Ok(LookupTarget::Ids(ids))
                     }
-                    _ => Err(JqlError::InvalidFunction {
+                    _ => Err(CqlError::InvalidFunction {
                         name: name.clone(),
                         message: format!("Function '{name}' is not valid for field '{display}'"),
                     }),
                 }
             }
-            _ => Err(JqlError::InvalidValue {
+            _ => Err(CqlError::InvalidValue {
                 field: display.into(),
                 message: "Expected user name, email, ID, currentUser(), or membersOf(...)".into(),
             }),
         }
     }
 
-    fn eval_sprint_function(&self, name: &str, args: &[String]) -> Result<Vec<u64>, JqlError> {
+    fn eval_sprint_function(&self, name: &str, args: &[String]) -> Result<Vec<u64>, CqlError> {
         if !args.is_empty() {
-            return Err(JqlError::InvalidFunction {
+            return Err(CqlError::InvalidFunction {
                 name: name.to_string(),
                 message: format!("{name}() takes 0 arguments"),
             });
@@ -2086,56 +2086,56 @@ impl<'a> Compiler<'a> {
             "opensprints" => Ok(self.ctx.open_sprint_ids.clone()),
             "futuresprints" => Ok(self.ctx.future_sprint_ids.clone()),
             "closedsprints" => Ok(self.ctx.closed_sprint_ids.clone()),
-            _ => Err(JqlError::InvalidFunction {
+            _ => Err(CqlError::InvalidFunction {
                 name: name.to_string(),
                 message: "Expected openSprints(), futureSprints(), or closedSprints()".into(),
             }),
         }
     }
 
-    fn eval_string_value(&self, value: &Value, display: &str) -> Result<String, JqlError> {
+    fn eval_string_value(&self, value: &Value, display: &str) -> Result<String, CqlError> {
         match value {
             Value::Literal(Literal::String(s)) => Ok(s.clone()),
             Value::Literal(Literal::Int(n)) => Ok(n.to_string()),
             Value::Literal(Literal::Float(f)) => Ok(f.to_string()),
             Value::Literal(Literal::Duration(d)) => Ok(d.clone()),
-            _ => Err(JqlError::InvalidValue {
+            _ => Err(CqlError::InvalidValue {
                 field: display.into(),
                 message: "Expected text value".into(),
             }),
         }
     }
 
-    fn eval_u64_value(&self, value: &Value, display: &str) -> Result<u64, JqlError> {
+    fn eval_u64_value(&self, value: &Value, display: &str) -> Result<u64, CqlError> {
         match value {
             Value::Literal(Literal::Int(n)) if *n >= 0 => Ok(*n as u64),
-            Value::Literal(Literal::String(s)) => s.parse::<u64>().map_err(|_| JqlError::InvalidValue {
+            Value::Literal(Literal::String(s)) => s.parse::<u64>().map_err(|_| CqlError::InvalidValue {
                 field: display.into(),
                 message: format!("Expected non-negative integer, got '{s}'"),
             }),
-            _ => Err(JqlError::InvalidValue {
+            _ => Err(CqlError::InvalidValue {
                 field: display.into(),
                 message: "Expected non-negative integer".into(),
             }),
         }
     }
 
-    fn eval_f64_value(&self, value: &Value, display: &str) -> Result<f64, JqlError> {
+    fn eval_f64_value(&self, value: &Value, display: &str) -> Result<f64, CqlError> {
         match value {
             Value::Literal(Literal::Int(n)) => Ok(*n as f64),
             Value::Literal(Literal::Float(f)) => Ok(*f),
-            Value::Literal(Literal::String(s)) => s.parse::<f64>().map_err(|_| JqlError::InvalidValue {
+            Value::Literal(Literal::String(s)) => s.parse::<f64>().map_err(|_| CqlError::InvalidValue {
                 field: display.into(),
                 message: format!("Expected numeric value, got '{s}'"),
             }),
-            _ => Err(JqlError::InvalidValue {
+            _ => Err(CqlError::InvalidValue {
                 field: display.into(),
                 message: "Expected numeric value".into(),
             }),
         }
     }
 
-    fn eval_date_or_timestamp(&self, value: &Value, display: &str) -> Result<DateOrTimestamp, JqlError> {
+    fn eval_date_or_timestamp(&self, value: &Value, display: &str) -> Result<DateOrTimestamp, CqlError> {
         match value {
             Value::Literal(Literal::Duration(d)) => {
                 let ts = add_relative_duration(self.ctx.now, d, display)?;
@@ -2146,7 +2146,7 @@ impl<'a> Compiler<'a> {
                 let ts = self.eval_time_function(name, args, display)?;
                 Ok(DateOrTimestamp::Timestamp(ts))
             }
-            _ => Err(JqlError::InvalidValue {
+            _ => Err(CqlError::InvalidValue {
                 field: display.into(),
                 message: "Expected date, timestamp, relative duration (-7d), or date function".into(),
             }),
@@ -2158,7 +2158,7 @@ impl<'a> Compiler<'a> {
         value: &Value,
         end_of_day_for_plain_date: bool,
         display: &str,
-    ) -> Result<Timestamp, JqlError> {
+    ) -> Result<Timestamp, CqlError> {
         match self.eval_date_or_timestamp(value, display)? {
             DateOrTimestamp::Timestamp(ts) => Ok(ts),
             DateOrTimestamp::Date(date) => {
@@ -2172,9 +2172,9 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn eval_time_function(&self, name: &str, args: &[String], display: &str) -> Result<Timestamp, JqlError> {
+    fn eval_time_function(&self, name: &str, args: &[String], display: &str) -> Result<Timestamp, CqlError> {
         if args.len() > 1 {
-            return Err(JqlError::InvalidFunction {
+            return Err(CqlError::InvalidFunction {
                 name: name.to_string(),
                 message: format!("{name}() accepts at most 1 offset argument"),
             });
@@ -2188,7 +2188,7 @@ impl<'a> Compiler<'a> {
                 .date()
                 .at(0, 0, 0, 0)
                 .to_zoned_datetime(TimeZone::UTC)
-                .map_err(|e| JqlError::InvalidValue {
+                .map_err(|e| CqlError::InvalidValue {
                     field: display.into(),
                     message: e.to_string(),
                 })?
@@ -2197,7 +2197,7 @@ impl<'a> Compiler<'a> {
                 .date()
                 .at(23, 59, 59, 999_999_999)
                 .to_zoned_datetime(TimeZone::UTC)
-                .map_err(|e| JqlError::InvalidValue {
+                .map_err(|e| CqlError::InvalidValue {
                     field: display.into(),
                     message: e.to_string(),
                 })?
@@ -2207,14 +2207,14 @@ impl<'a> Compiler<'a> {
                 let start_date = z
                     .date()
                     .checked_sub(days_from_monday.days())
-                    .map_err(|e| JqlError::InvalidValue {
+                    .map_err(|e| CqlError::InvalidValue {
                         field: display.into(),
                         message: e.to_string(),
                     })?;
                 start_date
                     .at(0, 0, 0, 0)
                     .to_zoned_datetime(TimeZone::UTC)
-                    .map_err(|e| JqlError::InvalidValue {
+                    .map_err(|e| CqlError::InvalidValue {
                         field: display.into(),
                         message: e.to_string(),
                     })?
@@ -2225,32 +2225,32 @@ impl<'a> Compiler<'a> {
                 let start_date = z
                     .date()
                     .checked_sub(days_from_monday.days())
-                    .map_err(|e| JqlError::InvalidValue {
+                    .map_err(|e| CqlError::InvalidValue {
                         field: display.into(),
                         message: e.to_string(),
                     })?;
-                let end_date = start_date.checked_add(6.days()).map_err(|e| JqlError::InvalidValue {
+                let end_date = start_date.checked_add(6.days()).map_err(|e| CqlError::InvalidValue {
                     field: display.into(),
                     message: e.to_string(),
                 })?;
                 end_date
                     .at(23, 59, 59, 999_999_999)
                     .to_zoned_datetime(TimeZone::UTC)
-                    .map_err(|e| JqlError::InvalidValue {
+                    .map_err(|e| CqlError::InvalidValue {
                         field: display.into(),
                         message: e.to_string(),
                     })?
                     .timestamp()
             }
             "startofmonth" => {
-                let start_date = Date::new(z.year(), z.month(), 1).map_err(|e| JqlError::InvalidValue {
+                let start_date = Date::new(z.year(), z.month(), 1).map_err(|e| CqlError::InvalidValue {
                     field: display.into(),
                     message: e.to_string(),
                 })?;
                 start_date
                     .at(0, 0, 0, 0)
                     .to_zoned_datetime(TimeZone::UTC)
-                    .map_err(|e| JqlError::InvalidValue {
+                    .map_err(|e| CqlError::InvalidValue {
                         field: display.into(),
                         message: e.to_string(),
                     })?
@@ -2261,16 +2261,16 @@ impl<'a> Compiler<'a> {
                 last_day
                     .at(23, 59, 59, 999_999_999)
                     .to_zoned_datetime(TimeZone::UTC)
-                    .map_err(|e| JqlError::InvalidValue {
+                    .map_err(|e| CqlError::InvalidValue {
                         field: display.into(),
                         message: e.to_string(),
                     })?
                     .timestamp()
             }
             _ => {
-                return Err(JqlError::InvalidFunction {
+                return Err(CqlError::InvalidFunction {
                     name: name.to_string(),
-                    message: "Unsupported JQL function".into(),
+                    message: "Unsupported CQL function".into(),
                 });
             }
         };
@@ -2301,7 +2301,7 @@ fn is_date_function(name: &str) -> bool {
     )
 }
 
-fn numeric_sql_op(op: ComparisonOp, display: &str) -> Result<&'static str, JqlError> {
+fn numeric_sql_op(op: ComparisonOp, display: &str) -> Result<&'static str, CqlError> {
     match op {
         ComparisonOp::Eq => Ok("="),
         ComparisonOp::Ne => Ok("<>"),
@@ -2309,7 +2309,7 @@ fn numeric_sql_op(op: ComparisonOp, display: &str) -> Result<&'static str, JqlEr
         ComparisonOp::Gte => Ok(">="),
         ComparisonOp::Lt => Ok("<"),
         ComparisonOp::Lte => Ok("<="),
-        ComparisonOp::Contains | ComparisonOp::NotContains => Err(JqlError::UnsupportedOperator {
+        ComparisonOp::Contains | ComparisonOp::NotContains => Err(CqlError::UnsupportedOperator {
             field: display.into(),
             operator: op.as_str().into(),
         }),
@@ -2351,24 +2351,24 @@ fn wrap_ilike_pattern(raw: &str) -> String {
     escaped
 }
 
-fn date_day_bounds(date: Date, display: &str) -> Result<(Timestamp, Timestamp), JqlError> {
+fn date_day_bounds(date: Date, display: &str) -> Result<(Timestamp, Timestamp), CqlError> {
     let start = date
         .at(0, 0, 0, 0)
         .to_zoned_datetime(TimeZone::UTC)
-        .map_err(|e| JqlError::InvalidValue {
+        .map_err(|e| CqlError::InvalidValue {
             field: display.into(),
             message: e.to_string(),
         })?
         .timestamp();
     let next_day = date
         .checked_add(1.days())
-        .map_err(|e| JqlError::InvalidValue {
+        .map_err(|e| CqlError::InvalidValue {
             field: display.into(),
             message: e.to_string(),
         })?
         .at(0, 0, 0, 0)
         .to_zoned_datetime(TimeZone::UTC)
-        .map_err(|e| JqlError::InvalidValue {
+        .map_err(|e| CqlError::InvalidValue {
             field: display.into(),
             message: e.to_string(),
         })?
@@ -2376,7 +2376,7 @@ fn date_day_bounds(date: Date, display: &str) -> Result<(Timestamp, Timestamp), 
     Ok((start, next_day))
 }
 
-fn parse_date_or_timestamp_str(raw: &str, now: Timestamp, display: &str) -> Result<DateOrTimestamp, JqlError> {
+fn parse_date_or_timestamp_str(raw: &str, now: Timestamp, display: &str) -> Result<DateOrTimestamp, CqlError> {
     let s = raw.trim();
     if looks_like_duration_str(s) {
         let ts = add_relative_duration(now, s, display)?;
@@ -2391,14 +2391,14 @@ fn parse_date_or_timestamp_str(raw: &str, now: Timestamp, display: &str) -> Resu
     if let Ok(dt) = s.parse::<jiff::civil::DateTime>() {
         let ts = dt
             .to_zoned_datetime(TimeZone::UTC)
-            .map_err(|e| JqlError::InvalidValue {
+            .map_err(|e| CqlError::InvalidValue {
                 field: display.into(),
                 message: e.to_string(),
             })?
             .timestamp();
         return Ok(DateOrTimestamp::Timestamp(ts));
     }
-    Err(JqlError::InvalidValue {
+    Err(CqlError::InvalidValue {
         field: display.into(),
         message: format!("Invalid date or timestamp '{s}'"),
     })
@@ -2413,20 +2413,20 @@ fn looks_like_duration_str(s: &str) -> bool {
     !rest.is_empty() && rest[0].is_ascii_digit() && matches!(rest.last(), Some(b'm' | b'h' | b'd' | b'w' | b'M' | b'y'))
 }
 
-fn add_relative_duration(base: Timestamp, raw: &str, display: &str) -> Result<Timestamp, JqlError> {
+fn add_relative_duration(base: Timestamp, raw: &str, display: &str) -> Result<Timestamp, CqlError> {
     let span = parse_relative_span(raw, display)?;
     let zoned = base.to_zoned_datetime(TimeZone::UTC);
-    let updated = zoned.checked_add(span).map_err(|e| JqlError::InvalidValue {
+    let updated = zoned.checked_add(span).map_err(|e| CqlError::InvalidValue {
         field: display.into(),
         message: e.to_string(),
     })?;
     Ok(updated.timestamp())
 }
 
-fn parse_relative_span(raw: &str, display: &str) -> Result<Span, JqlError> {
+fn parse_relative_span(raw: &str, display: &str) -> Result<Span, CqlError> {
     let s = raw.trim();
     if s.is_empty() {
-        return Err(JqlError::InvalidValue {
+        return Err(CqlError::InvalidValue {
             field: display.into(),
             message: "Empty relative duration".into(),
         });
@@ -2440,7 +2440,7 @@ fn parse_relative_span(raw: &str, display: &str) -> Result<Span, JqlError> {
     };
 
     if rest.is_empty() {
-        return Err(JqlError::InvalidValue {
+        return Err(CqlError::InvalidValue {
             field: display.into(),
             message: format!("Invalid relative duration '{raw}'"),
         });
@@ -2450,12 +2450,12 @@ fn parse_relative_span(raw: &str, display: &str) -> Result<Span, JqlError> {
     while !rest.is_empty() {
         let digits_len = rest.bytes().take_while(u8::is_ascii_digit).count();
         if digits_len == 0 || digits_len == rest.len() {
-            return Err(JqlError::InvalidValue {
+            return Err(CqlError::InvalidValue {
                 field: display.into(),
                 message: format!("Invalid relative duration '{raw}'"),
             });
         }
-        let qty: i64 = rest[..digits_len].parse::<i64>().map_err(|_| JqlError::InvalidValue {
+        let qty: i64 = rest[..digits_len].parse::<i64>().map_err(|_| CqlError::InvalidValue {
             field: display.into(),
             message: format!("Duration quantity overflow in '{raw}'"),
         })? * sign;
@@ -2470,13 +2470,13 @@ fn parse_relative_span(raw: &str, display: &str) -> Result<Span, JqlError> {
             'M' => span.try_months(qty),
             'y' => span.try_years(qty),
             _ => {
-                return Err(JqlError::InvalidValue {
+                return Err(CqlError::InvalidValue {
                     field: display.into(),
                     message: format!("Unsupported duration unit '{unit}' in '{raw}'"),
                 });
             }
         }
-        .map_err(|e| JqlError::InvalidValue {
+        .map_err(|e| CqlError::InvalidValue {
             field: display.into(),
             message: e.to_string(),
         })?;
@@ -2485,7 +2485,7 @@ fn parse_relative_span(raw: &str, display: &str) -> Result<Span, JqlError> {
     Ok(span)
 }
 
-fn parse_duration_minutes(raw: &str, display: &str) -> Result<i64, JqlError> {
+fn parse_duration_minutes(raw: &str, display: &str) -> Result<i64, CqlError> {
     let s = raw.trim();
     let (sign, mut rest) = if let Some(r) = s.strip_prefix('-') {
         (-1_i64, r)
@@ -2498,12 +2498,12 @@ fn parse_duration_minutes(raw: &str, display: &str) -> Result<i64, JqlError> {
     while !rest.is_empty() {
         let digits_len = rest.bytes().take_while(u8::is_ascii_digit).count();
         if digits_len == 0 || digits_len == rest.len() {
-            return Err(JqlError::InvalidValue {
+            return Err(CqlError::InvalidValue {
                 field: display.into(),
                 message: format!("Invalid duration '{raw}'"),
             });
         }
-        let qty: i64 = rest[..digits_len].parse().map_err(|_| JqlError::InvalidValue {
+        let qty: i64 = rest[..digits_len].parse().map_err(|_| CqlError::InvalidValue {
             field: display.into(),
             message: format!("Invalid duration '{raw}'"),
         })?;
@@ -2515,7 +2515,7 @@ fn parse_duration_minutes(raw: &str, display: &str) -> Result<i64, JqlError> {
             'd' => 8 * 60,
             'w' => 5 * 8 * 60,
             _ => {
-                return Err(JqlError::InvalidValue {
+                return Err(CqlError::InvalidValue {
                     field: display.into(),
                     message: format!("Unsupported duration unit '{unit}' for minutes field"),
                 });
@@ -2527,12 +2527,12 @@ fn parse_duration_minutes(raw: &str, display: &str) -> Result<i64, JqlError> {
 }
 
 #[cfg(test)]
-mod jql_v2_tests {
+mod cql_v2_tests {
     use super::*;
-    use crate::parse_jql;
+    use crate::parse_cql;
 
-    fn sample_ctx() -> JqlContext {
-        let mut ctx = JqlContext {
+    fn sample_ctx() -> CqlContext {
+        let mut ctx = CqlContext {
             organization_id: 7,
             current_user_id: 42,
             now: Timestamp::from_second(1_760_000_000).unwrap(),
@@ -2542,7 +2542,7 @@ mod jql_v2_tests {
             current_sprint_ids: vec![11],
             next_sprint_ids: vec![12],
             previous_sprint_ids: vec![10],
-            ..JqlContext::default()
+            ..CqlContext::default()
         };
         ctx.custom_fields.insert(
             "cf[10]".into(),
@@ -2568,13 +2568,13 @@ mod jql_v2_tests {
     #[test]
     fn custom_field_history_was_and_changed_compile() {
         let ctx = sample_ctx();
-        let q1 = parse_jql(r#"cf[10] WAS "High" BEFORE -7d"#).unwrap();
-        let c1 = compile_jql(&q1, &ctx).unwrap();
+        let q1 = parse_cql(r#"cf[10] WAS "High" BEFORE -7d"#).unwrap();
+        let c1 = compile_cql(&q1, &ctx).unwrap();
         assert!(c1.where_sql.contains("issue_activities a"));
-        assert!(c1.params.iter().any(|p| matches!(p, JqlParam::Str(s) if s == "cf_10")));
+        assert!(c1.params.iter().any(|p| matches!(p, CqlParam::Str(s) if s == "cf_10")));
 
-        let q2 = parse_jql(r#"cf[10] CHANGED FROM "Low" TO "High" BY currentUser()"#).unwrap();
-        let c2 = compile_jql(&q2, &ctx).unwrap();
+        let q2 = parse_cql(r#"cf[10] CHANGED FROM "Low" TO "High" BY currentUser()"#).unwrap();
+        let c2 = compile_cql(&q2, &ctx).unwrap();
         assert!(c2.where_sql.contains("a.action <> 'created'"));
         assert!(c2.where_sql.contains("a.actor_id ="));
     }
@@ -2582,34 +2582,34 @@ mod jql_v2_tests {
     #[test]
     fn dynamic_sprint_tokens_compile() {
         let ctx = sample_ctx();
-        let q1 = parse_jql("sprint = @current").unwrap();
-        let c1 = compile_jql(&q1, &ctx).unwrap();
-        assert!(c1.params.contains(&JqlParam::U64(11)));
+        let q1 = parse_cql("sprint = @current").unwrap();
+        let c1 = compile_cql(&q1, &ctx).unwrap();
+        assert!(c1.params.contains(&CqlParam::U64(11)));
 
-        let q2 = parse_jql("sprint IN (@next, @previous)").unwrap();
-        let c2 = compile_jql(&q2, &ctx).unwrap();
-        assert!(c2.params.contains(&JqlParam::U64(12)));
-        assert!(c2.params.contains(&JqlParam::U64(10)));
+        let q2 = parse_cql("sprint IN (@next, @previous)").unwrap();
+        let c2 = compile_cql(&q2, &ctx).unwrap();
+        assert!(c2.params.contains(&CqlParam::U64(12)));
+        assert!(c2.params.contains(&CqlParam::U64(10)));
     }
 
     #[test]
     fn graph_functions_linked_issues_and_child_issues_compile() {
         let ctx = sample_ctx();
-        let q1 = parse_jql(r#"issue IN linkedIssues("ORION-1", "blocks")"#).unwrap();
-        let c1 = compile_jql(&q1, &ctx).unwrap();
+        let q1 = parse_cql(r#"issue IN linkedIssues("ORION-1", "blocks")"#).unwrap();
+        let c1 = compile_cql(&q1, &ctx).unwrap();
         assert!(c1.where_sql.contains("issue_links il"));
         assert!(c1.where_sql.contains("LOWER(il.link_type) ="));
 
-        let q2 = parse_jql(r#"issue IN childIssuesOf("ORION-1")"#).unwrap();
-        let c2 = compile_jql(&q2, &ctx).unwrap();
+        let q2 = parse_cql(r#"issue IN childIssuesOf("ORION-1")"#).unwrap();
+        let c2 = compile_cql(&q2, &ctx).unwrap();
         assert!(c2.where_sql.contains("WITH RECURSIVE tree AS"));
     }
 
     #[test]
     fn formula_field_comparison_and_order_compile() {
         let ctx = sample_ctx();
-        let q = parse_jql("cf[20] > 100 ORDER BY cf[20] DESC").unwrap();
-        let c = compile_jql(&q, &ctx).unwrap();
+        let q = parse_cql("cf[20] > 100 ORDER BY cf[20] DESC").unwrap();
+        let c = compile_cql(&q, &ctx).unwrap();
         assert!(c.where_sql.contains("cfv.value_number >"));
         assert!(
             c.order_by_sql

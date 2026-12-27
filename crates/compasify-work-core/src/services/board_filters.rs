@@ -4,18 +4,18 @@ use laravel::time::Timestamp;
 use serde_json::Value;
 
 use crate::models::{Issue, IssueLink, IssueLinkType, User};
-use crate::services::jql_executor::JqlExecutor;
+use crate::services::cql_executor::CqlExecutor;
 
-pub async fn eval_jql_matching_ids(
+pub async fn eval_cql_matching_ids(
     user: &User,
     organization_id: u64,
     project_id: u64,
-    jql: &str,
+    cql: &str,
 ) -> laravel::Result<Option<HashSet<u64>>> {
-    match JqlExecutor::matching_issue_ids_in_set(user, organization_id, project_id, jql).await {
+    match CqlExecutor::matching_issue_ids_in_set(user, organization_id, project_id, cql).await {
         Ok(ids) => Ok(Some(ids)),
-        Err(crate::services::jql_executor::JqlExecError::Framework(e)) => Err(e),
-        Err(crate::services::jql_executor::JqlExecError::Jql(_)) => Ok(None),
+        Err(crate::services::cql_executor::CqlExecError::Framework(e)) => Err(e),
+        Err(crate::services::cql_executor::CqlExecError::Cql(_)) => Ok(None),
     }
 }
 

@@ -640,8 +640,8 @@ interface BacklogProps {
     metadata: BoardMetadata;
     quickFilters?: BoardQuickFilterDto[];
     activeQuickFilterIds?: number[];
-    jqlQuery?: string;
-    jqlError?: string | null;
+    cqlQuery?: string;
+    cqlError?: string | null;
     creationTypes?: BoardMetadata['issueTypes'];
     confluenceInstances?: ConfluenceInstanceDto[];
     confluenceSpaceMappings?: ConfluenceSpaceMappingDto[];
@@ -661,8 +661,8 @@ function BacklogView({
     metadata,
     quickFilters = [],
     activeQuickFilterIds = [],
-    jqlQuery = '',
-    jqlError = null,
+    cqlQuery = '',
+    cqlError = null,
     creationTypes = [],
     confluenceInstances = [],
     confluenceSpaceMappings = [],
@@ -969,10 +969,10 @@ function BacklogView({
         });
     };
 
-    const applyBacklogServerQuery = (nextQfIds: number[], nextJql: string) => {
+    const applyBacklogServerQuery = (nextQfIds: number[], nextCql: string) => {
         const params: Record<string, string> = {};
         if (nextQfIds.length > 0) params.qf = nextQfIds.join(',');
-        if (nextJql.trim()) params.jql = nextJql.trim();
+        if (nextCql.trim()) params.cql = nextCql.trim();
         router.get(`/projects/${project.id}/backlog`, params, {
             preserveState: true,
             preserveScroll: true,
@@ -983,7 +983,7 @@ function BacklogView({
         const next = activeQuickFilterIds.includes(id)
             ? activeQuickFilterIds.filter((x) => x !== id)
             : [...activeQuickFilterIds, id];
-        applyBacklogServerQuery(next, jqlQuery);
+        applyBacklogServerQuery(next, cqlQuery);
     };
 
     const handleCreateVersion = (e: React.FormEvent) => {
@@ -1289,16 +1289,16 @@ function BacklogView({
                         quickFilters={quickFilters}
                         collapseQuickFilters
                         activeQuickFilterIds={activeQuickFilterIds}
-                        jqlQuery={jqlQuery}
-                        jqlError={jqlError}
+                        cqlQuery={cqlQuery}
+                        cqlError={cqlError}
                         hasVersionFilter={version !== 'all'}
                         onFiltersChange={setFilters}
                         onToggleQuickFilter={toggleQuickFilter}
-                        onApplyJql={(nextJql) => applyBacklogServerQuery(activeQuickFilterIds, nextJql)}
+                        onApplyCql={(nextCql) => applyBacklogServerQuery(activeQuickFilterIds, nextCql)}
                         onClearAll={() => {
                             setFilters(EMPTY_FILTERS);
                             changeVersion('all');
-                            if (activeQuickFilterIds.length > 0 || jqlQuery.trim()) {
+                            if (activeQuickFilterIds.length > 0 || cqlQuery.trim()) {
                                 applyBacklogServerQuery([], '');
                             }
                         }}

@@ -27,6 +27,8 @@ mod automation_and_webhooks;
 mod change_requests_and_git_sync;
 #[path = "docs/content_types_and_publish.rs"]
 mod content_types_and_publish;
+#[path = "docs/cql_and_previews.rs"]
+mod cql_and_previews;
 #[path = "docs/crdt_and_suggestions.rs"]
 mod crdt_and_suggestions;
 #[path = "docs/databases_synced_openapi.rs"]
@@ -39,8 +41,6 @@ mod export_bundles;
 mod freshness;
 #[path = "docs/import_and_security.rs"]
 mod import_and_security;
-#[path = "docs/jql_and_previews.rs"]
-mod jql_and_previews;
 #[path = "docs/m8_docs_lifecycle_and_backlinks.rs"]
 mod m8_docs_lifecycle_and_backlinks;
 #[path = "docs/m8_docs_versions_comments_export.rs"]

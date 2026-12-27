@@ -564,7 +564,7 @@ async fn create_blueprint_board(
             board_id: board.id,
             name: &qf.name,
             filter_spec: spec,
-            jql: qf.jql.as_deref(),
+            cql: qf.cql.as_deref(),
             position: pos as i32,
         })
         .await?;
