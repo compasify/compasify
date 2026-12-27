@@ -11,6 +11,7 @@ import { Toaster } from '@/components/ui/sonner';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
 import { serverMessage } from '@/i18n/server-messages';
+import { guideLink } from '@/lib/guides';
 import { resolveSupportHref } from '@/lib/branding';
 import type { SharedPageProps } from '@/types/auth';
 
@@ -19,8 +20,7 @@ export function AuthLayout({ children, wide = false }: { children: ReactNode; wi
     const { t, locale } = useTranslation();
     const page = usePage<SharedPageProps>();
     const branding = page.props?.systemBranding;
-    const guidesBase = (page.props?.guidesUrl || 'https://docs.compasify.com').replace(/\/+$/, '');
-    const guidesHref = locale === 'vi' ? `${guidesBase}/vi/` : `${guidesBase}/`;
+    const guides = guideLink(page.props?.guidesUrl, locale);
     const supportHref = resolveSupportHref(branding);
     const showPoweredBy = branding?.showPoweredBy ?? true;
     const flashToast = typeof page.flash?.toast === 'string' ? page.flash.toast : null;
@@ -68,7 +68,7 @@ export function AuthLayout({ children, wide = false }: { children: ReactNode; wi
                         </Button>
                     )}
                     <Button asChild variant="ghost" size="sm" className="gap-1.5 text-xs text-[var(--text-secondary)]">
-                        <a href={guidesHref} target="_blank" rel="noopener noreferrer" data-testid="auth-guides-link">
+                        <a {...guides} data-testid="auth-guides-link">
                             <BookOpen className="size-3.5" />
                             <span>{t('nav.guides')}</span>
                         </a>

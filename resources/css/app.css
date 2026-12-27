@@ -61,6 +61,13 @@
     --chart-in-progress: #0c66e4;
     --chart-to-do: #8590a2;
 
+    /* Public home page: night to sunrise, taken from the sample project's artwork. */
+    --home-night: #1b1542;
+    --home-dusk: #4c2f86;
+    --home-coral: #f2836b;
+    --home-sun: #ffc75c;
+    --home-shadow: 0 2px 4px rgba(11, 16, 50, 0.16), 0 18px 40px rgba(11, 16, 50, 0.28);
+
     --density-row-py: 0.625rem;
     --density-card-p: 0.75rem;
     --density-gap: 0.75rem;
@@ -1050,4 +1057,26 @@ body[data-doc-focus-mode='true'] div:has(> [aria-controls='docs-layout-tree']) {
     user-select: none;
     pointer-events: none;
     box-shadow: var(--shadow-sm);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .home-rise {
+        animation: home-rise 700ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+    }
+}
+
+@keyframes home-rise {
+    from {
+        opacity: 0;
+        transform: translateY(48px);
+    }
+}
+
+/* Story panels stack over each other only where a whole panel fits on the screen. */
+@media (min-width: 1024px) and (min-height: 720px) {
+    .home-story-panel {
+        position: sticky;
+        top: 5.5rem;
+        height: min(38rem, calc(100dvh - 7rem));
+    }
 }

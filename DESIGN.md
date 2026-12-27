@@ -94,6 +94,7 @@ Always choose the matching layout shell instead of rebuilding navigation chrome:
 - **`ProjectSettingsLayout`**: Dedicated project settings sidebar + section routing.
 - **`OrgAdminLayout`** & **`SystemSettingsLayout`**: Dedicated admin sidebars using `AdminSidebarMenu` (GitLab-style grouped submenus, default `max-w-6xl`).
 - **`AuthLayout`**: Minimal centered shell for sign-in, setup, and auth flows.
+- **Public home page (`pages/Home/Index.tsx`, `components/home/`)**: Show the real product, never drawn mockups. Pictures live in `resources/images/home/` and are cut from `docs/images/screenshots/`; update both when screenshots change. Large color fields use `--brand-500` and the `--home-*` tokens. Display headings need a line height of at least `1.1` so Vietnamese accents do not touch the line above.
 
 ---
 

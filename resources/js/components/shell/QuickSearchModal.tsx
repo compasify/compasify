@@ -47,6 +47,7 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useDensity } from '@/hooks/useDensity';
 import { useTheme } from '@/hooks/useTheme';
+import { guideLink } from '@/lib/guides';
 import { useTranslation } from '@/i18n';
 import { docsRequest } from '@/lib/docsApi';
 import { stripDiacritics, shortcutLabel } from '@/lib/utils';
@@ -335,9 +336,8 @@ export function QuickSearchModal({
                 icon: BookOpen,
                 onSelect: () => {
                     onOpenChange(false);
-                    const guidesBase = (guidesUrl || 'https://docs.compasify.com').replace(/\/+$/, '');
-                    const targetUrl = locale === 'vi' ? `${guidesBase}/vi/` : `${guidesBase}/`;
-                    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+                    const { href, target } = guideLink(guidesUrl, locale);
+                    if (target) window.open(href, target, 'noopener,noreferrer');
                 },
             },
             {

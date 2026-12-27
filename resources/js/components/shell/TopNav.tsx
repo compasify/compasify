@@ -5,6 +5,7 @@ import { CompasifyLogo } from '@/components/icons/JiraIcons';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { useTranslation } from '@/i18n';
+import { guideLink } from '@/lib/guides';
 import { resolveSupportHref } from '@/lib/branding';
 import type { SharedPageProps } from '@/types/auth';
 import type { Project } from '@/types/org';
@@ -35,8 +36,7 @@ export function TopNav({
     const { t, locale } = useTranslation();
     const { props } = usePage<SharedPageProps>();
     const [mobileOpen, setMobileOpen] = useState(false);
-    const guidesBase = (props.guidesUrl || 'https://docs.compasify.com').replace(/\/+$/, '');
-    const guidesHref = locale === 'vi' ? `${guidesBase}/vi/` : `${guidesBase}/`;
+    const guides = guideLink(props.guidesUrl, locale);
     const supportHref = resolveSupportHref(props.systemBranding);
     const sidebarLabel = sidebarCollapsed ? t('projects.sidebar.expand') : t('projects.sidebar.collapse');
     const SidebarIcon = sidebarCollapsed ? PanelLeftOpen : PanelLeftClose;
@@ -82,12 +82,7 @@ export function TopNav({
                                         className="h-8 w-8"
                                         title={t('nav.guides')}
                                     >
-                                        <a
-                                            href={guidesHref}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            aria-label={t('nav.guides')}
-                                        >
+                                        <a {...guides} aria-label={t('nav.guides')}>
                                             <BookOpen className="h-4 w-4" />
                                         </a>
                                     </Button>
@@ -183,7 +178,7 @@ export function TopNav({
                         title={t('nav.guides')}
                         data-testid="guides-trigger"
                     >
-                        <a href={guidesHref} target="_blank" rel="noopener noreferrer" aria-label={t('nav.guides')}>
+                        <a {...guides} aria-label={t('nav.guides')}>
                             <BookOpen className="h-4 w-4" />
                         </a>
                     </Button>
