@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use app::models::{OrgRole, OrganizationMember, PermissionSchemeGrant, PersonalApiToken, User};
+use app::models::{OrgRole, OrganizationMember, Page, PermissionSchemeGrant, PersonalApiToken, User};
 use compasify_approvals::ApprovalRequest;
 use laravel::db::{self, Json as DbJson};
 use laravel::model::update;
@@ -90,7 +90,8 @@ async fn pages_and_project_items_share_one_inbox(app: Application) -> laravel::R
     assert_eq!(waiting(&app, &f.reviewer).await, 2);
 
     assert_eq!(items[0]["title"], "Runbook");
-    assert_eq!(items[0]["url"], format!("/docs/{}", f.page));
+    let docs_project = Page::find_or_fail(f.page).await?.project_id().await?.expect("project");
+    assert_eq!(items[0]["url"], format!("/projects/{docs_project}/docs/{}", f.page));
     assert_eq!(items[0]["item_url"], Value::Null);
     assert_eq!(items[0]["requested_by"]["id"], f.author.id);
     assert_eq!(items[0]["overdue"], false);
