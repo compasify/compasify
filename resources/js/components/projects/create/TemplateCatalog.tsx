@@ -4,6 +4,7 @@ import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { BLUEPRINT_CATEGORIES, type BlueprintCategory, type ProjectTemplateBlueprintDto } from '@/types/org';
+import { hasBoard } from './ProjectBoardPreview';
 import { TemplateIllustration } from './TemplateIllustration';
 import { useBlueprintText } from './useBlueprintText';
 
@@ -84,7 +85,9 @@ function TemplateCard({
                     <span className="truncate">
                         {isBlank
                             ? t('templates.blankModelHint')
-                            : `${blueprint.base_template === 'scrum' ? 'Scrum' : 'Kanban'} · ${t('templates.columnsCount', { count: blueprint.board.columns.length })}`}
+                            : !hasBoard(blueprint)
+                              ? t('templates.noBoard')
+                              : `${blueprint.base_template === 'scrum' ? 'Scrum' : 'Kanban'} · ${t('templates.columnsCount', { count: blueprint.board.columns.length })}`}
                     </span>
                     <span className="hidden shrink-0 items-center gap-1 font-medium text-[var(--accent-fg)] group-hover:flex group-focus-visible:flex">
                         {t('templates.useTemplate')}

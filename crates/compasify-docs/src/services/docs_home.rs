@@ -2,18 +2,19 @@ use compasify_approvals::inbox;
 use laravel::auth::Access;
 use serde_json::{Value, json};
 
-use crate::models::{Page, PagePolicy, PageShare, PageShareSubjectType, User};
+use crate::models::{Page, PageContentType, PagePolicy, PageShare, PageShareSubjectType, User};
 use crate::services::{docs_approvals, docs_freshness};
 
 const LIST_LIMIT: usize = 6;
 /// Rows read before permission checks, so that a few hidden pages do not leave a list short.
 const CANDIDATE_LIMIT: u64 = 30;
 
-/// The reader's own starting points on the Docs home, across every space they can open.
+/// The reader's own starting points on the Docs home, across every project they can open.
 pub async fn personal_lists(user: &User, organization_id: u64) -> laravel::Result<Value> {
     let edited = Page::query()
         .filter(
             Page::organization_id.eq(organization_id)
+                & Page::content_type.ne(PageContentType::Design)
                 & (Page::updated_by_id.eq(user.id) | Page::owned_by_id.eq(user.id)),
         )
         .order_by(Page::updated_at.desc())
