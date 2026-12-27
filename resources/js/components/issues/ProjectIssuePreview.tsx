@@ -125,6 +125,7 @@ export function extractIssueDetailData(payload: unknown): IssueDetailData | null
         metadata: props.metadata,
         availableTransitions: props.availableTransitions ?? [],
         linkedDocs: props.linkedDocs ?? [],
+        designs: props.designs,
         checklistItems: props.checklistItems,
         aiEnabled: Boolean(props.aiEnabled),
         maxUploadBytes: props.maxUploadBytes,

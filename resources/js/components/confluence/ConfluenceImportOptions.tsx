@@ -3,7 +3,7 @@ import { Combobox } from '@/components/ui/combobox';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
-import { docsRequest } from '@/lib/docsApi';
+import { docsProjectName, docsRequest, GENERAL_DOCS_KEY } from '@/lib/docsApi';
 import type { PageSpaceDto, PageTreeItem } from '@/types/docs';
 import type { ConfluenceUpdateMode } from '@/types/enterprise-integrations';
 
@@ -59,8 +59,8 @@ export function ConfluenceTargetFields({
 
     useEffect(() => {
         let isActive = true;
-        void docsRequest<{ spaces: PageSpaceDto[] }>('GET', '/docs/spaces').then((res) => {
-            if (isActive && res.ok && res.data) setSpaces(res.data.spaces.filter((space) => !space.project_id));
+        void docsRequest<{ projects: PageSpaceDto[] }>('GET', '/docs/projects').then((res) => {
+            if (isActive && res.ok && res.data) setSpaces(res.data.projects.filter((place) => !place.project_id));
         });
         return () => {
             isActive = false;
@@ -69,7 +69,7 @@ export function ConfluenceTargetFields({
 
     useEffect(() => {
         let isActive = true;
-        const url = value.spaceId ? `/docs/spaces/${value.spaceId}` : `/projects/${projectId}/docs`;
+        const url = value.spaceId ? `/docs/projects/${GENERAL_DOCS_KEY}` : `/projects/${projectId}/docs`;
         setPages([]);
         void docsRequest<{ tree: PageTreeItem[] }>('GET', url).then((res) => {
             if (isActive && res.ok && res.data?.tree) setPages(res.data.tree);
@@ -106,7 +106,7 @@ export function ConfluenceTargetFields({
                         </SelectItem>
                         {spaces.map((space) => (
                             <SelectItem key={space.id} value={String(space.id)}>
-                                {space.name}
+                                {docsProjectName(space, t)}
                             </SelectItem>
                         ))}
                     </SelectContent>

@@ -17,6 +17,7 @@ use crate::models::{
 use crate::services::audit_logger::AuditLogger;
 use crate::services::permissions::PermissionService;
 use crate::services::workflow_engine::HandoffContract;
+use crate::support::project_blueprints::find_builtin;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -27,6 +28,8 @@ pub struct ApiStoreProjectInput {
     pub name: String,
     #[validate(max_length(1000))]
     pub description: Option<String>,
+    /// `software` (the default), or `designs` or `documents` for one without boards or sprints.
+    pub kind: Option<String>,
     pub template: Option<ProjectTemplate>,
     pub lead_id: Option<u64>,
     pub default_assignee: Option<DefaultAssignee>,
@@ -62,7 +65,12 @@ pub async fn store(
     let org = ensure_user_has_organization(&mut user).await?;
     user.authorize(OrganizationPolicy::create_project, &org).await?;
 
-    let project = create_project(CreateProjectParams {
+    let focus = match form.kind.as_deref() {
+        None | Some("software") => None,
+        Some(kind @ ("designs" | "documents")) => find_builtin(kind),
+        Some(_) => invalid!(kind => "Choose software, designs or documents."),
+    };
+    let mut project = create_project(CreateProjectParams {
         organization: &org,
         creator: &user,
         key: &form.key,
@@ -77,6 +85,14 @@ pub async fn store(
         notification_scheme_id: None,
     })
     .await?;
+    if let Some(focus) = focus {
+        update!(project {
+            enabled_views: json!(focus.enabled_views),
+            view_config: focus.view_config(),
+            blueprint_key: Some(focus.key.as_str()),
+        })
+        .await?;
+    }
 
     let _ = AuditLogger::record(
         org.id,

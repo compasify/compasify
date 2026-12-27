@@ -329,13 +329,8 @@ async fn compound_cql_queries_respect_visibility_and_reject_invalid_syntax(app: 
 
     // Create ENG and HR spaces
     for (key, name) in [("ENG", "Engineering"), ("HR", "Human Resources")] {
-        app.post("/docs/spaces")
-            .acting_as(&f.owner)
-            .header("accept", "application/json")
-            .json(json!({ "key": key, "name": name, "kind": "workspace" }))
-            .await
-            .assert_status(201);
-        app.put(format!("/docs/spaces/{key}/permissions"))
+        crate::docs_project(&app, &f.owner, json!({ "key": key, "name": name, "kind": "workspace" })).await;
+        app.put(format!("/docs/projects/{key}/permissions"))
             .acting_as(&f.owner)
             .header("accept", "application/json")
             .json(json!({
@@ -523,13 +518,13 @@ async fn cql_utf8_invalid_query_and_not_null_trap_and_space_import(app: Applicat
     let _local = storage::fake("local")?;
     let f = fixture().await?;
 
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "ENG", "name": "Engineering", "kind": "workspace" }))
-        .await
-        .assert_status(201);
-    app.put("/docs/spaces/ENG/permissions")
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "ENG", "name": "Engineering", "kind": "workspace" }),
+    )
+    .await;
+    app.put("/docs/projects/ENG/permissions")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({

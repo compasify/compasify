@@ -122,18 +122,18 @@ async fn change_requests_block_direct_published_writes_and_merge_atomically(app:
     let f = fixture().await?;
 
     // Space GOV with require_change_requests = true and guest access enabled
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({
             "key": "GOV",
             "name": "Governed Space",
             "kind": "workspace",
             "settings": { "allow_guest_access": true, "require_change_requests": true }
-        }))
-        .await
-        .assert_status(201);
-    app.put("/docs/spaces/GOV/permissions")
+        }),
+    )
+    .await;
+    app.put("/docs/projects/GOV/permissions")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -375,7 +375,7 @@ async fn change_requests_block_direct_published_writes_and_merge_atomically(app:
 
     // 3. External Guest Editor can create/update own CR, CANNOT approve or merge (403)
     let guest_invite: Value = app
-        .post("/docs/spaces/GOV/guests")
+        .post("/docs/projects/GOV/guests")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -629,12 +629,12 @@ async fn git_sync_inbound_outbound_anti_loop_and_security_guards(app: Applicatio
     let local_disk = storage::fake("local")?;
     let f = fixture().await?;
 
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "GIT", "name": "Git Docs Space", "kind": "workspace" }))
-        .await
-        .assert_status(201);
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "GIT", "name": "Git Docs Space", "kind": "workspace" }),
+    )
+    .await;
     let space = PageSpace::first_where(PageSpace::organization_id.eq(f.org.id) & PageSpace::key.eq("GIT"))
         .await?
         .expect("GIT space");
@@ -670,7 +670,7 @@ async fn git_sync_inbound_outbound_anti_loop_and_security_guards(app: Applicatio
     .await;
 
     // First test SSRF guard: 169.254.169.254 without allowlist fails on pull cleanly as failed run
-    app.put("/docs/spaces/GIT/git-sync")
+    app.put("/docs/projects/GIT/git-sync")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -683,7 +683,7 @@ async fn git_sync_inbound_outbound_anti_loop_and_security_guards(app: Applicatio
         .await
         .assert_ok();
     let ssrf_pull: Value = app
-        .post("/docs/spaces/GIT/git-sync/pull")
+        .post("/docs/projects/GIT/git-sync/pull")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await
@@ -699,7 +699,7 @@ async fn git_sync_inbound_outbound_anti_loop_and_security_guards(app: Applicatio
     );
 
     // Embedded credentials in repo_url rejected with 422
-    app.put("/docs/spaces/GIT/git-sync")
+    app.put("/docs/projects/GIT/git-sync")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -712,7 +712,7 @@ async fn git_sync_inbound_outbound_anti_loop_and_security_guards(app: Applicatio
     // Configure pointing to mock 127.0.0.1 server with ssrf_allowlist = ["127.0.0.1"]
     let webhook_secret = "git-sync-webhook-secret-123";
     let cfg_res: Value = app
-        .put("/docs/spaces/GIT/git-sync")
+        .put("/docs/projects/GIT/git-sync")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -739,7 +739,7 @@ async fn git_sync_inbound_outbound_anti_loop_and_security_guards(app: Applicatio
 
     // 2. Inbound pull sync imports valid page + PNG and rejects symlink, traversal, and .svg/.html
     let pull_res: Value = app
-        .post("/docs/spaces/GIT/git-sync/pull")
+        .post("/docs/projects/GIT/git-sync/pull")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await
@@ -786,7 +786,7 @@ async fn git_sync_inbound_outbound_anti_loop_and_security_guards(app: Applicatio
 
     // 3. Outbound push sync generates clean Markdown + SUMMARY.md + [compasify-sync] marker
     let push_res: Value = app
-        .post("/docs/spaces/GIT/git-sync/push")
+        .post("/docs/projects/GIT/git-sync/push")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await
@@ -846,7 +846,7 @@ async fn git_sync_inbound_outbound_anti_loop_and_security_guards(app: Applicatio
         guard.head_message = "docs(GIT): sync 1 page(s) [compasify-sync]".to_owned();
     }
     let skipped_pull: Value = app
-        .post("/docs/spaces/GIT/git-sync/pull")
+        .post("/docs/projects/GIT/git-sync/pull")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await
@@ -856,7 +856,7 @@ async fn git_sync_inbound_outbound_anti_loop_and_security_guards(app: Applicatio
 
     // Runs history endpoint lists recorded runs
     let runs_res: Value = app
-        .get("/docs/spaces/GIT/git-sync/runs")
+        .get("/docs/projects/GIT/git-sync/runs")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await
@@ -885,18 +885,18 @@ async fn change_request_mode_blocks_import_overwrite_api_v1_partial_mutation_and
 
     let f = fixture().await?;
 
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({
             "key": "CRLOCK",
             "name": "CR Strict Space",
             "kind": "workspace",
             "settings": { "require_change_requests": true }
-        }))
-        .await
-        .assert_status(201);
-    app.put("/docs/spaces/CRLOCK/permissions")
+        }),
+    )
+    .await;
+    app.put("/docs/projects/CRLOCK/permissions")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -1122,17 +1122,17 @@ async fn git_sync_summary_fragment_traversal_truncated_tree_unchanged_skip_and_d
     })
     .await;
 
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "GRX", "name": "Git Edge Space", "kind": "workspace" }))
-        .await
-        .assert_status(201);
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "GRX", "name": "Git Edge Space", "kind": "workspace" }),
+    )
+    .await;
     let space = PageSpace::first_where(PageSpace::organization_id.eq(f.org.id) & PageSpace::key.eq("GRX"))
         .await?
         .expect("GRX space");
 
-    app.put("/docs/spaces/GRX/git-sync")
+    app.put("/docs/projects/GRX/git-sync")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -1151,7 +1151,7 @@ async fn git_sync_summary_fragment_traversal_truncated_tree_unchanged_skip_and_d
 
     // 1. Pull imports intro.md#overview and guides/guide.md#usage, rejects #fragment traversal paths
     let pull_1: Value = app
-        .post("/docs/spaces/GRX/git-sync/pull")
+        .post("/docs/projects/GRX/git-sync/pull")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await
@@ -1179,7 +1179,7 @@ async fn git_sync_summary_fragment_traversal_truncated_tree_unchanged_skip_and_d
         guard.truncated = true;
     }
     let trunc_res = app
-        .post("/docs/spaces/GRX/git-sync/pull")
+        .post("/docs/projects/GRX/git-sync/pull")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await;
@@ -1210,7 +1210,7 @@ async fn git_sync_summary_fragment_traversal_truncated_tree_unchanged_skip_and_d
         guard.truncated = false;
         guard.head_sha = "commit_grx_1".to_owned();
     }
-    app.post("/docs/spaces/GRX/git-sync/push")
+    app.post("/docs/projects/GRX/git-sync/push")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await
@@ -1243,7 +1243,7 @@ async fn git_sync_summary_fragment_traversal_truncated_tree_unchanged_skip_and_d
     }
 
     let unchanged_push: Value = app
-        .post("/docs/spaces/GRX/git-sync/push")
+        .post("/docs/projects/GRX/git-sync/push")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await
@@ -1264,7 +1264,7 @@ async fn git_sync_summary_fragment_traversal_truncated_tree_unchanged_skip_and_d
         .assert_ok();
 
     let del_push: Value = app
-        .post("/docs/spaces/GRX/git-sync/push")
+        .post("/docs/projects/GRX/git-sync/push")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await

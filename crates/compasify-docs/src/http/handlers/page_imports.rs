@@ -5,8 +5,9 @@ use laravel::validation::{ValidRequest, invalid};
 use serde_json::{Value, json};
 
 use crate::http::guards;
-use crate::models::{PageImportBatch, PageImportBatchPolicy, Project, User};
+use crate::models::{PageImportBatch, PageImportBatchPolicy, PageSpace, Project, User};
 use crate::services::docs_import::{self, ConflictStrategy, ImportExecutionOutcome, ImportRequestContext};
+use crate::services::docs_spaces;
 use compasify_core::services::org_context::ensure_user_has_organization;
 
 const MAX_UPLOAD_ARCHIVE_BYTES: usize = 105 * 1024 * 1024;
@@ -68,6 +69,7 @@ pub struct PreviewDocsImportInput {
     #[validate(required, file)]
     pub file: UploadedFile,
     pub space_id: Option<Value>,
+    #[serde(alias = "project_key")]
     pub space_key: Option<String>,
     pub parent_id: Option<Value>,
     pub mirror_remote_images: Option<Value>,
@@ -79,6 +81,7 @@ pub struct StoreDocsImportInput {
     pub batch_id: Option<Value>,
     pub file: Option<UploadedFile>,
     pub space_id: Option<Value>,
+    #[serde(alias = "project_key")]
     pub space_key: Option<String>,
     pub parent_id: Option<Value>,
     pub conflict_strategy: Option<String>,
@@ -184,6 +187,35 @@ pub async fn api_show(
     show(Authenticated(user), page_import_batch).await
 }
 
+/// The project whose docs take the pages: the one in the address, else the one that was picked.
+async fn receiving_project(
+    organization_id: u64,
+    project: Option<&Project>,
+    space_id: Option<u64>,
+    space_key: Option<&str>,
+    batch_id: Option<u64>,
+) -> laravel::Result<Option<Project>> {
+    if let Some(project) = project {
+        return Ok(Some(project.clone()));
+    }
+    let space = match (space_id, space_key.map(str::trim).filter(|key| !key.is_empty())) {
+        (Some(id), _) => PageSpace::find(id).await?,
+        (None, Some(key)) => docs_spaces::resolve_space(organization_id, key).await?,
+        (None, None) => None,
+    };
+    let picked = match (space, batch_id) {
+        (Some(space), _) => space.project_id,
+        (None, Some(id)) => PageImportBatch::find(id).await?.and_then(|batch| batch.project_id),
+        (None, None) => None,
+    };
+    Ok(match picked {
+        Some(id) => Project::find(id)
+            .await?
+            .filter(|project| project.organization_id == organization_id),
+        None => None,
+    })
+}
+
 async fn handle_preview(
     user: &User,
     organization_id: u64,
@@ -203,12 +235,20 @@ async fn handle_preview(
     let parent_id = parse_opt_u64(form.parent_id.as_ref(), "parent_id")?;
     let mirror_remote_images = parse_opt_bool(form.mirror_remote_images.as_ref())?;
 
+    let space_key = form.space_key.as_deref();
+    let receiving = receiving_project(organization_id, project, space_id, space_key, None).await?;
+    let (space_id, space_key) = if project.is_none() && receiving.is_some() {
+        (None, None)
+    } else {
+        (space_id, space_key)
+    };
+
     let preview = docs_import::stage_preview(
         user,
         organization_id,
-        project,
+        receiving.as_ref(),
         space_id,
-        form.space_key.as_deref(),
+        space_key,
         parent_id,
         mirror_remote_images,
         &filename,
@@ -231,14 +271,21 @@ async fn execute_from_input(
     let parent_id = parse_opt_u64(form.parent_id.as_ref(), "parent_id")?;
     let mirror_remote_images = parse_opt_bool(form.mirror_remote_images.as_ref())?;
 
+    let receiving = receiving_project(organization_id, project, space_id, form.space_key.as_deref(), batch_id).await?;
+    let (space_id, space_key) = if project.is_none() && receiving.is_some() {
+        (None, None)
+    } else {
+        (space_id, form.space_key)
+    };
+
     if let Some(batch_id) = batch_id {
         return docs_import::execute_staged_batch(
             user,
             organization_id,
-            project,
+            receiving.as_ref(),
             batch_id,
             space_id,
-            form.space_key.as_deref(),
+            space_key.as_deref(),
             parent_id,
             strategy,
             mirror_remote_images,
@@ -262,9 +309,9 @@ async fn execute_from_input(
         ImportRequestContext {
             actor: user,
             organization_id,
-            project,
+            project: receiving.as_ref(),
             space_id,
-            space_key: form.space_key,
+            space_key,
             parent_id,
             conflict_strategy: strategy,
             mirror_remote_images,
@@ -310,7 +357,7 @@ async fn handle_store(
 
     let fallback_url = match (project, requested_space_key) {
         (Some(p), _) => format!("/projects/{}/docs", p.id),
-        (None, Some(key)) => format!("/docs/spaces/{key}"),
+        (None, Some(key)) => format!("/docs/projects/{key}"),
         (None, None) => "/docs".to_owned(),
     };
     match outcome {

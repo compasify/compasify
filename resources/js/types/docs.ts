@@ -11,7 +11,7 @@ import type { Project } from './org';
 
 export type PageScope = 'workspace' | 'project';
 export type PageAccess = 'public' | 'private';
-export type PageSpaceKind = 'workspace' | 'project' | 'team' | 'personal';
+export type PageSpaceKind = 'workspace' | 'project';
 export type PageContentType =
     | 'page'
     | 'blog_post'

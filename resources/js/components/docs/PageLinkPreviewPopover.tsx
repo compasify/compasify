@@ -1,4 +1,4 @@
-import { isUntitled } from '@/lib/docsApi';
+import { docsProjectName, isUntitled } from '@/lib/docsApi';
 import { Link } from '@inertiajs/react';
 import { AlertTriangle, BadgeCheck, Lock } from 'lucide-react';
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
@@ -103,7 +103,7 @@ export function PagePreviewCardContent({
                 {page.space && (
                     <Badge variant="default" className="max-w-[11rem] truncate text-[11px] font-medium">
                         {page.space.icon_emoji && <span className="mr-0.5">{page.space.icon_emoji}</span>}
-                        <span className="truncate">{page.space.name || page.space.key}</span>
+                        <span className="truncate">{docsProjectName(page.space, t)}</span>
                     </Badge>
                 )}
                 {page.verification_status === 'verified' && (

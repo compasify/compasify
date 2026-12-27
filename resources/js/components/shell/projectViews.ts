@@ -3,11 +3,13 @@ import {
     Activity,
     Archive,
     BarChart3,
+    Brush,
     CalendarDays,
     ChartGantt,
     ClipboardList,
     Columns3,
     DollarSign,
+    FolderKanban,
     GitBranch,
     Inbox,
     LayoutDashboard,
@@ -22,7 +24,6 @@ import {
     Tag,
     Target,
     UsersRound,
-    FolderKanban,
 } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import type { TranslationKey } from '@/i18n';
@@ -49,6 +50,7 @@ export type ProjectViewKey =
     | 'components'
     | 'reports'
     | 'docs'
+    | 'designs'
     | 'memory'
     | 'deployments'
     | 'archived'
@@ -166,6 +168,7 @@ export const ALL_PROJECT_VIEWS: readonly ProjectViewDefinition[] = [
         href: (id) => `/projects/${id}/reports`,
     },
     { key: 'docs', defaultLabelKey: 'projects.views.docs', icon: DocsLineIcon, href: (id) => `/projects/${id}/docs` },
+    { key: 'designs', defaultLabelKey: 'projects.views.designs', icon: Brush, href: (id) => `/projects/${id}/designs` },
     {
         key: 'memory',
         defaultLabelKey: 'projects.views.memory',
@@ -206,7 +209,13 @@ export const ALL_PROJECT_VIEWS: readonly ProjectViewDefinition[] = [
 
 const VIEW_BY_KEY = new Map<ProjectViewKey, ProjectViewDefinition>(ALL_PROJECT_VIEWS.map((v) => [v.key, v]));
 
-export const ALWAYS_ON_DEFAULT_VIEWS: readonly ProjectViewKey[] = ['summary', 'docs', 'memory', 'deployments'];
+export const ALWAYS_ON_DEFAULT_VIEWS: readonly ProjectViewKey[] = [
+    'summary',
+    'docs',
+    'designs',
+    'memory',
+    'deployments',
+];
 
 export function isValidProjectViewKey(key: string): key is ProjectViewKey {
     return VIEW_BY_KEY.has(key as ProjectViewKey);

@@ -63,7 +63,7 @@ const PERSONAL_TOOLS: &[(&str, &str, ToolGroup, bool)] = &[
     ("log_work", "write:issues", ToolGroup::Issues, true),
     ("link_issue", "write:issues", ToolGroup::Issues, true),
     ("unlink_issue", "write:issues", ToolGroup::Issues, true),
-    ("docs_spaces", "read:docs", ToolGroup::Docs, true),
+    ("docs_projects", "read:docs", ToolGroup::Docs, true),
     ("docs_search", "read:docs", ToolGroup::Docs, true),
     ("docs_tree", "read:docs", ToolGroup::Docs, true),
     ("docs_read", "read:docs", ToolGroup::Docs, true),
@@ -609,7 +609,7 @@ async fn dispatch(user: &User, who: agent_runs::Principal, digest: &str, call: C
             } else {
                 let structured = docs_cql::StructuredSearchFilter {
                     q: input.q.clone(),
-                    space: input.space,
+                    space: input.project,
                     label: input.label,
                     author: None,
                     updated_after: None,
@@ -645,7 +645,7 @@ async fn dispatch(user: &User, who: agent_runs::Principal, digest: &str, call: C
             if let Some(pid) = input.project_id {
                 laravel::abort_unless(pid as u64 == account.project_id, 403)?;
             }
-            let space = if let Some(ref sp_param) = input.space {
+            let space = if let Some(ref sp_param) = input.project {
                 let sp = docs_spaces::resolve_space(account.organization_id, sp_param)
                     .await?
                     .or_abort(404)?;
@@ -659,7 +659,7 @@ async fn dispatch(user: &User, who: agent_runs::Principal, digest: &str, call: C
             Ok(json!({
                 "scope": "project",
                 "project_id": project.id,
-                "space": docs_spaces::space_dto(&space, Some(&project)),
+                "project": docs_spaces::space_dto(&space, Some(&project)),
                 "pages": pages,
             }))
         }
@@ -741,7 +741,7 @@ async fn dispatch(user: &User, who: agent_runs::Principal, digest: &str, call: C
             if let Some(pid) = input.project_id {
                 laravel::abort_unless(pid as u64 == account.project_id, 403)?;
             }
-            let space = if let Some(ref sk) = input.space_key {
+            let space = if let Some(ref sk) = input.project_key {
                 let sp = docs_spaces::resolve_space(account.organization_id, sk)
                     .await?
                     .or_abort(404)?;

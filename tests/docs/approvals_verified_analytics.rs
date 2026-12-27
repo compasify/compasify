@@ -41,21 +41,19 @@ async fn fixture() -> laravel::Result<Fixture> {
 }
 
 async fn create_space(app: &Application, owner: &User, key: &str, settings: Value) -> u64 {
-    let res: Value = app
-        .post("/docs/spaces")
-        .acting_as(owner)
-        .header("accept", "application/json")
-        .json(json!({
+    let res: Value = crate::docs_project(
+        app,
+        owner,
+        json!({
             "key": key,
             "name": format!("{key} Space"),
             "kind": "workspace",
             "settings": settings
-        }))
-        .await
-        .assert_status(201)
-        .json();
+        }),
+    )
+    .await;
     let space_id = res["space"]["id"].as_u64().unwrap();
-    app.put(format!("/docs/spaces/{key}/permissions"))
+    app.put(format!("/docs/projects/{key}/permissions"))
         .acting_as(owner)
         .header("accept", "application/json")
         .json(json!({
@@ -398,7 +396,7 @@ async fn analytics_zero_results_stale_pages_and_retention_scheduler(app: Applica
         .assert_ok();
 
     let analytics: Value = app
-        .get("/docs/spaces/RETA/analytics?days=30&stale_days=90")
+        .get("/docs/projects/RETA/analytics?days=30&stale_days=90")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await
@@ -437,7 +435,7 @@ async fn analytics_zero_results_stale_pages_and_retention_scheduler(app: Applica
     );
 
     // 2. Retention scheduler strictly respects policy scope, home_page_id, and verified/non-draft subtrees
-    app.put("/docs/spaces/RETA/retention")
+    app.put("/docs/projects/RETA/retention")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -486,7 +484,7 @@ async fn analytics_zero_results_stale_pages_and_retention_scheduler(app: Applica
     )
     .await;
     let home_draft_id = create_page(&app, &f.owner, json!({ "space_key": "RETA", "title": "RETA Home" })).await;
-    app.patch("/docs/spaces/RETA")
+    app.patch("/docs/projects/RETA")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({ "home_page_id": home_draft_id }))

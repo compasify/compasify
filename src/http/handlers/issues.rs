@@ -1394,6 +1394,7 @@ async fn render_issue_relations(
         .get()
         .await?;
     let linked_docs = crate::services::docs::linked_docs_for_issue(user, &issue).await?;
+    let designs = compasify_docs::services::design_library::on_issue(user, issue.organization_id, issue.id).await?;
     let web_links = IssueWebLink::query()
         .filter(IssueWebLink::issue_id.eq(issue.id))
         .order_by(IssueWebLink::id.asc())
@@ -1413,6 +1414,7 @@ async fn render_issue_relations(
         props! {
             "issue" => issue_dto,
             "linkedDocs" => linked_docs,
+            "designs" => designs,
             "checklistItems" => checklist_items,
             "isMuted" => is_muted,
             "aiEnabled" => ai_enabled,

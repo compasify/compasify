@@ -14,7 +14,8 @@ use compasify_core::services::org_context::ensure_user_has_organization;
 pub struct AnalyticsQuery {
     pub days: Option<i64>,
     pub stale_days: Option<i64>,
-    pub space: Option<String>,
+    /// Project key or ID, or `GENERAL`.
+    pub project: Option<String>,
 }
 
 #[laravel::input]
@@ -47,7 +48,7 @@ pub async fn index(
     request: Request,
 ) -> laravel::Result<Response> {
     let org = ensure_non_guest_org(&mut user).await?;
-    let space = if let Some(ref key_or_id) = query.space
+    let space = if let Some(ref key_or_id) = query.project
         && !key_or_id.trim().is_empty()
     {
         let sp = docs_spaces::resolve_space(org.id, key_or_id).await?.or_abort(404)?;

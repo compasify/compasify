@@ -2,6 +2,7 @@ import { router, usePage } from '@inertiajs/react';
 import {
     Activity,
     BarChart3,
+    Brush,
     CalendarDays,
     ClipboardList,
     Clock,
@@ -120,6 +121,13 @@ const FEATURE_VIEW_OPTIONS: FeatureViewOption[] = [
         titleKey: 'projects.views.docs',
         descKey: 'projects.features.docsDesc',
         icon: DocsLineIcon,
+        group: 'delivery',
+    },
+    {
+        key: 'designs',
+        titleKey: 'projects.views.designs',
+        descKey: 'projects.features.designsDesc',
+        icon: Brush,
         group: 'delivery',
     },
     {

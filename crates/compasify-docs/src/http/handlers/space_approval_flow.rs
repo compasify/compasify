@@ -19,7 +19,10 @@ async fn managed_space(user: &mut User, key: &str, request: &Request) -> laravel
     if let Some(allowed) = guards::token_allowed_project_ids(request)
         && space.project_id.is_none_or(|id| !allowed.contains(&id))
     {
-        return Err(laravel::abort_with(403, "API token is not authorized for this space."));
+        return Err(laravel::abort_with(
+            403,
+            "API token is not authorized for this project.",
+        ));
     }
     Ok(space)
 }

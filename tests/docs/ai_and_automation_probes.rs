@@ -121,14 +121,12 @@ async fn setup_org_projects(
     })
     .await?;
 
-    let space_res: Value = app
-        .post("/docs/spaces")
-        .acting_as(&owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "WSPROBE", "name": "Workspace Probe", "kind": "workspace" }))
-        .await
-        .assert_status(201)
-        .json();
+    let space_res: Value = crate::docs_project(
+        app,
+        &owner,
+        json!({ "key": "WSPROBE", "name": "Workspace Probe", "kind": "workspace" }),
+    )
+    .await;
     let ws_space = PageSpace::find_or_fail(space_res["space"]["id"].as_u64().unwrap()).await?;
 
     Ok((org, owner, member, project_a, project_b, ws_space))

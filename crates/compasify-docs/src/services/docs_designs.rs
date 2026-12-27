@@ -392,7 +392,13 @@ pub async fn load_assets(page: &Page, sheets: &[Sheet]) -> laravel::Result<Asset
         .get()
         .await?;
     for asset in found {
-        loaded.insert(asset.id.to_string(), Arc::new(asset_bytes(&asset).await?));
+        // A picture whose file is gone leaves an empty frame; the rest of the page can still be drawn.
+        match asset_bytes(&asset).await {
+            Ok(bytes) => {
+                loaded.insert(asset.id.to_string(), Arc::new(bytes));
+            }
+            Err(error) => tracing::warn!(asset_id = asset.id, %error, "Failed to read a picture of a design"),
+        }
     }
     Ok(loaded)
 }

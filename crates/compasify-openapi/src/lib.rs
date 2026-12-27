@@ -77,6 +77,20 @@ const OPERATIONS: &[(&str, &str, &str, &str)] = &[
         "Issues",
         "Remove the flag from an issue",
     ),
+    ("get", "/designs", "Docs", "Find designs by title or project"),
+    (
+        "get",
+        "/issues/{key}/designs",
+        "Issues",
+        "List the designs shown on an issue",
+    ),
+    ("post", "/issues/{key}/designs", "Issues", "Show a design on an issue"),
+    (
+        "delete",
+        "/issues/{key}/designs/{design}",
+        "Issues",
+        "Take a design off an issue",
+    ),
     ("get", "/issues/{key}/web-links", "Issues", "List web links"),
     ("post", "/issues/{key}/web-links", "Issues", "Add a web link"),
     (
@@ -579,8 +593,8 @@ fn docs_paths() -> Value {
                     "properties": {
                         "title": { "type": "string", "maxLength": 500 },
                         "parent_id": { "type": ["integer", "null"] },
-                        "space_id": { "type": ["integer", "null"] },
-                        "space_key": { "type": ["string", "null"], "maxLength": 32 },
+                        "project_id": { "type": ["integer", "null"] },
+                        "project_key": { "type": ["string", "null"], "maxLength": 32, "description": "GENERAL, the default, keeps the page outside any project" },
                         "content_type": { "type": "string", "enum": ["page", "blog_post"] },
                         "template_id": { "type": ["integer", "null"] },
                         "template_inputs": { "type": "object", "additionalProperties": { "type": "string" } },
@@ -659,7 +673,7 @@ fn docs_paths() -> Value {
                 "tags": ["Docs"],
                 "parameters": [
                     { "name": "archived", "in": "query", "schema": { "type": "boolean" } },
-                    { "name": "space", "in": "query", "schema": { "type": "string" } }
+                    { "name": "project", "in": "query", "schema": { "type": "string" } }
                 ],
                 "responses": { "200": { "description": "Workspace pages list" } }
             },
@@ -678,7 +692,7 @@ fn docs_paths() -> Value {
                 "parameters": [
                     { "name": "q", "in": "query", "required": false, "schema": { "type": "string" } },
                     { "name": "cql", "in": "query", "required": false, "schema": { "type": "string" } },
-                    { "name": "space", "in": "query", "required": false, "schema": { "type": "string" } },
+                    { "name": "project", "in": "query", "required": false, "schema": { "type": "string" } },
                     { "name": "label", "in": "query", "required": false, "schema": { "type": "string" } },
                     { "name": "status", "in": "query", "required": false, "schema": { "type": "string" } },
                     { "name": "verified", "in": "query", "required": false, "schema": { "type": "string" } },
@@ -691,38 +705,26 @@ fn docs_paths() -> Value {
                 "responses": { "200": { "description": "Matching docs pages" }, "422": { "description": "Invalid CQL syntax or field" } }
             }
         },
-        "/docs/spaces": {
+        "/docs/projects": {
             "get": {
-                "summary": "List visible docs spaces",
+                "summary": "List the places docs pages and designs can live: visible projects and GENERAL",
                 "tags": ["Docs"],
                 "parameters": [{ "name": "archived", "in": "query", "schema": { "type": "boolean" } }],
-                "responses": { "200": { "description": "Spaces list" } }
-            },
-            "post": {
-                "summary": "Create a docs space",
-                "tags": ["Docs"],
-                "parameters": [idem.clone()],
-                "responses": { "201": { "description": "Space created" }, "403": { "description": "Forbidden" }, "422": { "description": "Validation error" } }
+                "responses": { "200": { "description": "Projects list" } }
             }
         },
-        "/docs/spaces/{space}": {
+        "/docs/projects/{project}": {
             "get": {
-                "summary": "Get a docs space by key or ID",
+                "summary": "Get the docs settings of a project by key or ID",
                 "tags": ["Docs"],
-                "parameters": [{ "name": "space", "in": "path", "required": true, "schema": { "type": "string" } }],
-                "responses": { "200": { "description": "Space details" }, "404": { "description": "Space not found" } }
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Docs settings" }, "404": { "description": "Project not found" } }
             },
             "patch": {
-                "summary": "Update docs space settings or metadata",
+                "summary": "Update the docs settings of a project",
                 "tags": ["Docs"],
-                "parameters": [{ "name": "space", "in": "path", "required": true, "schema": { "type": "string" } }],
-                "responses": { "200": { "description": "Space updated" }, "403": { "description": "Forbidden" } }
-            },
-            "delete": {
-                "summary": "Archive a custom docs space",
-                "tags": ["Docs"],
-                "parameters": [{ "name": "space", "in": "path", "required": true, "schema": { "type": "string" } }],
-                "responses": { "200": { "description": "Space archived" }, "403": { "description": "Forbidden" }, "422": { "description": "Cannot archive default or project space" } }
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Settings updated" }, "403": { "description": "Forbidden" } }
             }
         },
         "/docs/labels": {
@@ -730,7 +732,7 @@ fn docs_paths() -> Value {
                 "summary": "List docs labels with visibility-scoped page counts",
                 "tags": ["Docs"],
                 "parameters": [
-                    { "name": "space", "in": "query", "schema": { "type": "string" } },
+                    { "name": "project", "in": "query", "schema": { "type": "string" } },
                     { "name": "q", "in": "query", "schema": { "type": "string" } }
                 ],
                 "responses": { "200": { "description": "Labels list" }, "403": { "description": "Forbidden for external guests" } }
@@ -738,9 +740,9 @@ fn docs_paths() -> Value {
         },
         "/docs/templates": {
             "get": {
-                "summary": "List available page templates (optionally filtered by space)",
+                "summary": "List available page templates (optionally filtered by project)",
                 "tags": ["Docs"],
-                "parameters": [{ "name": "space", "in": "query", "schema": { "type": "string" } }],
+                "parameters": [{ "name": "project", "in": "query", "schema": { "type": "string" } }],
                 "responses": { "200": { "description": "Templates list" }, "403": { "description": "Forbidden for external guests" } }
             },
             "post": {
@@ -758,7 +760,6 @@ fn docs_paths() -> Value {
                                     "name": { "type": "string", "maxLength": 200 },
                                     "description": { "type": ["string", "null"], "maxLength": 500 },
                                     "category": { "type": ["string", "null"], "maxLength": 64 },
-                                    "space_id": { "type": ["integer", "null"] },
                                     "project_id": { "type": ["integer", "null"] },
                                     "icon_emoji": { "type": ["string", "null"], "maxLength": 64 },
                                     "cover_color": { "type": ["string", "null"], "maxLength": 32 },
@@ -790,20 +791,20 @@ fn docs_paths() -> Value {
                 "responses": { "200": { "description": "Template deleted" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } }
             }
         },
-        "/docs/spaces/{space}/tree": {
+        "/docs/projects/{project}/tree": {
             "get": {
-                "summary": "List full visible page hierarchy tree for a docs space",
+                "summary": "List full visible page hierarchy tree of a project, or of GENERAL",
                 "tags": ["Docs"],
                 "parameters": [
-                    { "name": "space", "in": "path", "required": true, "schema": { "type": "string" } },
+                    { "name": "project", "in": "path", "required": true, "schema": { "type": "string" } },
                     { "name": "archived", "in": "query", "schema": { "type": "boolean", "default": false } }
                 ],
-                "responses": { "200": { "description": "Space hierarchy tree" }, "403": { "description": "Forbidden" }, "404": { "description": "Space not found" } }
+                "responses": { "200": { "description": "Page hierarchy tree" }, "403": { "description": "Forbidden" }, "404": { "description": "Project not found" } }
             }
         },
         "/projects/{project}/docs/tree": {
             "get": {
-                "summary": "List full visible page hierarchy tree for a project's docs space",
+                "summary": "List full visible page hierarchy tree for a project's docs",
                 "tags": ["Docs"],
                 "parameters": [
                     { "name": "project", "in": "path", "required": true, "schema": { "type": "string" } },
@@ -1113,17 +1114,17 @@ fn docs_paths() -> Value {
                 "responses": { "200": { "description": "Requests, newest first, with next_cursor while there are more" }, "403": { "description": "Forbidden" } }
             }
         },
-        "/docs/spaces/{space}/approval-flow": {
+        "/docs/projects/{project}/approval-flow": {
             "get": {
-                "summary": "Get the approval flow of a docs space (space administrators)",
+                "summary": "Get the approval flow of a project's docs (docs administrators)",
                 "tags": ["Docs"],
-                "parameters": [{ "name": "space", "in": "path", "required": true, "schema": { "type": "string" } }],
-                "responses": { "200": { "description": "The flow in use, and the people and groups it can name" }, "403": { "description": "Forbidden" }, "404": { "description": "Space not found" } }
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "The flow in use, and the people and groups it can name" }, "403": { "description": "Forbidden" }, "404": { "description": "Project not found" } }
             },
             "put": {
-                "summary": "Choose the approval flow of a docs space; open requests keep their reviewers",
+                "summary": "Choose the approval flow of a project's docs; open requests keep their reviewers",
                 "tags": ["Docs"],
-                "parameters": [{ "name": "space", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "string" } }],
                 "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["preset"], "properties": {
                     "preset": { "type": "string", "enum": ["submitter_choice", "team_lead", "team_lead_then_admins", "fixed_approvers", "custom"] },
                     "steps": { "type": "array", "minItems": 1, "maxItems": 5, "description": "Required by fixed_approvers (one step) and custom; other presets ignore it", "items": approval_step }
@@ -1131,9 +1132,9 @@ fn docs_paths() -> Value {
                 "responses": { "200": { "description": "Flow saved" }, "403": { "description": "Forbidden" }, "422": { "description": "Validation error" } }
             },
             "delete": {
-                "summary": "Return a docs space to the default: whoever sends a page picks its reviewers",
+                "summary": "Return a project's docs to the default: whoever sends a page picks its reviewers",
                 "tags": ["Docs"],
-                "parameters": [{ "name": "space", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "string" } }],
                 "responses": { "200": { "description": "Default flow restored" }, "403": { "description": "Forbidden" } }
             }
         }
@@ -1148,7 +1149,7 @@ fn docs_paths() -> Value {
                     { "name": "format", "in": "query", "schema": { "type": "string", "enum": ["md", "html", "docx", "pdf", "zip"] } },
                     { "name": "scope", "in": "query", "schema": { "type": "string", "enum": ["single", "subtree"] } }
                 ],
-                "responses": { "200": { "description": "Exported document bytes" }, "403": { "description": "Export disallowed by space policy or permission" } }
+                "responses": { "200": { "description": "Exported document bytes" }, "403": { "description": "Export disallowed by project policy or permission" } }
             }
         },
         "/docs/{page}/approvals": {
@@ -1163,12 +1164,12 @@ fn docs_paths() -> Value {
                 "tags": ["Docs"],
                 "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
                 "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": {
-                    "reviewer_ids": { "type": "array", "items": { "type": "integer" }, "description": "Reviewers you pick. They review the steps the space's approval flow leaves to you, or a first step of their own when it leaves none. The other steps of the flow always follow" },
+                    "reviewer_ids": { "type": "array", "items": { "type": "integer" }, "description": "Reviewers you pick. They review the steps the project's approval flow leaves to you, or a first step of their own when it leaves none. The other steps of the flow always follow" },
                     "approver_choices": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "integer" } }, "description": "Reviewers for one step of the flow, by step number from 1, when the flow finds nobody or too few people for it" },
                     "preview_token": { "type": "string", "description": "Refuse with 409 when the flow no longer finds the approvers this token stands for" },
                     "due_at": { "type": ["string", "null"], "format": "date-time" },
                     "note": { "type": ["string", "null"], "maxLength": 2000 },
-                    "publish": { "type": ["object", "null"], "description": "Publish the sent version once it is approved. Only in a space that requires approval before publishing", "properties": {
+                    "publish": { "type": ["object", "null"], "description": "Publish the sent version once it is approved. Only in a project that requires approval before publishing", "properties": {
                         "version_name": { "type": ["string", "null"], "maxLength": 160 },
                         "version_note": { "type": ["string", "null"], "maxLength": 2000 },
                         "notify_watchers": { "type": "boolean", "default": true }
@@ -1177,7 +1178,7 @@ fn docs_paths() -> Value {
                 "responses": { "201": { "description": "Approval requested" }, "409": { "description": "The approvers have changed; the body carries the new preview" }, "422": { "description": "Validation error, or a step of the flow needs you to choose its reviewers (approver_choices.<step>)" } }
             },
             "delete": {
-                "summary": "Cancel the open approval request of a docs page (requester or space administrator)",
+                "summary": "Cancel the open approval request of a docs page (requester or docs administrator)",
                 "tags": ["Docs"],
                 "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
                 "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "properties": {
@@ -1195,7 +1196,7 @@ fn docs_paths() -> Value {
                     "decision": { "type": "string", "enum": ["approved", "changes_requested"] },
                     "comment": { "type": "string", "maxLength": 2000 },
                     "approval_id": { "type": "integer", "description": "The request being decided; refused with 409 when it is no longer the open one" },
-                    "override": { "type": "boolean", "description": "true decides as a space administrator, false as an assigned reviewer (409 when no longer one); omitted, the server picks whichever applies" }
+                    "override": { "type": "boolean", "description": "true decides as a docs administrator, false as an assigned reviewer (409 when no longer one); omitted, the server picks whichever applies" }
                 } } } } },
                 "responses": { "200": { "description": "Decision recorded" }, "403": { "description": "Forbidden" }, "409": { "description": "The request is no longer open, or the caller is no longer a reviewer of it" }, "422": { "description": "Validation error" } }
             }
@@ -1225,7 +1226,7 @@ fn docs_paths() -> Value {
                 "summary": "Create a public share link for a docs page",
                 "tags": ["Docs"],
                 "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem],
-                "responses": { "201": { "description": "Public link created" }, "403": { "description": "Public links disabled or forbidden" }, "409": { "description": "The space requires approval first and no version of the page is approved; the body carries approval_required: true" }, "422": { "description": "Validation error" } }
+                "responses": { "201": { "description": "Public link created" }, "403": { "description": "Public links disabled or forbidden" }, "409": { "description": "The project requires approval first and no version of the page is approved; the body carries approval_required: true" }, "422": { "description": "Validation error" } }
             }
         },
         "/docs/{page}/public-links/{page_public_link}": {
@@ -1452,7 +1453,6 @@ fn docs_paths() -> Value {
                                     "name": { "type": ["string", "null"], "maxLength": 160 },
                                     "description": { "type": ["string", "null"], "maxLength": 500 },
                                     "category": { "type": ["string", "null"], "maxLength": 64 },
-                                    "space_id": { "type": ["integer", "null"] },
                                     "project_id": { "type": ["integer", "null"] }
                                 }
                             }
@@ -1605,7 +1605,7 @@ fn docs_paths() -> Value {
                                 "required": ["question"],
                                 "properties": {
                                     "question": { "type": "string" },
-                                    "space_id": { "type": ["integer", "null"] }
+                                    "project_id": { "type": ["integer", "null"] }
                                 }
                             }
                         }
@@ -1723,8 +1723,8 @@ fn docs_approval_change_paths() -> Value {
         },
         "/docs/{page}/move": {
             "post": {
-                "summary": "Move a docs page across spaces, projects, parents, or sibling positions",
-                "description": "Moving to another space cancels the open approval requests of the page and its subpages, and approvals given in the old space no longer count.",
+                "summary": "Move a docs page across projects, parents, or sibling positions",
+                "description": "Moving to another project cancels the open approval requests of the page and its subpages, and approvals given in the old project no longer count.",
                 "tags": ["Docs"],
                 "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, { "$ref": "#/components/parameters/IdempotencyKey" }],
                 "requestBody": {
@@ -1734,20 +1734,19 @@ fn docs_approval_change_paths() -> Value {
                             "schema": {
                                 "type": "object",
                                 "properties": {
-                                    "space_id": { "type": ["integer", "null"] },
-                                    "space_key": { "type": ["string", "null"], "maxLength": 32 },
+                                    "project_key": { "type": ["string", "null"], "maxLength": 32 },
                                     "scope": { "type": ["string", "null"], "enum": ["workspace", "project"] },
                                     "project_id": { "type": ["integer", "null"] },
                                     "parent_id": { "type": ["integer", "null"] },
                                     "before_page_id": { "type": ["integer", "null"] },
                                     "after_page_id": { "type": ["integer", "null"] },
-                                    "confirm_public_links": { "type": "boolean", "default": false, "description": "Accept that working public links go along out of a space that requires approval" }
+                                    "confirm_public_links": { "type": "boolean", "default": false, "description": "Accept that working public links go along out of a project that requires approval" }
                                 }
                             }
                         }
                     }
                 },
-                "responses": { "200": { "description": "Page moved" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" }, "409": { "description": "Public links would leave a space that requires approval; send `confirm_public_links: true` to go ahead" }, "422": { "description": "Validation error" } }
+                "responses": { "200": { "description": "Page moved" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" }, "409": { "description": "Public links would leave a project that requires approval; send `confirm_public_links: true` to go ahead" }, "422": { "description": "Validation error" } }
             }
         },
         "/docs/{page}/approvals/hand-over": {
@@ -1780,7 +1779,7 @@ fn docs_version_paths() -> Value {
             },
             "post": {
                 "summary": "Publish the page as it stands as a (optionally named) version",
-                "description": "In a space that requires approval before publishing, only content covered by an approval still in force can be published. Otherwise send the page for approval with `publish`.",
+                "description": "In a project that requires approval before publishing, only content covered by an approval still in force can be published. Otherwise send the page for approval with `publish`.",
                 "tags": ["Docs"],
                 "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
                 "requestBody": {
@@ -1797,7 +1796,7 @@ fn docs_version_paths() -> Value {
                         }
                     }
                 },
-                "responses": { "201": { "description": "Snapshot created" }, "409": { "description": "The space requires approval first; the body carries approval_required: true" }, "422": { "description": "Validation error" } }
+                "responses": { "201": { "description": "Snapshot created" }, "409": { "description": "The project requires approval first; the body carries approval_required: true" }, "422": { "description": "Validation error" } }
             }
         }
     })
@@ -2252,13 +2251,13 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
                         "properties": { "$ref": "#/components/schemas/PageProperties" }
                     }
                 },
-                "PageSpace": {
+                "DocsProject": {
                     "type": "object",
                     "properties": {
                         "id": { "type": "integer" },
                         "key": { "type": "string" },
                         "name": { "type": "string" },
-                        "kind": { "type": "string", "enum": ["workspace", "project", "team", "personal"] },
+                        "kind": { "type": "string", "enum": ["workspace", "project"] },
                         "is_default": { "type": "boolean" },
                         "home_page_id": { "type": ["integer", "null"] },
                         "project_id": { "type": ["integer", "null"] }
@@ -2301,7 +2300,6 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
                     "properties": {
                         "id": { "type": "integer" },
                         "organization_id": { "type": ["integer", "null"] },
-                        "space_id": { "type": ["integer", "null"] },
                         "project_id": { "type": ["integer", "null"] },
                         "slug": { "type": "string" },
                         "name": { "type": "string" },

@@ -2,7 +2,6 @@ import { DataTableMenuLabel } from '@/components/docs/DataTableMenuLabel';
 import { isUntitled } from '@/lib/docsApi';
 import { Link } from '@inertiajs/react';
 import {
-    Brush,
     Clock,
     Database,
     ExternalLink,
@@ -63,10 +62,6 @@ export function FolderView({
                 <DropdownMenuItem onSelect={() => onCreateChild(folderId, { contentType: 'spreadsheet' })}>
                     <FileSpreadsheet className="h-3.5 w-3.5" />
                     <DataTableMenuLabel type="spreadsheet" />
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => onCreateChild(folderId, { contentType: 'design' })}>
-                    <Brush className="h-3.5 w-3.5" />
-                    {t('docs.createTypes.design')}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => onCreateChild(folderId, { contentType: 'presentation' })}>
                     <Presentation className="h-3.5 w-3.5" />

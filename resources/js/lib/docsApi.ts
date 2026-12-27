@@ -83,6 +83,19 @@ export function docsIndexUrl(scope: 'workspace' | 'project', projectId: number |
     return scope === 'project' && projectId ? `/projects/${projectId}/docs` : '/docs';
 }
 
+/** The key of what belongs to no project. */
+export const GENERAL_DOCS_KEY = 'GENERAL';
+
+/** The project that docs or designs belong to, or "General" for those outside any project. */
+export function docsProjectName(
+    place: { key?: string | null; name?: string | null; project_id?: number | null; project?: { name: string } | null },
+    t: (key: 'docs.general') => string,
+): string {
+    if (place.project?.name) return place.project.name;
+    if (!place.project_id && (!place.key || place.key === GENERAL_DOCS_KEY)) return t('docs.general');
+    return place.name ?? place.key ?? t('docs.general');
+}
+
 export function docsSpaceUrl(
     space:
         | DocsSpace
@@ -99,11 +112,8 @@ export function docsSpaceUrl(
     if (scope === 'project' && projectId) {
         return `/projects/${projectId}/docs`;
     }
-    if (space.key && !space.is_default) {
-        return `/docs/spaces/${encodeURIComponent(space.key)}`;
-    }
-    if (space.key && space.key !== 'WORKSPACE') {
-        return `/docs/spaces/${encodeURIComponent(space.key)}`;
+    if (space.key && space.key !== GENERAL_DOCS_KEY) {
+        return `/docs/projects/${encodeURIComponent(space.key)}`;
     }
     return '/docs';
 }
@@ -113,7 +123,7 @@ export function docsPageUrl(scope: 'workspace' | 'project', projectId: number | 
 }
 
 export function docsAnalyticsUrl(space: DocsSpace): string {
-    if (space.key) return `/docs/spaces/${encodeURIComponent(space.key)}/analytics`;
+    if (space.key) return `/docs/projects/${encodeURIComponent(space.key)}/analytics`;
     return '/docs/analytics';
 }
 
@@ -122,14 +132,6 @@ export function isGuestUser(auth: SharedAuth | null | undefined): boolean {
     if (auth.isGuest === true) return true;
     const role = auth.activeOrganization?.role as string | undefined;
     return role === 'guest';
-}
-
-export function normalizeSpaceKeyInput(raw: string): string {
-    return raw
-        .toUpperCase()
-        .replace(/[^A-Z0-9_-]+/g, '-')
-        .replace(/^[-_]+|[-_]+$/g, '')
-        .slice(0, 32);
 }
 
 const INPUT_VAR_RE = /\{\{\s*input:([^}]+?)\s*\}\}/g;

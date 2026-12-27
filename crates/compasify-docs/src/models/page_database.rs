@@ -216,9 +216,7 @@ impl PageDatabasePolicy {
         {
             Ok(Access::allow())
         } else {
-            Ok(Access::deny(
-                "You do not have permission to create databases in this space.",
-            ))
+            Ok(Access::deny("You do not have permission to create databases here."))
         }
     }
 

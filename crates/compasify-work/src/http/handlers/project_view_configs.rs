@@ -29,6 +29,7 @@ pub const VALID_PROJECT_VIEWS: &[&str] = &[
     "components",
     "reports",
     "docs",
+    "designs",
     "memory",
     "deployments",
     "archived",
@@ -188,7 +189,7 @@ pub async fn update(
     } else {
         next_enabled_views.clone()
     };
-    for extra in ["docs", "memory", "deployments"] {
+    for extra in ["docs", "designs", "memory", "deployments"] {
         if !materialized.iter().any(|k| k == extra) && !hidden_set.contains(extra) {
             materialized.push(extra.to_owned());
         }

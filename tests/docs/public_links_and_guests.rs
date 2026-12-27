@@ -424,18 +424,18 @@ async fn sandboxed_external_guest_isolation_and_page_scoping(app: Application) -
     let f = fixture(&app).await?;
 
     // Create PARTNER and INTERNAL spaces
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "PARTNER", "name": "Partner Portal", "kind": "workspace" }))
-        .await
-        .assert_status(201);
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "INTERNAL", "name": "Internal Only", "kind": "workspace" }))
-        .await
-        .assert_status(201);
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "PARTNER", "name": "Partner Portal", "kind": "workspace" }),
+    )
+    .await;
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "INTERNAL", "name": "Internal Only", "kind": "workspace" }),
+    )
+    .await;
 
     let root_id = create_page(
         &app,
@@ -470,7 +470,7 @@ async fn sandboxed_external_guest_isolation_and_page_scoping(app: Application) -
 
     // Invite external guest scoped strictly to `shared_page_id`
     let invite_res: Value = app
-        .post("/docs/spaces/PARTNER/guests")
+        .post("/docs/projects/PARTNER/guests")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -513,7 +513,7 @@ async fn sandboxed_external_guest_isolation_and_page_scoping(app: Application) -
             .await
             .assert_status(404);
     }
-    app.get("/docs/spaces/INTERNAL")
+    app.get("/docs/projects/INTERNAL")
         .acting_as(&guest)
         .header("accept", "application/json")
         .await
@@ -521,7 +521,7 @@ async fn sandboxed_external_guest_isolation_and_page_scoping(app: Application) -
 
     // Partner space tree for guest includes ONLY shared_page & child_of_shared
     let partner_index: Value = app
-        .get("/docs/spaces/PARTNER")
+        .get("/docs/projects/PARTNER")
         .acting_as(&guest)
         .header("accept", "application/json")
         .await
@@ -588,12 +588,12 @@ async fn editor_guest_cannot_escalate_via_created_page_and_project_space_guest_a
 ) -> laravel::Result<()> {
     let f = fixture(&app).await?;
 
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "GSPACE", "name": "Guest Space", "kind": "workspace" }))
-        .await
-        .assert_status(201);
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "GSPACE", "name": "Guest Space", "kind": "workspace" }),
+    )
+    .await;
 
     let shared_root_id = create_page(
         &app,
@@ -604,7 +604,7 @@ async fn editor_guest_cannot_escalate_via_created_page_and_project_space_guest_a
 
     // Invite an editor guest scoped to shared_root_id
     let invite_res: Value = app
-        .post("/docs/spaces/GSPACE/guests")
+        .post("/docs/projects/GSPACE/guests")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -734,7 +734,7 @@ async fn editor_guest_cannot_escalate_via_created_page_and_project_space_guest_a
         .assert_status(404);
 
     // Grant guest access to PROJ space -> guest can open /docs/{proj_page_id} (200)
-    app.post("/docs/spaces/PROJ/guests")
+    app.post("/docs/projects/PROJ/guests")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({

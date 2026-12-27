@@ -149,7 +149,10 @@ pub async fn store_inner(
         .await?
         .is_some_and(|space| !space.allow_public_links())
     {
-        return Err(laravel::abort_with(403, "Public links are disabled for this space."));
+        return Err(laravel::abort_with(
+            403,
+            "Public links are turned off for this project.",
+        ));
     }
     docs_publishing::ensure_shareable(page).await?;
 

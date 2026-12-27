@@ -1,7 +1,7 @@
 import { Link, router } from '@inertiajs/react';
 import { ArrowLeft, Check, ChevronDown, Globe, Lock, Users } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { ProjectBoardPreview } from '@/components/projects/create/ProjectBoardPreview';
+import { hasBoard, ProjectBoardPreview } from '@/components/projects/create/ProjectBoardPreview';
 import { standaloneProjectFields } from '@/components/projects/create/projectFields';
 import { TemplateCatalog } from '@/components/projects/create/TemplateCatalog';
 import { TemplateIllustration } from '@/components/projects/create/TemplateIllustration';
@@ -116,6 +116,7 @@ function Stepper({ step, onChoose }: { step: 1 | 2; onChoose: () => void }) {
 
 export function ProjectTemplateGallery({
     blueprints,
+    initialBlueprint = null,
     mode = 'standalone',
     submitUrl = '/projects',
     users = [],
@@ -129,6 +130,8 @@ export function ProjectTemplateGallery({
     errors = {},
 }: {
     blueprints: ProjectTemplateBlueprintDto[];
+    /** Chosen from the start, which skips the catalogue. */
+    initialBlueprint?: ProjectTemplateBlueprintDto | null;
     mode?: 'standalone' | 'wizard';
     submitUrl?: string;
     users?: UserSummary[];
@@ -148,15 +151,19 @@ export function ProjectTemplateGallery({
     const defaultScheme = schemes.find((s) => s.is_default) ?? schemes[0];
     const defaultNotifScheme = notificationSchemes.find((s) => s.is_default) ?? notificationSchemes[0];
 
-    const [selected, setSelected] = useState<ProjectTemplateBlueprintDto | null>(null);
+    const [selected, setSelected] = useState<ProjectTemplateBlueprintDto | null>(initialBlueprint);
     const [name, setName] = useState('');
     const [key, setKey] = useState('');
     const [keyTouched, setKeyTouched] = useState(false);
     const [description, setDescription] = useState('');
-    const [avatarColor, setAvatarColor] = useState(PROJECT_COLORS[0]);
+    const [avatarColor, setAvatarColor] = useState(() =>
+        initialBlueprint && PROJECT_COLORS.includes(initialBlueprint.color)
+            ? initialBlueprint.color
+            : PROJECT_COLORS[0],
+    );
     const [accessLevel, setAccessLevel] = useState<ProjectAccessLevel>('open');
     const [seedSampleData, setSeedSampleData] = useState<boolean>(mode === 'wizard');
-    const [boardModel, setBoardModel] = useState<ProjectTemplate>('kanban');
+    const [boardModel, setBoardModel] = useState<ProjectTemplate>(initialBlueprint?.base_template ?? 'kanban');
     const [leadId, setLeadId] = useState<string>(users[0]?.id ? String(users[0].id) : '');
     const [permissionSchemeId, setPermissionSchemeId] = useState<string>(defaultScheme ? String(defaultScheme.id) : '');
     const [categoryId, setCategoryId] = useState<string>('none');
@@ -363,40 +370,42 @@ export function ProjectTemplateGallery({
                             )}
                         </div>
 
-                        <fieldset className="space-y-1.5">
-                            <legend className="mb-1.5 text-sm font-medium text-[var(--text-primary)]">
-                                {t('templates.baseTemplate')}
-                            </legend>
-                            <div className="grid grid-cols-2 gap-2">
-                                {(['kanban', 'scrum'] as const).map((tpl) => {
-                                    const active = boardModel === tpl;
-                                    return (
-                                        <button
-                                            key={tpl}
-                                            type="button"
-                                            aria-pressed={active}
-                                            data-testid={`board-model-${tpl}`}
-                                            onClick={() => setBoardModel(tpl)}
-                                            className={cn(
-                                                'cursor-pointer rounded-md border px-3 py-2.5 text-left transition-colors',
-                                                active
-                                                    ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]'
-                                                    : 'border-[var(--border-default)] hover:bg-[var(--bg-hover)]',
-                                            )}
-                                        >
-                                            <span className="block text-sm font-medium text-[var(--text-primary)]">
-                                                {tpl === 'scrum' ? t('projects.scrum') : t('projects.kanban')}
-                                            </span>
-                                            <span className="block text-xs text-[var(--text-muted)]">
-                                                {tpl === 'scrum'
-                                                    ? t('templates.scrumModelHint')
-                                                    : t('templates.kanbanModelHint')}
-                                            </span>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </fieldset>
+                        {hasBoard(selected) && (
+                            <fieldset className="space-y-1.5">
+                                <legend className="mb-1.5 text-sm font-medium text-[var(--text-primary)]">
+                                    {t('templates.baseTemplate')}
+                                </legend>
+                                <div className="grid grid-cols-2 gap-2">
+                                    {(['kanban', 'scrum'] as const).map((tpl) => {
+                                        const active = boardModel === tpl;
+                                        return (
+                                            <button
+                                                key={tpl}
+                                                type="button"
+                                                aria-pressed={active}
+                                                data-testid={`board-model-${tpl}`}
+                                                onClick={() => setBoardModel(tpl)}
+                                                className={cn(
+                                                    'cursor-pointer rounded-md border px-3 py-2.5 text-left transition-colors',
+                                                    active
+                                                        ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]'
+                                                        : 'border-[var(--border-default)] hover:bg-[var(--bg-hover)]',
+                                                )}
+                                            >
+                                                <span className="block text-sm font-medium text-[var(--text-primary)]">
+                                                    {tpl === 'scrum' ? t('projects.scrum') : t('projects.kanban')}
+                                                </span>
+                                                <span className="block text-xs text-[var(--text-muted)]">
+                                                    {tpl === 'scrum'
+                                                        ? t('templates.scrumModelHint')
+                                                        : t('templates.kanbanModelHint')}
+                                                </span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </fieldset>
+                        )}
 
                         <fieldset>
                             <legend className="mb-2 text-sm font-medium text-[var(--text-primary)]">

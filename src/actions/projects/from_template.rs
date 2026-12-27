@@ -290,6 +290,7 @@ async fn create_project_from_template_inner(params: CreateProjectFromTemplatePar
             blueprint_key: Some(blueprint.key.clone()),
             access_level: params.access_level,
             enabled_views: json!(effective_enabled_views),
+            view_config: blueprint.view_config(),
             lead_id: Some(lead_id),
             default_assignee: params.default_assignee,
             avatar_color: &effective_avatar_color,

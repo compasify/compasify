@@ -1,5 +1,5 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { FolderPlus, Layers } from 'lucide-react';
+import { Brush, FolderPlus, Layers } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TipTapEditor } from '@/components/editor/TipTapEditor';
 import { DurationHint } from '@/components/issues/DurationHint';
@@ -31,6 +31,7 @@ import type { IssueTemplateDto, IssueTypeDto, PriorityDto } from '@/types/issue'
 import type { CustomFieldDto, IssueSecurityLevelDto } from '@/types/search';
 import type { Project, TeamDto } from '@/types/org';
 import { DocsLineIcon } from '@/components/icons/DocsIcons';
+import { CreateDesignForm } from '@/components/design/CreateDesignForm';
 
 interface CreateMetaResponse {
     projects: Project[];
@@ -45,7 +46,7 @@ interface CreateMetaResponse {
     issueTemplates?: IssueTemplateDto[];
 }
 
-type CreateTab = 'issue' | 'doc' | 'project';
+type CreateTab = 'issue' | 'doc' | 'design' | 'project';
 
 function initialIssue(draft: IssueCreateDraft): UnsentIssue {
     return {
@@ -92,12 +93,12 @@ export function GlobalCreateModal({
     const lockProject = draft.lockProject === true;
     const lockedProjectId = lockProject ? String(draft.projectId ?? '') : null;
     const canSwitchToProjectForm = canCreateProject && !lockProject;
-    // Opened from the header while reading documents, the dialog starts on a new document.
-    const [tab, setTab] = useState<CreateTab>(() =>
-        !lockProject && window.location.pathname.includes('/docs') && Object.keys(draft).every((k) => k === 'projectId')
-            ? 'doc'
-            : 'issue',
-    );
+    // Opened from the header among documents or designs, the dialog starts on a new one.
+    const [tab, setTab] = useState<CreateTab>(() => {
+        if (lockProject || !Object.keys(draft).every((k) => k === 'projectId')) return 'issue';
+        if (window.location.pathname.includes('/designs')) return 'design';
+        return window.location.pathname.includes('/docs') ? 'doc' : 'issue';
+    });
     const [meta, setMeta] = useState<CreateMetaResponse | null>(null);
     const [loadingMeta, setLoadingMeta] = useState(false);
     const [metaFailed, setMetaFailed] = useState(false);
@@ -471,6 +472,16 @@ export function GlobalCreateModal({
                                 <span>{t('globalCreate.docTab')}</span>
                             </TabsTrigger>
                         )}
+                        {!lockProject && (
+                            <TabsTrigger
+                                value="design"
+                                className="flex-1 gap-1.5"
+                                data-testid="global-create-design-tab"
+                            >
+                                <Brush className="h-3.5 w-3.5" />
+                                <span>{t('globalCreate.doc.design')}</span>
+                            </TabsTrigger>
+                        )}
                         {canSwitchToProjectForm && (
                             <TabsTrigger
                                 value="project"
@@ -485,6 +496,10 @@ export function GlobalCreateModal({
 
                     <TabsContent value="doc" className="pt-2">
                         <CreateDocForm projectId={draft.projectId} onCreated={() => onOpenChange(false)} />
+                    </TabsContent>
+
+                    <TabsContent value="design" className="pt-2">
+                        <CreateDesignForm projectId={draft.projectId} onCreated={() => onOpenChange(false)} />
                     </TabsContent>
 
                     <TabsContent value="issue" className="pt-2">

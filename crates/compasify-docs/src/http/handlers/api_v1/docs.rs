@@ -20,7 +20,7 @@ use crate::http::handlers::page_exports::{self, ExportQuery};
 use crate::http::handlers::page_imports::{self, PreviewDocsImportInput, StoreDocsImportInput};
 use crate::http::handlers::page_labels::{self, LabelsQuery};
 use crate::http::handlers::page_public_links::{self, StorePublicLinkInput};
-use crate::http::handlers::page_spaces::{SpaceIndexQuery, StoreSpaceInput, UpdateSpaceInput};
+use crate::http::handlers::page_spaces::{SpaceIndexQuery, UpdateSpaceInput};
 use crate::http::handlers::pages::{
     self, build_import_link_context, comment_dto, comments_for, version_summary, versions_for, watchers_for,
 };
@@ -31,7 +31,7 @@ use crate::models::{
     PageViewSource, PageWatcher, Project, ProjectPolicy, User, space_requires_change_requests,
 };
 use crate::services::docs::{self, DuplicatePageOptions, NewSpacePage};
-use crate::services::docs_spaces::{CreateSpaceParams, UpdateSpaceParams};
+use crate::services::docs_spaces::UpdateSpaceParams;
 use crate::services::page_search::PageSearchService;
 use crate::services::{
     docs_analytics, docs_approval_content, docs_cql, docs_diff, docs_governance, docs_markdown, docs_notifications,
@@ -44,7 +44,8 @@ use compasify_core::services::org_context::ensure_user_has_organization;
 pub struct ApiDocsIndexQuery {
     #[default]
     pub archived: bool,
-    pub space: Option<String>,
+    /// Project key or ID, or `GENERAL`.
+    pub project: Option<String>,
 }
 
 #[laravel::query]
@@ -52,7 +53,8 @@ pub struct ApiDocsSearchQuery {
     #[default]
     pub q: String,
     pub cql: Option<String>,
-    pub space: Option<String>,
+    /// Project key or ID, or `GENERAL`.
+    pub project: Option<String>,
     pub label: Option<String>,
     pub status: Option<String>,
     pub verified: Option<String>,
@@ -69,7 +71,8 @@ pub struct ApiDocsSearchQuery {
 
 #[laravel::query]
 pub struct ApiTemplatesQuery {
-    pub space: Option<String>,
+    /// Project key or ID, or `GENERAL`.
+    pub project: Option<String>,
 }
 
 #[laravel::input]
@@ -78,9 +81,9 @@ pub struct ApiStorePageInput {
     #[validate(max_length(500))]
     pub title: Option<String>,
     pub parent_id: Option<u64>,
-    pub space_id: Option<u64>,
+    pub project_id: Option<u64>,
     #[validate(max_length(32))]
-    pub space_key: Option<String>,
+    pub project_key: Option<String>,
     #[validate(max_length(16))]
     pub content_type: Option<String>,
     pub template_id: Option<u64>,
@@ -277,14 +280,14 @@ pub async fn workspace_index(
         .await?
         .is_some_and(|m| m.role.is_guest());
 
-    let space = if let Some(sp_param) = query.space.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let space = if let Some(sp_param) = query.project.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         docs_spaces::resolve_space(org.id, sp_param).await?.or_abort(404)?
     } else if is_guest {
         let visible = docs_spaces::list_visible_spaces(&user, org.id, false).await?;
         match visible.into_iter().next() {
             Some(sp) => sp,
             None => {
-                return Err(laravel::abort_with(403, "You do not have access to any docs spaces."));
+                return Err(laravel::abort_with(403, "You do not have access to any docs."));
             }
         }
     } else {
@@ -299,7 +302,7 @@ pub async fn workspace_index(
     let pages = docs::tree_items_in_space(&user, &space, query.archived).await?;
     Ok(Json(json!({
         "scope": "workspace",
-        "space": docs_spaces::space_dto(&space, project.as_ref()),
+        "project": docs_spaces::space_dto(&space, project.as_ref()),
         "pages": pages,
     })))
 }
@@ -320,15 +323,9 @@ pub async fn workspace_store(
     let form: ApiStorePageInput = request.validate().await?;
     let org = ensure_user_has_organization(&mut user).await?;
 
-    let space = if let Some(space_id) = form.space_id {
-        let Some(sp) =
-            PageSpace::first_where(PageSpace::id.eq(space_id) & PageSpace::organization_id.eq(org.id)).await?
-        else {
-            return Err(laravel::abort(404));
-        };
-        sp
-    } else if let Some(space_key) = form.space_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        docs_spaces::resolve_space(org.id, space_key).await?.or_abort(404)?
+    let wanted = form.project_id.map(|id| id.to_string()).or(form.project_key.clone());
+    let space = if let Some(project) = wanted.as_deref().map(str::trim).filter(|key| !key.is_empty()) {
+        docs_spaces::resolve_space(org.id, project).await?.or_abort(404)?
     } else {
         docs_spaces::ensure_default_workspace_space(org.id, user.id).await?
     };
@@ -337,7 +334,7 @@ pub async fn workspace_store(
     if !docs_permissions::can_create_in_space(&user, &space, form.parent_id).await? {
         return Err(laravel::abort_with(
             403,
-            "You do not have permission to create pages in this space.",
+            "You do not have permission to create pages here.",
         ));
     }
 
@@ -361,7 +358,7 @@ pub async fn project_index(
     Ok(Json(json!({
         "scope": "project",
         "project_id": project.id,
-        "space": docs_spaces::space_dto(&space, Some(&project)),
+        "project": docs_spaces::space_dto(&space, Some(&project)),
         "pages": pages,
     })))
 }
@@ -531,7 +528,7 @@ pub async fn search(
     } else {
         let structured = docs_cql::StructuredSearchFilter {
             q: Some(query.q.clone()),
-            space: query.space,
+            space: query.project,
             label: query.label,
             author: None,
             updated_after: None,
@@ -1535,31 +1532,7 @@ pub async fn spaces_index(
     if let Some(allowed) = allowed_projects {
         spaces.retain(|s| s.project_id.is_some_and(|pid| allowed.contains(&pid)));
     }
-    let project_ids: Vec<u64> = spaces
-        .iter()
-        .filter_map(|s| s.project_id)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    let projects: HashMap<u64, Project> = if project_ids.is_empty() {
-        HashMap::new()
-    } else {
-        Project::find_many(project_ids)
-            .await?
-            .into_iter()
-            .map(|p| (p.id, p))
-            .collect()
-    };
-
-    let dtos: Vec<Value> = spaces
-        .iter()
-        .map(|s| {
-            let proj = s.project_id.and_then(|pid| projects.get(&pid));
-            docs_spaces::space_dto(s, proj)
-        })
-        .collect();
-
-    Ok(Json(json!({ "spaces": dtos })))
+    Ok(Json(json!({ "projects": docs_spaces::space_dtos(&spaces).await? })))
 }
 
 pub async fn spaces_show(
@@ -1573,48 +1546,18 @@ pub async fn spaces_show(
     if let Some(allowed) = guards::token_allowed_project_ids(&request)
         && space.project_id.is_none_or(|pid| !allowed.contains(&pid))
     {
-        return Err(laravel::abort_with(403, "API token is not authorized for this space."));
+        return Err(laravel::abort_with(
+            403,
+            "API token is not authorized for this project.",
+        ));
     }
     let project = match space.project_id {
         Some(pid) => Project::find(pid).await?,
         None => None,
     };
     Ok(Json(json!({
-        "space": docs_spaces::space_dto(&space, project.as_ref()),
+        "project": docs_spaces::space_dto(&space, project.as_ref()),
     })))
-}
-
-pub async fn spaces_store(
-    Authenticated(mut user): Authenticated<User>,
-    input: ValidRequest<StoreSpaceInput>,
-) -> laravel::Result<Created<Value>> {
-    let org = ensure_user_has_organization(&mut user).await?;
-    let (form, request) = input.into_parts();
-    if guards::token_allowed_project_ids(&request).is_some() {
-        return Err(laravel::abort_with(
-            403,
-            "Project-scoped API tokens cannot create workspace spaces.",
-        ));
-    }
-
-    let space = docs_spaces::create_space(
-        &user,
-        &org,
-        CreateSpaceParams {
-            key: form.key,
-            name: form.name,
-            description: form.description,
-            kind: form.kind,
-            icon_emoji: form.icon_emoji,
-            cover_color: form.cover_color,
-            sidebar_links: form.sidebar_links,
-            settings: form.settings,
-            create_home_page: form.create_home_page,
-        },
-        Some(&request),
-    )
-    .await?;
-    Ok(Created(json!({ "space": docs_spaces::space_dto(&space, None) })))
 }
 
 pub async fn spaces_update(
@@ -1628,14 +1571,16 @@ pub async fn spaces_update(
     if let Some(allowed) = guards::token_allowed_project_ids(&request)
         && space.project_id.is_none_or(|pid| !allowed.contains(&pid))
     {
-        return Err(laravel::abort_with(403, "API token is not authorized for this space."));
+        return Err(laravel::abort_with(
+            403,
+            "API token is not authorized for this project.",
+        ));
     }
 
     let updated = docs_spaces::update_space(
         &user,
         &mut space,
         UpdateSpaceParams {
-            name: sometimes_opt(form.name),
             description: sometimes_opt(form.description),
             icon_emoji: sometimes_opt(form.icon_emoji),
             cover_color: sometimes_opt(form.cover_color),
@@ -1652,24 +1597,8 @@ pub async fn spaces_update(
         None => None,
     };
     Ok(Json(json!({
-        "space": docs_spaces::space_dto(&updated, project.as_ref()),
+        "project": docs_spaces::space_dto(&updated, project.as_ref()),
     })))
-}
-
-pub async fn spaces_destroy(
-    Authenticated(mut user): Authenticated<User>,
-    Params(space_param): Params<String>,
-    request: Request,
-) -> laravel::Result<Json<Value>> {
-    let org = ensure_user_has_organization(&mut user).await?;
-    let mut space = docs_spaces::resolve_space(org.id, &space_param).await?.or_abort(404)?;
-    if let Some(allowed) = guards::token_allowed_project_ids(&request)
-        && space.project_id.is_none_or(|pid| !allowed.contains(&pid))
-    {
-        return Err(laravel::abort_with(403, "API token is not authorized for this space."));
-    }
-    docs_spaces::archive_space(&user, &mut space, Some(&request)).await?;
-    Ok(Json(json!({ "archived": true, "id": space.id })))
 }
 
 pub async fn labels_index(
@@ -1688,13 +1617,16 @@ pub async fn labels_index(
         ));
     }
 
-    let scoped_space = if let Some(sp_param) = query.space.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let scoped_space = if let Some(sp_param) = query.project.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let sp = docs_spaces::resolve_space(org.id, sp_param).await?.or_abort(404)?;
         user.authorize(PageSpacePolicy::view, &sp).await?;
         if let Some(allowed) = guards::token_allowed_project_ids(&request)
             && sp.project_id.is_none_or(|pid| !allowed.contains(&pid))
         {
-            return Err(laravel::abort_with(403, "API token is not authorized for this space."));
+            return Err(laravel::abort_with(
+                403,
+                "API token is not authorized for this project.",
+            ));
         }
         Some(sp)
     } else {
@@ -1719,13 +1651,16 @@ pub async fn templates_index(
     }
     docs::ensure_system_templates().await?;
 
-    let scoped_space = if let Some(sp_param) = query.space.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let scoped_space = if let Some(sp_param) = query.project.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let sp = docs_spaces::resolve_space(org.id, sp_param).await?.or_abort(404)?;
         user.authorize(PageSpacePolicy::view, &sp).await?;
         if let Some(allowed) = guards::token_allowed_project_ids(&request)
             && sp.project_id.is_none_or(|pid| !allowed.contains(&pid))
         {
-            return Err(laravel::abort_with(403, "API token is not authorized for this space."));
+            return Err(laravel::abort_with(
+                403,
+                "API token is not authorized for this project.",
+            ));
         }
         Some(sp)
     } else {

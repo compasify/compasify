@@ -890,7 +890,7 @@ pub async fn attachments_destroy(
     Ok(Json(json!({ "deleted": true, "trashed": true, "id": id })))
 }
 
-async fn resolve_link_issue(user: &mut User, key: &str, scope: Option<&[u64]>) -> laravel::Result<Issue> {
+pub async fn resolve_link_issue(user: &mut User, key: &str, scope: Option<&[u64]>) -> laravel::Result<Issue> {
     let issue = resolve_issue_param(user, key).await?;
     if scope.is_some_and(|allowed| !allowed.contains(&issue.project_id)) {
         return Err(laravel::abort(404));
@@ -1366,6 +1366,7 @@ pub(crate) async fn issue_dev_links_payload(user: &User, issue: &Issue) -> larav
         .await?;
 
     let doc_links = crate::services::docs::linked_docs_for_issue(user, issue).await?;
+    let designs = compasify_docs::services::design_library::on_issue(user, issue.organization_id, issue.id).await?;
 
     Ok(json!({
         "issue_id": issue.id,
@@ -1376,6 +1377,7 @@ pub(crate) async fn issue_dev_links_payload(user: &User, issue: &Issue) -> larav
         "confluence_links": confluence_links,
         "gitlab_links": gitlab_links,
         "doc_links": doc_links,
+        "designs": designs,
     }))
 }
 

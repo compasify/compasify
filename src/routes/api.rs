@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::http::guards::{ApiTokens, require_oauth_scope};
 use crate::http::handlers::api_v1::issue_operations as operations;
-use crate::http::handlers::{api_v1, approval_inbox, openapi, project_memories};
+use crate::http::handlers::{api_v1, approval_inbox, issue_designs, openapi, project_memories};
 use crate::http::middleware::{
     attach_api_provenance, attach_authenticated_provenance, attach_correlation, block_guest_workspace_routes,
     enforce_api_rate_limit, enforce_idempotency, limit_bearer_denials,
@@ -135,6 +135,7 @@ pub fn routes(route: &mut Router) {
                         "/issues/{key}/attachments/{attachment}",
                         api_v1::issues::attachments_show,
                     );
+                    route.get("/issues/{key}/designs", issue_designs::api_index);
                     route.get("/issues/{key}/links", api_v1::issues::links_index);
                     route.get("/issues/{key}/dev-links", api_v1::issues::dev_links_index);
                     route.get("/issues/{key}/watchers", api_v1::issues::watchers_index);
@@ -168,6 +169,8 @@ pub fn routes(route: &mut Router) {
                         "/issues/{key}/attachments/{attachment}",
                         api_v1::issues::attachments_destroy,
                     );
+                    route.post("/issues/{key}/designs", issue_designs::api_store);
+                    route.delete("/issues/{key}/designs/{design}", issue_designs::api_destroy);
                     route.post("/issues/{key}/links", api_v1::issues::links_store);
                     route.delete("/issues/{key}/links/{issue_link}", api_v1::issues::links_destroy);
                     route.post("/issues/{key}/watchers", api_v1::issues::watchers_store);

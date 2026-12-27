@@ -133,7 +133,10 @@ pub async fn space_tree(
     if let Some(allowed) = guards::token_allowed_project_ids(&request)
         && space.project_id.is_none_or(|pid| !allowed.contains(&pid))
     {
-        return Err(laravel::abort_with(403, "API token is not authorized for this space."));
+        return Err(laravel::abort_with(
+            403,
+            "API token is not authorized for this project.",
+        ));
     }
     let project = match space.project_id {
         Some(pid) => Project::find(pid).await?,
@@ -147,7 +150,7 @@ pub async fn space_tree(
     };
     Ok(Json(json!({
         "scope": scope,
-        "space": docs_spaces::space_dto(&space, project.as_ref()),
+        "project": docs_spaces::space_dto(&space, project.as_ref()),
         "pages": pages,
         "tree": pages,
     })))
@@ -173,7 +176,7 @@ pub async fn project_tree(
     Ok(Json(json!({
         "scope": "project",
         "project_id": project.id,
-        "space": docs_spaces::space_dto(&space, Some(&project)),
+        "project": docs_spaces::space_dto(&space, Some(&project)),
         "pages": pages,
         "tree": pages,
     })))
@@ -266,7 +269,7 @@ pub async fn move_page(
     {
         return Err(laravel::abort_with(
             403,
-            "API token is not authorized for the target space or project.",
+            "API token is not authorized for the target project.",
         ));
     }
 
@@ -286,7 +289,7 @@ pub async fn move_page(
     if !docs_permissions::can_create_in_space(&user, &target_space, form.parent_id).await? {
         return Err(laravel::abort_with(
             403,
-            "You do not have permission to move pages in this space.",
+            "You do not have permission to move pages here.",
         ));
     }
 
@@ -804,7 +807,7 @@ pub async fn templates_store(
         if !docs_permissions::can_create_in_space(&user, &sp, None).await? {
             return Err(laravel::abort_with(
                 403,
-                "You do not have permission to create templates in this space.",
+                "You do not have permission to create templates here.",
             ));
         }
         Some(sp)
@@ -830,7 +833,7 @@ pub async fn templates_store(
         if let Some(ref sp) = resolved_space
             && sp.project_id.is_some_and(|spid| spid != proj.id)
         {
-            invalid!(project_id => "Selected project does not match the selected space.");
+            invalid!(project_id => "The selected project does not match.");
         }
         Some(proj)
     } else {
@@ -979,7 +982,7 @@ pub async fn save_as_template(
         {
             return Err(laravel::abort_with(
                 403,
-                "API token is not authorized for the selected space.",
+                "API token is not authorized for the selected project.",
             ));
         }
     }

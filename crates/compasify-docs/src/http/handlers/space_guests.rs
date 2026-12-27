@@ -130,7 +130,7 @@ pub async fn store(
     user.authorize(PageSpacePolicy::manage_guests, &space).await?;
 
     if !space.allow_guest_access() {
-        return Err(laravel::abort_with(403, "Guest access is disabled for this space."));
+        return Err(laravel::abort_with(403, "Guest access is turned off for this project."));
     }
 
     let (form, request) = input.into_parts();
@@ -155,7 +155,7 @@ pub async fn store(
             None => page.resolve_space().await?.is_some_and(|s| s.id == space.id),
         };
         if !belongs_to_space {
-            invalid!(page_id => "The selected page does not belong to this space.");
+            invalid!(page_id => "The selected page does not belong to this project.");
         }
         page_title = Some(page.title);
     }
@@ -191,7 +191,7 @@ pub async fn store(
         && !member.role.is_guest()
     {
         invalid!(
-            email => "This user is already an organization member. Grant space permissions directly instead."
+            email => "This user is already an organization member. Grant docs permissions directly instead."
         );
     }
 
@@ -245,7 +245,7 @@ pub async fn store(
         if let Some(member) = existing_member {
             if !member.role.is_guest() {
                 invalid!(
-                    email => "This user is already an organization member. Grant space permissions directly instead."
+                    email => "This user is already an organization member. Grant docs permissions directly instead."
                 );
             }
         } else {
@@ -320,7 +320,7 @@ pub async fn store(
         "space.guest.granted",
         Some("SpaceGuestMembership"),
         Some(membership.id),
-        format!("Granted {} guest access in space '{}'", guest_user.email, space.key),
+        format!("Granted {} guest access in docs of '{}'", guest_user.email, space.key),
         json!({
             "space_id": space.id,
             "guest_user_id": guest_user.id,
@@ -378,7 +378,7 @@ pub async fn destroy(
         "space.guest.revoked",
         Some("SpaceGuestMembership"),
         Some(membership_id),
-        format!("Revoked guest access in space '{}'", space.key),
+        format!("Revoked guest access in docs of '{}'", space.key),
         json!({
             "space_id": space.id,
             "guest_user_id": guest_user_id,

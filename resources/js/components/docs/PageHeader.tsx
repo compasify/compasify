@@ -50,7 +50,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
-import { docsSpaceUrl, isUntitled } from '@/lib/docsApi';
+import { docsProjectName, docsSpaceUrl, isUntitled } from '@/lib/docsApi';
 import type {
     DocEditorViewMode,
     DocsPermissions,
@@ -235,8 +235,13 @@ export function PageHeader({
 }) {
     const { t } = useTranslation();
     const ancestors = ancestorsOf(tree, page.id);
-    const rootLabel =
-        space.name ?? (space.scope === 'project' && space.project ? space.project.name : t('docs.workspaceDocs'));
+    const isDesign = page.content_type === 'design';
+    const rootLabel = isDesign ? t('design.library.title') : docsProjectName(space, t);
+    const rootHref = isDesign
+        ? space.project
+            ? `/projects/${space.project.id}/designs`
+            : '/designs'
+        : docsSpaceUrl(space);
     const archived = Boolean(page.archived_at);
     const canExport = permissions.canExport !== false;
 
@@ -258,7 +263,7 @@ export function PageHeader({
                 )}
             >
                 <Link
-                    href={ancestors.at(-1)?.url ?? docsSpaceUrl(space)}
+                    href={ancestors.at(-1)?.url ?? rootHref}
                     aria-label={t('docs.header.back')}
                     className="flex h-11 w-9 shrink-0 items-center justify-center text-[var(--text-secondary)] sm:hidden"
                     data-testid="page-header-back"
@@ -266,7 +271,7 @@ export function PageHeader({
                     <ChevronLeft className="h-5 w-5" />
                 </Link>
                 <Link
-                    href={docsSpaceUrl(space)}
+                    href={rootHref}
                     className={cn(
                         'max-sm:hidden shrink-0 truncate text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline',
                         floating && '@max-[960px]:hidden',
@@ -299,7 +304,7 @@ export function PageHeader({
                             href={`${docsSpaceUrl(space)}${docsSpaceUrl(space).includes('?') ? '&' : '?'}tab=blog`}
                             className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline"
                         >
-                            {t('docs.spaces.blogTab')}
+                            {t('docs.projects.blogTab')}
                         </Link>
                     </span>
                 )}

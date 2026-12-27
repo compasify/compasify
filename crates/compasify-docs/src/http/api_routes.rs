@@ -4,7 +4,7 @@
 use laravel::http::middleware::{LimitBody, Throttle};
 use laravel::prelude::*;
 
-use crate::http::handlers::{api_v1, page_ai, page_designs, space_approval_flow};
+use crate::http::handlers::{api_v1, designs, page_ai, page_designs, space_approval_flow};
 
 /// Needs the `read:projects` scope.
 pub fn read_projects(route: &mut Router) {
@@ -40,10 +40,10 @@ pub fn read_docs(route: &mut Router) {
     route.get("/docs/search", api_v1::docs::search);
     route.post("/docs/ai/ask", page_ai::ask);
     route.post("/docs/ai/deflect", page_ai::kb_deflection);
-    route.get("/docs/spaces", api_v1::docs::spaces_index);
-    route.get("/docs/spaces/{space}", api_v1::docs::spaces_show);
-    route.get("/docs/spaces/{space}/tree", api_v1::docs_parity::space_tree);
-    route.get("/docs/spaces/{space}/approval-flow", space_approval_flow::show);
+    route.get("/docs/projects", api_v1::docs::spaces_index);
+    route.get("/docs/projects/{docs_project}", api_v1::docs::spaces_show);
+    route.get("/docs/projects/{docs_project}/tree", api_v1::docs_parity::space_tree);
+    route.get("/docs/projects/{docs_project}/approval-flow", space_approval_flow::show);
     route.get("/docs/{page}", api_v1::docs::show);
     route.get("/docs/{page}/export", api_v1::docs::export);
     route.get("/docs/{page}/approvals", api_v1::docs::approvals_index);
@@ -66,6 +66,7 @@ pub fn read_docs(route: &mut Router) {
         "/docs/{page}/change-requests/{page_change_request}",
         api_v1::docs_parity::change_requests_show,
     );
+    route.get("/designs", designs::api_index);
     route.get("/design/guide", page_designs::guide);
     route.get("/design/icons", page_designs::icons);
     route
@@ -115,11 +116,15 @@ pub fn write_docs(route: &mut Router) {
         "/docs/{page}/design/versions/{version}/restore",
         page_designs::restore_version,
     );
-    route.post("/docs/spaces", api_v1::docs::spaces_store);
-    route.patch("/docs/spaces/{space}", api_v1::docs::spaces_update);
-    route.delete("/docs/spaces/{space}", api_v1::docs::spaces_destroy);
-    route.put("/docs/spaces/{space}/approval-flow", space_approval_flow::update);
-    route.delete("/docs/spaces/{space}/approval-flow", space_approval_flow::destroy);
+    route.patch("/docs/projects/{docs_project}", api_v1::docs::spaces_update);
+    route.put(
+        "/docs/projects/{docs_project}/approval-flow",
+        space_approval_flow::update,
+    );
+    route.delete(
+        "/docs/projects/{docs_project}/approval-flow",
+        space_approval_flow::destroy,
+    );
     route.patch("/docs/{page}", api_v1::docs::update_page);
     route.post("/docs/{page}/ai/context-pack", page_ai::context_pack);
     route.delete("/docs/{page}", api_v1::docs::destroy);

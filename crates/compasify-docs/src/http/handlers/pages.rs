@@ -38,7 +38,8 @@ pub fn wants_json(request: &Request) -> bool {
 pub struct DocsIndexQuery {
     #[default]
     pub archived: bool,
-    pub space: Option<String>,
+    /// Project key or ID, or `GENERAL`.
+    pub project: Option<String>,
 }
 
 #[laravel::query]
@@ -46,7 +47,8 @@ pub struct PageSearchQuery {
     #[default]
     pub q: String,
     pub cql: Option<String>,
-    pub space: Option<String>,
+    /// Project key or ID, or `GENERAL`.
+    pub project: Option<String>,
     pub label: Option<String>,
     pub author: Option<String>,
     pub updated_after: Option<String>,
@@ -119,11 +121,12 @@ pub struct MovePageInput {
     pub after_page_id: Option<u64>,
     pub project_id: Option<u64>,
     pub space_id: Option<u64>,
-    #[validate(max_length(32))]
+    #[serde(alias = "project_key")]
+    #[validate(max_length(64))]
     pub space_key: Option<String>,
     #[validate(max_length(16))]
     pub scope: Option<String>,
-    /// Accepts that public links go along out of a space that requires approval. Without it such a
+    /// Accepts that public links go along out of a project that requires approval. Without it such a
     /// move answers 409 with `confirm_public_links: true`.
     #[serde(default)]
     pub confirm_public_links: bool,
@@ -183,7 +186,7 @@ pub async fn workspace_index(
     let org = ensure_user_has_organization(&mut user).await?;
     let member = PagePolicy::membership(&user, org.id).await?;
     let is_guest = member.as_ref().is_some_and(|m| m.role.is_guest());
-    let space = if let Some(ref key_or_id) = query.space {
+    let space = if let Some(ref key_or_id) = query.project {
         docs_spaces::resolve_space(org.id, key_or_id).await?.or_abort(404)?
     } else if is_guest {
         docs_spaces::list_visible_spaces(&user, org.id, false)
@@ -248,10 +251,7 @@ pub async fn build_space_index_payload(
     };
 
     let visible_spaces = docs_spaces::list_visible_spaces(user, organization_id, false).await?;
-    let spaces_dto: Vec<Value> = visible_spaces
-        .iter()
-        .map(|s| docs_spaces::space_dto(s, project.filter(|p| s.project_id == Some(p.id))))
-        .collect();
+    let spaces_dto = docs_spaces::space_dtos(&visible_spaces).await?;
 
     let can_create = docs_permissions::can_create_in_space(user, space, None).await?;
     let can_admin_space = PageSpacePolicy::has_permission(user, space, DocsPermission::AdminSpace).await?;
@@ -381,7 +381,7 @@ pub async fn store_workspace(
     if !docs_permissions::can_create_in_space(&user, &space, form.parent_id).await? {
         return Err(laravel::abort_with(
             403,
-            "You do not have permission to create pages in this space.",
+            "You do not have permission to create pages here.",
         ));
     }
 
@@ -455,7 +455,7 @@ pub async fn search_pages(
 
     let structured = docs_cql::StructuredSearchFilter {
         q: Some(query.q.clone()),
-        space: query.space,
+        space: query.project,
         label: query.label,
         author: query.author,
         updated_after: query.updated_after,
@@ -699,11 +699,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, page: Page, request:
         {
             return Err(laravel::abort(404));
         }
-        let target_url = if is_guest {
-            format!("/docs/{}", target.id)
-        } else {
-            target.url_for(final_project_id)
-        };
+        let target_url = target.url_for(final_project_id.filter(|_| !is_guest));
         return Ok(Redirect::to(target_url).into_response());
     }
     if page.is_deleted() || page.moved_to_page_id.is_some() {
@@ -712,8 +708,9 @@ pub async fn show(Authenticated(user): Authenticated<User>, page: Page, request:
     user.authorize(PagePolicy::view, &page).await?;
 
     let project = page.project().await?;
-    if project.is_some() && !wants_json(&request) && !is_guest {
-        return Ok(Redirect::to(page.url_for(project.as_ref().map(|p| p.id))).into_response());
+    let address = page.url_for(project.as_ref().map(|p| p.id).filter(|_| !is_guest));
+    if let Some(redirect) = to_address(&address, &request) {
+        return Ok(redirect);
     }
     render_show(&user, page, project, &request).await
 }
@@ -749,7 +746,19 @@ pub async fn project_show(
         return Ok(Redirect::to(page.url_for(current_project_id)).into_response());
     }
     user.authorize(PagePolicy::view, &page).await?;
+    if let Some(redirect) = to_address(&page.url_for(Some(project.id)), &request) {
+        return Ok(redirect);
+    }
     render_show(&user, page, Some(project), &request).await
+}
+
+/// Docs and designs open at their own address, in their project when they have one.
+fn to_address(address: &str, request: &Request) -> Option<Response> {
+    if wants_json(request) || request.path() == address {
+        return None;
+    }
+    let query = request.uri().query().map_or(String::new(), |query| format!("?{query}"));
+    Some(Redirect::to(format!("{address}{query}")).into_response())
 }
 
 fn redact_guest_user_summary(entry: &mut Value) {
@@ -817,7 +826,11 @@ async fn render_show(
         return Ok(Json(payload).into_response());
     }
 
-    let tree = docs::tree_items_in_space(user, &space, false).await?;
+    let tree = if page.content_type == PageContentType::Design {
+        Vec::new()
+    } else {
+        docs::tree_items_in_space(user, &space, false).await?
+    };
     let can_edit = access.editable && !page.is_locked && !page.is_archived();
     let can_manage = access.restrictable;
     let can_comment = access.commentable && !page.is_archived();
@@ -888,11 +901,8 @@ async fn render_show(
         .count()
         .await?;
 
-    let spaces_dto: Vec<Value> = docs_spaces::list_visible_spaces(user, page.organization_id, false)
-        .await?
-        .iter()
-        .map(|s| docs_spaces::space_dto(s, project.as_ref().filter(|p| s.project_id == Some(p.id))))
-        .collect();
+    let visible_spaces = docs_spaces::list_visible_spaces(user, page.organization_id, false).await?;
+    let spaces_dto = docs_spaces::space_dtos(&visible_spaces).await?;
 
     let mut payload = json!({
         "page": page_dto,
@@ -1543,7 +1553,7 @@ pub async fn move_page(
     if !docs_permissions::can_create_in_space(&user, &target_space, form.parent_id).await? {
         return Err(laravel::abort_with(
             403,
-            "You do not have permission to move pages in this space.",
+            "You do not have permission to move pages here.",
         ));
     }
 

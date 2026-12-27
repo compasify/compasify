@@ -241,11 +241,14 @@ async fn check_project_scope_from_route(
         }
     }
 
-    if let Some(raw_space) = request.route("space")
+    if let Some(raw_space) = request.route("docs_project")
         && let Some(space) = resolve_space_for_scope_check(user, raw_space).await?
         && space.project_id.is_none_or(|pid| !allowed.contains(&pid))
     {
-        return Err(laravel::abort_with(403, "API token is not authorized for this space."));
+        return Err(laravel::abort_with(
+            403,
+            "API token is not authorized for this project.",
+        ));
     }
 
     if let Some(raw_template) = request.route("page_template")

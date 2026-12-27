@@ -19,7 +19,8 @@ async function load() {
     if (!response.ok) return null;
     const { hash } = (await response.json()) as { hash?: unknown };
     if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) return null;
-    const url = `/build/wasm/${hash}/compasify_wasm.js`;
+    // The app serves this file; without the page's address the dev asset server would be asked for it.
+    const url = new URL(`/build/wasm/${hash}/compasify_wasm.js`, window.location.href).href;
     const wasm = (await import(/* @vite-ignore */ url)) as Wasm;
     await wasm.default();
     return wasm;

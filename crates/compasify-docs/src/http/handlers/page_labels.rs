@@ -14,7 +14,8 @@ use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::query]
 pub struct LabelsQuery {
-    pub space: Option<String>,
+    /// Project key or ID, or `GENERAL`.
+    pub project: Option<String>,
     pub q: Option<String>,
 }
 
@@ -45,14 +46,18 @@ pub async fn index(
         ));
     }
 
-    let scoped_space = resolve_optional_space(&user, org.id, query.space.as_deref()).await?;
+    let scoped_space = resolve_optional_space(&user, org.id, query.project.as_deref()).await?;
     let labels = list_labels_with_counts(&user, org.id, scoped_space.as_ref(), query.q.as_deref()).await?;
     let spaces = visible_spaces_dto(&user, org.id).await?;
+    let space_key = match &scoped_space {
+        Some(space) => Some(docs_spaces::shown_key(space).await?),
+        None => None,
+    };
 
     let payload = json!({
         "labels": labels,
         "spaces": spaces,
-        "spaceKey": scoped_space.as_ref().map(|s| s.key.clone()),
+        "spaceKey": space_key,
     });
 
     if wants_json(&request) {
@@ -77,9 +82,12 @@ pub async fn show(
         ));
     }
 
-    let scoped_space = resolve_optional_space(&user, page_label.organization_id, query.space.as_deref()).await?;
+    let scoped_space = resolve_optional_space(&user, page_label.organization_id, query.project.as_deref()).await?;
     let pages = pages_for_label(&user, &page_label, scoped_space.as_ref()).await?;
-    let space_key = scoped_space.as_ref().map(|s| s.key.clone());
+    let space_key = match &scoped_space {
+        Some(space) => Some(docs_spaces::shown_key(space).await?),
+        None => None,
+    };
 
     if wants_json(&request) {
         return Ok(Json(json!({

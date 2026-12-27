@@ -236,10 +236,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const titleDirtyRef = useRef(false);
     const suggestDirtyRef = useRef(false);
     const collabBridgeRef = useRef<YjsBridgeInstance | null>(null);
-    const [spaceModalState, setSpaceModalState] = useState<{ open: boolean; mode: 'create' | 'manage' }>({
-        open: false,
-        mode: 'manage',
-    });
+    const [docsSettingsOpen, setDocsSettingsOpen] = useState(false);
     const [moveOpen, setMoveOpen] = useState(false);
     const [duplicateOpen, setDuplicateOpen] = useState(false);
     const [duplicateTitle, setDuplicateTitle] = useState('');
@@ -1840,11 +1837,11 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             activePageId={page.id}
             openBlogPost={openBlogPost}
             aiEnabled={Boolean(docs.aiEnabled)}
+            isDesign={contentType === 'design'}
             canCreate={permissions.canCreate}
             canAdminSpace={permissions.canAdminSpace}
             onCreatePage={(parentId, opts) => void createPage({ parentId, ...opts })}
-            onOpenSpaceSettings={() => setSpaceModalState({ open: true, mode: 'manage' })}
-            onCreateSpace={() => setSpaceModalState({ open: true, mode: 'create' })}
+            onOpenSpaceSettings={() => setDocsSettingsOpen(true)}
         >
             <Head title={title || t('docs.untitled')} />
             <DocEditorContext.Provider value={editorContext}>
@@ -2674,13 +2671,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 }}
             />
 
-            <SpaceSettingsModal
-                open={spaceModalState.open}
-                onOpenChange={(open) => setSpaceModalState((prev) => ({ ...prev, open }))}
-                mode={spaceModalState.mode}
-                space={space}
-                tree={tree}
-            />
+            <SpaceSettingsModal open={docsSettingsOpen} onOpenChange={setDocsSettingsOpen} space={space} tree={tree} />
 
             <MovePageModal
                 open={moveOpen}

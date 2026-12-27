@@ -173,43 +173,39 @@ async fn multi_workspace_spaces_home_links_blog_posts_and_legacy_compatibility(
         ("HR", "People Operations", "👥"),
         ("SEC", "Security & Compliance", "🛡️"),
     ] {
-        let res: Value = app
-            .post("/docs/spaces")
-            .acting_as(&f.owner)
-            .header("accept", "application/json")
-            .json(json!({
+        let res: Value = crate::docs_project(
+            &app,
+            &f.owner,
+            json!({
                 "key": key,
                 "name": name,
                 "description": format!("{name} space"),
                 "kind": "workspace",
                 "icon_emoji": emoji,
-                "create_home_page": true,
                 "sidebar_links": [
-                    { "id": "runbooks", "label": format!("{key} Runbooks"), "url": format!("/docs/spaces/{key}") }
+                    { "id": "runbooks", "label": format!("{key} Runbooks"), "url": format!("/docs/projects/{key}") }
                 ]
-            }))
-            .await
-            .assert_status(201)
-            .json();
+            }),
+        )
+        .await;
         assert_eq!(res["space"]["key"], key);
-        assert!(res["space"]["home_page_id"].as_u64().is_some());
     }
 
     // List visible spaces includes default WORKSPACE, CORE project space, and ENG/HR/SEC
     let spaces_res: Value = app
-        .get("/docs/spaces")
+        .get("/docs/projects")
         .acting_as(&f.alice)
         .header("accept", "application/json")
         .await
         .assert_ok()
         .json();
-    let keys: Vec<&str> = spaces_res["spaces"]
+    let keys: Vec<&str> = spaces_res["projects"]
         .as_array()
         .unwrap()
         .iter()
         .filter_map(|s| s["key"].as_str())
         .collect();
-    for expected in ["WORKSPACE", "CORE", "ENG", "HR", "SEC"] {
+    for expected in ["GENERAL", "CORE", "ENG", "HR", "SEC"] {
         assert!(keys.contains(&expected), "missing space {expected} in {keys:?}");
     }
 
@@ -233,7 +229,7 @@ async fn multi_workspace_spaces_home_links_blog_posts_and_legacy_compatibility(
     let hr_page_id = hr_page["id"].as_u64().unwrap();
 
     let updated_eng: Value = app
-        .patch("/docs/spaces/ENG")
+        .patch("/docs/projects/ENG")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -291,7 +287,7 @@ async fn multi_workspace_spaces_home_links_blog_posts_and_legacy_compatibility(
 
     // ENG overview contains ENG pages + ENG blogPosts + homePage, and ZERO HR pages/blogs
     let eng_overview: Value = app
-        .get("/docs/spaces/ENG")
+        .get("/docs/projects/ENG")
         .acting_as(&f.alice)
         .header("accept", "application/json")
         .await
@@ -308,7 +304,7 @@ async fn multi_workspace_spaces_home_links_blog_posts_and_legacy_compatibility(
     assert_eq!(eng_overview["blogPosts"][0]["id"], eng_blog_id);
 
     let eng_blog_feed: Value = app
-        .get("/docs/spaces/ENG/blog")
+        .get("/docs/projects/ENG/blog")
         .acting_as(&f.alice)
         .header("accept", "application/json")
         .await
@@ -317,7 +313,7 @@ async fn multi_workspace_spaces_home_links_blog_posts_and_legacy_compatibility(
     assert_eq!(eng_blog_feed["blog_posts"][0]["id"], eng_blog_id);
 
     // Cross-org isolation: stranger gets 404 on ENG space and pages
-    app.get("/docs/spaces/ENG")
+    app.get("/docs/projects/ENG")
         .acting_as(&f.stranger)
         .header("accept", "application/json")
         .await
@@ -397,13 +393,13 @@ async fn tree_inherited_restrictions_group_shares_live_membership_and_viewer_cap
     let f = fixture(&app).await?;
 
     // Create ENG space (grant all org_members view/create/export/comment so space permissions don't block alice/bob)
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "ENG", "name": "Engineering", "kind": "workspace" }))
-        .await
-        .assert_status(201);
-    app.put("/docs/spaces/ENG/permissions")
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "ENG", "name": "Engineering", "kind": "workspace" }),
+    )
+    .await;
+    app.put("/docs/projects/ENG/permissions")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -528,7 +524,7 @@ async fn tree_inherited_restrictions_group_shares_live_membership_and_viewer_cap
     }
 
     let eng_tree_alice: Value = app
-        .get("/docs/spaces/ENG")
+        .get("/docs/projects/ENG")
         .acting_as(&f.alice)
         .header("accept", "application/json")
         .await
@@ -607,7 +603,7 @@ async fn tree_inherited_restrictions_group_shares_live_membership_and_viewer_cap
         .assert_ok();
 
     let eng_tree_alice_now: Value = app
-        .get("/docs/spaces/ENG")
+        .get("/docs/projects/ENG")
         .acting_as(&f.alice)
         .header("accept", "application/json")
         .await
@@ -692,14 +688,14 @@ async fn export_pages_permission_and_project_docs_matrix_decoupled_from_edit_iss
     let f = fixture(&app).await?;
 
     // 1. ExportPages permission check (Web + API v1 + Audit Log)
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "SEC", "name": "Security Docs", "kind": "workspace" }))
-        .await
-        .assert_status(201);
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "SEC", "name": "Security Docs", "kind": "workspace" }),
+    )
+    .await;
 
-    app.put("/docs/spaces/SEC/permissions")
+    app.put("/docs/projects/SEC/permissions")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -855,7 +851,7 @@ async fn export_pages_permission_and_project_docs_matrix_decoupled_from_edit_iss
         .await?
         .expect("project space created");
 
-    app.put(format!("/docs/spaces/{}/permissions", proj_space.key))
+    app.put(format!("/docs/projects/{}/permissions", proj_space.key))
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -920,13 +916,13 @@ async fn trash_private_ancestor_isolation_and_viewspace_only_project_search_pari
     let f = fixture(&app).await?;
 
     // 1. Trash Private ancestor isolation & Org-Admin non-bypass
-    app.post("/docs/spaces")
-        .acting_as(&f.owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "TRASH", "name": "Trash Isolation", "kind": "workspace" }))
-        .await
-        .assert_status(201);
-    app.put("/docs/spaces/TRASH/permissions")
+    crate::docs_project(
+        &app,
+        &f.owner,
+        json!({ "key": "TRASH", "name": "Trash Isolation", "kind": "workspace" }),
+    )
+    .await;
+    app.put("/docs/projects/TRASH/permissions")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -973,7 +969,7 @@ async fn trash_private_ancestor_isolation_and_viewspace_only_project_search_pari
     // Non-owner Org Admin (`owner`) and outsider (`bob`) do NOT see child or `Alice Secret Parent` in trash
     for non_owner in [&f.owner, &f.bob] {
         let trash_json: Value = app
-            .get("/docs/trash?space=TRASH")
+            .get("/docs/trash?project=TRASH")
             .acting_as(non_owner)
             .header("accept", "application/json")
             .await
@@ -1010,7 +1006,7 @@ async fn trash_private_ancestor_isolation_and_viewspace_only_project_search_pari
 
     // Owner (`alice`) sees child in trash, and restoring child while Private parent is still deleted -> 422
     let alice_trash: Value = app
-        .get("/docs/trash?space=TRASH")
+        .get("/docs/trash?project=TRASH")
         .acting_as(&f.alice)
         .header("accept", "application/json")
         .await
@@ -1058,7 +1054,7 @@ async fn trash_private_ancestor_isolation_and_viewspace_only_project_search_pari
         .await?
         .expect("project space exists");
 
-    app.put(format!("/docs/spaces/{}/permissions", vs_space.key))
+    app.put(format!("/docs/projects/{}/permissions", vs_space.key))
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({

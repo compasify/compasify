@@ -5,12 +5,15 @@ use app::models::{
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use laravel::db::Json as DbJson;
+use laravel::db::{self, Json as DbJson};
 use laravel::http::StatusCode;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+#[path = "../../database/migrations/2026_12_27_000200_keep_docs_and_designs_in_projects.rs"]
+mod into_projects;
 
 const PIXEL: &[u8] = include_bytes!("../../crates/compasify-design/tests/pixel.png");
 
@@ -335,5 +338,200 @@ async fn only_admins_change_the_brand_kit(app: Application) -> laravel::Result<(
 
     let (_, icons) = studio.api_get("design/icons?q=coffee&style=solid&limit=3").await;
     assert_eq!(icons["icons"][0]["icon"], "solid/coffee");
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn a_design_needs_no_project_and_is_found_in_one_place_with_the_rest(app: Application) -> laravel::Result<()> {
+    let studio = Studio::open(app).await?;
+    let inside = studio.design(json!([])).await;
+    let made: Value = studio
+        .app
+        .post("/designs")
+        .acting_as(&studio.owner)
+        .header("accept", "application/json")
+        .json(json!({ "title": "Danh thiếp", "width": 90, "height": 54, "unit": "mm" }))
+        .await
+        .assert_status(201)
+        .json();
+    let outside = made["page_id"].as_u64().unwrap();
+    assert_eq!(made["url"], format!("/designs/{outside}"));
+
+    let ids = |answer: &Value| -> Vec<u64> {
+        answer["designs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|design| design["id"].as_u64().unwrap())
+            .collect()
+    };
+    let (_, all) = studio.api_get("designs").await;
+    assert_eq!(ids(&all), [outside, inside]);
+    assert_eq!(all["designs"][0]["project"], Value::Null);
+    assert_eq!(all["designs"][1]["project"]["key"], "STU");
+    let (_, general) = studio.api_get("designs?project=GENERAL").await;
+    assert_eq!(ids(&general), [outside]);
+    let (_, project) = studio.api_get("designs?project=STU").await;
+    assert_eq!(ids(&project), [inside]);
+
+    let page = studio.app.get("/designs").acting_as(&studio.owner).await;
+    page.assert_ok()
+        .assert_inertia()
+        .has_count("designs", 2)
+        .equals("project", Value::Null);
+    studio
+        .app
+        .get(format!("/projects/{}/designs", studio.project.id))
+        .acting_as(&studio.owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .has_count("designs", 1);
+    studio
+        .app
+        .get(format!("/docs/{outside}"))
+        .acting_as(&studio.owner)
+        .await
+        .assert_redirect_to(format!("/designs/{outside}"));
+
+    let stranger = User::factory().create().await?;
+    create_organization_with_defaults(&stranger, "Elsewhere", None).await?;
+    let token = token_for(&stranger, &["read:docs"]).await?;
+    let other: Value = studio.app.get("/api/v1/designs").token(&token).await.assert_ok().json();
+    assert!(ids(&other).is_empty());
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn a_design_is_shown_on_an_issue_until_it_is_taken_off(app: Application) -> laravel::Result<()> {
+    let studio = Studio::open(app).await?;
+    let writer = token_for(&studio.owner, &["read:issues", "write:issues"]).await?;
+    let made: Value = studio
+        .app
+        .post("/api/v1/issues")
+        .token(&writer)
+        .json(json!({ "project_id": studio.project.id, "summary": "Launch poster" }))
+        .await
+        .assert_status(201)
+        .json();
+    let issue_key = made["key"].as_str().expect("issue key").to_owned();
+    let issue = app::models::Issue::first_where(app::models::Issue::project_id.eq(studio.project.id))
+        .await?
+        .expect("issue");
+    let design = studio.design(json!([])).await;
+    let path = format!("/issues/{}/designs", issue.id);
+
+    let shown: Value = studio
+        .app
+        .post(&path)
+        .acting_as(&studio.owner)
+        .json(json!({ "design_id": design }))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(shown["designs"][0]["id"], design);
+
+    let (status, made) = studio
+        .api_post("design", json!({ "title": "Second", "issue_key": issue_key }))
+        .await;
+    assert_eq!(status, 201, "{made}");
+    let listed: Value = studio.app.get(&path).acting_as(&studio.owner).await.assert_ok().json();
+    assert_eq!(listed["designs"].as_array().unwrap().len(), 2);
+
+    let left: Value = studio
+        .app
+        .delete(format!("{path}/{design}"))
+        .acting_as(&studio.owner)
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(left["designs"].as_array().unwrap().len(), 1);
+    assert!(Page::find(design).await?.is_some());
+
+    let stranger = User::factory().create().await?;
+    create_organization_with_defaults(&stranger, "Elsewhere", None).await?;
+    let refused = studio.app.get(&path).acting_as(&stranger).await.status();
+    assert!(refused == 403 || refused == 404);
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn a_project_can_be_only_for_designs(app: Application) -> laravel::Result<()> {
+    let studio = Studio::open(app).await?;
+    studio
+        .app
+        .post("/projects")
+        .acting_as(&studio.owner)
+        .json(json!({ "key": "ART", "name": "Artwork", "blueprint_key": "designs" }))
+        .await
+        .assert_redirect();
+    let project = Project::first_where(Project::key.eq("ART")).await?.expect("project");
+    studio
+        .app
+        .get(format!("/projects/{}/board", project.id))
+        .acting_as(&studio.owner)
+        .await
+        .assert_redirect_to(format!("/projects/{}/designs", project.id));
+    let (status, made) = studio
+        .api_post("design", json!({ "title": "Logo", "project_key": "art" }))
+        .await;
+    assert_eq!(status, 201, "{made}");
+    assert_eq!(
+        made["url"],
+        format!("/projects/{}/designs/{}", project.id, made["page_id"])
+    );
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn a_former_knowledge_space_becomes_a_project_with_its_people(app: Application) -> laravel::Result<()> {
+    let studio = Studio::open(app).await?;
+    let organization_id = studio.project.organization_id;
+    let editor = User::factory().create().await?;
+    create!(OrganizationMember {
+        organization_id,
+        user_id: editor.id,
+        role: OrgRole::Member,
+    })
+    .await?;
+    let shared = app::models::PageSpace::first_where(
+        app::models::PageSpace::organization_id.eq(organization_id) & app::models::PageSpace::project_id.is_null(),
+    )
+    .await?;
+    assert!(shared.is_none_or(|space| space.key == "GENERAL"));
+
+    let (org, person, owner) = (organization_id as i64, editor.id as i64, studio.owner.id as i64);
+    db::query!("DROP TABLE issue_pages").update().await?;
+    let space: i64 = db::query!(
+        "INSERT INTO page_spaces (organization_id, key, name, kind, is_default, sidebar_links, settings, created_by_id, created_at, updated_at)
+         VALUES ({org}, 'hand-book', 'Handbook', 'team', FALSE, '[]'::jsonb, '{{}}'::jsonb, {owner}, NOW(), NOW()) RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    db::query!(
+        "INSERT INTO space_permissions (organization_id, space_id, subject_type, subject_id, permission, created_at, updated_at)
+         VALUES ({org}, {space}, 'user', {person}, 'view_space', NOW(), NOW()),
+                ({org}, {space}, 'user', {person}, 'create_edit_pages', NOW(), NOW())"
+    )
+    .insert()
+    .await?;
+
+    db::transaction(async |tx| into_projects::migrate(tx).await).await?;
+
+    let space = app::models::PageSpace::find_or_fail(space as u64).await?;
+    let project = Project::find_or_fail(space.project_id.expect("a project")).await?;
+    assert_eq!((project.key.as_str(), project.name.as_str()), ("HANDBOOK", "Handbook"));
+    assert_eq!(project.home_without_board(), Some("docs"));
+    let made = studio
+        .app
+        .post("/docs")
+        .acting_as(&editor)
+        .header("accept", "application/json")
+        .json(json!({ "space_key": "HANDBOOK", "title": "Welcome" }))
+        .await
+        .assert_status(201)
+        .json();
+    assert_eq!(made["url"], format!("/projects/{}/docs/{}", project.id, made["id"]));
     Ok(())
 }

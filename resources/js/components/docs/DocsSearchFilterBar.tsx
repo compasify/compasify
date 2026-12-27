@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
-import { docsRequest, isUntitled } from '@/lib/docsApi';
+import { docsProjectName, docsRequest, isUntitled } from '@/lib/docsApi';
 import type { CqlSearchHit, PageLabelDto, PageSearchResponse, PageSpaceDto } from '@/types/docs';
 import { DocPageIcon } from '@/components/icons/DocsIcons';
 
@@ -70,7 +70,7 @@ export function DocsSearchFilterBar({
             if (cql.trim()) params.set('cql', cql.trim());
         } else {
             if (q.trim()) params.set('q', q.trim());
-            if (spaceKey !== ANY) params.set('space', spaceKey);
+            if (spaceKey !== ANY) params.set('project', spaceKey);
             if (labelName !== ANY) params.set('label', labelName);
             if (authorFilter === 'me') params.set('author', '@me');
             if (updatedFilter !== ANY) params.set('updated_after', updatedFilter);
@@ -303,7 +303,7 @@ export function DocsSearchFilterBar({
                                                 <SelectItem value={ANY}>{t('docs.searchFilter.spaceAll')}</SelectItem>
                                                 {spaces.map((s) => (
                                                     <SelectItem key={s.id} value={s.key}>
-                                                        {s.key} · {s.name}
+                                                        {docsProjectName(s, t)}
                                                     </SelectItem>
                                                 ))}
                                             </SelectContent>

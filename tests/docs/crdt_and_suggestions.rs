@@ -61,14 +61,14 @@ async fn fixture(app: &Application) -> laravel::Result<Fixture> {
     }
 
     // Create space COLLAB with explicit grants: editor=edit, commenter=comment_only, viewer=view_only
-    app.post("/docs/spaces")
-        .acting_as(&owner)
-        .header("accept", "application/json")
-        .json(json!({ "key": "COLLAB", "name": "Collab Space", "kind": "workspace" }))
-        .await
-        .assert_status(201);
+    crate::docs_project(
+        app,
+        &owner,
+        json!({ "key": "COLLAB", "name": "Collab Space", "kind": "workspace" }),
+    )
+    .await;
 
-    app.put("/docs/spaces/COLLAB/permissions")
+    app.put("/docs/projects/COLLAB/permissions")
         .acting_as(&owner)
         .header("accept", "application/json")
         .json(json!({
@@ -422,7 +422,7 @@ async fn crdt_server_write_authz_lock_archive_demotion_and_untrusted_delta_sanit
         .assert_ok();
 
     // 4. require_change_requests = true -> 409 without mutating DB
-    app.patch("/docs/spaces/COLLAB")
+    app.patch("/docs/projects/COLLAB")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({ "settings": { "require_change_requests": true } }))
@@ -443,7 +443,7 @@ async fn crdt_server_write_authz_lock_archive_demotion_and_untrusted_delta_sanit
             .contains("[mutated]")
     );
 
-    app.patch("/docs/spaces/COLLAB")
+    app.patch("/docs/projects/COLLAB")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({ "settings": { "require_change_requests": false } }))
@@ -519,7 +519,7 @@ async fn crdt_server_write_authz_lock_archive_demotion_and_untrusted_delta_sanit
     assert!(!crdt_dump.contains("\"script\""));
 
     // 7. Demote editor to Viewer only -> subsequent CRDT delta rejected with 403
-    app.put("/docs/spaces/COLLAB/permissions")
+    app.put("/docs/projects/COLLAB/permissions")
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .json(json!({
@@ -1354,7 +1354,7 @@ async fn an_empty_page_can_be_filled_from_a_template_by_editors_only(app: Applic
 
 async fn continue_writing(app: &Application, user: &User) -> Value {
     let payload: Value = app
-        .get("/docs?space=COLLAB")
+        .get("/docs?project=COLLAB")
         .acting_as(user)
         .header("accept", "application/json")
         .await

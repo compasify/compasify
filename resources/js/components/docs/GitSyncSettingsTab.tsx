@@ -120,7 +120,7 @@ function formatRunTimestamp(iso: string | null | undefined, locale: string): str
 export function GitSyncSettingsTab({ space, canManage = true }: GitSyncSettingsTabProps) {
     const { t, locale } = useTranslation();
 
-    const spaceIdent = useMemo(() => encodeURIComponent(space.key?.trim() || String(space.id)), [space.key, space.id]);
+    const spaceIdent = useMemo(() => encodeURIComponent(space.key), [space.key]);
 
     const [loading, setLoading] = useState(true);
     const [config, setConfig] = useState<SpaceGitSyncConfigDto | null>(null);
@@ -180,7 +180,7 @@ export function GitSyncSettingsTab({ space, canManage = true }: GitSyncSettingsT
         const res = await docsRequest<{
             config: SpaceGitSyncConfigDto | null;
             runs: SpaceGitSyncRunDto[];
-        }>('GET', `/docs/spaces/${spaceIdent}/git-sync`);
+        }>('GET', `/docs/projects/${spaceIdent}/git-sync`);
         setLoading(false);
 
         if (res.ok && res.data) {
@@ -226,20 +226,24 @@ export function GitSyncSettingsTab({ space, canManage = true }: GitSyncSettingsT
             .filter(Boolean);
 
         setSaving(true);
-        const res = await docsRequest<{ config: SpaceGitSyncConfigDto }>('PUT', `/docs/spaces/${spaceIdent}/git-sync`, {
-            provider,
-            repo_url: repoUrl.trim(),
-            branch: branch.trim() || 'main',
-            docs_root: docsRoot.trim() || 'docs',
-            is_enabled: isEnabled,
-            auto_push: autoPush,
-            auto_pull: autoPull,
-            access_token: accessToken.trim() || undefined,
-            clear_access_token: clearAccessToken || undefined,
-            webhook_secret: webhookSecret.trim() || undefined,
-            clear_webhook_secret: clearWebhookSecret || undefined,
-            ssrf_allowlist: allowlist,
-        });
+        const res = await docsRequest<{ config: SpaceGitSyncConfigDto }>(
+            'PUT',
+            `/docs/projects/${spaceIdent}/git-sync`,
+            {
+                provider,
+                repo_url: repoUrl.trim(),
+                branch: branch.trim() || 'main',
+                docs_root: docsRoot.trim() || 'docs',
+                is_enabled: isEnabled,
+                auto_push: autoPush,
+                auto_pull: autoPull,
+                access_token: accessToken.trim() || undefined,
+                clear_access_token: clearAccessToken || undefined,
+                webhook_secret: webhookSecret.trim() || undefined,
+                clear_webhook_secret: clearWebhookSecret || undefined,
+                ssrf_allowlist: allowlist,
+            },
+        );
         setSaving(false);
 
         if (res.ok && res.data?.config) {
@@ -256,7 +260,7 @@ export function GitSyncSettingsTab({ space, canManage = true }: GitSyncSettingsT
         setSyncing(direction);
         const res = await docsRequest<{ config: SpaceGitSyncConfigDto; run: SpaceGitSyncRunDto }>(
             'POST',
-            `/docs/spaces/${spaceIdent}/git-sync/${direction}`,
+            `/docs/projects/${spaceIdent}/git-sync/${direction}`,
         );
         setSyncing(null);
 
@@ -279,7 +283,7 @@ export function GitSyncSettingsTab({ space, canManage = true }: GitSyncSettingsT
 
     const handleDelete = async () => {
         setDeleting(true);
-        const res = await docsRequest<{ deleted: boolean }>('DELETE', `/docs/spaces/${spaceIdent}/git-sync`);
+        const res = await docsRequest<{ deleted: boolean }>('DELETE', `/docs/projects/${spaceIdent}/git-sync`);
         setDeleting(false);
         setConfirmDeleteOpen(false);
         if (res.ok) {

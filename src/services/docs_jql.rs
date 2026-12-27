@@ -337,11 +337,7 @@ pub async fn build_page_preview(user: &User, page: &Page) -> laravel::Result<Val
         .is_some_and(|m| m.role.is_guest());
 
     let project_id = if is_guest { None } else { page.project_id().await? };
-    let url = if is_guest {
-        format!("/docs/{}", page.id)
-    } else {
-        page.url_for(project_id)
-    };
+    let url = page.url_for(project_id);
 
     let space_json = page.resolve_space().await?.map(|space| {
         json!({

@@ -7,7 +7,7 @@ import { Combobox } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { useTranslation } from '@/i18n';
-import { docsIndexUrl, docsRequest, docsSpaceUrl, isUntitled } from '@/lib/docsApi';
+import { docsIndexUrl, docsProjectName, docsRequest, docsSpaceUrl, isUntitled } from '@/lib/docsApi';
 import type { SharedPageProps } from '@/types/auth';
 import type { DocsIndexPayload, PageDto, PageSpaceDto, PageTreeItem } from '@/types/docs';
 import { PageTypeIcon } from './PageTypeIcon';
@@ -125,11 +125,11 @@ export function MovePageModal({
         spaces.length > 0
             ? spaces.map((s) => ({
                   value: `space:${s.id}`,
-                  label: `${s.icon_emoji ?? '📚'} ${s.name} (${s.key})`,
+                  label: `${s.icon_emoji ?? '📚'} ${docsProjectName(s, t)}${s.project_id ? ` (${s.key})` : ''}`,
                   keywords: s.key,
               }))
             : [
-                  { value: WORKSPACE, label: t('docs.workspaceDocs') },
+                  { value: WORKSPACE, label: t('docs.general') },
                   ...navProjects.map((p) => ({
                       value: String(p.id),
                       label: `${p.name} (${p.key})`,

@@ -66,7 +66,7 @@ pub enum CqlField {
 impl CqlField {
     fn parse(raw: &str, pos: usize) -> Result<Self, CqlError> {
         match raw.to_ascii_lowercase().as_str() {
-            "space" => Ok(Self::Space),
+            "project" | "space" => Ok(Self::Space),
             "label" => Ok(Self::Label),
             "creator" => Ok(Self::Creator),
             "author" => Ok(Self::Author),
@@ -90,7 +90,7 @@ impl CqlField {
 
     fn as_str(&self) -> &'static str {
         match self {
-            Self::Space => "space",
+            Self::Space => "project",
             Self::Label => "label",
             Self::Creator => "creator",
             Self::Author => "author",

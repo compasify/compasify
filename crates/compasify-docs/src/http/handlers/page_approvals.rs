@@ -377,7 +377,7 @@ async fn store_with_optional_request(
     let due_at = form.due_at;
     let intent = form.publish.map(PublishInput::into_intent).transpose()?;
     if intent.is_some() && !docs_publishing::requires_approval(page).await? {
-        invalid!(publish => "This space does not require approval before publishing.");
+        invalid!(publish => "This project does not require approval before publishing.");
     }
     let submission = Submission {
         subject: docs_approvals::subject(page.id),

@@ -410,6 +410,21 @@ impl ProjectTemplateBlueprint {
     }
 }
 
+/// Tabs that every project shows unless they are hidden.
+const DEFAULT_TABS: [&str; 5] = ["summary", "docs", "designs", "memory", "deployments"];
+
+impl ProjectTemplateBlueprint {
+    /// Tab settings for a new project. One made for docs or designs starts with only its own tabs.
+    pub fn view_config(&self) -> Value {
+        let listed = |view: &str| self.enabled_views.iter().any(|enabled| enabled == view);
+        if listed("board") || !(listed("docs") || listed("designs")) {
+            return json!({});
+        }
+        let hidden: Vec<&str> = DEFAULT_TABS.into_iter().filter(|view| !listed(view)).collect();
+        json!({ "hidden_views": hidden, "tab_order": self.enabled_views })
+    }
+}
+
 pub fn all_builtin_blueprints() -> Vec<ProjectTemplateBlueprint> {
     vec![
         software_scrum(),
@@ -421,6 +436,8 @@ pub fn all_builtin_blueprints() -> Vec<ProjectTemplateBlueprint> {
         work_process_control(),
         product_discovery(),
         design_ux(),
+        designs(),
+        documents(),
         it_service_desk(),
         marketing_campaign(),
         recruitment_onboarding(),

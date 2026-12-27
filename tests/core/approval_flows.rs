@@ -109,15 +109,24 @@ pub(crate) async fn fixture(app: &Application) -> laravel::Result<Fixture> {
     grant(&scheme, &reviewer, &[BrowseProjects]).await?;
     grant(&scheme, &second, &[BrowseProjects]).await?;
 
-    app.post("/docs/spaces")
+    app.post("/projects")
+        .acting_as(&owner)
+        .json(json!({ "key": "FLOW", "name": "Flow handbook", "blueprint_key": "documents" }))
+        .await
+        .assert_redirect();
+    let grants: Vec<_> = ["view_space", "create_edit_pages", "export_pages", "comment_pages"]
+        .into_iter()
+        .map(|permission| serde_json::json!({ "subject_type": "org_members", "subject_id": 0, "permission": permission }))
+        .collect();
+    app.put("/docs/projects/FLOW/permissions")
         .acting_as(&owner)
         .header("accept", "application/json")
-        .json(json!({ "key": "FLOW", "name": "Flow space", "kind": "workspace" }))
+        .json(json!({ "grants": grants }))
         .await
-        .assert_status(201);
+        .assert_ok();
     let space = PageSpace::first_where(PageSpace::organization_id.eq(org.id) & PageSpace::key.eq("FLOW"))
         .await?
-        .expect("space");
+        .expect("docs settings");
     let page = new_page(app, &author).await;
 
     Ok(Fixture {
@@ -218,7 +227,7 @@ async fn gate_status(gate: &ProjectLifecycleStage) -> laravel::Result<String> {
     Ok(ProjectLifecycleStage::find_or_fail(gate.id).await?.gate_status)
 }
 
-pub(crate) const SPACE_FLOW: &str = "/docs/spaces/FLOW/approval-flow";
+pub(crate) const SPACE_FLOW: &str = "/docs/projects/FLOW/approval-flow";
 
 fn project_flow(f: &Fixture) -> String {
     format!("/projects/{}/approval-flow", f.project.id)

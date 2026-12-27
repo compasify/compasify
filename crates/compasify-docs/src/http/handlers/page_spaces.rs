@@ -1,6 +1,4 @@
-use std::collections::{HashMap, HashSet};
-
-use laravel::http::{Created, Response};
+use laravel::http::Response;
 use laravel::inertia;
 use laravel::prelude::*;
 use laravel::validation::{Sometimes, ValidRequest};
@@ -8,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::http::handlers::pages::{build_space_index_payload, render_index, wants_json};
 use crate::models::{Group, OrganizationMember, PagePolicy, PageSpacePolicy, Project, ProjectRole, User};
-use crate::services::docs_spaces::{self, CreateSpaceParams, SpacePermissionGrantInput, UpdateSpaceParams};
+use crate::services::docs_spaces::{self, SpacePermissionGrantInput, UpdateSpaceParams};
 use crate::services::{docs, docs_publishing};
 use compasify_core::services::org_context::ensure_user_has_organization;
 
@@ -31,28 +29,7 @@ pub struct SpaceBlogQuery {
 
 #[laravel::input]
 #[validate(authenticated)]
-pub struct StoreSpaceInput {
-    #[validate(required, max_length(32))]
-    pub key: String,
-    #[validate(required, max_length(160))]
-    pub name: String,
-    pub description: Option<String>,
-    #[validate(max_length(16))]
-    pub kind: Option<String>,
-    #[validate(max_length(64))]
-    pub icon_emoji: Option<String>,
-    #[validate(max_length(32))]
-    pub cover_color: Option<String>,
-    pub sidebar_links: Option<Value>,
-    pub settings: Option<Value>,
-    pub create_home_page: Option<bool>,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
 pub struct UpdateSpaceInput {
-    #[validate(max_length(160))]
-    pub name: Sometimes<String>,
     pub description: Sometimes<Option<String>>,
     #[validate(max_length(64))]
     pub icon_emoji: Sometimes<Option<String>>,
@@ -89,63 +66,7 @@ pub async fn index(
     }
 
     let spaces = docs_spaces::list_visible_spaces(&user, org.id, query.archived).await?;
-    let project_ids: Vec<u64> = spaces
-        .iter()
-        .filter_map(|s| s.project_id)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    let projects: HashMap<u64, Project> = if project_ids.is_empty() {
-        HashMap::new()
-    } else {
-        Project::find_many(project_ids)
-            .await?
-            .into_iter()
-            .map(|p| (p.id, p))
-            .collect()
-    };
-
-    let dtos: Vec<Value> = spaces
-        .iter()
-        .map(|s| {
-            let proj = s.project_id.and_then(|pid| projects.get(&pid));
-            docs_spaces::space_dto(s, proj)
-        })
-        .collect();
-
-    Ok(Json(json!({ "spaces": dtos })))
-}
-
-pub async fn store(
-    Authenticated(mut user): Authenticated<User>,
-    input: ValidRequest<StoreSpaceInput>,
-) -> laravel::Result<Response> {
-    let org = ensure_user_has_organization(&mut user).await?;
-    let (form, request) = input.into_parts();
-
-    let space = docs_spaces::create_space(
-        &user,
-        &org,
-        CreateSpaceParams {
-            key: form.key,
-            name: form.name,
-            description: form.description,
-            kind: form.kind,
-            icon_emoji: form.icon_emoji,
-            cover_color: form.cover_color,
-            sidebar_links: form.sidebar_links,
-            settings: form.settings,
-            create_home_page: form.create_home_page,
-        },
-        Some(&request),
-    )
-    .await?;
-
-    let dto = docs_spaces::space_dto(&space, None);
-    if wants_json(&request) {
-        return Ok(Created(json!({ "space": dto })).into_response());
-    }
-    Ok(Redirect::to(format!("/docs/spaces/{}", space.key)).into_response())
+    Ok(Json(json!({ "projects": docs_spaces::space_dtos(&spaces).await? })))
 }
 
 pub async fn show(
@@ -210,7 +131,6 @@ pub async fn update(
         &user,
         &mut space,
         UpdateSpaceParams {
-            name: sometimes_opt(form.name),
             description: sometimes_opt(form.description),
             icon_emoji: sometimes_opt(form.icon_emoji),
             cover_color: sometimes_opt(form.cover_color),
@@ -231,27 +151,11 @@ pub async fn update(
     if wants_json(&request) {
         return Ok(Json(json!({ "space": dto })).into_response());
     }
-    inertia::flash("toast", "Space settings updated.")?;
+    inertia::flash("toast", "Docs settings updated.")?;
     Ok(Redirect::back().into_response())
 }
 
-pub async fn destroy(
-    Authenticated(mut user): Authenticated<User>,
-    Params(space_param): Params<String>,
-    request: Request,
-) -> laravel::Result<Response> {
-    let org = ensure_user_has_organization(&mut user).await?;
-    let mut space = docs_spaces::resolve_space(org.id, &space_param).await?.or_abort(404)?;
-    docs_spaces::archive_space(&user, &mut space, Some(&request)).await?;
-
-    if wants_json(&request) {
-        return Ok(Json(json!({ "archived": true, "id": space.id })).into_response());
-    }
-    inertia::flash("toast", "Space archived.")?;
-    Ok(Redirect::to("/docs").into_response())
-}
-
-/// What requiring approval before publishing would change in the space, to be read before turning
+/// What requiring approval before publishing would change, to be read before turning
 /// it on.
 pub async fn publishing_impact(
     Authenticated(mut user): Authenticated<User>,
@@ -330,6 +234,6 @@ pub async fn permissions_update(
     if wants_json(&request) {
         return Ok(Json(json!({ "permissions": permissions })).into_response());
     }
-    inertia::flash("toast", "Space permissions updated.")?;
+    inertia::flash("toast", "Docs permissions updated.")?;
     Ok(Redirect::back().into_response())
 }

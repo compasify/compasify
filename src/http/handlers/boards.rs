@@ -197,11 +197,16 @@ pub async fn show(
     Authenticated(user): Authenticated<User>,
     project: Project,
     Query(query): Query<BoardShowQuery>,
-) -> laravel::Result<Page> {
+) -> laravel::Result<Response> {
     user.authorize(ProjectPolicy::browse, &project).await?;
+    if let Some(home) = project.home_without_board() {
+        return Ok(Redirect::to(format!("/projects/{}/{home}", project.id)).into_response());
+    }
     ensure_organization_metadata_defaults(project.organization_id).await?;
     let board = ensure_project_default_board(&project).await?;
-    Box::pin(render_project_board(user, project, board, query)).await
+    Ok(Box::pin(render_project_board(user, project, board, query))
+        .await?
+        .into_response())
 }
 
 pub async fn show_for_board(

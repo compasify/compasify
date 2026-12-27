@@ -21,7 +21,6 @@ import {
     ChevronDown,
     ChevronRight,
     CopyPlus,
-    Brush,
     Database,
     ExternalLink,
     EyeOff,
@@ -77,7 +76,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/u
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
-import { docsAnalyticsUrl, docsIndexUrl, docsRequest, docsSpaceUrl, isGuestUser, isUntitled } from '@/lib/docsApi';
+import {
+    docsAnalyticsUrl,
+    docsIndexUrl,
+    docsProjectName,
+    docsRequest,
+    docsSpaceUrl,
+    isGuestUser,
+    isUntitled,
+} from '@/lib/docsApi';
 import type { BlogTreePost } from '@/lib/blogTree';
 import type { SharedPageProps } from '@/types/auth';
 import { BlogTree } from './BlogTree';
@@ -330,12 +337,6 @@ function TreeRow({
                                         <DataTableMenuLabel type="spreadsheet" />
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
-                                        onSelect={() => onCreateChild(node.id, { contentType: 'design' })}
-                                    >
-                                        <Brush className="h-3.5 w-3.5" />
-                                        {t('docs.createTypes.design')}
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem
                                         onSelect={() => onCreateChild(node.id, { contentType: 'presentation' })}
                                     >
                                         <Presentation className="h-3.5 w-3.5" />
@@ -457,7 +458,6 @@ export function PageTreeSidebar({
     canAdminSpace = false,
     onCreatePage,
     onOpenSpaceSettings,
-    onCreateSpace,
     onHide,
 }: {
     space: DocsSpace;
@@ -469,12 +469,12 @@ export function PageTreeSidebar({
     canAdminSpace?: boolean;
     onCreatePage: (parentId: number | null, options?: SidebarCreateOptions) => void;
     onOpenSpaceSettings?: () => void;
-    onCreateSpace?: () => void;
     onHide: () => void;
 }) {
     const { t } = useTranslation();
     const { props: pageProps } = usePage<SharedPageProps>();
     const isGuest = isGuestUser(pageProps.auth);
+    const canCreateProject = pageProps.canCreateProject;
     const navProjects = isGuest ? [] : (pageProps.navProjects ?? []);
     const indexUrl = docsSpaceUrl(space);
     const [query, setQuery] = useState('');
@@ -887,14 +887,9 @@ export function PageTreeSidebar({
                         ) : (
                             <Home className="h-4 w-4 shrink-0 text-[var(--accent-fg)]" />
                         )}
-                        <span className="truncate">
-                            {space.name ??
-                                (space.scope === 'project' && space.project
-                                    ? t('docs.projectDocsOf', { name: space.project.name })
-                                    : t('docs.workspaceDocs'))}
-                        </span>
+                        <span className="truncate">{docsProjectName(space, t)}</span>
                     </Link>
-                    {(spaces.length > 0 || onCreateSpace || (canAdminSpace && onOpenSpaceSettings)) && (
+                    {(spaces.length > 0 || (canAdminSpace && onOpenSpaceSettings)) && (
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                                 <Button
@@ -902,7 +897,7 @@ export function PageTreeSidebar({
                                     variant="ghost"
                                     size="icon"
                                     className="h-7 w-7 shrink-0"
-                                    aria-label={t('docs.spaces.switcherLabel')}
+                                    aria-label={t('docs.projects.switcherLabel')}
                                     data-testid="space-switcher-trigger"
                                 >
                                     <ChevronDown className="h-3.5 w-3.5" />
@@ -916,11 +911,15 @@ export function PageTreeSidebar({
                                         data-testid={`space-switch-item-${s.key}`}
                                     >
                                         <span className="w-4 text-center">{s.icon_emoji ?? '📚'}</span>
-                                        <span className="min-w-0 flex-1 truncate">{s.name}</span>
-                                        <span className="font-mono text-[10px] text-[var(--text-muted)]">{s.key}</span>
+                                        <span className="min-w-0 flex-1 truncate">{docsProjectName(s, t)}</span>
+                                        {s.project_id && (
+                                            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                                                {s.key}
+                                            </span>
+                                        )}
                                     </DropdownMenuItem>
                                 ))}
-                                {!isGuest && (onCreateSpace || (canAdminSpace && onOpenSpaceSettings)) && (
+                                {!isGuest && (canCreateProject || (canAdminSpace && onOpenSpaceSettings)) && (
                                     <>
                                         {spaces.length > 0 && <DropdownMenuSeparator />}
                                         {canAdminSpace && onOpenSpaceSettings && (
@@ -929,16 +928,16 @@ export function PageTreeSidebar({
                                                 data-testid="sidebar-space-settings"
                                             >
                                                 <Settings className="h-3.5 w-3.5" />
-                                                {t('docs.spaces.manageSpace')}
+                                                {t('docs.projects.manageSpace')}
                                             </DropdownMenuItem>
                                         )}
-                                        {onCreateSpace && (
+                                        {canCreateProject && (
                                             <DropdownMenuItem
-                                                onSelect={onCreateSpace}
-                                                data-testid="sidebar-create-space"
+                                                onSelect={() => router.visit('/projects/create?blueprint=documents')}
+                                                data-testid="sidebar-create-project"
                                             >
                                                 <Plus className="h-3.5 w-3.5" />
-                                                {t('docs.spaces.createSpace')}
+                                                {t('projects.createProject')}
                                             </DropdownMenuItem>
                                         )}
                                     </>
@@ -1099,10 +1098,6 @@ export function PageTreeSidebar({
                                     >
                                         <Database className="h-3.5 w-3.5" />
                                         <DataTableMenuLabel />
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem onSelect={() => onCreatePage(null, { contentType: 'design' })}>
-                                        <Brush className="h-3.5 w-3.5" />
-                                        {t('docs.createTypes.design')}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                         onSelect={() => onCreatePage(null, { contentType: 'presentation' })}
@@ -1330,7 +1325,7 @@ export function PageTreeSidebar({
                                 data-testid="sidebar-labels-link"
                             >
                                 <Tag className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                                <span className="truncate">{t('docs.spaces.labelsDirectory')}</span>
+                                <span className="truncate">{t('docs.projects.labelsDirectory')}</span>
                             </Link>
                             <Link
                                 href={docsAnalyticsUrl(space)}
@@ -1338,7 +1333,7 @@ export function PageTreeSidebar({
                                 data-testid="sidebar-analytics-link"
                             >
                                 <BarChart2 className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                                <span className="truncate">{t('docs.spaces.analyticsLink')}</span>
+                                <span className="truncate">{t('docs.projects.analyticsLink')}</span>
                             </Link>
                         </>
                     )}
@@ -1357,7 +1352,7 @@ export function PageTreeSidebar({
                         ))}
                     {space.scope === 'workspace' && !isGuest && (
                         <Link
-                            href={space.key ? `/docs/trash?space=${encodeURIComponent(space.key)}` : '/docs/trash'}
+                            href={space.key ? `/docs/trash?project=${encodeURIComponent(space.key)}` : '/docs/trash'}
                             data-testid="page-tree-trash-link"
                             className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                         >
@@ -1431,11 +1426,11 @@ export function PageTreeSidebar({
                                     spaces.length > 0
                                         ? spaces.map((s) => ({
                                               value: `space:${s.id}`,
-                                              label: `${s.icon_emoji ?? '📚'} ${s.name} (${s.key})`,
+                                              label: `${s.icon_emoji ?? '📚'} ${docsProjectName(s, t)}${s.project_id ? ` (${s.key})` : ''}`,
                                               keywords: s.key,
                                           }))
                                         : [
-                                              { value: WORKSPACE, label: t('docs.workspaceDocs') },
+                                              { value: WORKSPACE, label: t('docs.general') },
                                               ...navProjects.map((p) => ({
                                                   value: String(p.id),
                                                   label: `${p.name} (${p.key})`,

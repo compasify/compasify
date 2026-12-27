@@ -54,7 +54,7 @@ export function DatabaseColumnSourceFields({
     type,
     source,
     onChange,
-    spaceId,
+    projectKey,
     databaseId,
     columns,
     relations,
@@ -62,7 +62,7 @@ export function DatabaseColumnSourceFields({
     type: DatabaseColumnType;
     source: ColumnSource;
     onChange: (source: ColumnSource) => void;
-    spaceId: number;
+    projectKey: string;
     databaseId: number;
     columns: DatabaseColumnDef[];
     relations: Record<string, DatabaseRelation>;
@@ -74,9 +74,9 @@ export function DatabaseColumnSourceFields({
         if (type !== 'relation') return;
         void docsRequest<{ databases: { id: number; title: string }[] }>(
             'GET',
-            `/docs/spaces/${spaceId}/databases`,
+            `/docs/projects/${encodeURIComponent(projectKey)}/databases`,
         ).then((res) => setDatabases(res.data?.databases ?? []));
-    }, [type, spaceId]);
+    }, [type, projectKey]);
 
     if (type === 'relation') {
         return (

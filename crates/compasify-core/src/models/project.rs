@@ -124,6 +124,20 @@ impl Project {
         self.archived_at.is_some()
     }
 
+    /// The tab a project made only for docs or designs opens on. Others open on their board.
+    pub fn home_without_board(&self) -> Option<&str> {
+        let views: Vec<&str> = self
+            .enabled_views
+            .as_array()?
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        if views.iter().any(|view| ["board", "backlog", "issues"].contains(view)) {
+            return None;
+        }
+        views.into_iter().find(|view| ["docs", "designs"].contains(view))
+    }
+
     pub fn avatar_url(&self) -> Option<String> {
         self.avatar_path.as_ref().map(|path| {
             let version = path.rsplit('/').next().unwrap_or(path.as_str());

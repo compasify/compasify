@@ -845,40 +845,42 @@ async fn resolve_target_space(
         if let Some(req_sid) = space_id
             && req_sid != space.id
         {
-            invalid!(space_id => "Selected space does not match this project.");
+            invalid!(space_id => "The selected project does not match.");
         }
         if let Some(req_key) = space_key.map(str::trim).filter(|k| !k.is_empty())
             && !req_key.eq_ignore_ascii_case(&space.key)
             && req_key != space.id.to_string()
         {
-            invalid!(space_key => "Selected space does not match this project.");
+            invalid!(space_key => "The selected project does not match.");
         }
         return Ok(space);
     }
 
     if let Some(req_sid) = space_id {
-        let token = req_sid.to_string();
-        let Some(space) = docs_spaces::resolve_space(organization_id, &token).await? else {
-            invalid!(space_id => "The selected space does not exist.");
+        let Some(space) = PageSpace::find(req_sid)
+            .await?
+            .filter(|space| space.organization_id == organization_id)
+        else {
+            invalid!(space_id => "The selected project does not exist.");
         };
         if space.kind == PageSpaceKind::Project || space.project_id.is_some() {
-            invalid!(space_id => "Project spaces must be imported through the project docs route.");
+            invalid!(space_id => "Import into a project from the Docs of that project.");
         }
         if space.is_archived() {
-            invalid!(space_id => "Archived spaces cannot accept imported pages.");
+            invalid!(space_id => "An archived project cannot take imported pages.");
         }
         return Ok(space);
     }
 
     if let Some(req_key) = space_key.map(str::trim).filter(|k| !k.is_empty()) {
         let Some(space) = docs_spaces::resolve_space(organization_id, req_key).await? else {
-            invalid!(space_key => "The selected space does not exist.");
+            invalid!(space_key => "The selected project does not exist.");
         };
         if space.kind == PageSpaceKind::Project || space.project_id.is_some() {
-            invalid!(space_key => "Project spaces must be imported through the project docs route.");
+            invalid!(space_key => "Import into a project from the Docs of that project.");
         }
         if space.is_archived() {
-            invalid!(space_key => "Archived spaces cannot accept imported pages.");
+            invalid!(space_key => "An archived project cannot take imported pages.");
         }
         return Ok(space);
     }
@@ -889,7 +891,7 @@ async fn resolve_target_space(
         && !parent.is_deleted()
         && parent.scope == PageScope::Workspace
         && let Some(parent_sid) = parent.space_id
-        && let Some(space) = docs_spaces::resolve_space(organization_id, &parent_sid.to_string()).await?
+        && let Some(space) = PageSpace::find(parent_sid).await?
         && !space.is_archived()
         && space.kind != PageSpaceKind::Project
         && space.project_id.is_none()
@@ -940,7 +942,7 @@ async fn authorize_target_space(
         let matches_space = parent.space_id == Some(space.id)
             || (parent.space_id.is_none() && (space.is_default || space.project_id.is_some()));
         if !matches_space {
-            invalid!(parent_id => "The parent page must live in the selected space.");
+            invalid!(parent_id => "The parent page must live in the selected project.");
         }
     }
     Ok(())
@@ -1164,7 +1166,7 @@ async fn preflight_authorize_plan(actor: &User, plan: &[PlannedPage]) -> laravel
                 return Err(laravel::abort_with(
                     409,
                     format!(
-                        "Cannot overwrite page '{}' directly because its space requires Change Requests.",
+                        "Cannot overwrite page '{}' directly because its project requires Change Requests.",
                         existing_page.title
                     ),
                 ));

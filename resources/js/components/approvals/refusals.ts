@@ -6,7 +6,7 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 /** What the server says when it refuses an approval action, by the translation that says the same. */
 export const REFUSALS: Record<string, Refusal> = {
     'Someone other than the sender must approve this step.': 'notTheSender',
-    'In this space, the person who sends a page for approval cannot review it.': 'notTheSenderInSpace',
+    'Here, the person who sends a page for approval cannot review it.': 'notTheSenderInSpace',
     'Select at least one reviewer.': 'chooseReviewer',
     'Select at most 25 reviewers.': 'tooManyReviewers',
     'All reviewers must have permission to view this item.': 'cannotView',
@@ -28,9 +28,9 @@ export const REFUSALS: Record<string, Refusal> = {
     'This account cannot decide approvals.': 'accountCannotDecide',
     'This person already reviews this step.': 'alreadyReviews',
     'The person who sent the request cannot take over a review of it.': 'senderCannotTakeOver',
-    'This space requires approval before publishing. Send the page for approval first.': 'approvalFirst',
+    'This project requires approval before publishing. Send the page for approval first.': 'approvalFirst',
     'Publish this blog post before sharing it.': 'publishPostFirst',
-    'This space does not require approval before publishing.': 'approvalNotNeeded',
+    'This project does not require approval before publishing.': 'approvalNotNeeded',
     'Choose active members of this organization; guests and agents cannot approve.': 'activeMembers',
     'Choose groups of this organization.': 'organizationGroups',
     'A step has at most 25 reviewers. Choose fewer people.': 'fewerPeople',

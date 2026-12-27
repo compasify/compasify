@@ -21,6 +21,7 @@ import {
     Archive,
     ArchiveRestore,
     ArrowRightLeft,
+    Brush,
     Check,
     ChevronDown,
     ChevronRight,
@@ -147,6 +148,10 @@ import {
 } from './StatusWorkflowModals';
 import { WatchersVotersBar } from './WatchersVotersBar';
 import { WorklogModal } from './WorklogModal';
+import { IssueDesigns } from './IssueDesigns';
+import type { DesignSummary } from '@/types/design';
+
+const NO_DESIGNS: DesignSummary[] = [];
 
 function FieldHint({ text }: { text: string }) {
     return (
@@ -295,6 +300,7 @@ export interface IssueDetailData {
     metadata: IssueMetadata;
     availableTransitions?: AvailableTransitionDto[];
     linkedDocs?: LinkedDocDto[];
+    designs?: DesignSummary[];
     checklistItems?: ChecklistItemDto[];
     aiEnabled?: boolean;
     maxUploadBytes?: number;
@@ -340,6 +346,7 @@ export function IssueDetailView({
     metadata,
     availableTransitions = [],
     linkedDocs = [],
+    designs: givenDesigns = NO_DESIGNS,
     checklistItems,
     aiEnabled = false,
     maxUploadBytes,
@@ -385,6 +392,9 @@ export function IssueDetailView({
     const [timeTrackingExpanded, setTimeTrackingExpanded] = useState(true);
     const [focusFieldRequest, setFocusFieldRequest] = useState<{ key: string; nonce: number } | null>(null);
     const [checklistAddNonce, setChecklistAddNonce] = useState(0);
+    const [designAddRequest, setDesignAddRequest] = useState(0);
+    const [designs, setDesigns] = useState(givenDesigns);
+    useEffect(() => setDesigns(givenDesigns), [givenDesigns]);
     const [commentFocusNonce, setCommentFocusNonce] = useState(0);
     const [revealedSections, setRevealedSections] = useState(() => ({
         checklist: false,
@@ -1789,6 +1799,18 @@ export function IssueDetailView({
                                                     {t('issues.addWebLink')}
                                                 </DropdownMenuItem>
                                             )}
+                                            {permissions.canLink && (
+                                                <DropdownMenuItem
+                                                    data-testid="quick-add-design"
+                                                    onSelect={() => {
+                                                        skipQuickAddFocusRef.current = true;
+                                                        setDesignAddRequest((n) => n + 1);
+                                                    }}
+                                                >
+                                                    <Brush className="size-3.5 text-[var(--text-muted)]" />
+                                                    {t('design.library.add')}
+                                                </DropdownMenuItem>
+                                            )}
                                             {(permissions.canEdit || permissions.canLink) &&
                                                 (canAddSubtask || permissions.canLink) && <DropdownMenuSeparator />}
                                             {canAddSubtask && (
@@ -2329,6 +2351,20 @@ export function IssueDetailView({
                                 onUpdated={notifyInertiaMutated}
                             />
                         </div>
+
+                        {(designs.length > 0 || designAddRequest > 0) && (
+                            <div id="issue-designs-section" data-testid="issue-designs-section">
+                                <IssueDesigns
+                                    key={issue.id}
+                                    issue={issue}
+                                    designs={designs}
+                                    canLink={permissions.canLink}
+                                    addRequest={designAddRequest}
+                                    onChanged={setDesigns}
+                                    onOpen={isOverlay ? onClose : undefined}
+                                />
+                            </div>
+                        )}
 
                         {/* Linked Issues & Web Links */}
                         <div

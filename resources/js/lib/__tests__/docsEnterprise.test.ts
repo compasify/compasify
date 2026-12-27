@@ -9,30 +9,17 @@ vi.mock('@inertiajs/react', () => ({
 }));
 
 import { PublicDocRenderer } from '@/components/docs/PublicDocRenderer';
-import {
-    docsAnalyticsUrl,
-    docsSpaceUrl,
-    extractTemplateInputVariables,
-    isGuestUser,
-    normalizeSpaceKeyInput,
-} from '@/lib/docsApi';
+import { docsAnalyticsUrl, docsSpaceUrl, extractTemplateInputVariables, isGuestUser } from '@/lib/docsApi';
 import type { SharedAuth } from '@/types/auth';
 import type { PageTemplateDto } from '@/types/docs';
 
 describe('Docs enterprise helpers and public renderer leakage guards', () => {
-    it('normalizes space keys cleanly to uppercase alphanumeric/dash/underscore up to 32 chars', () => {
-        expect(normalizeSpaceKeyInput('  eng platform! ')).toBe('ENG-PLATFORM');
-        expect(normalizeSpaceKeyInput('sec_ops/2026')).toBe('SEC_OPS-2026');
-        expect(normalizeSpaceKeyInput('---hr---')).toBe('HR');
-        expect(normalizeSpaceKeyInput('a'.repeat(45))).toBe('A'.repeat(32));
-    });
-
-    it('resolves docsSpaceUrl and docsAnalyticsUrl across workspace, custom, and project spaces', () => {
-        expect(docsSpaceUrl({ scope: 'workspace', project: null, key: 'WORKSPACE', is_default: true })).toBe('/docs');
+    it('resolves docsSpaceUrl and docsAnalyticsUrl for general docs and projects', () => {
+        expect(docsSpaceUrl({ scope: 'workspace', project: null, key: 'GENERAL', is_default: true })).toBe('/docs');
         expect(docsSpaceUrl({ scope: 'workspace', project: null, key: 'ENG', is_default: false })).toBe(
-            '/docs/spaces/ENG',
+            '/docs/projects/ENG',
         );
-        expect(docsSpaceUrl({ scope: 'workspace', project: null, key: 'SEC OPS' })).toBe('/docs/spaces/SEC%20OPS');
+        expect(docsSpaceUrl({ scope: 'workspace', project: null, key: 'SEC OPS' })).toBe('/docs/projects/SEC%20OPS');
         expect(
             docsSpaceUrl({
                 scope: 'project',
@@ -42,7 +29,9 @@ describe('Docs enterprise helpers and public renderer leakage guards', () => {
             }),
         ).toBe('/projects/42/docs');
 
-        expect(docsAnalyticsUrl({ scope: 'workspace', project: null, key: 'ENG' })).toBe('/docs/spaces/ENG/analytics');
+        expect(docsAnalyticsUrl({ scope: 'workspace', project: null, key: 'ENG' })).toBe(
+            '/docs/projects/ENG/analytics',
+        );
         expect(docsAnalyticsUrl({ scope: 'workspace', project: null })).toBe('/docs/analytics');
     });
 
