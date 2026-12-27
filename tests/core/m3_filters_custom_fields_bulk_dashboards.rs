@@ -48,7 +48,7 @@ async fn personally_shared_filter_can_be_used_but_not_edited_and_access_can_be_r
         .await?;
     }
     let response = app.post("/filters").acting_as(&owner).header("Accept", "application/json")
-        .json(json!({"name":"For one person","jql":"ORDER BY updated DESC","share_scope":"user","share_target_id":recipient.id}))
+        .json(json!({"name":"For one person","cql":"ORDER BY updated DESC","share_scope":"user","share_target_id":recipient.id}))
         .await.assert_created().json();
     let id = response["id"].as_u64().unwrap();
     let edit_url = format!("/filters/{id}");
@@ -120,7 +120,7 @@ async fn admin_must_be_in_filter_audience_and_filter_owner_can_manage_it(app: Ap
     .await?;
     for (scope, target_id) in [("group", group.id), ("team", team.id)] {
         let saved = app.post("/filters").acting_as(&owner).header("Accept", "application/json")
-            .json(json!({"name":"Audience", "jql":"ORDER BY updated DESC", "share_scope":scope, "share_target_id":target_id}))
+            .json(json!({"name":"Audience", "cql":"ORDER BY updated DESC", "share_scope":scope, "share_target_id":target_id}))
             .await.assert_created().json();
         let url = format!("/filters/{}", saved["id"]);
         let favorite = format!("{url}/favorite");
@@ -242,7 +242,7 @@ async fn saved_filters_subscriptions_navigator_and_export(app: Application) -> l
         .header("Accept", "application/json")
         .json(json!({
             "name": "Owner Private",
-            "jql": "project = FLT AND summary ~ \"Alpha\"",
+            "cql": "project = FLT AND summary ~ \"Alpha\"",
             "share_scope": "private",
         }))
         .await;
@@ -263,7 +263,7 @@ async fn saved_filters_subscriptions_navigator_and_export(app: Application) -> l
         .header("Accept", "application/json")
         .json(json!({
             "name": "Shared Alpha",
-            "jql": "project = FLT AND summary ~ \"Alpha\"",
+            "cql": "project = FLT AND summary ~ \"Alpha\"",
             "share_scope": "organization",
         }))
         .await;
@@ -661,7 +661,7 @@ async fn custom_fields_13_types_dual_storage_screens_and_issue_security(app: App
     assert_eq!(qs.json()["issues"].as_array().unwrap().len(), 0);
 
     let nav_dev = app
-        .get(format!("/issues?jql=key%20%3D%20{secret_key}"))
+        .get(format!("/issues?cql=key%20%3D%20{secret_key}"))
         .acting_as(&dev)
         .header("Accept", "application/json")
         .await;
@@ -777,13 +777,13 @@ async fn bulk_operations_100_issues(app: Application) -> laravel::Result<()> {
     })
     .await?;
 
-    // Board JQL quick filter check
+    // Board CQL quick filter check
     let board = Board::first_where(Board::project_id.eq(src.id)).await?.unwrap();
     let _qf = create!(BoardQuickFilter {
         board_id: board.id,
-        name: "JQL High",
+        name: "CQL High",
         filter_spec: json!({}),
-        jql: Some(format!("priority = \"{}\"", priorities[0].name)),
+        cql: Some(format!("priority = \"{}\"", priorities[0].name)),
         position: 99,
     })
     .await?;
@@ -977,7 +977,7 @@ async fn dashboards_all_8_gadgets(app: Application) -> laravel::Result<()> {
         organization_id: org.id,
         owner_id: owner.id,
         name: "All Open",
-        jql: "ORDER BY updated DESC",
+        cql: "ORDER BY updated DESC",
         share_scope: FilterShareScope::Organization,
     })
     .await?;
@@ -1168,7 +1168,7 @@ async fn repair_iter1_security_cron_bulk_and_org_isolation(app: Application) -> 
             .header("Accept", "application/json")
             .json(json!({
                 "name": format!("Bad {scope}"),
-                "jql": "ORDER BY updated DESC",
+                "cql": "ORDER BY updated DESC",
                 "share_scope": scope,
                 "share_target_id": target_id,
             }))
@@ -1195,7 +1195,7 @@ async fn repair_iter1_security_cron_bulk_and_org_isolation(app: Application) -> 
         .header("Accept", "application/json")
         .json(json!({
             "name": "Cron Filter",
-            "jql": "ORDER BY updated DESC",
+            "cql": "ORDER BY updated DESC",
             "share_scope": "organization",
         }))
         .await;

@@ -24,3 +24,10 @@ Thumbs.db
 /app-packages/
 *.cpk
 plans/reports/mail-preview
+/render-check/
+# Personal agent tooling. Some of it is proprietary and must not be redistributed.
+/.agentkit/
+/.claude/
+/.agents/agents/
+/.agents/plugins/
+/.agents/skills/ak-*/

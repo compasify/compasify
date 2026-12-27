@@ -94,8 +94,8 @@ rest_tools! {
     "archive_issue" POST "issues/{key}/archive", "write:issues", Issues OFF, "Archive an issue so it leaves boards and searches", "key:key!";
     "unarchive_issue" DELETE "issues/{key}/archive", "write:issues", Issues OFF, "Bring an archived issue back", "key:key!";
     "delete_issue" DELETE "issues/{key}", "write:issues", Issues OFF, "Move an issue to the trash", "key:key!";
-    "saved_filters" GET "filters", "read:issues", Issues ON, "List saved issue filters and their JQL", "";
-    "create_filter" POST "filters", "write:issues", Issues OFF, "Save a JQL search as a filter", "name:text! jql:text! description:text share_scope:private|project|group|user|team|organization share_target_id:id";
+    "saved_filters" GET "filters", "read:issues", Issues ON, "List saved issue filters and their CQL", "";
+    "create_filter" POST "filters", "write:issues", Issues OFF, "Save a CQL search as a filter", "name:text! cql:text! description:text share_scope:private|project|group|user|team|organization share_target_id:id";
     "dashboards" GET "dashboards", "read:issues", Issues OFF, "List dashboards", "";
     "create_dashboard" POST "dashboards", "write:issues", Issues OFF, "Create an empty dashboard", "name:text! description:text share_scope:private|team|group|organization";
 
@@ -107,8 +107,8 @@ rest_tools! {
     "delete_sprint" DELETE "sprints/{sprint_id}", "write:sprints", Planning OFF, "Delete a sprint; its issues return to the backlog", "sprint_id:id!";
     "boards" GET "projects/{project_id}/boards", "read:projects", Planning ON, "List a project's boards", "project_id:id!";
     "board" GET "boards/{board_id}", "read:projects", Planning ON, "Read a board with its columns", "board_id:id!";
-    "create_board" POST "projects/{project_id}/boards", "write:projects", Planning OFF, "Create a board in a project", "project_id:id! name:text! board_type:scrum|kanban column_axis:status|assignee|fix_version|priority|parent saved_filter_id:id filter_jql:text is_default:bool";
-    "update_board" PATCH "projects/{project_id}/boards/{board_id}", "write:projects", Planning OFF, "Change a board's name, type or filter", "project_id:id! board_id:id! name:text board_type:scrum|kanban column_axis:status|assignee|fix_version|priority|parent saved_filter_id:id? filter_jql:text? is_default:bool";
+    "create_board" POST "projects/{project_id}/boards", "write:projects", Planning OFF, "Create a board in a project", "project_id:id! name:text! board_type:scrum|kanban column_axis:status|assignee|fix_version|priority|parent saved_filter_id:id filter_cql:text is_default:bool";
+    "update_board" PATCH "projects/{project_id}/boards/{board_id}", "write:projects", Planning OFF, "Change a board's name, type or filter", "project_id:id! board_id:id! name:text board_type:scrum|kanban column_axis:status|assignee|fix_version|priority|parent saved_filter_id:id? filter_cql:text? is_default:bool";
     "delete_board" DELETE "projects/{project_id}/boards/{board_id}", "write:projects", Planning OFF, "Delete a board; its issues stay", "project_id:id! board_id:id!";
     "releases" GET "projects/{project_id}/releases", "read:projects", Planning ON, "List a project's releases (versions) with the ids for fix_version_ids", "project_id:id!";
     "create_release" POST "projects/{project_id}/releases", "write:projects", Planning OFF, "Create a release (version) in a project", "project_id:id! name:text! description:text start_date:date release_date:date lead_id:id";

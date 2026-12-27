@@ -4,7 +4,7 @@ use app::models::{
     Comment, DefaultAssignee, IntakeStatus, Issue, IssueLink, IssueLinkType, IssueType, OrgRole, Organization,
     OrganizationMember, Project, ProjectTemplate, User,
 };
-use app::services::jql_executor::JqlExecutor;
+use app::services::cql_executor::CqlExecutor;
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -105,12 +105,12 @@ async fn inbox_triage_isolation_accept_merge_snooze_decline_and_rules_work(app: 
     assert_eq!(item_a.intake_status, Some(IntakeStatus::Pending));
     assert_eq!(item_a.assignee_id, Some(dev.id));
 
-    // Verify Inbox isolation: JQL search only returns active_id, NOT pending Inbox items!
-    let jql_before = JqlExecutor::search_paginated(&admin, org_id, "project = INB", 1, 50)
+    // Verify Inbox isolation: CQL search only returns active_id, NOT pending Inbox items!
+    let cql_before = CqlExecutor::search_paginated(&admin, org_id, "project = INB", 1, 50)
         .await
         .unwrap();
-    assert_eq!(jql_before.total(), 1);
-    assert_eq!(jql_before.items()[0].id, active_id);
+    assert_eq!(cql_before.total(), 1);
+    assert_eq!(cql_before.items()[0].id, active_id);
 
     // Verify Inbox list suggests active_id as a duplicate for Item A
     let inbox_res = app
@@ -216,11 +216,11 @@ async fn inbox_triage_isolation_accept_merge_snooze_decline_and_rules_work(app: 
         Some(IntakeStatus::Accepted)
     );
 
-    // Now JQL sees 2 active issues (active_id + accepted item_b_id)
-    let jql_after_accept = JqlExecutor::search_paginated(&admin, org_id, "project = INB", 1, 50)
+    // Now CQL sees 2 active issues (active_id + accepted item_b_id)
+    let cql_after_accept = CqlExecutor::search_paginated(&admin, org_id, "project = INB", 1, 50)
         .await
         .unwrap();
-    assert_eq!(jql_after_accept.total(), 2);
+    assert_eq!(cql_after_accept.total(), 2);
 
     // Ingest Item C -> Decline with reason -> remains excluded from Backlog
     let c_res = app
@@ -242,10 +242,10 @@ async fn inbox_triage_isolation_accept_merge_snooze_decline_and_rules_work(app: 
     assert_eq!(item_c.intake_status, Some(IntakeStatus::Declined));
     assert_eq!(item_c.declined_reason.as_deref(), Some("Not aligned with Q3 goals"));
 
-    let jql_final = JqlExecutor::search_paginated(&admin, org_id, "project = INB", 1, 50)
+    let cql_final = CqlExecutor::search_paginated(&admin, org_id, "project = INB", 1, 50)
         .await
         .unwrap();
-    assert_eq!(jql_final.total(), 2);
+    assert_eq!(cql_final.total(), 2);
 
     Ok(())
 }

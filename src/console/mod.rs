@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::jobs::{PollMailIngestJob, SendFilterSubscription, SyncDirectoryJob};
 use crate::listeners::automation_triggers::{dispatch_single_automation_rule, valid_trigger_config};
 use crate::models::{AutomationRule, DirectoryConfig, FilterSubscription, MailIngestConfig};
-use crate::services::jql_executor::JqlExecutor;
+use crate::services::cql_executor::CqlExecutor;
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
@@ -55,6 +55,10 @@ fn schedule(schedule: &mut Schedule) {
         .call(send_approval_reminders)
         .name("send-approval-reminders")
         .hourly();
+    schedule
+        .call(compasify_chat::http::handlers::attachments::prune_unsent)
+        .name("prune-unsent-chat-files")
+        .daily();
     schedule
         .call(process_docs_retention_policies)
         .name("run-docs-retention-policies")
@@ -207,20 +211,20 @@ pub async fn dispatch_due_scheduled_automations() -> laravel::Result<usize> {
             continue;
         }
 
-        let jql = rule
+        let cql = rule
             .trigger_config
-            .get("jql")
+            .get("cql")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty());
 
-        if let Some(jql_str) = jql {
+        if let Some(cql_str) = cql {
             let scoped = rule.project_id.map(|pid| vec![pid]);
-            let (issue_ids, _) = JqlExecutor::search_ids(
+            let (issue_ids, _) = CqlExecutor::search_ids(
                 &rule.actor,
                 rule.organization_id,
                 scoped.as_deref(),
-                jql_str,
+                cql_str,
                 100,
                 0,
                 false,

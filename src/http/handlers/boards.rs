@@ -14,8 +14,8 @@ use crate::models::{
     Priority, Project, ProjectPolicy, Resolution, Sprint, SprintState, Status, StatusCategory, SwimlaneBy, Team, User,
     UserSummary, Version,
 };
-use crate::services::board_filters::{BoardFilterContext, eval_jql_matching_ids, matches_filter_spec};
-use crate::services::jql_executor::{JqlExecError, JqlExecutor};
+use crate::services::board_filters::{BoardFilterContext, eval_cql_matching_ids, matches_filter_spec};
+use crate::services::cql_executor::{CqlExecError, CqlExecutor};
 use crate::services::workflow_engine::{AvailableTransitionDto, TransitionResolver};
 
 /// The most cards one board page sends; the page tells people how many it left out.
@@ -85,7 +85,7 @@ pub struct BoardIssueDto {
 pub struct BoardShowQuery {
     pub qf: Option<String>,
     pub q: Option<String>,
-    pub jql: Option<String>,
+    pub cql: Option<String>,
     pub pinned: Option<String>,
     pub board_query: Option<String>,
 }
@@ -233,19 +233,19 @@ pub async fn show_cross_project(
     }
     user.authorize(crate::models::BoardPolicy::view, &board).await?;
 
-    let effective_jql = if let Some(fid) = board.saved_filter_id {
+    let effective_cql = if let Some(fid) = board.saved_filter_id {
         if let Some(sf) = crate::models::SavedFilter::find(fid).await?
             && user.can(crate::models::SavedFilterPolicy::view, &sf).await?
         {
-            sf.jql
+            sf.cql
         } else {
-            board.filter_jql.clone().unwrap_or_default()
+            board.filter_cql.clone().unwrap_or_default()
         }
     } else {
-        board.filter_jql.clone().unwrap_or_default()
+        board.filter_cql.clone().unwrap_or_default()
     };
 
-    let (issue_ids, _) = JqlExecutor::search_ids(&user, board.organization_id, None, &effective_jql, 500, 0, false)
+    let (issue_ids, _) = CqlExecutor::search_ids(&user, board.organization_id, None, &effective_cql, 500, 0, false)
         .await
         .map_err(|_| laravel::abort(422))?;
 
@@ -316,7 +316,7 @@ pub async fn show_cross_project(
         "board": board,
         "columns": columns,
         "issues": issues,
-        "jql": effective_jql,
+        "cql": effective_cql,
         "statuses": statuses,
         "priorities": priorities,
         "members": members,
@@ -338,7 +338,7 @@ async fn render_project_board(
     if query.board_query.is_none()
         && query.qf.is_none()
         && query.q.is_none()
-        && query.jql.is_none()
+        && query.cql.is_none()
         && let Some(id) = query.pinned.as_deref()
     {
         let preferences = super::project_preferences::load(&user, &project).await?;
@@ -348,7 +348,7 @@ async fn render_project_board(
         {
             let snapshot = &preferences["viewSettings"][id]["boardFilters"];
             query.q = snapshot["search"].as_str().map(str::to_owned);
-            query.jql = snapshot["jql"].as_str().map(str::to_owned);
+            query.cql = snapshot["cql"].as_str().map(str::to_owned);
             query.qf = snapshot["quickFilterIds"]
                 .as_array()
                 .map(|ids| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(","));
@@ -414,22 +414,22 @@ async fn render_project_board(
     let mut all_project_issues =
         crate::actions::issues::placements::visible_project_issues_with_placements(&user, &project).await?;
 
-    // Apply board-level SavedFilter or inline JQL scope if configured on this board.
-    let board_scope_jql = if let Some(fid) = board.saved_filter_id {
+    // Apply board-level SavedFilter or inline CQL scope if configured on this board.
+    let board_scope_cql = if let Some(fid) = board.saved_filter_id {
         if let Some(sf) = crate::models::SavedFilter::find(fid).await?
             && user.can(crate::models::SavedFilterPolicy::view, &sf).await?
         {
-            Some(sf.jql)
+            Some(sf.cql)
         } else {
-            board.filter_jql.clone()
+            board.filter_cql.clone()
         }
     } else {
-        board.filter_jql.clone()
+        board.filter_cql.clone()
     };
-    if let Some(ref scope_jql) = board_scope_jql
-        && !scope_jql.trim().is_empty()
+    if let Some(ref scope_cql) = board_scope_cql
+        && !scope_cql.trim().is_empty()
         && let Ok(matched_ids) =
-            JqlExecutor::matching_issue_ids_in_set(&user, project.organization_id, project.id, scope_jql).await
+            CqlExecutor::matching_issue_ids_in_set(&user, project.organization_id, project.id, scope_cql).await
     {
         all_project_issues.retain(|i| epic_type_ids.contains(&i.issue_type_id) || matched_ids.contains(&i.id));
     }
@@ -488,23 +488,23 @@ async fn render_project_board(
         .filter(|qf| active_qf_ids.contains(&qf.id))
         .collect();
     let search_q = query.q.as_deref().map(str::trim).unwrap_or("").to_lowercase();
-    let jql_query = query.jql.as_deref().map(str::trim).unwrap_or("").to_owned();
+    let cql_query = query.cql.as_deref().map(str::trim).unwrap_or("").to_owned();
 
-    let (jql_match_set, jql_error) = if jql_query.is_empty() {
+    let (cql_match_set, cql_error) = if cql_query.is_empty() {
         (None, None)
     } else {
-        match JqlExecutor::matching_issue_ids_in_set(&user, project.organization_id, project.id, &jql_query).await {
+        match CqlExecutor::matching_issue_ids_in_set(&user, project.organization_id, project.id, &cql_query).await {
             Ok(ids) => (Some(ids), None),
-            Err(JqlExecError::Jql(err)) => (None, Some(err.to_string())),
-            Err(JqlExecError::Framework(e)) => return Err(e),
+            Err(CqlExecError::Cql(err)) => (None, Some(err.to_string())),
+            Err(CqlExecError::Framework(e)) => return Err(e),
         }
     };
 
     let mut qf_eval_sets: HashMap<u64, HashSet<u64>> = HashMap::new();
     for qf in &active_qfs {
-        if let Some(ref jql_str) = qf.jql
-            && !jql_str.trim().is_empty()
-            && let Some(set) = eval_jql_matching_ids(&user, project.organization_id, project.id, jql_str).await?
+        if let Some(ref cql_str) = qf.cql
+            && !cql_str.trim().is_empty()
+            && let Some(set) = eval_cql_matching_ids(&user, project.organization_id, project.id, cql_str).await?
         {
             qf_eval_sets.insert(qf.id, set);
         }
@@ -519,7 +519,7 @@ async fn render_project_board(
             {
                 return false;
             }
-            if let Some(ref set) = jql_match_set
+            if let Some(ref set) = cql_match_set
                 && !set.contains(&iss.id)
             {
                 return false;
@@ -544,14 +544,14 @@ async fn render_project_board(
     {
         for q in queries {
             let name = q.get("name").and_then(|v| v.as_str()).unwrap_or("Lane");
-            let jql_opt = q.get("jql").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
+            let cql_opt = q.get("cql").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
             let spec = q.get("filter_spec").unwrap_or(&serde_json::Value::Null);
-            let jql_set = if let Some(jql_str) = jql_opt {
-                eval_jql_matching_ids(&user, project.organization_id, project.id, jql_str).await?
+            let cql_set = if let Some(cql_str) = cql_opt {
+                eval_cql_matching_ids(&user, project.organization_id, project.id, cql_str).await?
             } else {
                 None
             };
-            let matched_ids: Vec<u64> = if let Some(set) = jql_set {
+            let matched_ids: Vec<u64> = if let Some(set) = cql_set {
                 filtered_issues
                     .iter()
                     .filter(|iss| set.contains(&iss.id))
@@ -687,8 +687,8 @@ async fn render_project_board(
             "querySwimlanes" => query_swimlanes,
             "activeQuickFilterIds" => active_qf_ids.into_iter().collect::<Vec<u64>>(),
             "searchQuery" => query.q.unwrap_or_default(),
-            "jqlQuery" => jql_query,
-            "jqlError" => jql_error,
+            "cqlQuery" => cql_query,
+            "cqlError" => cql_error,
             "activeSprintCounts" => active_sprint_counts,
             "statusTimeStats" => status_time_stats,
             "permissions" => permissions,

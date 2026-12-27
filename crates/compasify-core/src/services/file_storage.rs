@@ -282,10 +282,22 @@ pub async fn org_used_storage_bytes(organization_id: u64) -> laravel::Result<u64
     .unwrap_or(0)
     .max(0) as u64;
 
+    let chat_bytes = db::query!(
+        "SELECT COALESCE(SUM(a.size_bytes), 0)::bigint
+         FROM chat_attachments a
+         INNER JOIN chat_conversations c ON c.id = a.conversation_id
+         WHERE c.organization_id = {oid}"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0)
+    .max(0) as u64;
+
     Ok(attachment_bytes
         .saturating_add(asset_bytes)
         .saturating_add(brand_bytes)
-        .saturating_add(interface_bytes))
+        .saturating_add(interface_bytes)
+        .saturating_add(chat_bytes))
 }
 
 pub async fn org_storage_summary(organization_id: u64) -> laravel::Result<OrgStorageSummary> {

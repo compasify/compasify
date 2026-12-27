@@ -15,11 +15,11 @@ pub use compasify_enterprise::services::{
 pub use compasify_openapi as openapi;
 pub use compasify_richtext::{diff as docs_diff, tiptap};
 pub use compasify_work_core::services::{
-    agile_reports, board_filters, custom_fields, field_rules, issue_security, jql_executor, project_hierarchy,
+    agile_reports, board_filters, cql_executor, custom_fields, field_rules, issue_security, project_hierarchy,
     work_hours, workflow_engine,
 };
 pub mod docs;
-pub mod docs_jql;
+pub mod docs_issue_cql;
 pub mod file_storage;
 pub mod issue_draft;
 pub mod permissions;

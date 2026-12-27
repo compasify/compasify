@@ -36,18 +36,18 @@ export function resolveBoardTransition(
     return specific ?? global;
 }
 
-const defaultPresetJql = new Map([
+const defaultPresetCql = new Map([
     ['only_my_issues', 'assignee = currentUser()'],
     ['recently_updated', 'updated >= -24h'],
     ['blocked', 'issueLinkType = "is blocked by"'],
 ]);
 
-export function quickFilterJqlMode(draft: {
+export function quickFilterCqlMode(draft: {
     originalSpec?: Record<string, unknown>;
     preset: string;
     priority: string;
     text: string;
-    jql: string;
+    cql: string;
 }) {
     const original = draft.originalSpec;
     const originalPreset = typeof original?.preset === 'string' ? original.preset : 'custom';
@@ -57,9 +57,9 @@ export function quickFilterJqlMode(draft: {
         draft.preset !== originalPreset ||
         (draft.preset === 'custom' &&
             (draft.priority.trim() !== originalPriority.trim() || draft.text.trim() !== originalText.trim()));
-    const jql = draft.jql.trim();
-    if (!ruleChanged || !jql) return 'unchanged';
-    return jql === defaultPresetJql.get(originalPreset) ? 'clear-default' : 'confirm-custom';
+    const cql = draft.cql.trim();
+    if (!ruleChanged || !cql) return 'unchanged';
+    return cql === defaultPresetCql.get(originalPreset) ? 'clear-default' : 'confirm-custom';
 }
 
 export function readWipLimits(minimum: string, maximum: string) {

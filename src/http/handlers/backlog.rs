@@ -17,16 +17,16 @@ use crate::models::{
     IssuePolicy, IssueType, Label, OrganizationMember, Priority, Project, ProjectPolicy, Resolution, Sprint,
     SprintState, Status, StatusCategory, Team, User, UserSummary, Version,
 };
-use crate::services::board_filters::{BoardFilterContext, eval_jql_matching_ids, matches_filter_spec};
+use crate::services::board_filters::{BoardFilterContext, eval_cql_matching_ids, matches_filter_spec};
+use crate::services::cql_executor::{CqlExecError, CqlExecutor};
 use crate::services::enterprise_integrations::{confluence_instance_to_dto, confluence_space_mapping_to_dto};
 use crate::services::issue_security::IssueSecurityService;
-use crate::services::jql_executor::{JqlExecError, JqlExecutor};
 use crate::services::workflow_engine::{TransitionError, TransitionInput};
 
 #[laravel::query]
 pub struct BacklogQuery {
     pub qf: Option<String>,
-    pub jql: Option<String>,
+    pub cql: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -187,32 +187,32 @@ pub async fn index(
         .iter()
         .filter(|qf| active_qf_ids.contains(&qf.id))
         .collect();
-    let jql_query = query.jql.as_deref().map(str::trim).unwrap_or("").to_owned();
+    let cql_query = query.cql.as_deref().map(str::trim).unwrap_or("").to_owned();
 
-    let (jql_match_set, jql_error) = if jql_query.is_empty() {
+    let (cql_match_set, cql_error) = if cql_query.is_empty() {
         (None, None)
     } else {
-        match JqlExecutor::matching_issue_ids_in_set(&user, project.organization_id, project.id, &jql_query).await {
+        match CqlExecutor::matching_issue_ids_in_set(&user, project.organization_id, project.id, &cql_query).await {
             Ok(ids) => (Some(ids), None),
-            Err(JqlExecError::Jql(err)) => (None, Some(err.to_string())),
-            Err(JqlExecError::Framework(e)) => return Err(e),
+            Err(CqlExecError::Cql(err)) => (None, Some(err.to_string())),
+            Err(CqlExecError::Framework(e)) => return Err(e),
         }
     };
 
-    if !active_qfs.is_empty() || jql_match_set.is_some() {
+    if !active_qfs.is_empty() || cql_match_set.is_some() {
         let raw_ids: Vec<u64> = backlog_candidates.iter().map(|i| i.id).collect();
         let filter_ctx = BoardFilterContext::load_for_issues(user.id, &raw_ids).await?;
         let mut qf_eval_sets: HashMap<u64, HashSet<u64>> = HashMap::new();
         for qf in &active_qfs {
-            if let Some(ref jql_str) = qf.jql
-                && !jql_str.trim().is_empty()
-                && let Some(set) = eval_jql_matching_ids(&user, project.organization_id, project.id, jql_str).await?
+            if let Some(ref cql_str) = qf.cql
+                && !cql_str.trim().is_empty()
+                && let Some(set) = eval_cql_matching_ids(&user, project.organization_id, project.id, cql_str).await?
             {
                 qf_eval_sets.insert(qf.id, set);
             }
         }
         backlog_candidates.retain(|iss| {
-            if let Some(ref set) = jql_match_set
+            if let Some(ref set) = cql_match_set
                 && !set.contains(&iss.id)
             {
                 return false;
@@ -361,8 +361,8 @@ pub async fn index(
             "permissions" => permissions,
             "quickFilters" => quick_filters,
             "activeQuickFilterIds" => active_qf_list,
-            "jqlQuery" => jql_query,
-            "jqlError" => jql_error,
+            "cqlQuery" => cql_query,
+            "cqlError" => cql_error,
             "confluenceInstances" => confluence_instances,
             "confluenceSpaceMappings" => confluence_space_mappings,
             "creationTypes" => creation_types,

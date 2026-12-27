@@ -55,7 +55,7 @@ export const previewCopy = {
 const issueTriggers = ['issue_created', 'issue_transitioned', 'field_value_changed', 'comment_added'];
 
 const nodeLabels: Record<string, TranslationKey> = {
-    jql: 'ui.condJql',
+    cql: 'ui.condCql',
     issue_fields: 'ui.condIssueFields',
     user_condition: 'ui.condUserCondition',
     related_issues: 'ui.condRelatedIssues',

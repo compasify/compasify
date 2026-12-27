@@ -251,12 +251,12 @@ async fn create_default_board_for_project_inner(project: &Project) -> laravel::R
             Some("issueLinkType = \"is blocked by\""),
         ),
     ];
-    for (pos, (name, filter_spec, jql)) in quick_filters.into_iter().enumerate() {
+    for (pos, (name, filter_spec, cql)) in quick_filters.into_iter().enumerate() {
         create!(BoardQuickFilter {
             board_id: board.id,
             name,
             filter_spec,
-            jql,
+            cql,
             position: pos as i32,
         })
         .await?;

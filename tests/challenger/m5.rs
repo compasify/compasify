@@ -18,7 +18,7 @@ async fn all_13_blueprints_consistent_and_compatible_with_m2_m3_m4(app: Applicat
     let org = create_organization_with_defaults(&owner, "Challenger M5 Org", None).await?;
 
     let blueprints = project_blueprints::all_builtin_blueprints();
-    assert_eq!(blueprints.len(), 44);
+    assert_eq!(blueprints.len(), 46);
 
     let statuses = Status::query().filter(Status::organization_id.eq(org.id)).get().await?;
     let _ = statuses;
@@ -93,10 +93,16 @@ async fn all_13_blueprints_consistent_and_compatible_with_m2_m3_m4(app: Applicat
         );
 
         // M2/M3 endpoints render cleanly
-        app.get(format!("/projects/{}/board", project.id))
+        let board_page = app
+            .get(format!("/projects/{}/board", project.id))
             .acting_as(&owner)
-            .await
-            .assert_ok();
+            .await;
+        // Projects made only for documents or designs open those instead of a board.
+        match bp.key.as_str() {
+            "documents" => board_page.assert_redirect_to(format!("/projects/{}/docs", project.id)),
+            "designs" => board_page.assert_redirect_to(format!("/projects/{}/designs", project.id)),
+            _ => board_page.assert_ok(),
+        };
         app.get(format!("/projects/{}/issues", project.id))
             .acting_as(&owner)
             .await

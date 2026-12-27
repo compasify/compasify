@@ -5,7 +5,7 @@ use laravel::validation::{Valid, invalid};
 use serde_json::json;
 
 use crate::actions::organizations::bootstrap::{ensure_user_has_organization, sync_active_organization};
-use crate::http::handlers::saved_filters::{validate_filter_share_target, validate_jql};
+use crate::http::handlers::saved_filters::{validate_cql, validate_filter_share_target};
 use crate::models::{
     AgentAccount, Dashboard, DashboardLayout, DashboardPolicy, DashboardShareScope, FilterShareScope, Organization,
     OrganizationMember, OrganizationPolicy, Project, SavedFilter, SavedFilterPolicy, User, Webhook, WebhookPolicy,
@@ -21,7 +21,7 @@ pub struct ApiStoreFilterInput {
     #[validate(max_length(500))]
     pub description: Option<String>,
     #[validate(required)]
-    pub jql: String,
+    pub cql: String,
     pub share_scope: Option<FilterShareScope>,
     pub share_target_id: Option<u64>,
 }
@@ -160,7 +160,7 @@ pub async fn filters_store(
     Valid(form): Valid<ApiStoreFilterInput>,
 ) -> laravel::Result<Created<SavedFilter>> {
     let org = ensure_non_guest_organization(&mut user).await?;
-    validate_jql(&user, org.id, &form.jql).await?;
+    validate_cql(&user, org.id, &form.cql).await?;
     let share_scope = form.share_scope.unwrap_or_default();
     let share_target_id = validate_filter_share_target(org.id, share_scope, form.share_target_id).await?;
 
@@ -169,7 +169,7 @@ pub async fn filters_store(
         owner_id: user.id,
         name: form.name.trim(),
         description: form.description.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        jql: form.jql.trim(),
+        cql: form.cql.trim(),
         columns: json!(["key", "summary", "status", "priority", "assignee"]),
         share_scope: share_scope,
         share_target_id: share_target_id,

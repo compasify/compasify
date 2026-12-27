@@ -475,12 +475,12 @@ async fn probe_2_lexorank_200_plus_sequential_midpoint_splits_at_same_boundary(
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> laravel::Result<()> {
+async fn probe_3a_cql_adversarial_and_differential_probes(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     let alice = User::factory().create().await?;
     let bob = User::factory().create().await?;
     let charlie = User::factory().create().await?;
-    let org = create_organization_with_defaults(&owner, "JQL Adversarial Org", None).await?;
+    let org = create_organization_with_defaults(&owner, "CQL Adversarial Org", None).await?;
     for u in [&alice, &bob, &charlie] {
         create!(OrganizationMember {
             organization_id: org.id,
@@ -527,7 +527,7 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
 
     app.post("/projects")
         .acting_as(&owner)
-        .json(json!({ "key": "ADV", "name": "Adversarial JQL", "template": "scrum" }))
+        .json(json!({ "key": "ADV", "name": "Adversarial CQL", "template": "scrum" }))
         .await
         .assert_redirect();
     let project = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("ADV"))
@@ -609,10 +609,10 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
         .await
         .assert_ok();
 
-    let run_jql = |jql: &str| {
+    let run_cql = |cql: &str| {
         let app = &app;
         let owner = &owner;
-        let url = format!("/issues?jql={}&per_page=100", url_enc(jql));
+        let url = format!("/issues?cql={}&per_page=100", url_enc(cql));
         async move {
             let res = app.get(url).acting_as(owner).header("Accept", "application/json").await;
             let status = res.status();
@@ -629,7 +629,7 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
         i_pct.key,
         ")".repeat(60)
     );
-    let (st_even, body_even) = run_jql(&deep_even).await;
+    let (st_even, body_even) = run_cql(&deep_even).await;
     assert_eq!(st_even, 200, "deep even NOT + 60 parens failed: {body_even}");
     let items_even = body_even["results"]["data"].as_array().unwrap();
     assert_eq!(items_even.len(), 1);
@@ -642,7 +642,7 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
         i_pct.key,
         ")".repeat(60)
     );
-    let (st_odd, body_odd) = run_jql(&deep_odd).await;
+    let (st_odd, body_odd) = run_cql(&deep_odd).await;
     assert_eq!(st_odd, 200, "deep odd NOT + 60 parens failed: {body_odd}");
     let ids_odd: HashSet<u64> = body_odd["results"]["data"]
         .as_array()
@@ -655,11 +655,11 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
 
     // Depth > 128 must be safely rejected with 422 (never stack overflow)
     let over_depth = format!("{}key = \"{}\"{}", "(".repeat(150), i_pct.key, ")".repeat(150));
-    let (st_over, body_over) = run_jql(&over_depth).await;
+    let (st_over, body_over) = run_cql(&over_depth).await;
     assert_eq!(st_over, 422, "depth > 128 should fail cleanly with 422: {body_over}");
 
     // 2) ILIKE wildcard injection (%, _, \)
-    let (_, pct_res) = run_jql(r#"project = ADV AND summary ~ "%""#).await;
+    let (_, pct_res) = run_cql(r#"project = ADV AND summary ~ "%""#).await;
     let pct_ids: Vec<u64> = pct_res["results"]["data"]
         .as_array()
         .unwrap()
@@ -668,7 +668,7 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
         .collect();
     assert_eq!(pct_ids, vec![i_pct.id], "summary ~ '%' must not act as wildcard");
 
-    let (_, fts_pct_res) = run_jql(r#"project = ADV AND text ~ "%""#).await;
+    let (_, fts_pct_res) = run_cql(r#"project = ADV AND text ~ "%""#).await;
     let fts_pct_ids: Vec<u64> = fts_pct_res["results"]["data"]
         .as_array()
         .unwrap()
@@ -677,7 +677,7 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
         .collect();
     assert_eq!(fts_pct_ids, vec![i_pct.id], "text ~ '%' must not act as wildcard");
 
-    let (_, under_res) = run_jql(r#"project = ADV AND summary ~ "_""#).await;
+    let (_, under_res) = run_cql(r#"project = ADV AND summary ~ "_""#).await;
     let under_ids: Vec<u64> = under_res["results"]["data"]
         .as_array()
         .unwrap()
@@ -686,7 +686,7 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
         .collect();
     assert_eq!(under_ids, vec![i_under.id], "summary ~ '_' must not act as wildcard");
 
-    let (_, slash_res) = run_jql(r#"project = ADV AND summary ~ "\\""#).await;
+    let (_, slash_res) = run_cql(r#"project = ADV AND summary ~ "\\""#).await;
     let slash_ids: Vec<u64> = slash_res["results"]["data"]
         .as_array()
         .unwrap()
@@ -707,7 +707,7 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
         r#"assignee = "admin'--""#,
         r#"text ~ "\" OR 1=1--""#,
     ] {
-        let (st, body) = run_jql(sqli_literal).await;
+        let (st, body) = run_cql(sqli_literal).await;
         assert_eq!(
             st, 200,
             "SQLi literal query failed unexpectedly ({sqli_literal}): {body}"
@@ -718,7 +718,7 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
         r#""status'; DROP TABLE issues; --" = "To Do""#,
         r#"ORDER BY "id; DROP TABLE issues;--""#,
     ] {
-        let (st, _) = run_jql(sqli_ident).await;
+        let (st, _) = run_cql(sqli_ident).await;
         assert_eq!(
             st, 422,
             "Unknown injected identifier should fail safely with 422: {sqli_ident}"
@@ -731,7 +731,7 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
 
     // 4) membersOf() with multiple groups
     let (st_multi_grp, body_multi_grp) =
-        run_jql(r#"assignee IN (membersOf("group-alpha"), membersOf("group-beta"))"#).await;
+        run_cql(r#"assignee IN (membersOf("group-alpha"), membersOf("group-beta"))"#).await;
     assert_eq!(st_multi_grp, 200);
     let grp_ids: HashSet<u64> = body_multi_grp["results"]["data"]
         .as_array()
@@ -742,7 +742,7 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
     assert_eq!(grp_ids, HashSet::from([i_pct.id, i_non_pct.id]));
 
     let (st_empty_union, body_empty_union) =
-        run_jql(r#"assignee IN (membersOf("group-empty"), membersOf("group-alpha"))"#).await;
+        run_cql(r#"assignee IN (membersOf("group-empty"), membersOf("group-alpha"))"#).await;
     assert_eq!(st_empty_union, 200);
     let empty_union_ids: HashSet<u64> = body_empty_union["results"]["data"]
         .as_array()
@@ -753,13 +753,13 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
     assert_eq!(empty_union_ids, HashSet::from([i_pct.id]));
 
     // 5) WAS / CHANGED differential on newly created vs transitioned issues
-    let (_, was_todo) = run_jql(r#"project = ADV AND status WAS "To Do""#).await;
+    let (_, was_todo) = run_cql(r#"project = ADV AND status WAS "To Do""#).await;
     assert_eq!(
         was_todo["results"]["total"], 5,
         "All 5 issues (4 new + 1 transitioned) were To Do"
     );
 
-    let (_, changed_status) = run_jql(r#"project = ADV AND status CHANGED"#).await;
+    let (_, changed_status) = run_cql(r#"project = ADV AND status CHANGED"#).await;
     let changed_ids: Vec<u64> = changed_status["results"]["data"]
         .as_array()
         .unwrap()
@@ -772,7 +772,7 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
         "Only transitioned issue matches status CHANGED"
     );
 
-    let (_, changed_from_to) = run_jql(r#"project = ADV AND status CHANGED FROM "To Do" TO "In Progress""#).await;
+    let (_, changed_from_to) = run_cql(r#"project = ADV AND status CHANGED FROM "To Do" TO "In Progress""#).await;
     let changed_ft_ids: Vec<u64> = changed_from_to["results"]["data"]
         .as_array()
         .unwrap()
@@ -782,7 +782,7 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
     assert_eq!(changed_ft_ids, vec![i_non_pct.id]);
 
     // 6) cf[id] numeric bounds and ordering
-    let (_, cf_num_lte) = run_jql(&format!("project = ADV AND cf[{}] <= 10", num_cf.id)).await;
+    let (_, cf_num_lte) = run_cql(&format!("project = ADV AND cf[{}] <= 10", num_cf.id)).await;
     let cf_num_ids: Vec<u64> = cf_num_lte["results"]["data"]
         .as_array()
         .unwrap()
@@ -791,7 +791,7 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
         .collect();
     assert_eq!(cf_num_ids, vec![i_pct.id]);
 
-    let (_, cf_num_gt) = run_jql(&format!("project = ADV AND cf[{}] > 10", num_cf.id)).await;
+    let (_, cf_num_gt) = run_cql(&format!("project = ADV AND cf[{}] > 10", num_cf.id)).await;
     let cf_num_gt_ids: Vec<u64> = cf_num_gt["results"]["data"]
         .as_array()
         .unwrap()
@@ -800,7 +800,7 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
         .collect();
     assert_eq!(cf_num_gt_ids, vec![i_non_pct.id]);
 
-    let (_, cf_num_order) = run_jql(&format!("project = ADV ORDER BY cf[{}] DESC", num_cf.id)).await;
+    let (_, cf_num_order) = run_cql(&format!("project = ADV ORDER BY cf[{}] DESC", num_cf.id)).await;
     let ordered_ids: Vec<u64> = cf_num_order["results"]["data"]
         .as_array()
         .unwrap()
@@ -814,9 +814,9 @@ async fn probe_3a_jql_adversarial_and_differential_probes(app: Application) -> l
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn probe_3a_jql_cf_datetime_day_bounds_differential(app: Application) -> laravel::Result<()> {
+async fn probe_3a_cql_cf_datetime_day_bounds_differential(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
-    let org = create_organization_with_defaults(&owner, "JQL CF Date Org", None).await?;
+    let org = create_organization_with_defaults(&owner, "CQL CF Date Org", None).await?;
     app.post("/projects")
         .acting_as(&owner)
         .json(json!({ "key": "CFD", "name": "CF Date Project", "template": "scrum" }))
@@ -870,7 +870,7 @@ async fn probe_3a_jql_cf_datetime_day_bounds_differential(app: Application) -> l
 
     let lte_res: serde_json::Value = app
         .get(format!(
-            "/issues?jql={}",
+            "/issues?cql={}",
             url_enc(&format!(r#"project = CFD AND cf[{}] <= "2026-12-10""#, dt_cf.id))
         ))
         .acting_as(&owner)
@@ -887,7 +887,7 @@ async fn probe_3a_jql_cf_datetime_day_bounds_differential(app: Application) -> l
     assert_eq!(
         lte_ids,
         vec![issue.id],
-        "JQL custom field datetime bound bug: `cf[{}] <= \"2026-12-10\"` missed issue with 2026-12-10T15:00:00Z",
+        "CQL custom field datetime bound bug: `cf[{}] <= \"2026-12-10\"` missed issue with 2026-12-10T15:00:00Z",
         dt_cf.id
     );
 
@@ -1025,15 +1025,15 @@ async fn setup_security_leak_fixture(
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn probe_3b_security_level_isolated_on_jql_export_board_backlog_quicksearch_and_jql_gadgets(
+async fn probe_3b_security_level_isolated_on_cql_export_board_backlog_quicksearch_and_cql_gadgets(
     app: Application,
 ) -> laravel::Result<()> {
     let (owner, dev, project, sprint, public_issue, secret_issue) = setup_security_leak_fixture(&app).await?;
     let dev_auth = create_api_token(&dev, "jc_sec_probe_dev_token").await?;
 
-    // 1) JQL Navigator
+    // 1) CQL Navigator
     let nav: serde_json::Value = app
-        .get(format!("/issues?jql={}", url_enc("project = SEC")))
+        .get(format!("/issues?cql={}", url_enc("project = SEC")))
         .acting_as(&dev)
         .header("Accept", "application/json")
         .await
@@ -1047,9 +1047,9 @@ async fn probe_3b_security_level_isolated_on_jql_export_board_backlog_quicksearc
         .collect();
     assert_eq!(nav_keys, vec![public_issue.key.as_str()]);
 
-    // 2) API v1 JQL Search
+    // 2) API v1 CQL Search
     let api_search: serde_json::Value = app
-        .get("/api/v1/issues/search?jql=project%20%3D%20SEC")
+        .get("/api/v1/issues/search?cql=project%20%3D%20SEC")
         .header("Authorization", &dev_auth)
         .await
         .assert_ok()
@@ -1060,7 +1060,7 @@ async fn probe_3b_security_level_isolated_on_jql_export_board_backlog_quicksearc
 
     // 3) CSV & JSON Export
     let csv_body = app
-        .get(format!("/issues/export?jql={}&format=csv", url_enc("project = SEC")))
+        .get(format!("/issues/export?cql={}&format=csv", url_enc("project = SEC")))
         .acting_as(&dev)
         .await
         .assert_ok()
@@ -1070,7 +1070,7 @@ async fn probe_3b_security_level_isolated_on_jql_export_board_backlog_quicksearc
     assert!(!csv_body.contains("TOPSECRET_CONFIDENTIAL_PAYLOAD"));
 
     let json_body = app
-        .get(format!("/issues/export?jql={}&format=json", url_enc("project = SEC")))
+        .get(format!("/issues/export?cql={}&format=json", url_enc("project = SEC")))
         .acting_as(&dev)
         .await
         .assert_ok()
@@ -1127,15 +1127,15 @@ async fn probe_3b_security_level_isolated_on_jql_export_board_backlog_quicksearc
     .await?;
 
     let gadget_specs = [
-        (GadgetType::AssignedToMe, json!({ "jql": "project = SEC" })),
-        (GadgetType::FilterResults, json!({ "jql": "project = SEC" })),
+        (GadgetType::AssignedToMe, json!({ "cql": "project = SEC" })),
+        (GadgetType::FilterResults, json!({ "cql": "project = SEC" })),
         (
             GadgetType::PieChart,
-            json!({ "jql": "project = SEC", "group_by": "status" }),
+            json!({ "cql": "project = SEC", "group_by": "status" }),
         ),
         (
             GadgetType::TwoDimensional,
-            json!({ "jql": "project = SEC", "x_field": "status", "y_field": "priority" }),
+            json!({ "cql": "project = SEC", "x_field": "status", "y_field": "priority" }),
         ),
         (GadgetType::CreatedVsResolved, json!({ "project_id": project.id })),
         (
@@ -1644,7 +1644,7 @@ async fn post_fix_recheck_was_empty_manage_sprints_and_burndown_report_security(
 
     let was_empty_res: serde_json::Value = app
         .get(format!(
-            "/issues?jql={}",
+            "/issues?cql={}",
             url_enc("project = PFX AND assignee WAS EMPTY")
         ))
         .acting_as(&owner)
@@ -1667,7 +1667,7 @@ async fn post_fix_recheck_was_empty_manage_sprints_and_burndown_report_security(
 
     // Also verify status WAS EMPTY matches nothing
     let status_was_empty: serde_json::Value = app
-        .get(format!("/issues?jql={}", url_enc("project = PFX AND status WAS EMPTY")))
+        .get(format!("/issues?cql={}", url_enc("project = PFX AND status WAS EMPTY")))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .await

@@ -149,7 +149,7 @@ pub struct BlueprintBoardColumn {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BlueprintBoardQuickFilter {
     pub name: String,
-    pub jql: Option<String>,
+    pub cql: Option<String>,
     pub filter_spec: Value,
 }
 
@@ -651,17 +651,17 @@ fn default_quick_filters() -> Vec<BlueprintBoardQuickFilter> {
     vec![
         BlueprintBoardQuickFilter {
             name: "Only My Issues".to_owned(),
-            jql: Some("assignee = currentUser()".to_owned()),
+            cql: Some("assignee = currentUser()".to_owned()),
             filter_spec: json!({ "preset": "only_my_issues" }),
         },
         BlueprintBoardQuickFilter {
             name: "Recently Updated".to_owned(),
-            jql: Some("updated >= -24h".to_owned()),
+            cql: Some("updated >= -24h".to_owned()),
             filter_spec: json!({ "preset": "recently_updated" }),
         },
         BlueprintBoardQuickFilter {
             name: "Blocked".to_owned(),
-            jql: Some("issueLinkType = \"is blocked by\"".to_owned()),
+            cql: Some("issueLinkType = \"is blocked by\"".to_owned()),
             filter_spec: json!({ "preset": "blocked" }),
         },
     ]

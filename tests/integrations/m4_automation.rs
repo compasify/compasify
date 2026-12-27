@@ -539,7 +539,7 @@ async fn invalid_automation_nodes_and_oversized_rules_fail_safely(app: Applicati
         json!({"conditions": [{"type": "not_a_condition"}]}),
         json!({"conditions": [{"type": "issue_fields", "field": "summary", "operator": true}]}),
         json!({"conditions": [{"type": "user_condition", "user_field": "unknown"}]}),
-        json!({"conditions": [{"type": "related_issues", "match": "none", "jql": []}]}),
+        json!({"conditions": [{"type": "related_issues", "match": "none", "cql": []}]}),
         json!({"actions": [{"type": "assign", "mode": "typo"}]}),
         json!({"actions": [{"type": "edit_issue", "fields": {"due_date": "not a date"}}]}),
         json!({"actions": [{"type": "send_webhook"}]}),
@@ -1056,7 +1056,7 @@ async fn durable_workflow_database_store_conditions_actions_and_audit_log(app: A
             "trigger_config": {},
             "rule_tree": {
                 "conditions": [
-                    { "type": "jql", "jql": "priority = High" },
+                    { "type": "cql", "cql": "priority = High" },
                     { "type": "issue_fields", "field": "summary", "operator": "contains", "value": "Outage" }
                 ],
                 "branches": [],
@@ -1456,7 +1456,7 @@ async fn automation_triggers_strategies_branches_cycle_guard_scheduled_and_webho
         "recursive automation must halt at depth 3 with skipped_cycle_guard"
     );
 
-    // 5. Scheduled automation trigger (* * * * * cron + JQL)
+    // 5. Scheduled automation trigger (* * * * * cron + CQL)
     let mut loop_mut = loop_rule;
     update!(loop_mut { is_enabled: false }).await?;
 
@@ -1467,7 +1467,7 @@ async fn automation_triggers_strategies_branches_cycle_guard_scheduled_and_webho
         description: None,
         is_enabled: true,
         trigger_type: "scheduled",
-        trigger_config: json!({ "cron": "* * * * *", "jql": format!("key = {}", i2.key) }),
+        trigger_config: json!({ "cron": "* * * * *", "cql": format!("key = {}", i2.key) }),
         rule_tree: json!({
             "conditions": [],
             "branches": [],
@@ -1481,11 +1481,11 @@ async fn automation_triggers_strategies_branches_cycle_guard_scheduled_and_webho
     let oversized_scheduled = create!(AutomationRule {
         organization_id: org.id,
         project_id: Some(project.id),
-        name: "Oversized scheduled JQL",
+        name: "Oversized scheduled CQL",
         actor_user_id: owner.id,
         trigger_type: "scheduled",
         is_enabled: true,
-        trigger_config: json!({"cron":"* * * * *", "jql": format!("{}key = {}", " ".repeat(4096), i2.key)}),
+        trigger_config: json!({"cron":"* * * * *", "cql": format!("{}key = {}", " ".repeat(4096), i2.key)}),
         rule_tree: json!({"actions": [{"type":"add_comment"}]}),
     })
     .await?;

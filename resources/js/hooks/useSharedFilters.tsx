@@ -6,7 +6,7 @@ import { useProjectFilterPreferences } from './useProjectPreferences';
 
 const QueryContext = createContext('');
 const PublishContext = createContext<(value: string) => void>(() => {});
-type PublishedBoardFilters = BoardFilterSnapshot & { hasUnappliedJql: boolean };
+type PublishedBoardFilters = BoardFilterSnapshot & { hasUnappliedCql: boolean };
 const BoardFiltersContext = createContext<PublishedBoardFilters | undefined>(undefined);
 const PublishBoardFiltersContext = createContext<(value: PublishedBoardFilters | undefined) => void>(() => {});
 const emptyQuery = sharedQuery(EMPTY_FILTERS);

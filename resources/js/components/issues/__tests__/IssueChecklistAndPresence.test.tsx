@@ -47,7 +47,7 @@ function makeUser(id: number, name: string, email: string): UserSummary {
 }
 
 const users: UserSummary[] = [
-    makeUser(1, 'Luu Van Doanh (HN | ACME)', 'doanh@example.com'),
+    makeUser(1, 'Sample Member (HN | ACME)', 'member@example.com'),
     makeUser(2, 'Ada Lovelace', 'ada@example.com'),
 ];
 
@@ -117,10 +117,10 @@ describe('IssueChecklistPanel', () => {
         );
 
         expect(html).toContain('data-testid="checklist-assignee-btn-2"');
-        expect(html).toContain('aria-label="Luu Van Doanh (HN | ACME)"');
+        expect(html).toContain('aria-label="Sample Member (HN | ACME)"');
         expect(html).toContain('data-testid="checklist-assignee-btn-3"');
         expect(html).toContain('aria-label="checklists.unassigned"');
-        expect(html).not.toContain('>Luu Van Doanh (HN | ACME)<');
+        expect(html).not.toContain('>Sample Member (HN | ACME)<');
     });
 
     it('hides the add form by default behind an icon-only + toggle and renders collapse chevron', () => {

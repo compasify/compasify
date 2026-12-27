@@ -8,13 +8,13 @@ use crate::actions::issues::create::{CreateIssueParams, create_user_issue};
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{Issue, IssueType, Page, PageLog, PageLogEntityType, PagePolicy, Project, ProjectPolicy, User};
 use crate::services::docs;
-use crate::services::docs_jql::{self, JqlQueryError};
+use crate::services::docs_issue_cql::{self, CqlQueryError};
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::permissions::PermissionService;
 
 #[laravel::query]
-pub struct JqlIssuesQuery {
-    pub jql: Option<String>,
+pub struct CqlIssuesQuery {
+    pub cql: Option<String>,
     pub saved_filter_id: Option<u64>,
     pub columns: Option<String>,
     pub limit: Option<u64>,
@@ -173,15 +173,15 @@ pub async fn convert_to_issue(
     Ok(Created(json!({ "issue": preview, "issue_id": issue_id, "issue_key": key })).into_response())
 }
 
-pub async fn jql_issues(
+pub async fn cql_issues(
     Authenticated(mut user): Authenticated<User>,
-    Query(query): Query<JqlIssuesQuery>,
+    Query(query): Query<CqlIssuesQuery>,
 ) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
-    match docs_jql::execute_jql_issues(
+    match docs_issue_cql::execute_cql_issues(
         &user,
         org.id,
-        query.jql.as_deref(),
+        query.cql.as_deref(),
         query.saved_filter_id,
         query.columns.as_deref(),
         query.limit,
@@ -189,19 +189,19 @@ pub async fn jql_issues(
     .await?
     {
         Ok(result) => Ok(Json(result).into_response()),
-        Err(JqlQueryError::Invalid(message)) => {
-            Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "jql_error": message }))).into_response())
+        Err(CqlQueryError::Invalid(message)) => {
+            Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "cql_error": message }))).into_response())
         }
     }
 }
 
 pub async fn saved_filters(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Json<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
-    let filters = docs_jql::list_visible_saved_filters(&user, org.id).await?;
+    let filters = docs_issue_cql::list_visible_saved_filters(&user, org.id).await?;
     Ok(Json(json!({ "filters": filters })))
 }
 
 pub async fn page_preview(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Json<Value>> {
-    let preview = docs_jql::build_page_preview(&user, &page).await?;
+    let preview = docs_issue_cql::build_page_preview(&user, &page).await?;
     Ok(Json(preview))
 }

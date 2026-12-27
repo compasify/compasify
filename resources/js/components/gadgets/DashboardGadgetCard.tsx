@@ -88,9 +88,9 @@ export function DashboardGadgetCard({ gadget, canEdit, onConfigure, onDelete }: 
                         <IssueMiniList items={items} emptyText={t('search.navigator.noResults')} />
                         <div className="mt-2 flex items-center justify-between border-t border-[var(--border-subtle)] pt-2 text-[11px] text-[var(--text-muted)]">
                             <span>{t('search.navigator.totalResults').replace('{count}', String(total))}</span>
-                            {typeof data.jql === 'string' && (
+                            {typeof data.cql === 'string' && (
                                 <Link
-                                    href={`/issues?jql=${encodeURIComponent(data.jql)}`}
+                                    href={`/issues?cql=${encodeURIComponent(data.cql)}`}
                                     className="text-[var(--accent-fg)] hover:underline"
                                 >
                                     {t('search.filters.openInNavigator')} →

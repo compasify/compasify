@@ -246,7 +246,7 @@ export default function HomeIndex() {
                             <div className="mt-7 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs font-medium text-[var(--text-muted)]">
                                 <span className="inline-flex items-center gap-1.5">
                                     <CheckCircle2 className="size-3.5 text-[var(--success-fg)]" />
-                                    {t('home.hero.proofJql')}
+                                    {t('home.hero.proofCql')}
                                 </span>
                                 <span className="inline-flex items-center gap-1.5">
                                     <CheckCircle2 className="size-3.5 text-[var(--success-fg)]" />
@@ -310,7 +310,7 @@ export default function HomeIndex() {
                                                 <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono text-xs text-[var(--text-secondary)]">
                                                     <Search className="size-3.5 shrink-0 text-[var(--accent-fg)]" />
                                                     <span className="truncate">
-                                                        {t('home.showcase.boardJqlSample')}
+                                                        {t('home.showcase.boardCqlSample')}
                                                     </span>
                                                 </div>
                                                 <Badge variant="outline" className="font-mono text-[11px]">

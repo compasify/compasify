@@ -27,6 +27,7 @@ const DOMAIN_CRATES: &[&str] = &[
     "compasify_enterprise",
     "compasify_automation",
     "compasify_agents",
+    "compasify_chat",
 ];
 
 /// Registers config sections, services, event listeners, console commands, and
@@ -53,6 +54,7 @@ pub fn configure() -> ApplicationBuilder {
     crate::bridges::work::register_work_host();
     crate::bridges::automation::register_automation_host();
     crate::bridges::agents::register_agents_host();
+    crate::bridges::chat::register_chat_host();
     compasify_apps::register_legacy_plugin_check(|id| {
         crate::services::plugin_registry::global_registry().get(id).is_some()
     });

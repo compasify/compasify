@@ -208,21 +208,21 @@ async fn staged_import_options_create_project_many_to_one_preview_apply_and_idem
                 org,
             };
 
-            let hieu = create!(User::factory() {
+            let mau = create!(User::factory() {
                 name: "Tran Van Mau",
             })
             .await?;
             create!(OrganizationMember {
                 organization_id: org as u64,
-                user_id: hieu.id,
+                user_id: mau.id,
                 role: OrgRole::Member,
                 joined_at: laravel::now(),
             })
             .await?;
-            let hieu_id = hieu.id as i64;
+            let mau_id = mau.id as i64;
             db::query!(
                 "INSERT INTO external_identities(organization_id,user_id,provider_type,provider_key,external_subject,external_username,last_synced_at,created_at,updated_at)
-                 VALUES({org},{hieu_id},'ldap','corp','uid=mau.tv','mau.tv',now(),now(),now())"
+                 VALUES({org},{mau_id},'ldap','corp','uid=mau.tv','mau.tv',now(),now(),now())"
             )
             .statement()
             .await?;
@@ -258,7 +258,7 @@ async fn staged_import_options_create_project_many_to_one_preview_apply_and_idem
             assert_eq!(initial_opts["source"]["statuses"].as_array().unwrap().len(), 2);
             assert_eq!(initial_opts["source"]["priorities"].as_array().unwrap().len(), 2);
             assert_eq!(initial_opts["source"]["users"].as_array().unwrap().len(), 3);
-            assert_eq!(initial_opts["suggested"]["users"]["10"], hieu.id);
+            assert_eq!(initial_opts["suggested"]["users"]["10"], mau.id);
             assert_eq!(initial_opts["suggested"]["users"]["11"], bob.id);
             assert!(initial_opts["suggested"]["users"].get("12").is_none());
 
@@ -340,7 +340,7 @@ async fn staged_import_options_create_project_many_to_one_preview_apply_and_idem
                         "trackers": {"1": incident_type_id},
                         "statuses": {"1": triage_status_id, "2": triage_status_id},
                         "priorities": {"4": priority_id, "5": priority_id},
-                        "users": {"10": hieu.id, "11": bob.id}
+                        "users": {"10": mau.id, "11": bob.id}
                     }
                 }))
                 .await
@@ -352,7 +352,7 @@ async fn staged_import_options_create_project_many_to_one_preview_apply_and_idem
                 "trackers": {"1": incident_type_id, "2": incident_type_id},
                 "statuses": {"1": triage_status_id, "2": triage_status_id},
                 "priorities": {"4": priority_id, "5": priority_id},
-                "users": {"10": hieu.id, "11": bob.id}
+                "users": {"10": mau.id, "11": bob.id}
             });
             let preview: Value = s
                 .app
@@ -429,7 +429,7 @@ async fn staged_import_options_create_project_many_to_one_preview_apply_and_idem
                 .await?,
                 Some(format!(
                     "({incident_type_id},{triage_status_id},{priority_id},{},{},270)",
-                    hieu.id, bob.id
+                    mau.id, bob.id
                 ))
             );
             assert_eq!(

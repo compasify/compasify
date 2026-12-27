@@ -19,8 +19,8 @@ import { toast } from 'sonner';
 import { DEFAULT_ISSUE_MODE, useProjectFilterPreferences, useProjectPreferences } from '@/hooks/useProjectPreferences';
 import { usePublishBoardFilterSnapshot, usePublishFilters } from '@/hooks/useSharedFilters';
 import {
-    hasUnappliedBoardJql,
-    sharedFilterJql,
+    hasUnappliedBoardCql,
+    sharedFilterCql,
     sharedFilters,
     sharedQuery,
     type BoardFilterSnapshot,
@@ -38,7 +38,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { type TranslationKey, useTranslation } from '@/i18n';
 import type { UserSummary } from '@/types/auth';
 import type { BoardIssueDto, BoardMetadata, BoardQuickFilterDto } from '@/types/board';
-import type { JqlSuggestion } from '@/types/search';
+import type { CqlSuggestion } from '@/types/search';
 import {
     type BlockedFilter,
     type BoardFilters,
@@ -108,9 +108,9 @@ export function BoardToolbar({
     metadata,
     filters,
     onFiltersChange,
-    jqlQuery = '',
-    jqlError = null,
-    onApplyJql,
+    cqlQuery = '',
+    cqlError = null,
+    onApplyCql,
     groupBy,
     groupOptions,
     onGroupByChange,
@@ -138,9 +138,9 @@ export function BoardToolbar({
     metadata: FilterMetadata;
     filters: BoardFilters;
     onFiltersChange: (next: BoardFilters) => void;
-    jqlQuery?: string;
-    jqlError?: string | null;
-    onApplyJql?: (jql: string) => void;
+    cqlQuery?: string;
+    cqlError?: string | null;
+    onApplyCql?: (cql: string) => void;
     groupBy?: BoardGroupBy;
     groupOptions?: BoardGroupBy[];
     onGroupByChange?: (next: BoardGroupBy) => void;
@@ -168,9 +168,9 @@ export function BoardToolbar({
     const boardSnapshot = useMemo(
         () =>
             scope === 'board'
-                ? { filters, quickFilterIds: activeQuickFilterIds, jql: jqlQuery, search: serverSearch }
+                ? { filters, quickFilterIds: activeQuickFilterIds, cql: cqlQuery, search: serverSearch }
                 : undefined,
-        [scope, filters, activeQuickFilterIds, jqlQuery, serverSearch],
+        [scope, filters, activeQuickFilterIds, cqlQuery, serverSearch],
     );
     const hasAdditionalConditions =
         activeQuickFilterIds.length > 0 || Boolean(serverSearch.trim()) || hasVersionFilter || hasStandupFilter;
@@ -207,7 +207,7 @@ export function BoardToolbar({
     const visibleAssignees = assignees.slice(0, 5);
     const overflowAssignees = assignees.slice(5);
 
-    const activeCount = countActiveFilters(filters) + (jqlQuery.trim() ? 1 : 0);
+    const activeCount = countActiveFilters(filters) + (cqlQuery.trim() ? 1 : 0);
     const activeQuickFilterCount = quickFilters.filter((qf) => activeQuickFilterIds.includes(qf.id)).length;
     const anyFilter = hasAnyFilter(filters) || hasAdditionalConditions;
 
@@ -325,9 +325,9 @@ export function BoardToolbar({
                 onToggleAssignee={toggleAssignee}
                 filters={filters}
                 onFiltersChange={onFiltersChange}
-                jqlQuery={jqlQuery}
-                jqlError={jqlError}
-                onApplyJql={onApplyJql}
+                cqlQuery={cqlQuery}
+                cqlError={cqlError}
+                onApplyCql={onApplyCql}
             >
                 <button
                     type="button"
@@ -346,10 +346,10 @@ export function BoardToolbar({
             {!hideSecondary && (
                 <>
                     <SavedFiltersPicker
-                        currentJql={
-                            jqlQuery.trim() || sharedFilterJql(projectId, filters, hasAdditionalConditions) || undefined
+                        currentCql={
+                            cqlQuery.trim() || sharedFilterCql(projectId, filters, hasAdditionalConditions) || undefined
                         }
-                        onApplyJql={onApplyJql}
+                        onApplyCql={onApplyCql}
                     />
                     <IssueModePicker projectId={projectId} />
                 </>
@@ -513,7 +513,7 @@ function FilterSection({ title, children, empty }: { title: string; children: Re
     );
 }
 
-type FilterMode = 'basic' | 'advanced' | 'jql';
+type FilterMode = 'basic' | 'advanced' | 'cql';
 
 export function IssueModePicker({ projectId, showLabel = false }: { projectId: number; showLabel?: boolean }) {
     const { t } = useTranslation();
@@ -585,9 +585,9 @@ function FilterPopover({
     onToggleAssignee,
     filters,
     onFiltersChange,
-    jqlQuery,
-    jqlError,
-    onApplyJql,
+    cqlQuery,
+    cqlError,
+    onApplyCql,
     children,
 }: {
     boardSnapshot?: BoardFilterSnapshot;
@@ -603,9 +603,9 @@ function FilterPopover({
     onToggleAssignee: (id: number | 'none') => void;
     filters: BoardFilters;
     onFiltersChange: (next: BoardFilters) => void;
-    jqlQuery: string;
-    jqlError: string | null;
-    onApplyJql?: (jql: string) => void;
+    cqlQuery: string;
+    cqlError: string | null;
+    onApplyCql?: (cql: string) => void;
     children: ReactNode;
 }) {
     const { t } = useTranslation();
@@ -629,7 +629,7 @@ function FilterPopover({
         }
     }
     const [selectedMode, setMode] = useState<FilterMode>();
-    const mode = selectedMode ?? (jqlQuery.trim() ? 'jql' : 'basic');
+    const mode = selectedMode ?? (cqlQuery.trim() ? 'cql' : 'basic');
     const [field, setField] = useState('assigneeIds');
     const [fieldQuery, setFieldQuery] = useState('');
     const [unpinned, setUnpinned] = useState<string[]>(() => {
@@ -673,53 +673,53 @@ function FilterPopover({
     }, [issues]);
     const term = fieldQuery.trim().toLowerCase();
     const match = (label: string) => label.toLowerCase().includes(term);
-    const [jqlEdit, setJqlEdit] = useState<string>();
-    const draftJql = jqlEdit ?? jqlQuery;
-    const setDraftJql = setJqlEdit;
-    const [suggestions, setSuggestions] = useState<JqlSuggestion[]>([]);
+    const [cqlEdit, setCqlEdit] = useState<string>();
+    const draftCql = cqlEdit ?? cqlQuery;
+    const setDraftCql = setCqlEdit;
+    const [suggestions, setSuggestions] = useState<CqlSuggestion[]>([]);
     const [showSuggestions, setShowSuggestions] = useState(false);
     const [activeIdx, setActiveIdx] = useState(0);
-    const [liveError, setLiveError] = useState<string | null>(jqlError);
-    const [isValid, setIsValid] = useState<boolean>(!jqlError);
-    const hasUnappliedJql = hasUnappliedBoardJql(draftJql, jqlQuery, Boolean(jqlError));
+    const [liveError, setLiveError] = useState<string | null>(cqlError);
+    const [isValid, setIsValid] = useState<boolean>(!cqlError);
+    const hasUnappliedCql = hasUnappliedBoardCql(draftCql, cqlQuery, Boolean(cqlError));
     const published = useMemo(
-        () => boardSnapshot && { ...boardSnapshot, hasUnappliedJql },
-        [boardSnapshot, hasUnappliedJql],
+        () => boardSnapshot && { ...boardSnapshot, hasUnappliedCql },
+        [boardSnapshot, hasUnappliedCql],
     );
     usePublishBoardFilterSnapshot(published);
-    const namedFilterJql =
-        mode === 'jql' && isValid && !hasAdditionalConditions && !hasAnyFilter(filters)
-            ? draftJql.trim()
+    const namedFilterCql =
+        mode === 'cql' && isValid && !hasAdditionalConditions && !hasAnyFilter(filters)
+            ? draftCql.trim()
             : mode === 'basic'
-              ? sharedFilterJql(projectId, filters, hasAdditionalConditions || Boolean(jqlQuery.trim()))
+              ? sharedFilterCql(projectId, filters, hasAdditionalConditions || Boolean(cqlQuery.trim()))
               : null;
-    const jqlInputRef = useRef<HTMLInputElement | null>(null);
+    const cqlInputRef = useRef<HTMLInputElement | null>(null);
 
     useEffect(() => {
-        setJqlEdit((edit) => (edit?.trim() === jqlQuery.trim() ? undefined : edit));
-    }, [jqlQuery]);
+        setCqlEdit((edit) => (edit?.trim() === cqlQuery.trim() ? undefined : edit));
+    }, [cqlQuery]);
 
     useEffect(() => {
-        setLiveError(jqlError);
-        setIsValid(!jqlError);
-    }, [jqlError]);
+        setLiveError(cqlError);
+        setIsValid(!cqlError);
+    }, [cqlError]);
 
     useEffect(() => {
-        if (mode !== 'jql') return;
+        if (mode !== 'cql') return;
         const timer = setTimeout(async () => {
-            const cursor = jqlInputRef.current?.selectionStart ?? draftJql.length;
+            const cursor = cqlInputRef.current?.selectionStart ?? draftCql.length;
             try {
                 const params = new URLSearchParams({
-                    q: draftJql,
+                    q: draftCql,
                     cursor: String(cursor),
                     validate: '1',
                 });
-                const res = await fetch(`/jql/autocomplete?${params.toString()}`, {
+                const res = await fetch(`/cql/autocomplete?${params.toString()}`, {
                     headers: { Accept: 'application/json' },
                 });
                 if (!res.ok) return;
                 const data = (await res.json()) as {
-                    suggestions: JqlSuggestion[];
+                    suggestions: CqlSuggestion[];
                     validation?: { valid: boolean; error: string | null };
                 };
                 setSuggestions(data.suggestions ?? []);
@@ -727,7 +727,7 @@ function FilterPopover({
                 if (data.validation) {
                     setIsValid(data.validation.valid);
                     setLiveError(data.validation.error ?? null);
-                } else if (!draftJql.trim()) {
+                } else if (!draftCql.trim()) {
                     setIsValid(true);
                     setLiveError(null);
                 }
@@ -736,21 +736,21 @@ function FilterPopover({
             }
         }, 120);
         return () => clearTimeout(timer);
-    }, [draftJql, mode]);
+    }, [draftCql, mode]);
 
-    const applySuggestion = (s: JqlSuggestion) => {
-        const el = jqlInputRef.current;
-        const cursor = el?.selectionStart ?? draftJql.length;
-        const before = draftJql.slice(0, cursor);
-        const after = draftJql.slice(cursor);
+    const applySuggestion = (s: CqlSuggestion) => {
+        const el = cqlInputRef.current;
+        const cursor = el?.selectionStart ?? draftCql.length;
+        const before = draftCql.slice(0, cursor);
+        const after = draftCql.slice(cursor);
         const wordMatch = before.match(/[A-Za-z0-9_.[\]"]+$/);
         const prefixStart = wordMatch ? cursor - wordMatch[0].length : cursor;
         const needsSpace =
-            prefixStart > 0 && !/\s$/.test(draftJql.slice(0, prefixStart)) && !s.insert_text.startsWith('(');
+            prefixStart > 0 && !/\s$/.test(draftCql.slice(0, prefixStart)) && !s.insert_text.startsWith('(');
         const inserted =
             (needsSpace ? ' ' : '') + s.insert_text + (s.kind === 'operator' || s.kind === 'keyword' ? ' ' : '');
-        const nextVal = draftJql.slice(0, prefixStart) + inserted + after.replace(/^\s*/, '');
-        setDraftJql(nextVal);
+        const nextVal = draftCql.slice(0, prefixStart) + inserted + after.replace(/^\s*/, '');
+        setDraftCql(nextVal);
         setShowSuggestions(false);
         requestAnimationFrame(() => {
             if (el) {
@@ -761,7 +761,7 @@ function FilterPopover({
         });
     };
 
-    const handleJqlKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    const handleCqlKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
         if (showSuggestions && suggestions.length > 0) {
             if (e.key === 'ArrowDown') {
                 e.preventDefault();
@@ -786,7 +786,7 @@ function FilterPopover({
         if (e.key === 'Enter') {
             e.preventDefault();
             setShowSuggestions(false);
-            onApplyJql?.(draftJql.trim());
+            onApplyCql?.(draftCql.trim());
         }
     };
 
@@ -810,7 +810,7 @@ function FilterPopover({
     }, [issues, metadata.epics, scope]);
     const hasNoEpic = scope === 'calendar' || issues.some((i) => i.epic_id === null);
     const hasNoTeam = issues.some((i) => i.team_id === null) || filters.teamIds.includes('none');
-    const canClear = countActiveFilters(filters) > 0 || Boolean(jqlQuery.trim());
+    const canClear = countActiveFilters(filters) > 0 || Boolean(cqlQuery.trim());
 
     return (
         <Popover
@@ -838,10 +838,10 @@ function FilterPopover({
                                 [
                                     ['basic', 'agile.board.filterModeBasic'],
                                     ['advanced', 'agile.board.filterModeAdvanced'],
-                                    ['jql', 'agile.board.filterModeJql'],
+                                    ['cql', 'agile.board.filterModeCql'],
                                 ] as [FilterMode, TranslationKey][]
                             )
-                                .filter(([m]) => m !== 'jql' || onApplyJql)
+                                .filter(([m]) => m !== 'cql' || onApplyCql)
                                 .map(([m, labelKey]) => (
                                     <button
                                         key={m}
@@ -1286,33 +1286,33 @@ function FilterPopover({
                     </div>
                 )}
 
-                {mode === 'jql' && (
+                {mode === 'cql' && (
                     <div className="space-y-2.5 p-3">
                         <div className="relative">
                             <div className="flex items-center gap-2">
                                 <div className="relative flex-1">
                                     <Input
-                                        ref={jqlInputRef}
-                                        value={draftJql}
+                                        ref={cqlInputRef}
+                                        value={draftCql}
                                         onFocus={() => setShowSuggestions(true)}
                                         onBlur={() => setTimeout(() => setShowSuggestions(false), 160)}
                                         onChange={(e) => {
-                                            setDraftJql(e.target.value);
+                                            setDraftCql(e.target.value);
                                             setShowSuggestions(true);
                                         }}
-                                        onKeyDown={handleJqlKeyDown}
-                                        placeholder={t('agile.board.jqlPlaceholder')}
+                                        onKeyDown={handleCqlKeyDown}
+                                        placeholder={t('agile.board.cqlPlaceholder')}
                                         spellCheck={false}
                                         autoComplete="off"
-                                        data-testid="board-filter-jql-input"
+                                        data-testid="board-filter-cql-input"
                                         className="h-8 pr-8 font-mono text-xs"
                                     />
-                                    {draftJql.trim() && (
+                                    {draftCql.trim() && (
                                         <span
                                             title={
                                                 isValid
-                                                    ? t('agile.board.jqlValid')
-                                                    : (liveError ?? t('agile.board.jqlInvalid'))
+                                                    ? t('agile.board.cqlValid')
+                                                    : (liveError ?? t('agile.board.cqlInvalid'))
                                             }
                                             className={`absolute top-1/2 right-2.5 -translate-y-1/2 ${
                                                 isValid ? 'text-emerald-500' : 'text-[var(--danger-fg)]'
@@ -1330,24 +1330,24 @@ function FilterPopover({
                                     type="button"
                                     size="sm"
                                     className="h-8 text-xs"
-                                    data-testid="board-filter-jql-apply"
-                                    onClick={() => onApplyJql?.(draftJql.trim())}
+                                    data-testid="board-filter-cql-apply"
+                                    onClick={() => onApplyCql?.(draftCql.trim())}
                                 >
-                                    {t('agile.board.jqlApply')}
+                                    {t('agile.board.cqlApply')}
                                 </Button>
-                                {(draftJql.trim() || jqlQuery.trim()) && (
+                                {(draftCql.trim() || cqlQuery.trim()) && (
                                     <Button
                                         type="button"
                                         size="sm"
                                         variant="ghost"
                                         className="h-8 text-xs"
-                                        data-testid="board-filter-jql-clear"
+                                        data-testid="board-filter-cql-clear"
                                         onClick={() => {
-                                            setDraftJql('');
-                                            onApplyJql?.('');
+                                            setDraftCql('');
+                                            onApplyCql?.('');
                                         }}
                                     >
-                                        {t('agile.board.jqlClear')}
+                                        {t('agile.board.cqlClear')}
                                     </Button>
                                 )}
                             </div>
@@ -1378,13 +1378,13 @@ function FilterPopover({
                             )}
                         </div>
 
-                        {(jqlError || (!isValid && liveError)) && (
+                        {(cqlError || (!isValid && liveError)) && (
                             <p
                                 className="flex items-center gap-1.5 text-xs text-[var(--danger-fg)]"
-                                data-testid="board-filter-jql-error"
+                                data-testid="board-filter-cql-error"
                             >
                                 <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                                <span>{jqlError || liveError}</span>
+                                <span>{cqlError || liveError}</span>
                             </p>
                         )}
                     </div>
@@ -1405,7 +1405,7 @@ function FilterPopover({
                         <Button
                             size="sm"
                             variant="outline"
-                            disabled={saving || Boolean(savePinnedFilters && hasUnappliedJql)}
+                            disabled={saving || Boolean(savePinnedFilters && hasUnappliedCql)}
                             onClick={async () => {
                                 setSaving(true);
                                 const saved = await (savePinnedFilters
@@ -1418,24 +1418,24 @@ function FilterPopover({
                             {t(savePinnedFilters ? 'projectUi.savePinnedFilters' : 'projectUi.saveShared')}
                         </Button>
                     )}
-                    {savePinnedFilters && hasUnappliedJql && (
+                    {savePinnedFilters && hasUnappliedCql && (
                         <p className="basis-full px-1 text-xs text-[var(--text-muted)]">
-                            {t('projectUi.applyJqlBeforePin')}
+                            {t('projectUi.applyCqlBeforePin')}
                         </p>
                     )}
-                    {namedFilterJql ? (
+                    {namedFilterCql ? (
                         <>
                             {scope === 'board' && (
                                 <p className="basis-full px-1 text-xs text-[var(--text-muted)]">
                                     {t(
-                                        mode === 'jql'
+                                        mode === 'cql'
                                             ? 'projectUi.namedQueryScope'
                                             : 'projectUi.namedFilterProjectScope',
                                     )}
                                 </p>
                             )}
                             <Button asChild size="sm" variant="outline">
-                                <Link href={`/filters?${new URLSearchParams({ new: '1', jql: namedFilterJql })}`}>
+                                <Link href={`/filters?${new URLSearchParams({ new: '1', cql: namedFilterCql })}`}>
                                     {t('search.navigator.saveFilter')}
                                 </Link>
                             </Button>
@@ -1453,9 +1453,9 @@ function FilterPopover({
                         disabled={!canClear}
                         onClick={() => {
                             onFiltersChange({ ...EMPTY_FILTERS, text: filters.text });
-                            if (jqlQuery.trim()) {
-                                setDraftJql('');
-                                onApplyJql?.('');
+                            if (cqlQuery.trim()) {
+                                setDraftCql('');
+                                onApplyCql?.('');
                             }
                         }}
                         className="ml-auto rounded px-2 py-1 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"

@@ -2,9 +2,9 @@ import { describe, it, expect } from 'vite-plus/test';
 import { EMPTY_FILTERS, type BoardFilters } from '../../../components/boards/boardView';
 import {
     boardQueryNeedsRefresh,
-    hasUnappliedBoardJql,
+    hasUnappliedBoardCql,
     initialSharedFilters,
-    sharedFilterJql,
+    sharedFilterCql,
     sharedFilters,
     sharedQuery,
     updateBoardFilterEdits,
@@ -35,7 +35,7 @@ describe('shared project filters', () => {
     });
     it('keeps ID and unassigned matching when saving a named project filter', () => {
         expect(
-            sharedFilterJql(1, { ...EMPTY_FILTERS, assigneeIds: [12, 'none'], epicIds: ['none'], labelIds: [9] }),
+            sharedFilterCql(1, { ...EMPTY_FILTERS, assigneeIds: [12, 'none'], epicIds: ['none'], labelIds: [9] }),
         ).toBe(
             'project = 1 AND (assignee IN (12) OR assignee IS EMPTY) AND epic IS EMPTY AND labels IN (9) ORDER BY updated DESC',
         );
@@ -49,18 +49,18 @@ describe('shared project filters', () => {
         { subtasks: 'has_subtasks' },
         { due: 'overdue' },
     ] satisfies Partial<BoardFilters>[])('refuses to widen a named filter with %o', (conditions) => {
-        expect(sharedFilterJql(1, { ...EMPTY_FILTERS, ...conditions })).toBeNull();
+        expect(sharedFilterCql(1, { ...EMPTY_FILTERS, ...conditions })).toBeNull();
     });
     it('refuses to drop additional board conditions', () => {
-        expect(sharedFilterJql(1, EMPTY_FILTERS, true)).toBeNull();
+        expect(sharedFilterCql(1, EMPTY_FILTERS, true)).toBeNull();
     });
 });
 
-it('requires applying or clearing JQL before saving a pinned Board', () => {
-    expect(hasUnappliedBoardJql('status = Open', '', false)).toBe(true);
-    expect(hasUnappliedBoardJql('', 'status = Open', false)).toBe(true);
-    expect(hasUnappliedBoardJql('status = Open', 'status = Open', true)).toBe(true);
-    expect(hasUnappliedBoardJql(' status = Open ', 'status = Open', false)).toBe(false);
+it('requires applying or clearing CQL before saving a pinned Board', () => {
+    expect(hasUnappliedBoardCql('status = Open', '', false)).toBe(true);
+    expect(hasUnappliedBoardCql('', 'status = Open', false)).toBe(true);
+    expect(hasUnappliedBoardCql('status = Open', 'status = Open', true)).toBe(true);
+    expect(hasUnappliedBoardCql(' status = Open ', 'status = Open', false)).toBe(false);
 });
 
 it('keeps local Board edits over late saved filters and refreshes only the implicit server query', () => {
@@ -69,11 +69,11 @@ it('keeps local Board edits over late saved filters and refreshes only the impli
     const saved = {
         filters: { ...EMPTY_FILTERS, statusIds: [1], text: 'saved' },
         quickFilterIds: [3],
-        jql: 'status = Open',
+        cql: 'status = Open',
         search: '',
     };
     expect({ ...saved.filters, ...edits }).toMatchObject({ statusIds: [1], text: 'local' });
-    const previous = { quickFilterIds: [], jql: '', search: '' };
+    const previous = { quickFilterIds: [], cql: '', search: '' };
     expect(boardQueryNeedsRefresh(new URLSearchParams('pinned=abc'), saved, previous)).toBe(true);
     expect(boardQueryNeedsRefresh(new URLSearchParams('pinned=abc&board_query=1'), saved, previous)).toBe(false);
     expect(boardQueryNeedsRefresh(new URLSearchParams('pinned=abc'), saved, saved)).toBe(false);

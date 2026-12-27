@@ -1,7 +1,7 @@
 [workspace]
 members = [
     ".",
-    "crates/jql",
+    "crates/cql",
     "crates/app-runtime-wasm",
     "crates/compasify-app-sdk",
     "crates/native-apps",
@@ -39,6 +39,7 @@ members = [
     "crates/compasify-openapi",
     "crates/compasify-work-core",
     "crates/compasify-work",
+    "crates/compasify-chat",
     "crates/compasify-crm",
     "crates/compasify-enterprise",
     "crates/compasify-automation",
@@ -73,6 +74,7 @@ compasify-apps = { path = "crates/compasify-apps" }
 compasify-approvals = { path = "crates/compasify-approvals" }
 compasify-automation = { path = "crates/compasify-automation" }
 compasify-core = { path = "crates/compasify-core" }
+compasify-chat = { path = "crates/compasify-chat" }
 compasify-crm = { path = "crates/compasify-crm" }
 compasify-docs = { path = "crates/compasify-docs" }
 compasify-docs-export = { path = "crates/compasify-docs-export" }
@@ -89,7 +91,7 @@ csv = "1"
 hex = "0.4"
 hmac = "0.13"
 integration-sdk = { path = "crates/integration-sdk" }
-jql = { path = "crates/jql" }
+cql = { path = "crates/cql" }
 laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
 mimalloc = "0.1"
 rand = "0.10"

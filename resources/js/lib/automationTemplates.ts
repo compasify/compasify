@@ -9,7 +9,7 @@ export interface AutomationTemplateDef {
     triggerConfig?: {
         button_label?: string;
         placement?: 'issue_card' | 'board' | 'both';
-        jql_condition?: string;
+        cql_condition?: string;
     };
     defaultNameEn: string;
     defaultNameVi: string;
@@ -115,7 +115,7 @@ export const AUTOMATION_TEMPLATES: readonly AutomationTemplateDef[] = [
         defaultNameVi: 'Tự động phân công công việc mới (Xoay vòng)',
         defaultDescriptionEn: 'Automatically distributes newly created unassigned issues across team members.',
         defaultDescriptionVi: 'Tự động phân bổ các công việc mới chưa có người phụ trách theo vòng tròn.',
-        conditions: [{ type: 'jql', jql: 'assignee is EMPTY' }],
+        conditions: [{ type: 'cql', cql: 'assignee is EMPTY' }],
         branches: [],
         actions: [{ type: 'assign', mode: 'round_robin' }],
     },
@@ -129,7 +129,7 @@ export const AUTOMATION_TEMPLATES: readonly AutomationTemplateDef[] = [
         defaultNameVi: 'Cập nhật công việc cha khi xong công việc con',
         defaultDescriptionEn: 'Adds a progress update or transitions the parent issue when a subtask moves to Done.',
         defaultDescriptionVi: 'Tự động cập nhật công việc cha khi công việc con chuyển sang Hoàn thành.',
-        conditions: [{ type: 'jql', jql: 'statusCategory = Done' }],
+        conditions: [{ type: 'cql', cql: 'statusCategory = Done' }],
         branches: [
             {
                 relation: 'parent',
@@ -154,7 +154,7 @@ export const AUTOMATION_TEMPLATES: readonly AutomationTemplateDef[] = [
         defaultNameVi: 'Cảnh báo công việc ưu tiên cao / khẩn cấp',
         defaultDescriptionEn: 'Adds an immediate triage note whenever a High or Highest priority issue is created.',
         defaultDescriptionVi: 'Tự động ghi chú triage ngay khi phát sinh công việc có độ ưu tiên Cao hoặc Khẩn cấp.',
-        conditions: [{ type: 'jql', jql: 'priority in (Highest, High)' }],
+        conditions: [{ type: 'cql', cql: 'priority in (Highest, High)' }],
         branches: [],
         actions: [
             {

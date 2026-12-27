@@ -56,7 +56,7 @@ pub struct Board {
     #[default]
     pub card_layout: Value,
     pub saved_filter_id: Option<u64>,
-    pub filter_jql: Option<String>,
+    pub filter_cql: Option<String>,
     #[default]
     pub column_axis: BoardColumnAxis,
     #[default]
@@ -143,7 +143,7 @@ pub struct BoardQuickFilter {
     pub description: Option<String>,
     #[default]
     pub filter_spec: Value,
-    pub jql: Option<String>,
+    pub cql: Option<String>,
     #[default]
     pub position: i32,
     pub created_at: Timestamp,

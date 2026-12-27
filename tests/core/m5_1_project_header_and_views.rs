@@ -6,7 +6,7 @@ use app::models::{
     ProjectFavorite, ProjectFeedback, ProjectRole, ProjectRoleAssignment, ProjectShortcut, ProjectTeam,
     ScheduleBaseline, SecurityMemberType, Status, SubjectType, Team, TeamMember, TeamRole, User,
 };
-use app::services::jql_executor::JqlExecutor;
+use app::services::cql_executor::CqlExecutor;
 use app::services::permissions::PermissionService;
 use laravel::model::{create, update};
 use laravel::storage;
@@ -1250,11 +1250,11 @@ async fn archiving_and_restoring_work_items_isolates_active_surfaces(app: Applic
         .json();
     assert!(quick["issues"].as_array().unwrap().is_empty());
 
-    // 5. Hidden from JqlExecutor
-    let (jql_ids, _) = JqlExecutor::search_ids(&f.owner, f.org_id, Some(&[f.project.id]), "project = ARC", 50, 0, true)
+    // 5. Hidden from CqlExecutor
+    let (cql_ids, _) = CqlExecutor::search_ids(&f.owner, f.org_id, Some(&[f.project.id]), "project = ARC", 50, 0, true)
         .await
-        .expect("jql search");
-    assert_eq!(jql_ids, vec![active_id]);
+        .expect("cql search");
+    assert_eq!(cql_ids, vec![active_id]);
 
     // 6. Appears on /projects/{id}/archived
     let archived_json = app

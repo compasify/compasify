@@ -419,7 +419,7 @@ export function PublicDocRenderer({
             case 'contentByLabel':
             case 'pagePropertiesReport':
             case 'inlineTasksReport':
-            case 'jqlIssuesBlock':
+            case 'cqlIssuesBlock':
             case 'inlineDatabase':
             case 'syncedBlock':
                 return (

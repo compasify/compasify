@@ -158,7 +158,7 @@ pub async fn store_portal(
     let _ = create!(ServiceQueue {
         project_id: project.id,
         name: "All Open Tickets",
-        jql_filter: "statusCategory != Done",
+        cql_filter: "statusCategory != Done",
         position: 1,
     })
     .await;

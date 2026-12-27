@@ -2,6 +2,8 @@
 mod api;
 #[path = "core/capacity_portfolio.rs"]
 mod capacity_portfolio;
+#[path = "core/chat_access_and_messages.rs"]
+mod chat_access_and_messages;
 #[path = "core/daily_issue_work.rs"]
 mod daily_issue_work;
 #[path = "core/deployment_safety.rs"]
@@ -30,10 +32,10 @@ mod m2_board_columns_and_flags;
 mod m2_boards_releases_reports;
 #[path = "core/m2_workflows_and_sprints.rs"]
 mod m2_workflows_and_sprints;
+#[path = "core/m3_cql_and_performance.rs"]
+mod m3_cql_and_performance;
 #[path = "core/m3_filters_custom_fields_bulk_dashboards.rs"]
 mod m3_filters_custom_fields_bulk_dashboards;
-#[path = "core/m3_jql_and_performance.rs"]
-mod m3_jql_and_performance;
 #[path = "core/m5_1_board_parity_and_sprint_counts.rs"]
 mod m5_1_board_parity_and_sprint_counts;
 #[path = "core/m5_1_project_header_and_views.rs"]
@@ -83,8 +85,8 @@ mod bulk_authorization;
 mod crm_sales_to_delivery;
 #[path = "core/discovery_health_and_public_boards.rs"]
 mod discovery_health_and_public_boards;
-#[path = "core/formulas_jql_v2_and_cycles.rs"]
-mod formulas_jql_v2_and_cycles;
+#[path = "core/formulas_cql_v2_and_cycles.rs"]
+mod formulas_cql_v2_and_cycles;
 #[path = "core/hierarchy_placements_and_boards.rs"]
 mod hierarchy_placements_and_boards;
 #[path = "core/inbox_triage_and_dynamic_forms.rs"]

@@ -312,13 +312,13 @@ fn node_to_block(node: &Value) -> Option<DocBlock> {
             let text = format!("[Tasks Report: {scope} / {status}]");
             (text.clone(), format!("itr:{scope}:{status}"))
         }
-        "jqlIssuesBlock" => {
+        "cqlIssuesBlock" => {
             let label = attrs
-                .and_then(|a| a.get("saved_filter_name").or_else(|| a.get("jql")))
+                .and_then(|a| a.get("saved_filter_name").or_else(|| a.get("cql")))
                 .and_then(Value::as_str)
-                .unwrap_or("JQL Issues");
-            let text = format!("[JQL Issues: {label}]");
-            (text.clone(), format!("jql:{label}"))
+                .unwrap_or("CQL Issues");
+            let text = format!("[CQL Issues: {label}]");
+            (text.clone(), format!("cql:{label}"))
         }
         "inlineDatabase" => {
             let db_id = attrs

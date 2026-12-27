@@ -11,10 +11,10 @@ const roundTrip = (input: TipTapDoc) => markdownToTipTap(tipTapToMarkdown(input)
 const comment = (anchorId: string): TipTapMark => ({ type: 'commentHighlight', attrs: { anchorId } });
 
 const database: TipTapNode = { type: 'inlineDatabase', attrs: { database_id: 4, view_id: null } };
-const jql: TipTapNode = {
-    type: 'jqlIssuesBlock',
+const cql: TipTapNode = {
+    type: 'cqlIssuesBlock',
     attrs: {
-        jql: 'priority > High AND text ~ "a --> b | c"',
+        cql: 'priority > High AND text ~ "a --> b | c"',
         saved_filter_id: null,
         saved_filter_name: null,
         view_mode: 'table',
@@ -39,7 +39,7 @@ const synced = (...content: TipTapNode[]): TipTapNode => ({
 });
 
 describe('Markdown source round trip', () => {
-    it('keeps database, JQL, OpenAPI and synced blocks', () => {
+    it('keeps database, CQL, OpenAPI and synced blocks', () => {
         const columns: TipTapNode = {
             type: 'layoutColumns',
             attrs: { columns: 2 },
@@ -48,7 +48,7 @@ describe('Markdown source round trip', () => {
                 { type: 'layoutColumn', content: [paragraph(text('Right'))] },
             ],
         };
-        const input = doc(paragraph(text('Intro')), database, jql, openApi, synced(paragraph(text('Shared')), columns));
+        const input = doc(paragraph(text('Intro')), database, cql, openApi, synced(paragraph(text('Shared')), columns));
 
         expect(roundTrip(input)).toEqual(input);
     });

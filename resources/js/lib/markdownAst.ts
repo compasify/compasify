@@ -177,7 +177,7 @@ const PRESERVED_NODE_TYPES = new Set([
     'pagePropertiesReport',
     'inlineTasksReport',
     'inlineDatabase',
-    'jqlIssuesBlock',
+    'cqlIssuesBlock',
     'openApiBlock',
     'syncedBlock',
     'blockquote',
@@ -215,7 +215,7 @@ const PRESERVED_MARK_TYPES = new Set([
     'suggestionDelete',
 ]);
 const URL_ATTRS = ['href', 'src', 'url', 'spec_url', 'icon_url', 'image_url'];
-const DIRECTIVE_BLOCK_TYPES = new Set(['inlineDatabase', 'jqlIssuesBlock', 'openApiBlock', 'table']);
+const DIRECTIVE_BLOCK_TYPES = new Set(['inlineDatabase', 'cqlIssuesBlock', 'openApiBlock', 'table']);
 
 function hasSafeUrls(attrs: unknown): boolean {
     if (attrs === undefined || attrs === null) return true;
@@ -1860,7 +1860,7 @@ function serializeBlock(node: TipTapNode, clean: boolean): string {
         case 'inlineTasksReport':
             return clean ? '' : `<!-- macro:inline-tasks-report ${JSON.stringify(node.attrs ?? {})} -->`;
         case 'inlineDatabase':
-        case 'jqlIssuesBlock':
+        case 'cqlIssuesBlock':
         case 'openApiBlock':
             return clean ? '' : serializeBlockDirective(node);
         case 'syncedBlock': {

@@ -1,7 +1,7 @@
 use laravel::db::Transaction;
 
 /// Adds server-side formula/rollup metadata on custom fields, composite
-/// history index for JQL v2, automated cycle cadence settings, on-hold
+/// history index for CQL v2, automated cycle cadence settings, on-hold
 /// issue state, async bulk operation job tracking, private revocable
 /// iCal feeds, and external calendar connections.
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {

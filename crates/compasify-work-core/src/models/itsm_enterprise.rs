@@ -45,7 +45,7 @@ pub struct ServiceQueue {
     pub project_id: u64,
     pub name: String,
     #[default]
-    pub jql_filter: String,
+    pub cql_filter: String,
     #[default]
     pub position: i32,
     pub created_at: Timestamp,

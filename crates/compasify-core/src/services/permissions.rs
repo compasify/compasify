@@ -131,22 +131,7 @@ impl PermissionService {
         let needs_role_lookup = grants.iter().any(|g| g.grantee_type == GranteeType::ProjectRole);
 
         if needs_role_lookup {
-            let mut role_project_ids = vec![project.id];
-            if project.inherit_members {
-                let mut cur_parent = project.parent_project_id;
-                let mut depth = 0_u8;
-                while let Some(pid) = cur_parent
-                    && depth < 8
-                    && !role_project_ids.contains(&pid)
-                {
-                    role_project_ids.push(pid);
-                    let parent = Project::find(pid).await?;
-                    cur_parent = parent
-                        .filter(|p| p.inherit_members || depth == 0)
-                        .and_then(|p| p.parent_project_id);
-                    depth += 1;
-                }
-            }
+            let role_project_ids = Self::role_project_ids(project).await?;
 
             let direct_roles = ProjectRoleAssignment::query()
                 .filter(
@@ -187,6 +172,127 @@ impl PermissionService {
         } else {
             Ok(Access::deny("You do not have permission to perform this action."))
         }
+    }
+
+    /// The project and the parents it takes members from.
+    async fn role_project_ids(project: &Project) -> laravel::Result<Vec<u64>> {
+        let mut ids = vec![project.id];
+        if project.inherit_members {
+            let mut next = project.parent_project_id;
+            let mut depth = 0_u8;
+            while let Some(id) = next
+                && depth < 8
+                && !ids.contains(&id)
+            {
+                ids.push(id);
+                next = Project::find(id)
+                    .await?
+                    .filter(|parent| parent.inherit_members || depth == 0)
+                    .and_then(|parent| parent.parent_project_id);
+                depth += 1;
+            }
+        }
+        Ok(ids)
+    }
+
+    /// Which of these people `can_project` allows, asked at once instead of person by person.
+    /// Agents are left out: their access depends on the account they run under.
+    pub async fn people_who_can(
+        project: &Project,
+        permission: ProjectPermission,
+        user_ids: &[u64],
+    ) -> laravel::Result<HashSet<u64>> {
+        let mut allowed = HashSet::new();
+        if user_ids.is_empty() {
+            return Ok(allowed);
+        }
+        let agents: HashSet<u64> = User::query()
+            .filter(User::id.is_in(user_ids) & User::auth_source.eq("agent"))
+            .pluck(User::id)
+            .await?
+            .into_iter()
+            .collect();
+        let mut others = Vec::new();
+        for member in OrganizationMember::query()
+            .filter(
+                OrganizationMember::organization_id.eq(project.organization_id)
+                    & OrganizationMember::user_id.is_in(user_ids),
+            )
+            .get()
+            .await?
+        {
+            if member.role.is_guest() || agents.contains(&member.user_id) {
+                continue;
+            }
+            if member.role.is_admin() {
+                allowed.insert(member.user_id);
+            } else {
+                others.push(member.user_id);
+            }
+        }
+        if others.is_empty() {
+            return Ok(allowed);
+        }
+
+        let groups = Group::query()
+            .filter(Group::organization_id.eq(project.organization_id))
+            .get()
+            .await?;
+        let site_admins = groups
+            .iter()
+            .find(|group| group.slug == "site-admins")
+            .map(|group| group.id);
+        let group_ids: Vec<u64> = groups.iter().map(|group| group.id).collect();
+        let mut groups_of: HashMap<u64, HashSet<u64>> = HashMap::new();
+        if !group_ids.is_empty() {
+            for member in GroupMember::query()
+                .filter(GroupMember::group_id.is_in(&group_ids) & GroupMember::user_id.is_in(&others))
+                .get()
+                .await?
+            {
+                groups_of.entry(member.user_id).or_default().insert(member.group_id);
+            }
+        }
+
+        let grants = PermissionSchemeGrant::query()
+            .filter(
+                PermissionSchemeGrant::permission_scheme_id.eq(project.permission_scheme_id)
+                    & PermissionSchemeGrant::permission.eq(permission),
+            )
+            .get()
+            .await?;
+        let assignments = if grants
+            .iter()
+            .any(|grant| grant.grantee_type == GranteeType::ProjectRole)
+        {
+            ProjectRoleAssignment::query()
+                .filter(ProjectRoleAssignment::project_id.is_in(Self::role_project_ids(project).await?))
+                .get()
+                .await?
+        } else {
+            Vec::new()
+        };
+
+        let no_groups = HashSet::new();
+        allowed.extend(others.into_iter().filter(|user_id| {
+            let own_groups = groups_of.get(user_id).unwrap_or(&no_groups);
+            site_admins.is_some_and(|id| own_groups.contains(&id))
+                || grants.iter().any(|grant| match grant.grantee_type {
+                    GranteeType::AnyLoggedIn => true,
+                    GranteeType::User => grant.grantee_id == Some(*user_id),
+                    GranteeType::Group => grant.grantee_id.is_some_and(|id| own_groups.contains(&id)),
+                    GranteeType::ProjectRole => assignments.iter().any(|role| {
+                        grant.grantee_id == Some(role.project_role_id)
+                            && match role.subject_type {
+                                SubjectType::User => role.subject_id == *user_id,
+                                SubjectType::Group => own_groups.contains(&role.subject_id),
+                            }
+                    }),
+                    GranteeType::ProjectLead => project.lead_id == Some(*user_id),
+                    GranteeType::Reporter | GranteeType::Assignee => false,
+                })
+        }));
+        Ok(allowed)
     }
 
     pub async fn can_project(user: &User, project: &Project, permission: ProjectPermission) -> laravel::Result<bool> {

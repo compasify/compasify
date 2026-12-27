@@ -128,8 +128,8 @@ function BoardView({
     querySwimlanes,
     activeQuickFilterIds,
     searchQuery,
-    jqlQuery = '',
-    jqlError = null,
+    cqlQuery = '',
+    cqlError = null,
     activeSprintCounts = null,
     statusTimeStats = [],
     statusTotals,
@@ -151,8 +151,8 @@ function BoardView({
     querySwimlanes: { name: string; issue_ids: number[] }[];
     activeQuickFilterIds: number[];
     searchQuery: string;
-    jqlQuery?: string;
-    jqlError?: string | null;
+    cqlQuery?: string;
+    cqlError?: string | null;
     activeSprintCounts?: SprintCompletionCountsDto | null;
     statusTimeStats?: StatusTimeStatDto[];
     statusTotals?: Record<number, number>;
@@ -186,18 +186,18 @@ function BoardView({
         if (
             !boardQueryNeedsRefresh(new URLSearchParams(url.split('?')[1]?.split('#')[0]), saved, {
                 quickFilterIds: activeQuickFilterIds,
-                jql: jqlQuery,
+                cql: cqlQuery,
                 search: searchQuery,
             })
         ) {
             refreshAttempt.current = '';
             return;
         }
-        const attempt = JSON.stringify([url, saved.quickFilterIds, saved.jql, saved.search]);
+        const attempt = JSON.stringify([url, saved.quickFilterIds, saved.cql, saved.search]);
         if (attempt === refreshAttempt.current) return;
         refreshAttempt.current = attempt;
         router.reload();
-    }, [pin, pinnedQuery, quickFilters, activeQuickFilterIds, jqlQuery, searchQuery, url]);
+    }, [pin, pinnedQuery, quickFilters, activeQuickFilterIds, cqlQuery, searchQuery, url]);
     const defaultColumnAxis: BoardColumnAxis = board.column_axis ?? 'status';
     const [columnAxis, setColumnAxis] = useState(defaultColumnAxis);
     const [sliceOpen, setSliceOpen] = useState(false);
@@ -206,7 +206,7 @@ function BoardView({
     const [newBoardOpen, setNewBoardOpen] = useState(false);
     const [newBoardName, setNewBoardName] = useState('');
     const [newBoardType, setNewBoardType] = useState<'kanban' | 'scrum'>('kanban');
-    const [newBoardJql, setNewBoardJql] = useState('');
+    const [newBoardCql, setNewBoardCql] = useState('');
     const [newBoardDefault, setNewBoardDefault] = useState(false);
     const [versionChange, setVersionChange] = useState<{ version: VersionSelection; write: Promise<boolean> }>();
     const version = boardVersionSelection(
@@ -267,16 +267,16 @@ function BoardView({
             );
     }, [channel]);
 
-    const applyServerFilters = (nextQfIds: number[], nextJql: string = jqlQuery) => {
+    const applyServerFilters = (nextQfIds: number[], nextCql: string = cqlQuery) => {
         const params: Record<string, string> = Object.fromEntries(
             new URLSearchParams(url.split('?')[1]?.split('#')[0]),
         );
         delete params.q;
         delete params.qf;
-        delete params.jql;
+        delete params.cql;
         if (pin) params.board_query = '1';
         if (nextQfIds.length > 0) params.qf = nextQfIds.join(',');
-        if (nextJql.trim() !== '') params.jql = nextJql.trim();
+        if (nextCql.trim() !== '') params.cql = nextCql.trim();
         router.get(`/projects/${project.id}/board`, params, {
             preserveState: true,
             preserveScroll: true,
@@ -298,7 +298,7 @@ function BoardView({
     const clearAll = () => {
         setFilterEdits(EMPTY_FILTERS);
         changeVersion('all');
-        if (activeQuickFilterIds.length > 0 || searchQuery || jqlQuery.trim() !== '') {
+        if (activeQuickFilterIds.length > 0 || searchQuery || cqlQuery.trim() !== '') {
             applyServerFilters([], '');
         }
     };
@@ -386,8 +386,8 @@ function BoardView({
     const incompleteCount = issues.length - doneCount;
     const sprintDoneCount = activeSprintCounts?.done_count ?? doneCount;
     const sprintIncompleteCount = activeSprintCounts?.incomplete_count ?? incompleteCount;
-    // Quick filters, ?q=, and ?jql= are applied on the server, so `issues` is then only part of the sprint.
-    const serverFiltered = activeQuickFilterIds.length > 0 || searchQuery.trim() !== '' || jqlQuery.trim() !== '';
+    // Quick filters, ?q=, and ?cql= are applied on the server, so `issues` is then only part of the sprint.
+    const serverFiltered = activeQuickFilterIds.length > 0 || searchQuery.trim() !== '' || cqlQuery.trim() !== '';
     const effectiveFilters = useMemo<BoardFilters>(() => {
         if (!standupActive || standupSpeaker === 'all') return filters;
         return { ...filters, assigneeIds: [standupSpeaker] };
@@ -416,7 +416,7 @@ function BoardView({
         hasAnyFilter(effectiveFilters) ||
         version !== 'all' ||
         activeQuickFilterIds.length > 0 ||
-        jqlQuery.trim() !== '';
+        cqlQuery.trim() !== '';
 
     const groupOptions: BoardGroupBy[] = board.swimlane_by === 'query' ? [...GROUP_OPTIONS, 'query'] : GROUP_OPTIONS;
     const sprintDaysLeft = activeSprint?.end_date ? daysUntil(activeSprint.end_date) : null;
@@ -466,9 +466,9 @@ function BoardView({
                         metadata={metadata}
                         filters={filters}
                         onFiltersChange={changeFilters}
-                        jqlQuery={jqlQuery}
-                        jqlError={jqlError}
-                        onApplyJql={(nextJql) => applyServerFilters(activeQuickFilterIds, nextJql)}
+                        cqlQuery={cqlQuery}
+                        cqlError={cqlError}
+                        onApplyCql={(nextCql) => applyServerFilters(activeQuickFilterIds, nextCql)}
                         groupBy={view.groupBy}
                         groupOptions={groupOptions}
                         onGroupByChange={view.setGroupBy}
@@ -727,7 +727,7 @@ function BoardView({
                             actionLabel={t('agile.board.goToBacklog')}
                             actionHref={`/projects/${project.id}/backlog`}
                         />
-                    ) : issues.length === 0 && activeQuickFilterIds.length === 0 && !searchQuery && !jqlQuery.trim() ? (
+                    ) : issues.length === 0 && activeQuickFilterIds.length === 0 && !searchQuery && !cqlQuery.trim() ? (
                         <div className="space-y-4">
                             {boardElement}
                             <EmptyState
@@ -901,13 +901,13 @@ function BoardView({
                                 {
                                     name: newBoardName.trim(),
                                     board_type: newBoardType,
-                                    filter_jql: newBoardJql.trim() || undefined,
+                                    filter_cql: newBoardCql.trim() || undefined,
                                     is_default: newBoardDefault,
                                 },
                                 {
                                     onSuccess: () => {
                                         setNewBoardName('');
-                                        setNewBoardJql('');
+                                        setNewBoardCql('');
                                         setNewBoardDefault(false);
                                         setNewBoardOpen(false);
                                     },
@@ -941,10 +941,10 @@ function BoardView({
                             </Select>
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('agile.board.boardFilterJql')}</Label>
+                            <Label>{t('agile.board.boardFilterCql')}</Label>
                             <Input
-                                value={newBoardJql}
-                                onChange={(e) => setNewBoardJql(e.target.value)}
+                                value={newBoardCql}
+                                onChange={(e) => setNewBoardCql(e.target.value)}
                                 placeholder="priority = High"
                                 className="h-8 font-mono text-xs"
                             />

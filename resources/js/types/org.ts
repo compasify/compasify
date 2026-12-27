@@ -387,7 +387,7 @@ export interface ProjectCustomFilterDto {
     name: string;
     description: string | null;
     filter_spec: Record<string, unknown>;
-    jql: string | null;
+    cql: string | null;
     position: number;
 }
 

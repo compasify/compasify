@@ -363,7 +363,7 @@ impl CustomFieldService {
     }
 
     /// Writes per-custom-field `IssueActivity` rows (`field_name = "cf_<id>"`)
-    /// so JQL v2 `WAS` / `WAS NOT` / `CHANGED` history queries work natively on
+    /// so CQL v2 `WAS` / `WAS NOT` / `CHANGED` history queries work natively on
     /// every custom field alongside standard fields.
     pub async fn record_custom_field_activities_in_tx(
         issue_id: u64,

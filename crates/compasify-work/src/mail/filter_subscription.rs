@@ -17,7 +17,7 @@ pub struct FilterSubscriptionMail {
     pub subject: String,
     pub is_vietnamese: bool,
     pub filter_name: String,
-    pub jql: String,
+    pub cql: String,
     pub total_count: u64,
     pub filter_url: String,
     pub issues: Vec<FilterSubscriptionIssueRow>,

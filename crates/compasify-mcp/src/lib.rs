@@ -56,7 +56,7 @@ pub fn tools() -> Value {
         (
             "search",
             "Search visible issues with page and per_page. Agents: use summary, not description, text or custom fields. User operands: positive IDs, currentUser() or EMPTY only.",
-            "jql",
+            "cql",
         ),
         (
             "work_queue",
@@ -530,9 +530,9 @@ impl Server {
         };
         let mut url = self.base.clone();
         url.set_path(&format!("/api/v1/{path}"));
-        if let Some(jql) = args.remove("jql") {
+        if let Some(cql) = args.remove("cql") {
             url.query_pairs_mut()
-                .append_pair("jql", jql.as_str().ok_or("Invalid JQL")?);
+                .append_pair("cql", cql.as_str().ok_or("Invalid CQL")?);
         }
         if let Some(search) = args.remove("q") {
             url.query_pairs_mut()
@@ -749,16 +749,16 @@ mod tests {
         let result = server
             .call(
                 "search",
-                json!({"jql":"summary ~ \"a&b\"", "page":2, "per_page":10, "dry_run":true}),
+                json!({"cql":"summary ~ \"a&b\"", "page":2, "per_page":10, "dry_run":true}),
             )
             .await
             .unwrap();
         assert_eq!(
             result["url"],
-            "https://example.org/api/v1/issues/search?jql=summary+%7E+%22a%26b%22&page=2&per_page=10"
+            "https://example.org/api/v1/issues/search?cql=summary+%7E+%22a%26b%22&page=2&per_page=10"
         );
-        assert!(validate("search", &json!({"jql":"assignee = currentUser()", "after_id":0})).is_err());
-        assert!(validate("search", &json!({"jql":"project = QA", "per_page":101})).is_err());
+        assert!(validate("search", &json!({"cql":"assignee = currentUser()", "after_id":0})).is_err());
+        assert!(validate("search", &json!({"cql":"project = QA", "per_page":101})).is_err());
     }
 
     #[tokio::test]
@@ -904,7 +904,7 @@ mod tests {
         assert_eq!(queue["url"], "https://example.org/api/v1/issues/work-queue?page=2");
         assert!(
             server
-                .call("work_queue", json!({"jql":"project = OTHER","dry_run":true}))
+                .call("work_queue", json!({"cql":"project = OTHER","dry_run":true}))
                 .await
                 .is_err()
         );

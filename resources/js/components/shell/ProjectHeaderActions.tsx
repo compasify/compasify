@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { ProjectChatButton } from '@/components/chat/ProjectChatButton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -240,6 +241,7 @@ export function ProjectHeaderActions({ project, canAdminister }: { project: Proj
 
     return (
         <div className="flex flex-wrap items-center gap-1.5" data-testid="project-header-actions">
+            <ProjectChatButton projectId={project.id} />
             <Tooltip>
                 <TooltipTrigger asChild>
                     <Button

@@ -193,7 +193,7 @@ struct LoadedTransition {
 struct ConditionFacts {
     group_ids: Option<HashSet<u64>>,
     project_roles: HashMap<(u64, u64), bool>,
-    jql_matches: HashMap<(u64, String), HashSet<u64>>,
+    cql_matches: HashMap<(u64, String), HashSet<u64>>,
 }
 
 impl<'a> TransitionResolver<'a> {
@@ -1584,16 +1584,16 @@ impl WorkflowEngine {
                         ));
                     }
                 }
-                "jql" => {
+                "cql" => {
                     if let Some(expr) = cond
-                        .get("jql")
+                        .get("cql")
                         .and_then(Value::as_str)
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                     {
-                        let jql_key = (project.id, expr.to_owned());
-                        if !facts.jql_matches.contains_key(&jql_key) {
-                            let matched = crate::services::jql_executor::JqlExecutor::search_ids(
+                        let cql_key = (project.id, expr.to_owned());
+                        if !facts.cql_matches.contains_key(&cql_key) {
+                            let matched = crate::services::cql_executor::CqlExecutor::search_ids(
                                 user,
                                 project.organization_id,
                                 Some(&[project.id]),
@@ -1605,15 +1605,15 @@ impl WorkflowEngine {
                             .await
                             .map(|(ids, _)| ids)
                             .unwrap_or_default();
-                            facts.jql_matches.insert(jql_key.clone(), matched.into_iter().collect());
+                            facts.cql_matches.insert(cql_key.clone(), matched.into_iter().collect());
                         }
                         let is_match = facts
-                            .jql_matches
-                            .get(&jql_key)
+                            .cql_matches
+                            .get(&cql_key)
                             .is_some_and(|matched| matched.contains(&issue.id));
                         if !is_match {
                             return Ok(Some(
-                                "This issue does not satisfy the transition JQL condition.".to_owned(),
+                                "This issue does not satisfy the transition CQL condition.".to_owned(),
                             ));
                         }
                     }

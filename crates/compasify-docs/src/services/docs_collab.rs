@@ -2542,9 +2542,9 @@ mod tests {
                     ]
                 },
                 {
-                    "type": "jqlIssuesBlock",
+                    "type": "cqlIssuesBlock",
                     "attrs": {
-                        "jql": "project = ENG",
+                        "cql": "project = ENG",
                         "view_mode": "table",
                         "columns": ["key", "summary", "status"],
                         "limit": 25

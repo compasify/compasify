@@ -364,7 +364,7 @@ async fn multi_boards_cross_project_boards_and_action_board_axis_moves_work(app:
         organization_id: org_id,
         owner_id: owner.id,
         name: "All Org Issues",
-        jql: "summary ~ \"Action\"",
+        cql: "summary ~ \"Action\"",
     })
     .await?;
     let cross = app

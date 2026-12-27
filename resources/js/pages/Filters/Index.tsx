@@ -37,7 +37,7 @@ export default function FiltersIndex() {
     // Filter form state
     const [name, setName] = useState('');
     const [description, setDescription] = useState('');
-    const [jql, setJql] = useState(() => initialQuery.get('jql') || 'ORDER BY updated DESC');
+    const [cql, setCql] = useState(() => initialQuery.get('cql') || 'ORDER BY updated DESC');
     const [shareScope, setShareScope] = useState<FilterShareScope>('private');
     const [shareTargetId, setShareTargetId] = useState<string>('');
     const [shares, setShares] = useState<SavedFilterShareDto[]>([]);
@@ -66,7 +66,7 @@ export default function FiltersIndex() {
         setEditingFilter(null);
         setName('');
         setDescription('');
-        setJql('ORDER BY updated DESC');
+        setCql('ORDER BY updated DESC');
         setShareScope('private');
         setShareTargetId('');
         setShares([]);
@@ -81,7 +81,7 @@ export default function FiltersIndex() {
         setEditingFilter(f);
         setName(f.name);
         setDescription(f.description ?? '');
-        setJql(f.jql);
+        setCql(f.cql);
         setShareScope(f.share_scope);
         setShareTargetId(f.share_target_id ? String(f.share_target_id) : '');
         setShares(f.shares ?? []);
@@ -132,11 +132,11 @@ export default function FiltersIndex() {
     const canManageEditingSharing = !editingFilter || (editingFilter.can_manage_sharing ?? editingFilter.can_edit);
 
     const saveFilter = () => {
-        if (savingFilter || !name.trim() || !jql.trim()) return;
+        if (savingFilter || !name.trim() || !cql.trim()) return;
         const payload: Record<string, unknown> = {
             name: name.trim(),
             description: description.trim() || null,
-            jql: jql.trim(),
+            cql: cql.trim(),
         };
         if (canManageEditingSharing) {
             payload.share_scope = shareScope;
@@ -301,7 +301,7 @@ export default function FiltersIndex() {
                                     {f.description && (
                                         <p className="text-xs text-[var(--text-secondary)]">{f.description}</p>
                                     )}
-                                    <p className="truncate font-mono text-[11px] text-[var(--text-muted)]">{f.jql}</p>
+                                    <p className="truncate font-mono text-[11px] text-[var(--text-muted)]">{f.cql}</p>
                                 </div>
 
                                 <div className="flex items-center gap-1.5">
@@ -368,8 +368,8 @@ export default function FiltersIndex() {
                             <Input value={description} onChange={(e) => setDescription(e.target.value)} />
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium">{t('search.filters.jql')}</label>
-                            <Input value={jql} onChange={(e) => setJql(e.target.value)} className="font-mono" />
+                            <label className="mb-1 block font-medium">{t('search.filters.cql')}</label>
+                            <Input value={cql} onChange={(e) => setCql(e.target.value)} className="font-mono" />
                         </div>
                         {canManageEditingSharing && (
                             <>
@@ -596,7 +596,7 @@ export default function FiltersIndex() {
                             <Button
                                 size="sm"
                                 onClick={saveFilter}
-                                disabled={savingFilter || !name.trim() || !jql.trim()}
+                                disabled={savingFilter || !name.trim() || !cql.trim()}
                             >
                                 {t('common.save')}
                             </Button>

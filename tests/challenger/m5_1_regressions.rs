@@ -526,7 +526,7 @@ async fn input_validation_and_security_boundaries_enforced(app: Application) -> 
 }
 
 #[laravel::test]
-async fn complete_sprint_archived_and_jql_boundary_cases(app: Application) -> laravel::Result<()> {
+async fn complete_sprint_archived_and_cql_boundary_cases(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     let dev_b = User::factory().create().await?;
     let org = create_organization_with_defaults(&owner, "Sprint Boundary Org", Some("sb-org")).await?;
@@ -592,46 +592,46 @@ async fn complete_sprint_archived_and_jql_boundary_cases(app: Application) -> la
     })
     .await?;
 
-    // Board shows 0 issues, activeSprintCounts = { total: 0, done: 0, incomplete: 0 }, even when JQL matches archived issue!
+    // Board shows 0 issues, activeSprintCounts = { total: 0, done: 0, incomplete: 0 }, even when CQL matches archived issue!
     let archived_key = archived_only_iss.key.clone();
-    let page_archived_jql = app
+    let page_archived_cql = app
         .get(format!(
-            "/projects/{}/board?jql=key%20%3D%20{}",
+            "/projects/{}/board?cql=key%20%3D%20{}",
             project.id, archived_key
         ))
         .acting_as(&owner)
         .await
         .assert_inertia();
-    page_archived_jql.component("Projects/Board").has_count("issues", 0);
-    let props_archived_jql = &page_archived_jql.page().props;
-    assert!(props_archived_jql["jqlError"].is_null());
-    assert_eq!(props_archived_jql["activeSprintCounts"]["total_count"], json!(0));
-    assert_eq!(props_archived_jql["activeSprintCounts"]["done_count"], json!(0));
-    assert_eq!(props_archived_jql["activeSprintCounts"]["incomplete_count"], json!(0));
+    page_archived_cql.component("Projects/Board").has_count("issues", 0);
+    let props_archived_cql = &page_archived_cql.page().props;
+    assert!(props_archived_cql["cqlError"].is_null());
+    assert_eq!(props_archived_cql["activeSprintCounts"]["total_count"], json!(0));
+    assert_eq!(props_archived_cql["activeSprintCounts"]["done_count"], json!(0));
+    assert_eq!(props_archived_cql["activeSprintCounts"]["incomplete_count"], json!(0));
 
-    // Empty ?jql= and invalid ?jql= do not 500
-    let page_empty_jql = app
-        .get(format!("/projects/{}/board?jql=", project.id))
+    // Empty ?cql= and invalid ?cql= do not 500
+    let page_empty_cql = app
+        .get(format!("/projects/{}/board?cql=", project.id))
         .acting_as(&owner)
         .await
         .assert_inertia();
-    page_empty_jql.component("Projects/Board");
-    assert!(page_empty_jql.page().props["jqlError"].is_null());
+    page_empty_cql.component("Projects/Board");
+    assert!(page_empty_cql.page().props["cqlError"].is_null());
 
-    let page_invalid_jql = app
+    let page_invalid_cql = app
         .get(format!(
-            "/projects/{}/board?jql=nonexistentField%20%3D%20foo",
+            "/projects/{}/board?cql=nonexistentField%20%3D%20foo",
             project.id
         ))
         .acting_as(&owner)
         .await
         .assert_inertia();
-    page_invalid_jql.component("Projects/Board");
-    let invalid_props = &page_invalid_jql.page().props;
+    page_invalid_cql.component("Projects/Board");
+    let invalid_props = &page_invalid_cql.page().props;
     assert!(
-        invalid_props["jqlError"].as_str().is_some_and(|s| !s.is_empty()),
-        "expected non-empty jqlError, got: {:?}",
-        invalid_props["jqlError"]
+        invalid_props["cqlError"].as_str().is_some_and(|s| !s.is_empty()),
+        "expected non-empty cqlError, got: {:?}",
+        invalid_props["cqlError"]
     );
     assert_eq!(invalid_props["activeSprintCounts"]["total_count"], json!(0));
 
@@ -720,9 +720,9 @@ async fn complete_sprint_archived_and_jql_boundary_cases(app: Application) -> la
     assert_eq!(qf_props["activeSprintCounts"]["done_count"], json!(1));
     assert_eq!(qf_props["activeSprintCounts"]["incomplete_count"], json!(1));
 
-    // JQL matching archived issue summary does NOT leak archived issue into board!
+    // CQL matching archived issue summary does NOT leak archived issue into board!
     app.get(format!(
-        "/projects/{}/board?jql=summary%20~%20%22SecretArchived%22",
+        "/projects/{}/board?cql=summary%20~%20%22SecretArchived%22",
         project.id
     ))
     .acting_as(&owner)

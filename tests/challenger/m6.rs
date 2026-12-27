@@ -657,7 +657,7 @@ async fn oauth_3lo_security_matrix_pkce_secrets_replay_scopes_and_api_v1_403_vs_
         .assert_forbidden();
     app.post("/api/v1/filters")
         .token(&read_user_token)
-        .json(json!({ "name": "F", "jql": "project = MAT" }))
+        .json(json!({ "name": "F", "cql": "project = MAT" }))
         .await
         .assert_forbidden();
     app.post("/api/v1/dashboards")

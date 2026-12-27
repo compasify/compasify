@@ -339,11 +339,11 @@ fn collect_text(node: &Value, out: &mut String) {
         "excerptInclude" | "contentByLabel" | "pagePropertiesReport" | "inlineTasksReport" | "inlineDatabase" => {
             return;
         }
-        "jqlIssuesBlock" => {
+        "cqlIssuesBlock" => {
             if let Some(name) = attr_str(node, "saved_filter_name") {
                 push_inline_token(out, &name);
-            } else if let Some(jql) = attr_str(node, "jql") {
-                push_inline_token(out, &jql);
+            } else if let Some(cql) = attr_str(node, "cql") {
+                push_inline_token(out, &cql);
             }
             return;
         }
@@ -902,7 +902,7 @@ pub fn agent_document(doc: &Value) -> Value {
                 }
             }
             "anchor" | "excerptInclude" | "contentByLabel" | "pagePropertiesReport" | "inlineTasksReport" => {}
-            "jqlIssuesBlock" | "inlineDatabase" | "syncedBlock" => {
+            "cqlIssuesBlock" | "inlineDatabase" | "syncedBlock" => {
                 out.push(json!({
                     "type": "paragraph",
                     "content": [{ "type": "text", "text": "[Restricted]" }]
@@ -1095,7 +1095,7 @@ fn sanitize_public_node(node: &Value, token: &str, allowed_public_page_ids: &Has
                 "content": content,
             }))
         }
-        "jqlIssuesBlock" | "inlineDatabase" => Some(json!({
+        "cqlIssuesBlock" | "inlineDatabase" => Some(json!({
             "type": "paragraph",
             "content": [{ "type": "text", "text": "[Restricted]" }]
         })),
@@ -2018,14 +2018,14 @@ fn sanitize_node(node: &Value, allow_placeholders: bool) -> Option<Value> {
                 "attrs": safe_attrs,
             }))
         }
-        "jqlIssuesBlock" => {
+        "cqlIssuesBlock" => {
             let mut safe_attrs = Map::new();
-            let jql = attrs
-                .and_then(|a| a.get("jql"))
+            let cql = attrs
+                .and_then(|a| a.get("cql"))
                 .and_then(Value::as_str)
                 .map(|s| truncate_chars(s.trim(), 1000))
                 .unwrap_or_default();
-            safe_attrs.insert("jql".to_owned(), Value::String(jql));
+            safe_attrs.insert("cql".to_owned(), Value::String(cql));
             if let Some(fid) = attrs.and_then(|a| a.get("saved_filter_id")).and_then(value_as_u64)
                 && fid > 0
             {
@@ -2083,7 +2083,7 @@ fn sanitize_node(node: &Value, allow_placeholders: bool) -> Option<Value> {
                 .clamp(1, 100);
             safe_attrs.insert("limit".to_owned(), json!(limit));
             Some(json!({
-                "type": "jqlIssuesBlock",
+                "type": "cqlIssuesBlock",
                 "attrs": safe_attrs,
             }))
         }
@@ -3460,12 +3460,12 @@ fn html_node(node: &Value, ctx: &RenderContext<'_>, cursor: &mut usize, out: &mu
             }
             out.push_str("</div>");
         }
-        "jqlIssuesBlock" => {
-            let jql = attr_str(node, "jql").unwrap_or_default();
+        "cqlIssuesBlock" => {
+            let cql = attr_str(node, "cql").unwrap_or_default();
             let view_mode = attr_str(node, "view_mode").unwrap_or_else(|| "table".to_owned());
             out.push_str(&format!(
-                "<div class=\"macro-jql-issues-block\" data-jql-issues-block=\"true\" data-jql=\"{}\" data-view-mode=\"{}\"></div>",
-                html_escape(&jql),
+                "<div class=\"macro-cql-issues-block\" data-cql-issues-block=\"true\" data-cql=\"{}\" data-view-mode=\"{}\"></div>",
+                html_escape(&cql),
                 html_escape(&view_mode)
             ));
         }
@@ -4128,17 +4128,17 @@ fn md_block(node: &Value, ctx: &RenderContext<'_>) -> Option<String> {
                 "    ",
             )
         }
-        "jqlIssuesBlock" => {
+        "cqlIssuesBlock" => {
             if ctx.roundtrip {
                 let attrs = node.get("attrs").cloned().unwrap_or_else(|| json!({}));
                 let payload = serde_json::to_string_pretty(&attrs).unwrap_or_default();
                 let fence = if payload.contains("```") { "~~~~" } else { "```" };
-                format!("{fence}compasify:jql\n{payload}\n{fence}")
+                format!("{fence}compasify:cql\n{payload}\n{fence}")
             } else {
                 let label = attr_str(node, "saved_filter_name")
-                    .or_else(|| attr_str(node, "jql"))
-                    .unwrap_or_else(|| "JQL Issues".to_owned());
-                format!("> [JQL Issues: {}]", md_escape_inline(&label))
+                    .or_else(|| attr_str(node, "cql"))
+                    .unwrap_or_else(|| "CQL Issues".to_owned());
+                format!("> [CQL Issues: {}]", md_escape_inline(&label))
             }
         }
         "inlineDatabase" => {
@@ -5279,14 +5279,14 @@ fn parse_pulldown_markdown(md: &str, state: &mut ParseState<'_>) -> Vec<Value> {
                             );
                         } else if language
                             .as_deref()
-                            .is_some_and(|l| l.eq_ignore_ascii_case("compasify:jql"))
+                            .is_some_and(|l| l.eq_ignore_ascii_case("compasify:cql"))
                             && let Ok(parsed_attrs) = serde_json::from_str::<Value>(trimmed)
                         {
                             push_block(
                                 &mut stack,
                                 &mut top_blocks,
                                 json!({
-                                    "type": "jqlIssuesBlock",
+                                    "type": "cqlIssuesBlock",
                                     "attrs": parsed_attrs,
                                 }),
                             );

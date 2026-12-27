@@ -1108,12 +1108,12 @@ impl<'a> DocCollector<'a> {
                     }
                 }
             }
-            "jqlIssuesBlock" => {
+            "cqlIssuesBlock" => {
                 let label = attr(node, "saved_filter_name")
-                    .or_else(|| attr(node, "jql"))
-                    .unwrap_or_else(|| "JQL Issues".to_owned());
+                    .or_else(|| attr(node, "cql"))
+                    .unwrap_or_else(|| "CQL Issues".to_owned());
                 let spans = [TextSpan::plain(
-                    format!("[JQL Issues: {label}]"),
+                    format!("[CQL Issues: {label}]"),
                     Font::Regular,
                     10.0,
                     COLOR_MUTED,

@@ -28,10 +28,10 @@ use crate::models::{
     Project, ProjectPermission, ProjectPolicy, ProjectRole, ProjectRoleAssignment, Resolution, Sprint, Status,
     StatusCategory, SubjectType, User, Version,
 };
+use crate::services::cql_executor::CqlExecutor;
 use crate::services::dev_mailbox;
 use crate::services::docs_automation;
 use crate::services::enterprise_integrations::{ChatOpsService, ConfluenceService, record_delivery_log};
-use crate::services::jql_executor::JqlExecutor;
 use crate::services::permissions::PermissionService;
 use crate::services::plugin_registry::PluginService;
 use crate::services::smart_values::SmartValueContext;
@@ -188,7 +188,7 @@ fn validate_rule_nodes(tree: &Value) -> laravel::Result<usize> {
                     && action.get("tool_name").is_some_and(nonblank_text)
                     && action.get("arguments").is_none_or(Value::is_object)
             }
-            Some("lookup_issues") => action.get("jql").is_some_and(nonblank_text),
+            Some("lookup_issues") => action.get("cql").is_some_and(nonblank_text),
             Some("create_issue") => action.get("summary").is_some_and(nonblank_text),
             Some("ai_evaluate") => action.get("prompt").is_some_and(nonblank_text),
             Some("delay") => {
@@ -222,13 +222,13 @@ fn validate_rule_nodes(tree: &Value) -> laravel::Result<usize> {
 
 fn validate_condition_node(condition: &Value) -> laravel::Result<()> {
     match condition.get("type").and_then(Value::as_str) {
-        Some("jql") => {
+        Some("cql") => {
             if !condition
-                .get("jql")
+                .get("cql")
                 .and_then(Value::as_str)
-                .is_some_and(|query| !query.trim().is_empty() && jql::parse_jql(query).is_ok())
+                .is_some_and(|query| !query.trim().is_empty() && cql::parse_cql(query).is_ok())
             {
-                invalid!(rule_tree => "Invalid automation JQL condition.");
+                invalid!(rule_tree => "Invalid automation CQL condition.");
             }
         }
         Some("issue_fields") => {
@@ -293,12 +293,12 @@ fn validate_condition_node(condition: &Value) -> laravel::Result<()> {
             {
                 invalid!(rule_tree => "Unsupported related issue match mode.");
             }
-            if !condition.get("jql").is_none_or(|value| {
+            if !condition.get("cql").is_none_or(|value| {
                 value
                     .as_str()
-                    .is_some_and(|query| query.trim().is_empty() || jql::parse_jql(query).is_ok())
+                    .is_some_and(|query| query.trim().is_empty() || cql::parse_cql(query).is_ok())
             }) {
-                invalid!(rule_tree => "Invalid related issue JQL condition.");
+                invalid!(rule_tree => "Invalid related issue CQL condition.");
             }
             if let Some(nested) = condition.get("condition") {
                 validate_condition_node(nested)?;
@@ -1530,13 +1530,13 @@ async fn evaluate_condition(
         return docs_automation::evaluate_docs_condition(cond_type, cond, actor, page, trigger_payload).await;
     }
     match cond_type {
-        "jql" => {
+        "cql" => {
             let Some(issue) = issue else {
                 return Ok(false);
             };
-            let jql_str = cond.get("jql").and_then(Value::as_str).unwrap_or("");
-            let Ok(matches) = JqlExecutor::issue_matches_jql(actor, issue, jql_str).await else {
-                invalid!(rule_tree => "Could not evaluate automation JQL.");
+            let cql_str = cond.get("cql").and_then(Value::as_str).unwrap_or("");
+            let Ok(matches) = CqlExecutor::issue_matches_cql(actor, issue, cql_str).await else {
+                invalid!(rule_tree => "Could not evaluate automation CQL.");
             };
             Ok(matches)
         }
@@ -1562,14 +1562,14 @@ async fn evaluate_condition(
                 return Ok(match_mode == "none");
             }
 
-            let jql_opt = cond.get("jql").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+            let cql_opt = cond.get("cql").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
             let sub_cond = cond.get("condition");
 
             let mut match_count = 0_usize;
             for rel in &related {
-                let ok = if let Some(jql_str) = jql_opt {
-                    let Ok(matches) = JqlExecutor::issue_matches_jql(actor, rel, jql_str).await else {
-                        invalid!(rule_tree => "Could not evaluate related issue JQL.");
+                let ok = if let Some(cql_str) = cql_opt {
+                    let Ok(matches) = CqlExecutor::issue_matches_cql(actor, rel, cql_str).await else {
+                        invalid!(rule_tree => "Could not evaluate related issue CQL.");
                     };
                     matches
                 } else if let Some(sc) = sub_cond {
@@ -3088,12 +3088,12 @@ async fn execute_lookup_issues(
     trigger_payload: &Value,
     existing_lookup: &[Value],
 ) -> laravel::Result<(String, Vec<Value>)> {
-    let raw_jql = action.get("jql").and_then(Value::as_str).unwrap_or("");
-    let rendered_jql = render_template_with_ctx(raw_jql, issue, trigger_payload, existing_lookup);
+    let raw_cql = action.get("cql").and_then(Value::as_str).unwrap_or("");
+    let rendered_cql = render_template_with_ctx(raw_cql, issue, trigger_payload, existing_lookup);
     let max_items = action.get("limit").and_then(Value::as_u64).unwrap_or(50).clamp(1, 200);
-    let page = JqlExecutor::search_paginated(actor, organization_id, &rendered_jql, 1, max_items)
+    let page = CqlExecutor::search_paginated(actor, organization_id, &rendered_cql, 1, max_items)
         .await
-        .map_err(|err| laravel::Error::msg(format!("JQL lookup error: {err:?}")))?;
+        .map_err(|err| laravel::Error::msg(format!("CQL lookup error: {err:?}")))?;
     let rows: Vec<Value> = page
         .items()
         .iter()
@@ -3109,7 +3109,7 @@ async fn execute_lookup_issues(
         })
         .collect();
     let count = rows.len();
-    Ok((format!("Lookup JQL matched {count} issue(s)"), rows))
+    Ok((format!("Lookup CQL matched {count} issue(s)"), rows))
 }
 
 async fn execute_create_issue(

@@ -23,7 +23,7 @@ import {
 } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Suggestion, { type SuggestionOptions, type SuggestionProps } from '@tiptap/suggestion';
-import { EmbeddedJqlTable } from './EmbeddedJqlTable';
+import { EmbeddedCqlTable } from './EmbeddedCqlTable';
 import { common, createLowlight } from 'lowlight';
 import {
     Activity,
@@ -219,7 +219,7 @@ const MentionSuggestionList = forwardRef<PopupRef, SuggestionProps<MentionChoice
                 setSelectedIndex((prev) => (prev + 1) % Math.max(props.items.length, 1));
                 return true;
             }
-            if (event.key === 'Enter') {
+            if (event.key === 'Enter' && props.items.length > 0) {
                 selectItem(selectedIndex);
                 return true;
             }
@@ -377,7 +377,10 @@ export function createSuggestionRenderer<T>(
             if (!rect) return;
             container.style.position = 'fixed';
             container.style.left = `${Math.min(rect.left, window.innerWidth - 300)}px`;
-            container.style.top = `${Math.min(rect.bottom + 6, window.innerHeight - 260)}px`;
+            // At the bottom of the window the list opens upwards, so it never covers the line being written.
+            const above = rect.bottom + 260 > window.innerHeight && rect.top > 260;
+            container.style.top = above ? 'auto' : `${Math.min(rect.bottom + 6, window.innerHeight - 260)}px`;
+            container.style.bottom = above ? `${window.innerHeight - rect.top + 6}px` : 'auto';
             container.style.zIndex = '9999';
         };
 
@@ -1587,8 +1590,8 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
                 </FootnoteDefinitionCard>
             );
         }
-        case 'jqlIssuesBlock': {
-            const jql = typeof node.attrs?.jql === 'string' ? node.attrs.jql : undefined;
+        case 'cqlIssuesBlock': {
+            const cql = typeof node.attrs?.cql === 'string' ? node.attrs.cql : undefined;
             const savedFilterId = typeof node.attrs?.saved_filter_id === 'number' ? node.attrs.saved_filter_id : null;
             const savedFilterName =
                 typeof node.attrs?.saved_filter_name === 'string' ? node.attrs.saved_filter_name : undefined;
@@ -1597,9 +1600,9 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
                 : undefined;
             const limit = typeof node.attrs?.limit === 'number' ? node.attrs.limit : 25;
             return (
-                <EmbeddedJqlTable
+                <EmbeddedCqlTable
                     key={idx}
-                    jql={jql}
+                    cql={cql}
                     savedFilterId={savedFilterId}
                     savedFilterName={savedFilterName}
                     columns={columns}

@@ -10,12 +10,12 @@ use crate::models::{
     CustomField, FilterFavorite, IssueSecurityLevel, IssueType, Label, OrganizationMember, Priority, Resolution,
     SavedFilter, SavedFilterPolicy, Sprint, Status, Team, User, UserSummary,
 };
-use crate::services::jql_executor::{JqlExecError, JqlExecutor, NavigatorIssueDto};
+use crate::services::cql_executor::{CqlExecError, CqlExecutor, NavigatorIssueDto};
 use crate::services::permissions::PermissionService;
 
 #[laravel::query]
 pub struct NavigatorQuery {
-    pub jql: Option<String>,
+    pub cql: Option<String>,
     pub filter: Option<u64>,
     #[default = 1]
     pub page: u64,
@@ -28,7 +28,7 @@ pub struct NavigatorQuery {
 
 #[laravel::query]
 pub struct ExportQuery {
-    pub jql: Option<String>,
+    pub cql: Option<String>,
     pub filter: Option<u64>,
     #[default = "csv".to_owned()]
     pub format: String,
@@ -55,33 +55,33 @@ pub async fn index(
         None
     };
 
-    let effective_jql = query
-        .jql
+    let effective_cql = query
+        .cql
         .clone()
-        .or_else(|| active_filter.as_ref().map(|f| f.jql.clone()))
+        .or_else(|| active_filter.as_ref().map(|f| f.cql.clone()))
         .unwrap_or_else(|| "ORDER BY updated DESC".to_owned());
 
     let wants_json = request.wants_json() && request.header("x-inertia").is_none();
 
-    let (issues_page, jql_error) =
-        match JqlExecutor::search_paginated(&user, org.id, &effective_jql, query.page, query.per_page).await {
+    let (issues_page, cql_error) =
+        match CqlExecutor::search_paginated(&user, org.id, &effective_cql, query.page, query.per_page).await {
             Ok(p) => (Some(p), None),
-            Err(JqlExecError::Jql(err)) => {
+            Err(CqlExecError::Cql(err)) => {
                 if wants_json {
                     return Ok((
                         StatusCode::UNPROCESSABLE_ENTITY,
-                        Json(json!({ "error": err.to_string(), "jql": effective_jql })),
+                        Json(json!({ "error": err.to_string(), "cql": effective_cql })),
                     )
                         .into_response());
                 }
                 (None, Some(err.to_string()))
             }
-            Err(JqlExecError::Framework(err)) => return Err(err),
+            Err(CqlExecError::Framework(err)) => return Err(err),
         };
 
     if wants_json {
         return Ok(Json(json!({
-            "jql": effective_jql,
+            "cql": effective_cql,
             "activeFilter": active_filter,
             "results": issues_page,
         }))
@@ -166,7 +166,7 @@ pub async fn index(
                 .await?
         }
     };
-    let schema = JqlExecutor::build_autocomplete_schema(&user, org.id).await?;
+    let schema = CqlExecutor::build_autocomplete_schema(&user, org.id).await?;
 
     let empty_paginator = laravel::pagination::Paginator::<NavigatorIssueDto>::new(Vec::new(), 0, query.per_page, 1);
 
@@ -174,8 +174,8 @@ pub async fn index(
         "Issues/Navigator",
         props! {
             "organization" => org,
-            "jql" => effective_jql,
-            "jqlError" => jql_error,
+            "cql" => effective_cql,
+            "cqlError" => cql_error,
             "viewMode" => query.view,
             "selectedKey" => query.selected,
             "activeFilter" => active_filter,
@@ -208,28 +208,28 @@ pub async fn export(
 ) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
 
-    let effective_jql = if let Some(fid) = query.filter {
+    let effective_cql = if let Some(fid) = query.filter {
         let Some(f) =
             SavedFilter::first_where(SavedFilter::id.eq(fid) & SavedFilter::organization_id.eq(org.id)).await?
         else {
             return Err(laravel::abort(404));
         };
         user.authorize(SavedFilterPolicy::view, &f).await?;
-        query.jql.unwrap_or(f.jql)
+        query.cql.unwrap_or(f.cql)
     } else {
-        query.jql.unwrap_or_else(|| "ORDER BY updated DESC".to_owned())
+        query.cql.unwrap_or_else(|| "ORDER BY updated DESC".to_owned())
     };
 
-    let items = match JqlExecutor::export_issues(&user, org.id, &effective_jql, 10_000).await {
+    let items = match CqlExecutor::export_issues(&user, org.id, &effective_cql, 10_000).await {
         Ok(rows) => rows,
-        Err(JqlExecError::Jql(err)) => {
+        Err(CqlExecError::Cql(err)) => {
             return Ok((
                 StatusCode::UNPROCESSABLE_ENTITY,
                 Json(json!({ "error": err.to_string() })),
             )
                 .into_response());
         }
-        Err(JqlExecError::Framework(err)) => return Err(err),
+        Err(CqlExecError::Framework(err)) => return Err(err),
     };
 
     let format = query.format.trim().to_ascii_lowercase();

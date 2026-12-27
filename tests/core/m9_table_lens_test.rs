@@ -667,13 +667,13 @@ async fn pinned_board_restores_personal_query_and_honors_explicit_clear(app: App
         position: 99,
     })
     .await?;
-    let jql = "summary ~ \"release\"";
+    let cql = "summary ~ \"release\"";
     let filters = json!({
         "text":"release", "assigneeIds":[], "epicIds":[], "statusIds":[], "typeIds":[],
         "labelIds":[], "priorityIds":[], "teamIds":["none"], "parentIds":[123],
         "flagged":"flagged", "blocked":"unblocked", "subtasks":"has_subtasks", "due":"due_soon"
     });
-    let snapshot = json!({"filters":filters,"quickFilterIds":[quick.id],"jql":jql,"search":"legacy"});
+    let snapshot = json!({"filters":filters,"quickFilterIds":[quick.id],"cql":cql,"search":"legacy"});
     let updated = app
         .patch(&url)
         .acting_as(&f.viewer)
@@ -700,7 +700,7 @@ async fn pinned_board_restores_personal_query_and_honors_explicit_clear(app: App
         .await
         .assert_inertia();
     assert_eq!(restored.page().props["activeQuickFilterIds"], json!([quick.id]));
-    assert_eq!(restored.page().props["jqlQuery"], jql);
+    assert_eq!(restored.page().props["cqlQuery"], cql);
     assert_eq!(restored.page().props["searchQuery"], "legacy");
     for (user, query) in [(&f.viewer, "&board_query=1"), (&f.dev, "")] {
         let page = app
@@ -709,7 +709,7 @@ async fn pinned_board_restores_personal_query_and_honors_explicit_clear(app: App
             .await
             .assert_inertia();
         assert_eq!(page.page().props["activeQuickFilterIds"], json!([]));
-        assert_eq!(page.page().props["jqlQuery"], "");
+        assert_eq!(page.page().props["cqlQuery"], "");
         assert_eq!(page.page().props["searchQuery"], "");
     }
     Ok(())
@@ -724,7 +724,7 @@ async fn project_shared_filter_follows_project_browse_access(app: Application) -
         .post("/filters")
         .acting_as(&f.owner)
         .header("Accept", "application/json")
-        .json(json!({"name":"Private project audience", "jql":"ORDER BY updated DESC",
+        .json(json!({"name":"Private project audience", "cql":"ORDER BY updated DESC",
             "share_scope":"project", "share_target_id":f.project.id}))
         .await
         .assert_created()
@@ -1196,7 +1196,7 @@ async fn p0_p1_filter_shares_view_settings_preview_and_release_notes(app: Applic
         .header("Accept", "application/json")
         .json(json!({
             "name": "Sprint Triage",
-            "jql": format!("project = {}", f.project.key),
+            "cql": format!("project = {}", f.project.key),
             "share_scope": "private",
             "shares": [
                 { "share_type": "user", "target_id": f.dev.id, "permission": "edit" },
@@ -1231,7 +1231,7 @@ async fn p0_p1_filter_shares_view_settings_preview_and_release_notes(app: Applic
         .await
         .assert_forbidden();
 
-    // Dev (edit share) can edit name/JQL, but cannot change sharing or delete
+    // Dev (edit share) can edit name/CQL, but cannot change sharing or delete
     app.patch(format!("/filters/{filter_id}"))
         .acting_as(&f.dev)
         .header("Accept", "application/json")
@@ -1752,7 +1752,7 @@ async fn issue_row_actions_clone_web_links_rank_and_flags(app: Application) -> l
 
     let pid = f.project.id;
     let excel_res = app
-        .get(format!("/issues/export?jql=project%20%3D%20{pid}&format=excel_csv"))
+        .get(format!("/issues/export?cql=project%20%3D%20{pid}&format=excel_csv"))
         .acting_as(&f.dev)
         .await;
     excel_res.assert_ok();
@@ -1769,7 +1769,7 @@ async fn issue_row_actions_clone_web_links_rank_and_flags(app: Application) -> l
     );
 
     let plain_res = app
-        .get(format!("/issues/export?jql=project%20%3D%20{pid}&format=csv"))
+        .get(format!("/issues/export?cql=project%20%3D%20{pid}&format=csv"))
         .acting_as(&f.dev)
         .await;
     plain_res.assert_ok();
@@ -1781,7 +1781,7 @@ async fn issue_row_actions_clone_web_links_rank_and_flags(app: Application) -> l
 
     let filtered_res = app
         .get(format!(
-            "/issues/export?jql=project%20%3D%20{pid}&format=excel_csv&columns=key,summary,status_id,status,start_date,unknown_col,summary"
+            "/issues/export?cql=project%20%3D%20{pid}&format=excel_csv&columns=key,summary,status_id,status,start_date,unknown_col,summary"
         ))
         .acting_as(&f.dev)
         .await;
@@ -1798,7 +1798,7 @@ async fn issue_row_actions_clone_web_links_rank_and_flags(app: Application) -> l
 
     let fallback_res = app
         .get(format!(
-            "/issues/export?jql=project%20%3D%20{pid}&format=csv&columns=bogus_only"
+            "/issues/export?cql=project%20%3D%20{pid}&format=csv&columns=bogus_only"
         ))
         .acting_as(&f.dev)
         .await;
@@ -1812,7 +1812,7 @@ async fn issue_row_actions_clone_web_links_rank_and_flags(app: Application) -> l
 
     let open_json = app
         .get(format!(
-            "/issues/export?jql=project%20%3D%20{pid}%20AND%20statusCategory%20!%3D%20%22Done%22&format=json"
+            "/issues/export?cql=project%20%3D%20{pid}%20AND%20statusCategory%20!%3D%20%22Done%22&format=json"
         ))
         .acting_as(&f.dev)
         .await
