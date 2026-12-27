@@ -35,6 +35,7 @@ jobs:
             # Override .cargo/config.toml's shared local build-dir for rust-cache...
             CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
             DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
+            APP_NAME: Compasify
         steps:
             - uses: actions/checkout@v7
 
@@ -53,7 +54,7 @@ jobs:
               run: cargo clippy --all-targets -- -D warnings
 
             - name: Test
-              run: cargo test
+              run: cargo test --no-fail-fast
 
             - name: Test scheduling, browser bindings and interchange
               run: cargo test --locked -p compasify-sched -p compasify-wasm -p compasify-format -p compasify-design --features compasify-design/export
