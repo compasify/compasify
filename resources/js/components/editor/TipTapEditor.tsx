@@ -219,7 +219,7 @@ const MentionSuggestionList = forwardRef<PopupRef, SuggestionProps<MentionChoice
                 setSelectedIndex((prev) => (prev + 1) % Math.max(props.items.length, 1));
                 return true;
             }
-            if (event.key === 'Enter') {
+            if (event.key === 'Enter' && props.items.length > 0) {
                 selectItem(selectedIndex);
                 return true;
             }
@@ -377,7 +377,10 @@ export function createSuggestionRenderer<T>(
             if (!rect) return;
             container.style.position = 'fixed';
             container.style.left = `${Math.min(rect.left, window.innerWidth - 300)}px`;
-            container.style.top = `${Math.min(rect.bottom + 6, window.innerHeight - 260)}px`;
+            // At the bottom of the window the list opens upwards, so it never covers the line being written.
+            const above = rect.bottom + 260 > window.innerHeight && rect.top > 260;
+            container.style.top = above ? 'auto' : `${Math.min(rect.bottom + 6, window.innerHeight - 260)}px`;
+            container.style.bottom = above ? `${window.innerHeight - rect.top + 6}px` : 'auto';
             container.style.zIndex = '9999';
         };
 
