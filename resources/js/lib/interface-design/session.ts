@@ -9,6 +9,7 @@ import { EDITOR_KEY } from '@open-pencil/vue';
 import { LIBRARY_ASSET_SOURCE_KEY } from '@open-pencil/vue/controls/library-assets';
 import { createApp, effectScope, shallowReactive } from 'vue';
 import { apiRequest } from '@/lib/http';
+import './devWorkers';
 import { DesignLibraries } from './libraries';
 import { PrototypeEditing, readFileFields } from './prototype';
 
