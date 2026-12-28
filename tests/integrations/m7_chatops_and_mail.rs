@@ -12,12 +12,13 @@ use app::models::{
     Attachment, AutomationRule, AutomationRuleRun, AutomationRunStatus, ChatUserLink, Comment, EmailMessageThread,
     IntegrationDeliveryLog, Issue, IssueSecurityLevel, IssueSecurityLevelMember, IssueSecurityScheme, IssueType,
     MailIngestConfig, NotificationEventType, NotificationRecipientType, NotificationScheme, NotificationSchemeRule,
-    OrgRole, OrganizationMember, Project, SecurityMemberType, User,
+    OrgRole, OrganizationMember, Project, SecurityMemberType, SystemSetting, User,
 };
 use app::services::tiptap;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::model::{create, update};
+use laravel::storage;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -751,6 +752,10 @@ async fn email_ingest_webhook_threading_advisory_lock_poll_job_and_scheduler(app
         .await
         .assert_status(401);
 
+    let _local = storage::fake("local")?;
+    let s3_disk = storage::fake("s3")?;
+    let mut settings = SystemSetting::current().await?;
+    update!(settings { storage_driver: "s3" }).await?;
     let reply_body = serde_json::to_vec(&json!({
         "message_id": "<reply-001@acme.test>",
         "in_reply_to": format!("<{}>", outbound_thread.message_id),
@@ -783,13 +788,13 @@ async fn email_ingest_webhook_threading_advisory_lock_poll_job_and_scheduler(app
     assert_eq!(reply_cmt.issue_id, issue.id);
     assert!(reply_cmt.body_text.contains("Here are the logs."));
     assert!(!reply_cmt.body_text.contains("Investigating now."));
-    assert_eq!(
-        Attachment::query()
-            .filter(Attachment::issue_id.eq(issue.id))
-            .count()
-            .await?,
-        1
-    );
+    let mail_files = Attachment::query()
+        .filter(Attachment::issue_id.eq(issue.id))
+        .get()
+        .await?;
+    assert_eq!(mail_files.len(), 1);
+    assert_eq!(mail_files[0].storage_disk, "s3");
+    s3_disk.assert_exists(&mail_files[0].storage_path).await;
 
     // 4. 3 concurrent duplicate inbound emails with identical Message-ID -> strictly 1 created!
     let dup_body = serde_json::to_vec(&json!({

@@ -18,7 +18,7 @@ use crate::models::{
     OrganizationMember, Project, ProjectForm, User,
 };
 use crate::services::custom_fields::CustomFieldService;
-use crate::services::tiptap;
+use crate::services::{file_storage, tiptap};
 
 #[laravel::input]
 #[validate(anyone)]
@@ -295,7 +295,7 @@ pub async fn execute_form_submission(
     );
     let description_json = combined_description.as_deref().map(tiptap::plain_text_to_doc);
 
-    let mut stored_paths = Vec::with_capacity(files.len());
+    let mut stored_files = Vec::with_capacity(files.len());
     let result = db::transaction(async |_| {
         let params = CreateIssueParams {
             project: project.clone(),
@@ -325,7 +325,7 @@ pub async fn execute_form_submission(
             create_user_issue_with_assignment_source(params, whitelisted_custom_fields, assignment_is_explicit).await?
         };
 
-        persist_attachments(&issue, &reporter, &files, &mut stored_paths).await?;
+        persist_attachments(&issue, &reporter, &files, &mut stored_files).await?;
 
         let routed_to = if effective_route_to_inbox {
             FormSubmissionRoute::Inbox
@@ -404,11 +404,9 @@ pub async fn execute_form_submission(
         })
     })
     .await;
-    if result.is_err()
-        && let Ok(disk) = laravel::storage::disk("local")
-    {
-        for path in stored_paths {
-            let _ = disk.delete(&path).await;
+    if result.is_err() {
+        for (disk_name, path) in stored_files {
+            let _ = file_storage::delete_stored(&disk_name, &path).await;
         }
     }
     result
@@ -873,8 +871,12 @@ async fn persist_attachments(
     issue: &Issue,
     reporter: &User,
     files: &[UploadedFile],
-    stored_paths: &mut Vec<String>,
+    stored_files: &mut Vec<(String, String)>,
 ) -> laravel::Result<()> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let (storage_disk, disk) = file_storage::current_disk().await?;
     let dir = format!("attachments/{}", issue.id);
     for file in files {
         let filename = file.client_name().to_owned();
@@ -883,13 +885,13 @@ async fn persist_attachments(
             .map(str::to_owned)
             .unwrap_or_else(|| "application/octet-stream".to_owned());
         let size_bytes = file.size() as i64;
-        let storage_path = file.store(&dir).disk("local").await?;
-        stored_paths.push(storage_path.clone());
+        let storage_path = disk.put_file(&dir, file).await?;
+        stored_files.push((storage_disk.clone(), storage_path.clone()));
         let attachment = create!(Attachment {
             issue_id: issue.id,
             uploader_id: reporter.id,
             filename: filename.clone(),
-            storage_disk: "local",
+            storage_disk: &storage_disk,
             storage_path,
             mime_type,
             size_bytes,

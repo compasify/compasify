@@ -3,7 +3,7 @@ use app::models::{
     Attachment as AttachmentModel, CustomField, CustomFieldContext, CustomFieldType, FormChannel, FormSubmission,
     FormSubmissionRoute, Issue, IssueCustomFieldValue, IssueSecurityLevel, IssueSecurityLevelMember,
     IssueSecurityScheme, IssueType, OrgRole, Organization, OrganizationMember, Priority, Project, ProjectForm,
-    ProjectRole, ProjectRoleAssignment, SecurityMemberType, SubjectType, User,
+    ProjectRole, ProjectRoleAssignment, SecurityMemberType, SubjectType, SystemSetting, User,
 };
 use laravel::http::client::Attachment;
 use laravel::model::{create, update};
@@ -947,7 +947,10 @@ async fn form_builder_crud_validation_and_tab_toggle_work(app: Application) -> l
 async fn internal_and_public_form_submissions_enforce_toggles_validation_attachments_and_backlog_routing(
     app: Application,
 ) -> laravel::Result<()> {
-    let _disk = storage::fake("local")?;
+    let _local = storage::fake("local")?;
+    let s3_disk = storage::fake("s3")?;
+    let mut settings = SystemSetting::current().await?;
+    update!(settings { storage_driver: "s3" }).await?;
     let f = setup_forms_fixture(&app).await?;
 
     let cf_env_key = format!("cf_{}", f.cf_env.id);
@@ -1103,7 +1106,7 @@ async fn internal_and_public_form_submissions_enforce_toggles_validation_attachm
             .await?
             .is_none()
     );
-    let leftovers: Vec<String> = storage::disk("local")?.all_files("attachments").try_collect().await?;
+    let leftovers: Vec<String> = storage::disk("s3")?.all_files("attachments").try_collect().await?;
     assert!(leftovers.is_empty(), "Orphaned attachments: {leftovers:?}");
     let internal_res = app
         .post(format!("/projects/{}/forms/{}/submit", f.project.id, form_id))
@@ -1138,6 +1141,8 @@ async fn internal_and_public_form_submissions_enforce_toggles_validation_attachm
         .await?;
     assert_eq!(internal_atts.len(), 1);
     assert_eq!(internal_atts[0].filename, "internal-log.txt");
+    assert_eq!(internal_atts[0].storage_disk, "s3");
+    s3_disk.assert_exists(&internal_atts[0].storage_path).await;
 
     let internal_sub_id = internal_res["submission_id"].as_u64().unwrap();
     let internal_sub = FormSubmission::find_or_fail(internal_sub_id).await?;

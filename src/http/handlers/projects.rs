@@ -3,7 +3,7 @@ use laravel::http::UploadedFile;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::storage::{self, FileResponse};
+use laravel::storage::FileResponse;
 use laravel::validation::{Sometimes, invalid};
 use serde::Serialize;
 use serde_json::Value;
@@ -26,6 +26,7 @@ use crate::services::enterprise_integrations::{
     chat_connection_to_dto, chat_project_channel_to_dto, ci_alert_receiver_to_dto, confluence_instance_to_dto,
     confluence_space_mapping_to_dto, gitlab_instance_to_dto, gitlab_repo_mapping_to_dto,
 };
+use crate::services::file_storage;
 use crate::services::permissions::PermissionService;
 use crate::support::project_blueprints;
 
@@ -162,6 +163,14 @@ fn is_valid_photo_background(s: &str) -> bool {
         && slug
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// The stored file behind an uploaded background: `custom:7-abc.png` is on the local disk and
+/// `custom:s3:7-abc.png` is in the bucket.
+fn custom_background_file(background: Option<&str>) -> Option<String> {
+    let (disk_name, name) = file_storage::split_reference(background?.strip_prefix("custom:")?);
+    let is_safe = !name.is_empty() && !name.contains(['/', '\\']) && !name.contains("..");
+    is_safe.then(|| file_storage::file_reference(disk_name, &format!("project-backgrounds/{name}")))
 }
 
 fn normalize_project_background(raw: Option<String>) -> laravel::Result<Option<String>> {
@@ -1031,7 +1040,7 @@ async fn apply_settings(
     }
     if let Sometimes::Present(avatar_color) = &input.avatar_color {
         if let Some(old_path) = project.avatar_path.clone() {
-            let _ = storage::disk("local")?.delete(&old_path).await;
+            let _ = file_storage::delete_reference(&old_path).await;
             update!(project {
                 avatar_color,
                 avatar_path: None::<String>,
@@ -1184,10 +1193,8 @@ async fn apply_settings(
     }
     if let Sometimes::Present(background) = input.background {
         let normalized = normalize_project_background(background)?;
-        if let Some(old_file) = project.background.as_deref().and_then(|b| b.strip_prefix("custom:")) {
-            let _ = storage::disk("local")?
-                .delete(&format!("project-backgrounds/{old_file}"))
-                .await;
+        if let Some(old_file) = custom_background_file(project.background.as_deref()) {
+            let _ = file_storage::delete_reference(&old_file).await;
         }
         update!(project {
             background: normalized.as_deref(),
@@ -1319,9 +1326,7 @@ pub async fn destroy(
     crate::actions::goals::rollup::recalculate_goal_ids(&affected_goal_ids).await?;
 
     for (disk_name, path) in attachment_files {
-        if let Ok(disk) = storage::disk(&disk_name) {
-            let _ = disk.delete(&path).await;
-        }
+        let _ = file_storage::delete_stored(&disk_name, &path).await;
     }
 
     let _ = AuditLogger::record_from_request(
@@ -1354,16 +1359,12 @@ pub async fn upload_avatar(
 
     let ext = input.avatar.extension().unwrap_or("png");
     let filename = format!("{}-{}.{ext}", project.id, laravel::str::random(8));
-    let new_path = input
-        .avatar
-        .store_as("project-avatars", &filename)
-        .disk("local")
-        .await?;
+    let new_path = file_storage::store_upload_as("project-avatars", &input.avatar, &filename).await?;
 
     if let Some(old_path) = project.avatar_path.clone()
         && old_path != new_path
     {
-        let _ = storage::disk("local")?.delete(&old_path).await;
+        let _ = file_storage::delete_reference(&old_path).await;
     }
 
     update!(project {
@@ -1391,7 +1392,7 @@ pub async fn upload_avatar(
 pub async fn avatar(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<FileResponse> {
     user.authorize(ProjectPolicy::view, &project).await?;
     let path = project.avatar_path.or_abort(404)?;
-    storage::disk("local")?.response(&path)
+    file_storage::response_for_reference(&path).await
 }
 
 pub async fn upload_background(
@@ -1403,21 +1404,16 @@ pub async fn upload_background(
 
     let ext = input.background.extension().unwrap_or("jpg");
     let filename = format!("{}-{}.{ext}", project.id, laravel::str::random(8));
-    let _new_path = input
-        .background
-        .store_as("project-backgrounds", &filename)
-        .disk("local")
-        .await?;
+    let new_file = file_storage::store_upload_as("project-backgrounds", &input.background, &filename).await?;
 
-    if let Some(old_file) = project.background.as_deref().and_then(|b| b.strip_prefix("custom:"))
-        && old_file != filename
+    if let Some(old_file) = custom_background_file(project.background.as_deref())
+        && old_file != new_file
     {
-        let _ = storage::disk("local")?
-            .delete(&format!("project-backgrounds/{old_file}"))
-            .await;
+        let _ = file_storage::delete_reference(&old_file).await;
     }
 
-    let bg_value = format!("custom:{filename}");
+    let (disk_name, _) = file_storage::split_reference(&new_file);
+    let bg_value = format!("custom:{}", file_storage::file_reference(disk_name, &filename));
     update!(project {
         background: Some(bg_value.as_str()),
     })
@@ -1442,13 +1438,8 @@ pub async fn upload_background(
 
 pub async fn background(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<FileResponse> {
     user.authorize(ProjectPolicy::view, &project).await?;
-    let filename = project
-        .background
-        .as_deref()
-        .and_then(|b| b.strip_prefix("custom:"))
-        .filter(|name| !name.is_empty() && !name.contains('/') && !name.contains('\\') && !name.contains(".."))
-        .or_abort(404)?;
-    storage::disk("local")?.response(&format!("project-backgrounds/{filename}"))
+    let file = custom_background_file(project.background.as_deref()).or_abort(404)?;
+    file_storage::response_for_reference(&file).await
 }
 
 fn is_valid_layout_field_key(key: &str) -> bool {

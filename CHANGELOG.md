@@ -19,6 +19,8 @@ Read [docs/UPGRADE.md](docs/UPGRADE.md) before updating an existing installation
 
 - Docker Compose requires `APP_KEY`, `POSTGRES_PASSWORD` and `REVERB_APP_SECRET`, publishes ports on `127.0.0.1`, passes optional settings to the app containers, rotates logs, and runs the app as an unprivileged user.
 - The browser finds Reverb at the address of the page, so one image works on any host.
+- With S3 storage, profile pictures, logos, project images, branding, Jira import files and attachments from forms, email and imports also go to the bucket. They used to stay on the server's disk. Files saved earlier stay where they are and remain readable.
+- Several schedulers can run at once: each scheduled run is claimed through the shared cache.
 - Public registration is closed on new installations.
 - Emails share one redesigned layout with the Compasify logo, including password reset and address verification, which now follow the language of the account.
 - Docs emails go through the queue, so saving a page no longer waits for the mail server.

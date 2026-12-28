@@ -32,7 +32,6 @@ use laravel::cache;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::storage;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -5356,7 +5355,7 @@ async fn save_email_attachments(
         }
     }
 
-    let local_disk = storage::disk("local")?;
+    let (storage_disk, disk) = file_storage::current_disk().await?;
     for (idx, att) in attachments.iter().enumerate() {
         let safe_name: String = att
             .filename
@@ -5376,12 +5375,12 @@ async fn save_email_attachments(
             idx,
             safe_name
         );
-        local_disk.put(&rel_path, att.bytes.clone()).await?;
+        disk.put(&rel_path, att.bytes.clone()).await?;
         create!(Attachment {
             issue_id: issue.id,
             uploader_id: uploader.id,
             filename: &att.filename,
-            storage_disk: "local",
+            storage_disk: &storage_disk,
             storage_path: &rel_path,
             mime_type: &att.content_type,
             size_bytes: att.size_bytes as i64,

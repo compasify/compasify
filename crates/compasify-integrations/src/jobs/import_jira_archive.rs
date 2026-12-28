@@ -2,11 +2,12 @@ use laravel::broadcast;
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::queue::{Queueable, job};
-use laravel::storage;
 use serde_json::{Value, json};
 
 use crate::actions::importer::apply_archive;
+use crate::http::handlers::importer::MAX_IMPORT_PAYLOAD_BYTES;
 use crate::models::{ImportJob, ImportJobStatus, ImportSourceType};
+use crate::services::file_storage;
 
 #[derive(Clone, Debug, Queueable)]
 pub struct ImportJiraArchive {
@@ -27,7 +28,10 @@ impl ImportJiraArchive {
         .await?;
 
         let res = async {
-            let bytes = async { storage::disk("local")?.get(&job.file_path).await }
+            let (disk_name, path) = file_storage::split_reference(&job.file_path);
+            let bytes = file_storage::disk_for_stored(disk_name)
+                .await?
+                .get_with_limit(path, MAX_IMPORT_PAYLOAD_BYTES as u64)
                 .await
                 .map_err(|_| laravel::Error::msg("Cannot read the Jira import file."))?;
             let default_key = job

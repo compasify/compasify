@@ -11,82 +11,101 @@ use crate::listeners::automation_triggers::{dispatch_single_automation_rule, val
 use crate::models::{AutomationRule, DirectoryConfig, FilterSubscription, MailIngestConfig};
 use crate::services::cql_executor::CqlExecutor;
 
+// `on_one_runner` claims each run in the shared cache, so a second scheduler never repeats it.
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
     schedule
         .call(crate::actions::sync::exchange::dispatch_due)
         .name("process-rehearsal-sync-intents")
-        .every_minute();
+        .every_minute()
+        .on_one_runner();
     schedule
         .call(crate::actions::sync::redmine::dispatch_due)
         .name("process-redmine-inventories")
-        .every_minute();
+        .every_minute()
+        .on_one_runner();
     #[cfg(feature = "agent-runtime")]
     schedule
         .call(crate::services::agent_runner::tick)
         .name("agent-runner-deliveries")
-        .every_minute();
+        .every_minute()
+        .on_one_runner();
 
     schedule
         .call(prune_agent_deliveries)
         .name("prune-agent-deliveries")
-        .every_minute();
+        .every_minute()
+        .on_one_runner();
     schedule
         .call(process_filter_subscriptions)
         .name("process-filter-subscriptions")
-        .every_five_minutes();
+        .every_five_minutes()
+        .on_one_runner();
     schedule
         .call(process_scheduled_automations)
         .name("process-scheduled-automations")
-        .every_minute();
+        .every_minute()
+        .on_one_runner();
     schedule
         .call(process_directory_syncs)
         .name("process-directory-syncs")
-        .every_minute();
+        .every_minute()
+        .on_one_runner();
     schedule
         .call(process_mail_ingest_polls)
         .name("process-mail-ingest-polls")
-        .every_minute();
+        .every_minute()
+        .on_one_runner();
     schedule
         .call(process_docs_verification_expiry)
         .name("expire-due-docs-verifications")
-        .hourly();
+        .hourly()
+        .on_one_runner();
     schedule
         .call(send_approval_reminders)
         .name("send-approval-reminders")
-        .hourly();
+        .hourly()
+        .on_one_runner();
     schedule
         .call(compasify_chat::http::handlers::attachments::prune_unsent)
         .name("prune-unsent-chat-files")
-        .daily();
+        .daily()
+        .on_one_runner();
     schedule
         .call(process_docs_retention_policies)
         .name("run-docs-retention-policies")
-        .daily();
+        .daily()
+        .on_one_runner();
     schedule
         .call(process_docs_stale_pages)
         .name("process-docs-stale-pages")
-        .hourly();
+        .hourly()
+        .on_one_runner();
     schedule
         .call(process_automated_cycle_cadences)
         .name("process-automated-cycle-cadences")
-        .hourly();
+        .hourly()
+        .on_one_runner();
     schedule
         .call(process_deferred_notifications)
         .name("process-deferred-notifications")
-        .every_five_minutes();
+        .every_five_minutes()
+        .on_one_runner();
     schedule
         .call(process_delayed_automation_steps)
         .name("process-delayed-automation-steps")
-        .every_minute();
+        .every_minute()
+        .on_one_runner();
     schedule
         .call(process_recurring_tasks)
         .name("process-recurring-tasks")
-        .every_minute();
+        .every_minute()
+        .on_one_runner();
     schedule
         .call(process_snoozed_inbox_items)
         .name("process-snoozed-inbox-items")
-        .every_minute();
+        .every_minute()
+        .on_one_runner();
 }
 
 pub async fn process_snoozed_inbox_items() -> laravel::Result<()> {

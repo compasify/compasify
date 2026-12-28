@@ -2,11 +2,12 @@ use laravel::http::UploadedFile;
 use laravel::inertia;
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::storage::{self, FileResponse};
+use laravel::storage::FileResponse;
 use laravel::validation::invalid;
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{Organization, OrganizationPolicy, User};
+use crate::services::file_storage;
 
 const ALLOWED_RASTER_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
 
@@ -90,12 +91,12 @@ pub async fn detect_logo_extension(logo: &UploadedFile) -> laravel::Result<&'sta
 pub async fn store_org_logo(org: &mut Organization, logo: &UploadedFile) -> laravel::Result<()> {
     let ext = detect_logo_extension(logo).await?;
     let filename = format!("{}-{}.{ext}", org.id, laravel::str::random(8));
-    let new_path = logo.store_as("org-logos", &filename).disk("local").await?;
+    let new_path = file_storage::store_upload_as("org-logos", logo, &filename).await?;
 
     if let Some(old_path) = org.icon_path.clone()
         && old_path != new_path
     {
-        let _ = storage::disk("local")?.delete(&old_path).await;
+        let _ = file_storage::delete_reference(&old_path).await;
     }
 
     update!(org {
@@ -126,5 +127,5 @@ pub async fn show(
     user.authorize(OrganizationPolicy::view, &organization).await?;
 
     let path = organization.icon_path.or_abort(404)?;
-    storage::disk("local")?.response(&path)
+    file_storage::response_for_reference(&path).await
 }

@@ -3,12 +3,13 @@ use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
     Attachment, AuditLog, Comment, ImportJob, ImportJobStatus, Issue, IssueLink, IssueSecurityLevel,
     IssueSecurityLevelMember, IssueSecurityScheme, IssueType, OrgRole, OrganizationMember, PersonalApiToken, Project,
-    ProjectRole, ProjectRoleAssignment, SecurityMemberType, SubjectType, User, Webhook, WebhookDelivery,
+    ProjectRole, ProjectRoleAssignment, SecurityMemberType, SubjectType, SystemSetting, User, Webhook, WebhookDelivery,
 };
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::http::Method;
 use laravel::http::client;
 use laravel::model::{create, update};
+use laravel::storage;
 use laravel::testing::prelude::*;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -150,6 +151,10 @@ async fn jira_imports_keep_rows_and_report_workflow_fallbacks(app: Application) 
 async fn jira_json_and_csv_importer_creates_projects_users_issues_comments_links_attachments(
     app: Application,
 ) -> laravel::Result<()> {
+    let _local = storage::fake("local")?;
+    let s3_disk = storage::fake("s3")?;
+    let mut settings = SystemSetting::current().await?;
+    update!(settings { storage_driver: "s3" }).await?;
     let owner = User::factory().create().await?;
     let member = User::factory().create().await?;
     let org = create_organization_with_defaults(&owner, "Migration Org", None).await?;
@@ -238,6 +243,11 @@ async fn jira_json_and_csv_importer_creates_projects_users_issues_comments_links
         .expect("import job created");
     assert_eq!(json_job.status, ImportJobStatus::Completed);
     assert_eq!(json_job.progress_percent, 100);
+    let archive = json_job
+        .file_path
+        .strip_prefix("s3:")
+        .expect("the worker reads the archive from the bucket");
+    s3_disk.assert_exists(archive).await;
 
     // Status polling JSON endpoint
     app.get(format!("/admin/importer/{}", json_job.id))
@@ -269,6 +279,8 @@ async fn jira_json_and_csv_importer_creates_projects_users_issues_comments_links
         .await?;
     assert_eq!(attachments.len(), 1);
     assert_eq!(attachments[0].filename, "spec.txt");
+    assert_eq!(attachments[0].storage_disk, "s3");
+    s3_disk.assert_exists(&attachments[0].storage_path).await;
 
     let links = IssueLink::query()
         .filter(IssueLink::source_issue_id.eq(imported_issues[1].id))

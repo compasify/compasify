@@ -3,6 +3,7 @@ pub mod packages;
 
 use laravel::config::filesystems::S3Disk;
 use laravel::db;
+use laravel::http::UploadedFile;
 use laravel::storage::{self, Disk, FileResponse};
 use serde::Serialize;
 
@@ -12,6 +13,7 @@ use crate::models::{Organization, SystemSetting};
 const DEFAULT_MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const DEFAULT_ORG_QUOTA_BYTES: u64 = 1024 * 1024 * 1024;
 const EDITOR_IMAGE_MAX_BYTES: u64 = 5 * 1024 * 1024;
+const S3_REFERENCE_PREFIX: &str = "s3:";
 const S3_SECRET_AAD: &[u8] = b"system_settings:s3_secret_access_key";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -228,6 +230,46 @@ pub async fn delete_stored(disk_name: &str, storage_path: &str) -> laravel::Resu
     }
     let disk = disk_for_stored(disk_name).await?;
     disk.delete(storage_path).await
+}
+
+/// Where new files go: the disk name to save with the file, and the disk itself.
+pub async fn current_disk() -> laravel::Result<(String, Disk)> {
+    active_disk(&resolve_settings().await?)
+}
+
+/// Names a file in columns that hold only a path. The disk is part of the value, so files saved
+/// before the storage setting changed stay readable. Without a prefix, the file is on the local disk.
+pub fn file_reference(disk_name: &str, path: &str) -> String {
+    if disk_name.eq_ignore_ascii_case("s3") {
+        format!("{S3_REFERENCE_PREFIX}{path}")
+    } else {
+        path.to_owned()
+    }
+}
+
+/// The disk name and path behind a value made by [`file_reference`].
+pub fn split_reference(reference: &str) -> (&str, &str) {
+    match reference.strip_prefix(S3_REFERENCE_PREFIX) {
+        Some(path) => ("s3", path),
+        None => ("local", reference),
+    }
+}
+
+/// Stores an upload on the current disk and returns its reference.
+pub async fn store_upload_as(dir: &str, file: &UploadedFile, name: &str) -> laravel::Result<String> {
+    let (disk_name, disk) = current_disk().await?;
+    let path = disk.put_file_as(dir, file, name).await?;
+    Ok(file_reference(&disk_name, &path))
+}
+
+pub async fn response_for_reference(reference: &str) -> laravel::Result<FileResponse> {
+    let (disk_name, path) = split_reference(reference);
+    response_for_stored(disk_name, path, None).await
+}
+
+pub async fn delete_reference(reference: &str) -> laravel::Result<()> {
+    let (disk_name, path) = split_reference(reference);
+    delete_stored(disk_name, path).await
 }
 
 pub async fn effective_org_quota_bytes(organization_id: u64, settings: &StorageSettings) -> laravel::Result<u64> {

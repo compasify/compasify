@@ -11,6 +11,7 @@ use laravel::http::client::Attachment;
 use laravel::mail;
 use laravel::model::{create, update};
 use laravel::storage;
+use laravel::stream::TryStreamExt;
 use laravel::testing::prelude::*;
 
 const VALID_PNG: &[u8] = &[
@@ -866,5 +867,94 @@ async fn storage_magic_bytes_validation_and_quota_enforcement(app: Application) 
         .await
         .assert_ok();
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn uploaded_images_follow_the_storage_setting_and_old_ones_stay_readable(
+    app: Application,
+) -> laravel::Result<()> {
+    let local_disk = storage::fake("local")?;
+    let s3_disk = storage::fake("s3")?;
+    let f = setup_fixture(&app, "IMG").await?;
+    let mut owner = f.owner.clone();
+    update!(owner { is_super_admin: true }).await?;
+    let image = || Attachment::fake_image("picture.png", 64, 64);
+    let project_url = format!("/projects/{}", f.project.id);
+    let uploads = [
+        ("/profile/avatar".to_owned(), "avatar"),
+        (format!("{project_url}/avatar"), "avatar"),
+        (format!("{project_url}/background"), "background"),
+        ("/organizations/logo".to_owned(), "logo"),
+        ("/admin/system-settings/branding-assets/logo-light".to_owned(), "file"),
+    ];
+    let pictures = [
+        format!("/profile/avatar/{}", owner.id),
+        format!("{project_url}/avatar"),
+        format!("{project_url}/background"),
+        format!("/organizations/{}/logo", f.org.id),
+        "/system/branding/logo-light".to_owned(),
+    ];
+
+    for (url, field) in &uploads {
+        app.post(url)
+            .acting_as(&owner)
+            .attach(*field, image())
+            .await
+            .assert_redirect()
+            .assert_session_missing("errors");
+    }
+    // `acting_as` signs in this copy of the user, so it has to know the avatar just saved.
+    owner.refresh().await?;
+    local_disk
+        .assert_exists(owner.avatar_path.as_deref().expect("avatar"))
+        .await;
+
+    let mut settings = SystemSetting::current().await?;
+    update!(settings { storage_driver: "s3" }).await?;
+    for url in &pictures {
+        app.get(url).acting_as(&owner).await.assert_ok();
+    }
+
+    for (url, field) in &uploads {
+        app.post(url)
+            .acting_as(&owner)
+            .attach(*field, image())
+            .await
+            .assert_redirect()
+            .assert_session_missing("errors");
+    }
+    for url in &pictures {
+        app.get(url).acting_as(&owner).await.assert_ok();
+    }
+    let on_local: Vec<String> = storage::disk("local")?.all_files("").try_collect().await?;
+    assert!(on_local.is_empty(), "Replaced images were left behind: {on_local:?}");
+    let on_s3: Vec<String> = storage::disk("s3")?.all_files("").try_collect().await?;
+    assert_eq!(on_s3.len(), uploads.len(), "{on_s3:?}");
+
+    let avatar = User::find_or_fail(owner.id).await?.avatar_path.expect("avatar");
+    s3_disk
+        .assert_exists(avatar.strip_prefix("s3:").expect("the disk is saved with the path"))
+        .await;
+
+    // Going back to local storage keeps the files in the bucket readable.
+    update!(settings {
+        storage_driver: "local"
+    })
+    .await?;
+    for url in &pictures {
+        app.get(url).acting_as(&owner).await.assert_ok();
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn every_scheduled_task_runs_on_one_scheduler(app: Application) -> laravel::Result<()> {
+    app.command("schedule:list --json")
+        .await
+        .assert_successful()
+        .assert_output_contains("process-recurring-tasks")
+        .assert_output_contains("\"on_one_server\":true")
+        .assert_output_missing("\"on_one_server\":false");
     Ok(())
 }

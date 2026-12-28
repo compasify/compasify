@@ -6,7 +6,6 @@ use laravel::broadcast;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::storage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sync_jira::archive::{ArchiveDescription, ArchiveProvenance, ArchiveTemplate, JiraArchive};
@@ -18,7 +17,7 @@ use crate::models::{
     ActivityAction, Attachment, Comment, DefaultAssignee, ImportJob, Issue, IssueActivity, IssueType, OrgRole,
     Organization, OrganizationMember, Priority, Project, ProjectTemplate, Status, User,
 };
-use crate::services::tiptap;
+use crate::services::{file_storage, tiptap};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ImportSummary {
@@ -630,14 +629,15 @@ pub async fn apply_archive(job: &mut ImportJob, archive: JiraArchive, revision: 
             );
             let stored = db::transaction(async |_| {
                 crate::actions::sync::snapshot::fence::issue_file(&created).await?;
-                if storage::disk("local")?.put(&path, &att.content).await.is_err() {
+                let (storage_disk, disk) = file_storage::current_disk().await?;
+                if disk.put(&path, &att.content).await.is_err() {
                     return Ok(false);
                 }
                 create!(Attachment {
                     issue_id: created.id,
                     uploader_id: reporter.id,
                     filename: &att.filename,
-                    storage_disk: "local",
+                    storage_disk: &storage_disk,
                     storage_path: &path,
                     mime_type: &att.mime_type,
                     size_bytes,

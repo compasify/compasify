@@ -50,6 +50,16 @@ Any variable in `.env` reaches the app containers, except the database, Redis an
 | `REVERB_PUBLIC_HOST`, `REVERB_PUBLIC_PORT`, `REVERB_PUBLIC_SCHEME` | The address of the page | Set before building if browsers reach Reverb elsewhere, for example `REVERB_PUBLIC_PORT=8080` to try the stack without nginx. |
 | `REVERB_APP_KEY` | `compasify-key` | Public identifier, not a secret. Rebuild the image after changing it. |
 
+## Running more than one web server
+
+The web and worker processes can run on several machines, for example in Kubernetes, when they share everything that must outlive a process:
+
+- **Files:** choose S3 in **System Settings**, or set `FILESYSTEM_DISK=s3` with the `AWS_*` variables. Files saved before the change are not moved: keep `/app/storage` mounted on every web and worker process until none are left there. Without S3, that directory has to be a volume all of them can write to.
+- **Sessions, cache and queue:** set `SESSION_DRIVER`, `CACHE_STORE` and `QUEUE_CONNECTION` to `redis`, as Compose does. The scheduler's locks use the cache. If `CACHE_STORE` is not set, they stay in one process and tasks can run twice.
+- **App packages:** set `APP_PACKAGE_NODES` to the number of processes. With a shared volume instead of S3, also set `APP_PACKAGE_SHARED_VOLUME=true`.
+- **Migrations:** run `compasify migrate --force` once for each release, before the new version starts. It takes no lock, so do not run it from every web process.
+- **Reverb:** run exactly one. It keeps its connections in memory; browsers reconnect after it restarts.
+
 ## Backup and restore
 
 ```bash

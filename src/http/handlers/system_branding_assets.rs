@@ -2,11 +2,12 @@ use laravel::http::UploadedFile;
 use laravel::inertia;
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::storage::{self, FileResponse};
+use laravel::storage::FileResponse;
 use laravel::validation::invalid;
 
 use crate::http::handlers::organization_logos::detect_logo_extension;
 use crate::models::{SystemSetting, User};
+use crate::services::file_storage;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -116,7 +117,7 @@ pub async fn store(
 
     let ext = detect_branding_extension(&input.file, slot).await?;
     let filename = format!("{}-{}.{ext}", slot.slug(), laravel::str::random(10));
-    let new_path = input.file.store_as("system-branding", &filename).disk("local").await?;
+    let new_path = file_storage::store_upload_as("system-branding", &input.file, &filename).await?;
 
     let mut settings = SystemSetting::current().await?;
     let old_path = slot.current_path(&settings).map(str::to_owned);
@@ -126,7 +127,7 @@ pub async fn store(
     if let Some(old) = old_path
         && old != new_path
     {
-        let _ = storage::disk("local")?.delete(&old).await;
+        let _ = file_storage::delete_reference(&old).await;
     }
 
     inertia::flash("toast", "Branding asset updated.")?;
@@ -146,7 +147,7 @@ pub async fn destroy(
     update_slot_path(&mut settings, slot, None).await?;
 
     if let Some(old) = old_path {
-        let _ = storage::disk("local")?.delete(&old).await;
+        let _ = file_storage::delete_reference(&old).await;
     }
 
     inertia::flash("toast", "Branding asset reset to default.")?;
@@ -157,5 +158,5 @@ pub async fn show(Params(slot_raw): Params<String>) -> laravel::Result<FileRespo
     let slot = BrandingSlot::parse(&slot_raw).or_abort(404)?;
     let settings = SystemSetting::current().await?;
     let path = slot.current_path(&settings).or_abort(404)?;
-    storage::disk("local")?.response(path)
+    file_storage::response_for_reference(path).await
 }

@@ -2,7 +2,6 @@ use laravel::http::{Created, UploadedFile};
 use laravel::inertia;
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::storage;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::{Value, json};
 
@@ -11,8 +10,9 @@ use crate::actions::sync::apps::jira_archive_revision;
 use crate::jobs::ImportJiraArchive;
 use crate::models::{ImportJob, ImportJobPolicy, ImportJobStatus, ImportSourceType, OrganizationPolicy, User};
 use crate::services::audit_logger::AuditLogger;
+use crate::services::file_storage;
 
-const MAX_IMPORT_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_IMPORT_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -39,21 +39,24 @@ pub async fn store(
         ImportSourceType::JiraCsv => "csv",
     };
 
+    // A worker on another machine reads this file, so it goes to the shared disk.
+    let (disk_name, disk) = file_storage::current_disk().await?;
     let file_path = if let Some(file) = form.file {
         if file.size() as usize > MAX_IMPORT_PAYLOAD_BYTES {
             invalid!(file => "Import archive exceeds the 32 MB size limit.");
         }
-        file.store(&dir).disk("local").await?
+        disk.put_file(&dir, &file).await?
     } else if let Some(raw_payload) = form.payload.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         if raw_payload.len() > MAX_IMPORT_PAYLOAD_BYTES {
             invalid!(payload => "Import payload exceeds the 32 MB size limit.");
         }
         let fname = format!("{}/import_{}.{ext}", dir, laravel::now().timestamp().as_nanosecond());
-        storage::disk("local")?.put(&fname, raw_payload.as_bytes()).await?;
+        disk.put(&fname, raw_payload.as_bytes()).await?;
         fname
     } else {
         invalid!(file => "Please upload a Jira JSON or CSV file.");
     };
+    let file_path = file_storage::file_reference(&disk_name, &file_path);
 
     let mapping_config = form
         .mapping_config

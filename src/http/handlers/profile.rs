@@ -5,13 +5,14 @@ use laravel::http::UploadedFile;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::storage::{self, FileResponse};
+use laravel::storage::FileResponse;
 use laravel::validation::{Sometimes, ValidatesRequest, invalid};
 use serde::Serialize;
 
 use crate::http::handlers::api_tokens::AVAILABLE_TOKEN_SCOPES;
 use crate::http::handlers::auth::{sessions, two_factor as two_factor_handler, verification};
 use crate::models::{OrganizationMember, PersonalApiToken, User, UserSocialAccount};
+use crate::services::file_storage;
 use crate::services::permissions::PermissionService;
 
 #[derive(Debug, Serialize)]
@@ -216,12 +217,12 @@ pub async fn upload_avatar(
 ) -> laravel::Result<Redirect> {
     let ext = input.avatar.extension().unwrap_or("png");
     let filename = format!("{}-{}.{ext}", user.id, laravel::str::random(8));
-    let new_path = input.avatar.store_as("avatars", &filename).disk("local").await?;
+    let new_path = file_storage::store_upload_as("avatars", &input.avatar, &filename).await?;
 
     if let Some(old_path) = user.avatar_path.clone()
         && old_path != new_path
     {
-        let _ = storage::disk("local")?.delete(&old_path).await;
+        let _ = file_storage::delete_reference(&old_path).await;
     }
 
     update!(user {
@@ -246,7 +247,7 @@ pub async fn avatar(Authenticated(viewer): Authenticated<User>, target: User) ->
     }
 
     let path = target.avatar_path.or_abort(404)?;
-    storage::disk("local")?.response(&path)
+    file_storage::response_for_reference(&path).await
 }
 
 #[laravel::input]
