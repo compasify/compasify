@@ -3,12 +3,12 @@ import type { PageFileAction } from '@/components/docs/PageHeader';
 import type { SyncStatus } from '@/components/docs/PresenceSyncBar';
 import { DesignEditor } from '@/components/design/DesignEditor';
 import { EmptyState } from '@/components/empty/EmptyState';
-import { Skeleton } from '@/components/ui/skeleton';
 import { useTranslation } from '@/i18n';
 import { DesignEngine, fontsOf } from '@/lib/design/engine';
 import type { DesignPayload } from '@/lib/design/useDesign';
 import { docsRequest } from '@/lib/docsApi';
 import type { DesignBrand } from '@/types/design';
+import { DesignOpening } from './DesignOpening';
 
 interface Loaded {
     engine: DesignEngine;
@@ -96,5 +96,5 @@ export function DocsDesign({
             />
         );
     }
-    return <Skeleton className="min-h-0 w-full flex-1 rounded-none" />;
+    return <DesignOpening isSlides={isSlides} />;
 }

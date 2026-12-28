@@ -1,6 +1,7 @@
 import { Command, MessageCirclePlus, PanelLeft, PanelRight, Play, Search, Variable } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { DesignOpening } from '@/components/docs/DesignOpening';
 import { useTranslation } from '@/i18n';
 import { useIsDarkTheme } from '@/hooks/useIsDarkTheme';
 import { bindClipboard, copyLayers, cutLayers, pasteLayers } from '@/lib/interface-design/clipboard';
@@ -275,7 +276,7 @@ export function InterfaceEditor({
                         }}
                         onPointerLeave={() => room?.point(null)}
                     >
-                        <InterfaceCanvas onReady={() => void showFirstView()} onFailed={onFailed}>
+                        <InterfaceCanvas onReady={() => void showFirstView().catch(onFailed)} onFailed={onFailed}>
                             {side === 'prototype' && panels.right && <PrototypeLinks editable={editable} />}
                             {room && <GuestCursors room={room} />}
                             {comments && (
@@ -292,6 +293,7 @@ export function InterfaceEditor({
                                 />
                             )}
                         </InterfaceCanvas>
+                        {!isShown && <DesignOpening className="pointer-events-none absolute inset-0" />}
                     </div>
                     <div className="pointer-events-none absolute inset-x-7 top-7 z-10 flex justify-between">
                         {(['left', 'right'] as const).map((side) => (

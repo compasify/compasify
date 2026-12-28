@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { InterfaceEditor } from '@/components/interface-design/InterfaceEditor';
-import { Skeleton } from '@/components/ui/skeleton';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { type InterfaceSession, openSession } from '@/lib/interface-design/session';
 import type { PublicDocsShowPayload } from '@/types/docs';
+import { DesignOpening } from './DesignOpening';
 
 /** An interface design behind a public link: to look at and to play, not to change. */
 export function PublicInterface({
@@ -49,7 +49,7 @@ export function PublicInterface({
             ? t('interface.file.openFailed')
             : null;
     if (message) return <p className="m-auto p-6 text-center text-sm text-[var(--text-secondary)]">{message}</p>;
-    if (!session) return <Skeleton className="min-h-0 w-full flex-1 rounded-none" />;
+    if (!session) return <DesignOpening />;
     return (
         <PublicInterfaceView
             session={session}

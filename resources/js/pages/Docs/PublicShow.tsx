@@ -5,7 +5,7 @@ import { PublicDocRenderer } from '@/components/docs/PublicDocRenderer';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
+import { DesignOpening } from '@/components/docs/DesignOpening';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useTranslation } from '@/i18n';
@@ -256,7 +256,7 @@ export default function PublicDocsShow({ publicDoc }: { publicDoc: PublicDocsSho
                             className="flex h-[calc(100dvh-3.5rem)] min-w-0 flex-1 flex-col"
                             data-testid="public-interface"
                         >
-                            <Suspense fallback={<Skeleton className="min-h-0 w-full flex-1 rounded-none" />}>
+                            <Suspense fallback={<DesignOpening />}>
                                 <PublicInterface
                                     key={page.id}
                                     design={publicDoc.interface}

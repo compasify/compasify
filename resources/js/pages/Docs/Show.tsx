@@ -17,6 +17,7 @@ import { toast } from 'sonner';
 import { showUnsentDropped } from '@/components/docs/unsentDroppedToast';
 import { AssetsTab } from '@/components/docs/AssetsTab';
 import { ConvertSelectionToIssueModal, type ConvertedIssue } from '@/components/docs/ConvertSelectionToIssueModal';
+import { DesignOpening } from '@/components/docs/DesignOpening';
 import { DocsLayout } from '@/components/docs/DocsLayout';
 import type { Plugin } from '@tiptap/pm/state';
 import type { CollabConnectionStatus, YjsBridgeInstance } from '@/components/editor/collab/yjsBridge';
@@ -2346,7 +2347,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                         )}
                                     </div>
                                 ) : isDesign ? (
-                                    <Suspense fallback={<Skeleton className="min-h-0 w-full flex-1 rounded-none" />}>
+                                    <Suspense fallback={<DesignOpening isSlides={contentType === 'presentation'} />}>
                                         <DocsDesign
                                             key={page.id}
                                             pageId={page.id}
@@ -2359,7 +2360,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                         />
                                     </Suspense>
                                 ) : contentType === 'interface' ? (
-                                    <Suspense fallback={<Skeleton className="min-h-0 w-full flex-1 rounded-none" />}>
+                                    <Suspense fallback={<DesignOpening />}>
                                         <DocsInterface
                                             key={page.id}
                                             pageId={page.id}

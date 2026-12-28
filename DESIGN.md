@@ -120,6 +120,7 @@ Always reuse primitives from `@/components/ui/*` (and `cn()` from `@/lib/utils`)
   - Toasts via `sonner` (`bottom-right`, `richColors`, `closeButton`, synced with `effectiveTheme`). Flash `toast` -> `toast.success`, `status` -> `toast.info`.
   - Empty states: reuse `<EmptyState variant="..." />` (dashed `rounded-xl` surface with token-aware SVG illustration, title, description, and optional primary/secondary CTA).
   - Loading states: reuse `<Skeleton />` (`animate-pulse bg-[var(--bg-subtle)]/90`) or `PageSkeleton`.
+  - Never stretch one bare `Skeleton` over a whole editor: it reads as a blank page. Editors that take seconds to open show a spinner with a label until the content is drawn (`DesignOpening` for designs).
 - **Icons**:
   - Standard UI icons: `lucide-react` (`h-4 w-4` in buttons/nav, `h-3.5 w-3.5` in compact badges/submenus).
   - Brand & Jira-style issue/project icons: `resources/js/components/icons/JiraIcons.tsx` (`CompasifyLogo`, `IssueTypeIcon`, `ProjectAvatar`).

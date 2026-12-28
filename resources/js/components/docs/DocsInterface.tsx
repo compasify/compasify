@@ -7,7 +7,6 @@ import { EmptyState } from '@/components/empty/EmptyState';
 import { type InterfaceComments, InterfaceEditor } from '@/components/interface-design/InterfaceEditor';
 import { InterfaceVersions } from '@/components/interface-design/InterfaceVersions';
 import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
 import { useTranslation } from '@/i18n';
 import { pickCollabUserColor } from '@/components/editor/collab/yjsBridge';
 import { publishedRevision } from '@/lib/interface-design/libraries';
@@ -16,6 +15,7 @@ import { type DesignRoom, openRoom } from '@/lib/interface-design/room';
 import { type InterfaceSession, openSession } from '@/lib/interface-design/session';
 import { apiRequest } from '@/lib/http';
 import { download, fileName } from '@/lib/whiteboard/export';
+import { DesignOpening } from './DesignOpening';
 import type { PageFileAction } from './PageHeader';
 import type { SyncStatus } from './PresenceSyncBar';
 
@@ -128,15 +128,7 @@ export function DocsInterface(props: Props) {
                 onAction={() => setRequest({ view: null })}
             />
         );
-    if (!opened)
-        return (
-            <div className="relative min-h-0 w-full flex-1" role="status">
-                <Skeleton className="absolute inset-0 rounded-none" />
-                <p className="absolute inset-0 grid place-items-center text-sm text-[var(--text-secondary)]">
-                    {t('interface.file.opening')}
-                </p>
-            </div>
-        );
+    if (!opened) return <DesignOpening />;
     return (
         <OpenInterface
             key={opened.session.id}
