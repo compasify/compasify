@@ -8,6 +8,7 @@ Read [docs/UPGRADE.md](docs/UPGRADE.md) before updating an existing installation
 
 - Chat: public and private channels, project channels, direct and group messages, threads, mentions, reactions, files, pins and search. Issue and document links show as cards to people who may open them, and a message can become an issue.
 - Owners can disable or delete their organization, and system administrators can create, disable and delete any organization from the system overview. A deleted organization can be restored for 30 days.
+- An LDAP directory can remove people it no longer returns from its organization instead of suspending their account everywhere.
 - nginx sample, backup and restore scripts, and a [self-hosting guide](docs/self-hosting.md).
 - Custom CA certificate for the SMTP server in System Settings.
 - `MAIL_ALLOWED_RECIPIENTS`, the only addresses that receive real email. Development instances email nobody until it is set.
@@ -25,6 +26,7 @@ Read [docs/UPGRADE.md](docs/UPGRADE.md) before updating an existing installation
 - Public registration is closed on new installations.
 - Emails share one redesigned layout with the Compasify logo, including password reset and address verification, which now follow the language of the account.
 - Adding members to a project searches people and groups and adds several at once. Every field that picks a person, such as the assignee, can be searched by name or email, with or without Vietnamese marks.
+- Fields that pick a person no longer offer suspended accounts.
 - Docs emails go through the queue, so saving a page no longer waits for the mail server.
 
 ### Removed

@@ -50,6 +50,7 @@ pub struct StoreDirectoryConfigInput {
     pub sync_cron: Option<String>,
     pub auto_provision: Option<bool>,
     pub auto_suspend: Option<bool>,
+    pub remove_missing: Option<bool>,
     pub is_active: Option<bool>,
 }
 
@@ -79,6 +80,7 @@ pub struct UpdateDirectoryConfigInput {
     pub sync_cron: Sometimes<String>,
     pub auto_provision: Sometimes<bool>,
     pub auto_suspend: Sometimes<bool>,
+    pub remove_missing: Sometimes<bool>,
     pub is_active: Sometimes<bool>,
 }
 
@@ -185,6 +187,7 @@ pub async fn store(
             .unwrap_or("0 * * * *"),
         auto_provision: form.auto_provision.unwrap_or(true),
         auto_suspend: form.auto_suspend.unwrap_or(true),
+        remove_missing: form.remove_missing.unwrap_or(false),
         is_active: form.is_active.unwrap_or(true),
     })
     .await?;
@@ -337,6 +340,9 @@ pub async fn update(
     }
     if let Sometimes::Present(asusp) = form.auto_suspend {
         update!(cfg { auto_suspend: asusp }).await?;
+    }
+    if let Sometimes::Present(remove_missing) = form.remove_missing {
+        update!(cfg { remove_missing }).await?;
     }
     if let Sometimes::Present(active) = form.is_active {
         update!(cfg { is_active: active }).await?;
@@ -576,6 +582,7 @@ pub async fn sync(
             "users_created": summary.users_created,
             "users_updated": summary.users_updated,
             "users_suspended": summary.users_suspended,
+            "users_removed": summary.users_removed,
         }),
     )
     .await;

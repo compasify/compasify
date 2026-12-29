@@ -141,6 +141,7 @@ export interface DirectoryConfigDto {
     sync_cron: string;
     auto_provision: boolean;
     auto_suspend: boolean;
+    remove_missing: boolean;
     is_active: boolean;
     last_synced_at: string | null;
     last_sync_status: string | null;
@@ -196,6 +197,7 @@ export type SyncDiffKind =
     | 'create_user'
     | 'update_user'
     | 'suspend_user'
+    | 'remove_member'
     | 'reactivate_user'
     | 'sync_group'
     | 'add_group_member'
@@ -213,6 +215,7 @@ export interface SyncSummary {
     users_created: number;
     users_updated: number;
     users_suspended: number;
+    users_removed: number;
     users_reactivated: number;
     groups_synced: number;
     memberships_added: number;

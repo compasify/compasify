@@ -45,6 +45,8 @@ pub struct DirectoryConfig {
     #[default]
     pub auto_suspend: bool,
     #[default]
+    pub remove_missing: bool,
+    #[default]
     pub is_active: bool,
     pub last_synced_at: Option<Timestamp>,
     pub last_sync_status: Option<String>,

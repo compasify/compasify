@@ -1617,3 +1617,87 @@ async fn directory_sync_preserves_manual_suspension_and_normalizes_tls_mode(app:
     let _ = org;
     Ok(())
 }
+
+#[laravel::test]
+async fn directory_sync_can_remove_missing_people_from_one_organization(_app: Application) -> laravel::Result<()> {
+    let admin = User::factory().super_admin().create().await?;
+    let org = create_organization_with_defaults(&admin, "Narrowed Org", Some("narrowed-org")).await?;
+    let other_org = create_organization_with_defaults(&admin, "Other Org", Some("other-org")).await?;
+    let mut directory = create!(DirectoryConfig {
+        organization_id: org.id,
+        name: "Company LDAP",
+        ldap_url: "ldap://ldap.example.com:389",
+        base_dn: "dc=example,dc=com",
+        user_filter: "(uid={login})",
+        group_filter: "(objectClass=groupOfNames)",
+        auto_provision: true,
+        auto_suspend: true,
+        remove_missing: true,
+    })
+    .await?;
+    let person = |name: &str| DirectoryUser {
+        external_subject: format!("uid={name},dc=example,dc=com"),
+        username: name.to_owned(),
+        email: format!("{name}@example.com"),
+        display_name: name.to_owned(),
+        job_title: None,
+        department: None,
+        avatar_bytes: None,
+        is_disabled: false,
+        groups: vec![],
+        raw_attributes: json!({}),
+    };
+    let snapshot = |users: Vec<DirectoryUser>| DirectorySnapshot {
+        users,
+        groups: vec![],
+        warnings: vec![],
+    };
+    let everyone = snapshot(vec![person("stays"), person("leaves"), person("owns")]);
+    apply_directory_snapshot(&mut directory, &everyone, "manual").await?;
+
+    let leaver = User::first_where(User::email.eq("leaves@example.com")).await?.unwrap();
+    let owner = User::first_where(User::email.eq("owns@example.com")).await?.unwrap();
+    create!(OrganizationMember {
+        organization_id: other_org.id,
+        user_id: leaver.id,
+        role: OrgRole::Member,
+        joined_at: laravel::now(),
+    })
+    .await?;
+    let mut ownership = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(owner.id),
+    )
+    .await?
+    .unwrap();
+    update!(ownership { role: OrgRole::Owner }).await?;
+    let belongs = async |organization_id: u64, user_id: u64| {
+        OrganizationMember::query()
+            .filter(OrganizationMember::organization_id.eq(organization_id) & OrganizationMember::user_id.eq(user_id))
+            .exists()
+            .await
+    };
+
+    // An empty answer never removes anyone.
+    apply_directory_snapshot(&mut directory, &snapshot(vec![]), "manual").await?;
+    assert!(belongs(org.id, leaver.id).await?);
+
+    let narrowed = snapshot(vec![person("stays")]);
+    let summary = apply_directory_snapshot(&mut directory, &narrowed, "manual").await?;
+    assert_eq!((summary.users_removed, summary.users_suspended), (1, 0));
+    assert!(!belongs(org.id, leaver.id).await?);
+    assert!(belongs(other_org.id, leaver.id).await?);
+    assert!(belongs(org.id, owner.id).await?);
+    assert!(User::find_or_fail(leaver.id).await?.suspended_at.is_none());
+
+    // Coming back into the directory restores the same account.
+    apply_directory_snapshot(&mut directory, &everyone, "manual").await?;
+    assert!(belongs(org.id, leaver.id).await?);
+    assert_eq!(
+        User::query()
+            .filter(User::email.eq("leaves@example.com"))
+            .count()
+            .await?,
+        1
+    );
+    Ok(())
+}

@@ -420,6 +420,20 @@ async fn compute_dry_run_summary(
             "Empty snapshot guard triggered: directory returned 0 users while active identities exist; auto-suspension skipped."
                 .to_owned(),
         );
+    } else if config.remove_missing && !snapshot.users.is_empty() {
+        for ei in &existing_identities {
+            if !seen_subjects.contains(&ei.external_subject)
+                && let Some(u) = linked_users.get(&ei.user_id)
+                && removable_membership(config, ei, u).await?.is_some()
+            {
+                summary.users_removed += 1;
+                summary.diff_preview.push(SyncDiffItem {
+                    kind: SyncDiffKind::RemoveMember,
+                    subject: u.email.clone(),
+                    detail: "Missing from LDAP snapshot; would remove from this organization".to_owned(),
+                });
+            }
+        }
     } else if config.auto_suspend {
         for ei in &existing_identities {
             if !seen_subjects.contains(&ei.external_subject)
@@ -580,8 +594,31 @@ async fn apply_directory_snapshot_with_log(
         }
     }
 
-    // Auto-suspend users missing from a non-empty LDAP snapshot
-    if config.auto_suspend && !snapshot.users.is_empty() {
+    if config.remove_missing && !snapshot.users.is_empty() {
+        for (subject, ei) in existing_by_subject {
+            if seen_subjects.contains(&subject) {
+                continue;
+            }
+            let Some(user) = User::find(ei.user_id).await? else {
+                continue;
+            };
+            let membership = removable_membership(config, &ei, &user).await?;
+            // The link stays with a suspended account, so only its return to the directory reopens it.
+            if !is_directory_exempt(&user) && !ei.suspended_by_directory {
+                ei.delete().await?;
+            }
+            if let Some(member) = membership {
+                member.delete().await?;
+                summary.users_removed += 1;
+                summary.diff_preview.push(SyncDiffItem {
+                    kind: SyncDiffKind::RemoveMember,
+                    subject: user.email,
+                    detail: "Missing from LDAP snapshot; removed from this organization".to_owned(),
+                });
+            }
+        }
+    } else if config.auto_suspend && !snapshot.users.is_empty() {
+        // Auto-suspend users missing from a non-empty LDAP snapshot
         for (subject, mut ei) in existing_by_subject {
             if seen_subjects.contains(&subject) {
                 continue;
@@ -638,6 +675,41 @@ async fn apply_directory_snapshot_with_log(
     .await?;
 
     Ok(summary)
+}
+
+/// Accounts a directory never closes or removes.
+fn is_directory_exempt(user: &User) -> bool {
+    user.is_super_admin || user.auth_source == "local"
+}
+
+/// The membership to end for someone the directory no longer returns. Owners stay, and so does
+/// anyone another directory of the same organization still provides.
+async fn removable_membership(
+    config: &DirectoryConfig,
+    identity: &ExternalIdentity,
+    user: &User,
+) -> laravel::Result<Option<OrganizationMember>> {
+    if is_directory_exempt(user) {
+        return Ok(None);
+    }
+    let provided_elsewhere = ExternalIdentity::query()
+        .filter(
+            ExternalIdentity::organization_id.eq(config.organization_id)
+                & ExternalIdentity::user_id.eq(user.id)
+                & ExternalIdentity::provider_type.eq("ldap")
+                & ExternalIdentity::suspended_by_directory.eq(false)
+                & ExternalIdentity::id.ne(identity.id),
+        )
+        .exists()
+        .await?;
+    if provided_elsewhere {
+        return Ok(None);
+    }
+    let member = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(config.organization_id) & OrganizationMember::user_id.eq(user.id),
+    )
+    .await?;
+    Ok(member.filter(|member| member.role != OrgRole::Owner))
 }
 
 struct UpsertOutcome {

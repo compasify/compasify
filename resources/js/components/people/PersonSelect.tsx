@@ -12,6 +12,7 @@ export interface PersonOption {
     name: string;
     email?: string | null;
     avatar_url?: string | null;
+    is_suspended?: boolean;
 }
 
 /** A choice that is not a person, such as "Unassigned". */
@@ -51,6 +52,8 @@ export function PersonList<T extends PersonOption>({
     onSelect: (value: string, person?: T) => void;
 }) {
     const { t } = useTranslation();
+    // Someone suspended cannot be chosen, but stays listed where they already are the choice.
+    const choices = people.filter((person) => !person.is_suspended || selected.includes(personValue(person)));
     const mark = (value: string) => (
         <Check
             className={cn(
@@ -76,7 +79,7 @@ export function PersonList<T extends PersonOption>({
                             {mark(option.value)}
                         </CommandItem>
                     ))}
-                    {people.map((person) => (
+                    {choices.map((person) => (
                         <CommandItem
                             key={person.id}
                             value={personValue(person)}

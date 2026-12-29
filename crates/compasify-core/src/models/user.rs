@@ -82,6 +82,8 @@ pub struct UserSummary {
     pub provider: Option<Provider>,
     pub auth_source: String,
     pub is_super_admin: bool,
+    #[serde(default)]
+    pub is_suspended: bool,
     pub two_factor_enabled: bool,
     pub two_factor_confirmed_at: Option<Timestamp>,
     pub ooo_until: Option<Timestamp>,
@@ -121,6 +123,7 @@ impl User {
             provider: self.provider.clone(),
             auth_source: self.auth_source.clone(),
             is_super_admin: self.is_super_admin,
+            is_suspended: self.suspended_at.is_some(),
             two_factor_enabled: self.has_two_factor(),
             two_factor_confirmed_at: self.two_factor_confirmed_at(),
             ooo_until: self.ooo_until,

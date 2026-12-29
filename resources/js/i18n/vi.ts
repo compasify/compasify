@@ -5086,6 +5086,10 @@ export const vi: TranslationDict = {
             syncCron: 'Lịch đồng bộ (cron)',
             autoProvision: 'Tự động tạo tài khoản khi đồng bộ / đăng nhập',
             autoSuspend: 'Tự động tạm khóa tài khoản bị vô hiệu hoặc xóa khỏi thư mục',
+            removeMissing: 'Gỡ người ngoài thư mục này khỏi tổ chức',
+            removeMissingHint:
+                'Thay cho tạm khóa. Tài khoản vẫn dùng được ở tổ chức khác và công việc cũ được giữ nguyên.',
+            removed: 'Đã gỡ',
             groupMapping: 'Ánh xạ nhóm (DN/CN ngoài → slug nhóm Compasify JSON)',
             groupMappingHint:
                 'Chỉ đồng bộ thành viên cho các nhóm Compasify được liệt kê tại đây; nhóm thủ công khác được giữ nguyên.',
@@ -5292,6 +5296,7 @@ export const vi: TranslationDict = {
                 create_user: 'Người dùng mới',
                 update_user: 'Cập nhật người dùng',
                 suspend_user: 'Tạm khóa người dùng',
+                remove_member: 'Gỡ khỏi tổ chức',
                 reactivate_user: 'Mở lại người dùng',
                 sync_group: 'Nhóm',
                 add_group_member: 'Thêm vào nhóm',

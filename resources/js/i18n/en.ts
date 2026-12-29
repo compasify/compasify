@@ -5080,6 +5080,10 @@ export const en = {
             syncCron: 'Sync schedule (cron)',
             autoProvision: 'Auto-provision users on sync / login',
             autoSuspend: 'Auto-suspend missing or disabled directory users',
+            removeMissing: 'Remove people outside this directory from the organization',
+            removeMissingHint:
+                'Used instead of suspending them. Accounts keep working in other organizations, and past work stays.',
+            removed: 'Removed',
             groupMapping: 'Group mapping (External DN/CN → Compasify group slug JSON)',
             groupMappingHint:
                 'Only Compasify groups listed here are reconciled; manual memberships in other groups are preserved.',
@@ -5287,6 +5291,7 @@ export const en = {
                 create_user: 'New user',
                 update_user: 'Updated user',
                 suspend_user: 'Suspended user',
+                remove_member: 'Removed from organization',
                 reactivate_user: 'Reactivated user',
                 sync_group: 'Group',
                 add_group_member: 'Added to group',

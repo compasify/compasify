@@ -87,6 +87,7 @@ pub enum SyncDiffKind {
     CreateUser,
     UpdateUser,
     SuspendUser,
+    RemoveMember,
     ReactivateUser,
     SyncGroup,
     AddGroupMember,
@@ -109,6 +110,8 @@ pub struct SyncSummary {
     pub users_created: usize,
     pub users_updated: usize,
     pub users_suspended: usize,
+    #[serde(default)]
+    pub users_removed: usize,
     pub users_reactivated: usize,
     pub groups_synced: usize,
     pub memberships_added: usize,

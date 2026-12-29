@@ -112,6 +112,7 @@ pub fn directory_config_to_dto(cfg: &DirectoryConfig) -> Value {
         "sync_cron": cfg.sync_cron,
         "auto_provision": cfg.auto_provision,
         "auto_suspend": cfg.auto_suspend,
+        "remove_missing": cfg.remove_missing,
         "is_active": cfg.is_active,
         "last_synced_at": cfg.last_synced_at,
         "last_sync_status": cfg.last_sync_status,

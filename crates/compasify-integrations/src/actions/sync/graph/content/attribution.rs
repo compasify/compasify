@@ -77,6 +77,7 @@ impl Authors {
             provider: None,
             auth_source: "historical".to_owned(),
             is_super_admin: false,
+            is_suspended: false,
             two_factor_enabled: false,
             two_factor_confirmed_at: None,
             ooo_until: None,

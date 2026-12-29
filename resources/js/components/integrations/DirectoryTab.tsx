@@ -173,6 +173,7 @@ export function DirectoryTab({
     const [allowInsecureTls, setAllowInsecureTls] = useState(false);
     const [autoProvision, setAutoProvision] = useState(true);
     const [autoSuspend, setAutoSuspend] = useState(false);
+    const [removeMissing, setRemoveMissing] = useState(false);
     const [isActive, setIsActive] = useState(true);
     const [groupMappingText, setGroupMappingText] = useState('{}');
     const [attrMapText, setAttrMapText] = useState(JSON.stringify(DEFAULT_ATTR_MAP, null, 2));
@@ -235,6 +236,7 @@ export function DirectoryTab({
         setAllowInsecureTls(false);
         setAutoProvision(true);
         setAutoSuspend(false);
+        setRemoveMissing(false);
         setIsActive(true);
         setGroupMappingText('{}');
         setAttrMapText(JSON.stringify(preset.attrMap, null, 2));
@@ -266,6 +268,7 @@ export function DirectoryTab({
         setAllowInsecureTls(Boolean(cfg.allow_insecure_tls));
         setAutoProvision(Boolean(cfg.auto_provision));
         setAutoSuspend(Boolean(cfg.auto_suspend));
+        setRemoveMissing(Boolean(cfg.remove_missing));
         setIsActive(Boolean(cfg.is_active));
         setGroupMappingText(JSON.stringify(cfg.group_mapping ?? {}, null, 2));
         setAttrMapText(JSON.stringify(cfg.attribute_map ?? DEFAULT_ATTR_MAP, null, 2));
@@ -353,6 +356,7 @@ export function DirectoryTab({
             allow_insecure_tls: allowInsecureTls,
             auto_provision: autoProvision,
             auto_suspend: autoSyncEnabled ? autoSuspend : false,
+            remove_missing: removeMissing,
             is_active: isActive,
             group_mapping: parsedGroupMapping,
             attribute_map: parsedAttrMap,
@@ -970,6 +974,12 @@ export function DirectoryTab({
                                                 checked={autoProvision}
                                                 onCheckedChange={setAutoProvision}
                                             />
+                                            <FormSwitch
+                                                label={t('integrations.directory.removeMissing')}
+                                                hint={t('integrations.directory.removeMissingHint')}
+                                                checked={removeMissing}
+                                                onCheckedChange={setRemoveMissing}
+                                            />
                                         </FormSwitches>
                                     </div>
 
@@ -1335,6 +1345,12 @@ function SyncResult({ id, preview }: { id: number; preview: SyncSummary }) {
                 >
                     {preview.users_suspended}
                 </Fact>
+                <Fact
+                    label={t('integrations.directory.removed')}
+                    tone={preview.users_removed > 0 ? 'danger' : 'default'}
+                >
+                    {preview.users_removed}
+                </Fact>
                 <Fact label={t('integrations.directory.reactivated')}>{preview.users_reactivated}</Fact>
                 <Fact label={t('integrations.directory.groupsSynced')}>{preview.groups_synced}</Fact>
                 <Fact label={t('integrations.directory.membershipsAdded')}>{preview.memberships_added}</Fact>
@@ -1386,6 +1402,7 @@ const CHANGES = [
     'create_user',
     'update_user',
     'suspend_user',
+    'remove_member',
     'reactivate_user',
     'sync_group',
     'add_group_member',
