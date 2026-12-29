@@ -3020,6 +3020,10 @@ export const en = {
             s3ConfigTitle: 'S3 connection settings',
             s3ConfigDesc:
                 'Credentials are encrypted at rest. Leave Secret Access Key blank to keep the currently saved secret.',
+            driverFromEnv: 'This comes from the server environment. Choosing an option here and saving overrides it.',
+            s3EnvFallback: 'Fields left empty use the server environment.',
+            s3KeyFromEnvPlaceholder: 'Set in the server environment',
+            s3PathStyleFromEnv: 'Turned on in the server environment (AWS_USE_PATH_STYLE_ENDPOINT).',
             s3Endpoint: 'Endpoint URL',
             s3EndpointPlaceholder: 'https://s3.amazonaws.com or https://<account>.r2.cloudflarestorage.com',
             s3Bucket: 'Bucket name',

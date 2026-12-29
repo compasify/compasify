@@ -54,7 +54,7 @@ Any variable in `.env` reaches the app containers, except the database, Redis an
 
 The web and worker processes can run on several machines, for example in Kubernetes, when they share everything that must outlive a process:
 
-- **Files:** choose S3 in **System Settings**, or set `FILESYSTEM_DISK=s3` with the `AWS_*` variables. Files saved before the change are not moved: keep `/app/storage` mounted on every web and worker process until none are left there. Without S3, that directory has to be a volume all of them can write to.
+- **Files:** choose S3 in **System Settings**, or set `FILESYSTEM_DISK=s3` with the `AWS_*` variables. A choice saved in System Settings wins over the environment, and fields left empty there use it. Files saved before the change are not moved: keep `/app/storage` mounted on every web and worker process until none are left there. Without S3, that directory has to be a volume all of them can write to.
 - **Sessions, cache and queue:** set `SESSION_DRIVER`, `CACHE_STORE` and `QUEUE_CONNECTION` to `redis`, as Compose does. The scheduler's locks use the cache. If `CACHE_STORE` is not set, they stay in one process and tasks can run twice.
 - **App packages:** set `APP_PACKAGE_NODES` to the number of processes. With a shared volume instead of S3, also set `APP_PACKAGE_SHARED_VOLUME=true`.
 - **Migrations:** run `compasify migrate --force` once for each release, before the new version starts. It takes no lock, so do not run it from every web process.

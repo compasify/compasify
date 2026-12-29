@@ -28,16 +28,26 @@ import type { SystemSocialProviderDto } from '@/types/auth';
 export { DevelopmentSetting };
 
 const DEFAULT_STORAGE: SystemStorageSettingsDto = {
-    storage_driver: 'local',
+    storage_driver: null,
     s3_endpoint: null,
     s3_bucket: null,
-    s3_region: 'us-east-1',
+    s3_region: null,
     s3_access_key_id: null,
     has_s3_secret: false,
     s3_use_path_style: false,
     s3_public_url: null,
     max_upload_file_bytes: 0,
     default_org_storage_quota_bytes: 0,
+    env: {
+        storage_driver: 'local',
+        s3_endpoint: null,
+        s3_bucket: null,
+        s3_region: null,
+        has_s3_access_key: false,
+        has_s3_secret: false,
+        s3_use_path_style: false,
+        s3_public_url: null,
+    },
 };
 
 const DEFAULT_BRANDING: SystemBrandingSettingsDto = {
@@ -170,7 +180,9 @@ export default function SystemSettings({
     const activeSocialCount = socialProviders.filter((p) => p.effective_mode === 'live').length;
     const socialBadge = socialProviders.length > 0 ? `${activeSocialCount}/${socialProviders.length}` : undefined;
     const storageDriverLabel =
-        storageSettings.storage_driver === 's3' ? 'S3' : t('systemSettings.storage.driverLocalShort');
+        (storageSettings.storage_driver ?? storageSettings.env.storage_driver) === 's3'
+            ? 'S3'
+            : t('systemSettings.storage.driverLocalShort');
     const mailDriverLabel =
         mailSettings.mail_driver === 'smtp'
             ? 'SMTP'

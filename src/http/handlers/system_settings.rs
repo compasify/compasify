@@ -10,7 +10,7 @@ use serde_json::json;
 use crate::actions::apps::development;
 use crate::config::services::{OAuthConfig, SocialPolicyConfig};
 use crate::models::{AiConfigScope, SocialAuthProvider, SystemSetting, User};
-use crate::services::file_storage::{self, StorageDriver};
+use crate::services::file_storage::{self, StorageDriver, StorageEnvironment};
 use crate::services::system_mail::{self, MailDriver};
 use crate::services::{oauth, page_ai};
 
@@ -23,13 +23,13 @@ pub struct UpdateSystemSettingsInput {
     #[validate(max_length(32))]
     pub oidc_login_display_mode: Sometimes<String>,
     #[validate(max_length(16))]
-    pub storage_driver: Sometimes<String>,
+    pub storage_driver: Sometimes<Option<String>>,
     #[validate(max_length(500))]
     pub s3_endpoint: Sometimes<Option<String>>,
     #[validate(max_length(255))]
     pub s3_bucket: Sometimes<Option<String>>,
     #[validate(max_length(64))]
-    pub s3_region: Sometimes<String>,
+    pub s3_region: Sometimes<Option<String>>,
     #[validate(max_length(255))]
     pub s3_access_key_id: Sometimes<Option<String>>,
     #[validate(max_length(500))]
@@ -260,6 +260,7 @@ pub async fn show(
 ) -> laravel::Result<Page> {
     laravel::abort_unless(user.is_super_admin, 403)?;
     let settings = SystemSetting::current().await?;
+    let storage_env = StorageEnvironment::load();
 
     let effective_social = oauth::load_all_effective_providers(&oauth_cfg, &policy_cfg).await?;
     let social_providers: Vec<SystemSocialProviderDto> = effective_social
@@ -368,6 +369,16 @@ pub async fn show(
                 "s3_public_url": settings.s3_public_url,
                 "max_upload_file_bytes": settings.max_upload_file_bytes,
                 "default_org_storage_quota_bytes": settings.default_org_storage_quota_bytes,
+                "env": {
+                    "storage_driver": storage_env.driver,
+                    "s3_endpoint": storage_env.s3_endpoint,
+                    "s3_bucket": storage_env.s3_bucket,
+                    "s3_region": storage_env.s3_region,
+                    "has_s3_access_key": storage_env.s3_access_key_id.is_some(),
+                    "has_s3_secret": storage_env.s3_secret_access_key.is_some(),
+                    "s3_use_path_style": storage_env.s3_use_path_style,
+                    "s3_public_url": storage_env.s3_public_url,
+                },
             }),
         },
     ))
@@ -738,7 +749,10 @@ pub async fn update(
 
     // Storage
     if let Sometimes::Present(driver) = input.storage_driver {
-        let normalized = StorageDriver::parse(&driver).as_str();
+        let normalized = driver
+            .as_deref()
+            .filter(|d| !d.trim().is_empty())
+            .map(|d| StorageDriver::parse(d).as_str());
         update!(settings {
             storage_driver: normalized,
         })
@@ -753,9 +767,8 @@ pub async fn update(
         update!(settings { s3_bucket: cleaned }).await?;
     }
     if let Sometimes::Present(region) = input.s3_region {
-        let cleaned = region.trim();
-        let region_val = if cleaned.is_empty() { "us-east-1" } else { cleaned };
-        update!(settings { s3_region: region_val }).await?;
+        let cleaned = region.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        update!(settings { s3_region: cleaned }).await?;
     }
     if let Sometimes::Present(access_key) = input.s3_access_key_id {
         let cleaned = access_key.as_deref().map(str::trim).filter(|s| !s.is_empty());

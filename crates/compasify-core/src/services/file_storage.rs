@@ -90,79 +90,76 @@ pub struct OrgStorageSummary {
     pub max_file_bytes: u64,
 }
 
+/// Storage options set in the environment. System Settings uses them for every option left empty.
+#[derive(Clone, Debug)]
+pub struct StorageEnvironment {
+    pub driver: StorageDriver,
+    pub s3_endpoint: Option<String>,
+    pub s3_bucket: Option<String>,
+    pub s3_region: Option<String>,
+    pub s3_access_key_id: Option<String>,
+    pub s3_secret_access_key: Option<String>,
+    pub s3_use_path_style: bool,
+    pub s3_public_url: Option<String>,
+    pub max_upload_file_bytes: Option<u64>,
+    pub default_org_storage_quota_bytes: Option<u64>,
+}
+
+impl StorageEnvironment {
+    pub fn load() -> Self {
+        Self::from_lookup(env_non_empty)
+    }
+
+    pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Self {
+        let bytes = |key| get(key).and_then(|v| v.parse().ok());
+        Self {
+            driver: get("STORAGE_DRIVER")
+                .or_else(|| get("FILESYSTEM_DISK"))
+                .map_or(StorageDriver::Local, |raw| StorageDriver::parse(&raw)),
+            s3_endpoint: get("AWS_ENDPOINT"),
+            s3_bucket: get("AWS_BUCKET"),
+            s3_region: get("AWS_DEFAULT_REGION"),
+            s3_access_key_id: get("AWS_ACCESS_KEY_ID"),
+            s3_secret_access_key: get("AWS_SECRET_ACCESS_KEY"),
+            s3_use_path_style: get("AWS_USE_PATH_STYLE_ENDPOINT")
+                .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes")),
+            s3_public_url: get("AWS_URL"),
+            max_upload_file_bytes: bytes("STORAGE_MAX_FILE_BYTES"),
+            default_org_storage_quota_bytes: bytes("STORAGE_DEFAULT_ORG_QUOTA_BYTES"),
+        }
+    }
+}
+
 pub async fn resolve_settings() -> laravel::Result<StorageSettings> {
     let row = SystemSetting::find(1).await?;
+    Ok(merge_settings(row.as_ref(), StorageEnvironment::load()))
+}
 
-    let env_driver = std::env::var("STORAGE_DRIVER")
-        .ok()
-        .or_else(|| std::env::var("FILESYSTEM_DISK").ok())
-        .filter(|v| !v.trim().is_empty());
+/// A value saved in System Settings wins; an empty one falls back to the environment.
+pub fn merge_settings(row: Option<&SystemSetting>, env: StorageEnvironment) -> StorageSettings {
+    let saved = |field: fn(&SystemSetting) -> &Option<String>| row.and_then(|r| non_empty(field(r).as_deref()));
 
-    let driver = match row.as_ref().map(|r| r.storage_driver.as_str()) {
-        Some(d) if d.eq_ignore_ascii_case("s3") => StorageDriver::S3,
-        Some(_) => env_driver
-            .as_deref()
-            .filter(|d| d.eq_ignore_ascii_case("s3"))
-            .map(StorageDriver::parse)
-            .unwrap_or(StorageDriver::Local),
-        None => env_driver
-            .as_deref()
-            .map(StorageDriver::parse)
-            .unwrap_or(StorageDriver::Local),
-    };
-
-    let s3_endpoint = row
-        .as_ref()
-        .and_then(|r| non_empty(r.s3_endpoint.as_deref()))
-        .or_else(|| env_non_empty("AWS_ENDPOINT"));
-    let s3_bucket = row
-        .as_ref()
-        .and_then(|r| non_empty(r.s3_bucket.as_deref()))
-        .or_else(|| env_non_empty("AWS_BUCKET"));
-    let s3_region = row
-        .as_ref()
-        .and_then(|r| non_empty(Some(r.s3_region.as_str())))
-        .or_else(|| env_non_empty("AWS_DEFAULT_REGION"))
-        .unwrap_or_else(|| "us-east-1".to_owned());
-    let s3_access_key_id = row
-        .as_ref()
-        .and_then(|r| non_empty(r.s3_access_key_id.as_deref()))
-        .or_else(|| env_non_empty("AWS_ACCESS_KEY_ID"));
-    let s3_secret_access_key = decrypt_secret(row.as_ref().and_then(|r| r.s3_secret_access_key_encrypted.as_deref()))
-        .or_else(|| env_non_empty("AWS_SECRET_ACCESS_KEY"));
-    let s3_use_path_style = row.as_ref().map(|r| r.s3_use_path_style).unwrap_or(false)
-        || std::env::var("AWS_USE_PATH_STYLE_ENDPOINT")
-            .ok()
-            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
-    let s3_public_url = row
-        .as_ref()
-        .and_then(|r| non_empty(r.s3_public_url.as_deref()))
-        .or_else(|| env_non_empty("AWS_URL"));
-
-    let max_upload_file_bytes = row
-        .as_ref()
-        .and_then(|r| (r.max_upload_file_bytes > 0).then_some(r.max_upload_file_bytes as u64))
-        .or_else(|| env_u64("STORAGE_MAX_FILE_BYTES"))
-        .unwrap_or(DEFAULT_MAX_FILE_BYTES);
-
-    let default_org_storage_quota_bytes = row
-        .as_ref()
-        .and_then(|r| (r.default_org_storage_quota_bytes >= 0).then_some(r.default_org_storage_quota_bytes as u64))
-        .or_else(|| env_u64("STORAGE_DEFAULT_ORG_QUOTA_BYTES"))
-        .unwrap_or(DEFAULT_ORG_QUOTA_BYTES);
-
-    Ok(StorageSettings {
-        driver,
-        s3_endpoint,
-        s3_bucket,
-        s3_region,
-        s3_access_key_id,
-        s3_secret_access_key,
-        s3_use_path_style,
-        s3_public_url,
-        max_upload_file_bytes,
-        default_org_storage_quota_bytes,
-    })
+    StorageSettings {
+        driver: saved(|r| &r.storage_driver).map_or(env.driver, |raw| StorageDriver::parse(&raw)),
+        s3_endpoint: saved(|r| &r.s3_endpoint).or(env.s3_endpoint),
+        s3_bucket: saved(|r| &r.s3_bucket).or(env.s3_bucket),
+        s3_region: saved(|r| &r.s3_region)
+            .or(env.s3_region)
+            .unwrap_or_else(|| "us-east-1".to_owned()),
+        s3_access_key_id: saved(|r| &r.s3_access_key_id).or(env.s3_access_key_id),
+        s3_secret_access_key: decrypt_secret(row.and_then(|r| r.s3_secret_access_key_encrypted.as_deref()))
+            .or(env.s3_secret_access_key),
+        s3_use_path_style: row.is_some_and(|r| r.s3_use_path_style) || env.s3_use_path_style,
+        s3_public_url: saved(|r| &r.s3_public_url).or(env.s3_public_url),
+        max_upload_file_bytes: row
+            .and_then(|r| (r.max_upload_file_bytes > 0).then_some(r.max_upload_file_bytes as u64))
+            .or(env.max_upload_file_bytes)
+            .unwrap_or(DEFAULT_MAX_FILE_BYTES),
+        default_org_storage_quota_bytes: row
+            .and_then(|r| (r.default_org_storage_quota_bytes >= 0).then_some(r.default_org_storage_quota_bytes as u64))
+            .or(env.default_org_storage_quota_bytes)
+            .unwrap_or(DEFAULT_ORG_QUOTA_BYTES),
+    }
 }
 
 pub fn encrypt_s3_secret(plaintext: &str) -> laravel::Result<String> {
@@ -624,10 +621,6 @@ fn non_empty(val: Option<&str>) -> Option<String> {
 
 fn env_non_empty(key: &str) -> Option<String> {
     std::env::var(key).ok().and_then(|v| non_empty(Some(&v)))
-}
-
-fn env_u64(key: &str) -> Option<u64> {
-    std::env::var(key).ok().and_then(|v| v.trim().parse().ok())
 }
 
 fn decrypt_secret(encrypted: Option<&str>) -> Option<String> {

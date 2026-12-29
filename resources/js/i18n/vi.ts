@@ -3025,6 +3025,11 @@ export const vi: TranslationDict = {
             s3ConfigTitle: 'Cấu hình kết nối S3',
             s3ConfigDesc:
                 'Khóa bí mật được mã hóa khi lưu trữ. Để trống Secret Access Key nếu muốn giữ nguyên khóa hiện tại.',
+            driverFromEnv:
+                'Lựa chọn này đang lấy từ biến môi trường của máy chủ. Chọn một mục ở đây rồi lưu để ghi đè.',
+            s3EnvFallback: 'Ô để trống sẽ dùng giá trị trong biến môi trường của máy chủ.',
+            s3KeyFromEnvPlaceholder: 'Đã đặt trong biến môi trường của máy chủ',
+            s3PathStyleFromEnv: 'Đang bật từ biến môi trường của máy chủ (AWS_USE_PATH_STYLE_ENDPOINT).',
             s3Endpoint: 'Endpoint URL',
             s3EndpointPlaceholder: 'https://s3.amazonaws.com hoặc https://<account>.r2.cloudflarestorage.com',
             s3Bucket: 'Tên Bucket',

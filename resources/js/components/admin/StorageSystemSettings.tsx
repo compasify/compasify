@@ -1,23 +1,42 @@
 import { router } from '@inertiajs/react';
-import { Cloud, Server } from 'lucide-react';
+import { Cloud, Info, Server } from 'lucide-react';
 import { useState } from 'react';
 import { SettingsGroup, type SettingsOption, SettingsOptions } from '@/components/admin/SettingsParts';
-import { SettingsCard, SettingsField, SettingsSaveBar, SettingsToggle } from '@/components/settings/SettingsPrimitives';
+import {
+    SettingsCard,
+    SettingsField,
+    SettingsNote,
+    SettingsSaveBar,
+    SettingsToggle,
+} from '@/components/settings/SettingsPrimitives';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 
+type StorageDriver = 'local' | 's3';
+
+/** Options left empty here use the value in `env`. */
 export interface SystemStorageSettingsDto {
-    storage_driver: string;
+    storage_driver: StorageDriver | null;
     s3_endpoint: string | null;
     s3_bucket: string | null;
-    s3_region: string;
+    s3_region: string | null;
     s3_access_key_id: string | null;
     has_s3_secret: boolean;
     s3_use_path_style: boolean;
     s3_public_url: string | null;
     max_upload_file_bytes: number;
     default_org_storage_quota_bytes: number;
+    env: {
+        storage_driver: StorageDriver;
+        s3_endpoint: string | null;
+        s3_bucket: string | null;
+        s3_region: string | null;
+        has_s3_access_key: boolean;
+        has_s3_secret: boolean;
+        s3_use_path_style: boolean;
+        s3_public_url: string | null;
+    };
 }
 
 const BYTES_PER_MB = 1024 * 1024;
@@ -46,14 +65,14 @@ function formatStorageSize(mbRaw: string, unlimitedLabel: string): string {
 export function StorageSystemSettings({ storage }: { storage: SystemStorageSettingsDto }) {
     const { t } = useTranslation();
 
-    const initialDriver = storage.storage_driver === 's3' ? 's3' : 'local';
     const initialMaxUploadMb = bytesToMbInput(storage.max_upload_file_bytes);
     const initialDefaultQuotaMb = bytesToMbInput(storage.default_org_storage_quota_bytes);
 
-    const [driver, setDriver] = useState<'local' | 's3'>(initialDriver);
+    const [driver, setDriver] = useState(storage.storage_driver);
+    const activeDriver = driver ?? storage.env.storage_driver;
     const [endpoint, setEndpoint] = useState(storage.s3_endpoint ?? '');
     const [bucket, setBucket] = useState(storage.s3_bucket ?? '');
-    const [region, setRegion] = useState(storage.s3_region || 'us-east-1');
+    const [region, setRegion] = useState(storage.s3_region ?? '');
     const [accessKeyId, setAccessKeyId] = useState(storage.s3_access_key_id ?? '');
     const [secretAccessKey, setSecretAccessKey] = useState('');
     const [clearSecret, setClearSecret] = useState(false);
@@ -65,10 +84,10 @@ export function StorageSystemSettings({ storage }: { storage: SystemStorageSetti
     const [errors, setErrors] = useState<Record<string, string>>({});
 
     const isDirty =
-        driver !== initialDriver ||
+        driver !== storage.storage_driver ||
         endpoint !== (storage.s3_endpoint ?? '') ||
         bucket !== (storage.s3_bucket ?? '') ||
-        region !== (storage.s3_region || 'us-east-1') ||
+        region !== (storage.s3_region ?? '') ||
         accessKeyId !== (storage.s3_access_key_id ?? '') ||
         secretAccessKey.trim() !== '' ||
         clearSecret ||
@@ -78,10 +97,10 @@ export function StorageSystemSettings({ storage }: { storage: SystemStorageSetti
         defaultQuotaMb !== initialDefaultQuotaMb;
 
     function resetForm() {
-        setDriver(initialDriver);
+        setDriver(storage.storage_driver);
         setEndpoint(storage.s3_endpoint ?? '');
         setBucket(storage.s3_bucket ?? '');
-        setRegion(storage.s3_region || 'us-east-1');
+        setRegion(storage.s3_region ?? '');
         setAccessKeyId(storage.s3_access_key_id ?? '');
         setSecretAccessKey('');
         setClearSecret(false);
@@ -102,10 +121,10 @@ export function StorageSystemSettings({ storage }: { storage: SystemStorageSetti
             default_org_storage_quota_bytes: mbInputToBytes(defaultQuotaMb),
         };
 
-        if (driver === 's3') {
+        if (activeDriver === 's3') {
             payload.s3_endpoint = endpoint.trim() || null;
             payload.s3_bucket = bucket.trim() || null;
-            payload.s3_region = region.trim() || 'us-east-1';
+            payload.s3_region = region.trim() || null;
             payload.s3_access_key_id = accessKeyId.trim() || null;
             payload.s3_use_path_style = usePathStyle;
             payload.s3_public_url = publicUrl.trim() || null;
@@ -130,7 +149,7 @@ export function StorageSystemSettings({ storage }: { storage: SystemStorageSetti
         });
     }
 
-    const drivers: SettingsOption<'local' | 's3'>[] = [
+    const drivers: SettingsOption<StorageDriver>[] = [
         {
             value: 'local',
             title: t('systemSettings.storage.driverLocal'),
@@ -157,14 +176,25 @@ export function StorageSystemSettings({ storage }: { storage: SystemStorageSetti
                 <SettingsOptions
                     label={t('systemSettings.storage.backendTitle')}
                     options={drivers}
-                    value={driver}
+                    value={activeDriver}
                     onChange={setDriver}
                     className="border-t-0"
                 />
 
-                {driver === 's3' && (
+                {driver === null && (
+                    <div className="border-t border-[var(--border-subtle)] px-5 py-3.5">
+                        <SettingsNote icon={Info} data-testid="storage-driver-from-env">
+                            {t('systemSettings.storage.driverFromEnv')}
+                        </SettingsNote>
+                    </div>
+                )}
+
+                {activeDriver === 's3' && (
                     <>
-                        <SettingsGroup title={t('systemSettings.storage.s3ConfigTitle')}>
+                        <SettingsGroup
+                            title={t('systemSettings.storage.s3ConfigTitle')}
+                            description={t('systemSettings.storage.s3EnvFallback')}
+                        >
                             <div className="grid gap-4 sm:grid-cols-2">
                                 <SettingsField
                                     id="s3-endpoint"
@@ -176,7 +206,9 @@ export function StorageSystemSettings({ storage }: { storage: SystemStorageSetti
                                         id="s3-endpoint"
                                         value={endpoint}
                                         onChange={(e) => setEndpoint(e.target.value)}
-                                        placeholder={t('systemSettings.storage.s3EndpointPlaceholder')}
+                                        placeholder={
+                                            storage.env.s3_endpoint ?? t('systemSettings.storage.s3EndpointPlaceholder')
+                                        }
                                         className="font-mono text-xs"
                                     />
                                 </SettingsField>
@@ -189,7 +221,9 @@ export function StorageSystemSettings({ storage }: { storage: SystemStorageSetti
                                         id="s3-bucket"
                                         value={bucket}
                                         onChange={(e) => setBucket(e.target.value)}
-                                        placeholder={t('systemSettings.storage.s3BucketPlaceholder')}
+                                        placeholder={
+                                            storage.env.s3_bucket ?? t('systemSettings.storage.s3BucketPlaceholder')
+                                        }
                                         className="font-mono text-xs"
                                     />
                                 </SettingsField>
@@ -202,7 +236,9 @@ export function StorageSystemSettings({ storage }: { storage: SystemStorageSetti
                                         id="s3-region"
                                         value={region}
                                         onChange={(e) => setRegion(e.target.value)}
-                                        placeholder={t('systemSettings.storage.s3RegionPlaceholder')}
+                                        placeholder={
+                                            storage.env.s3_region ?? t('systemSettings.storage.s3RegionPlaceholder')
+                                        }
                                         className="font-mono text-xs"
                                     />
                                 </SettingsField>
@@ -215,7 +251,11 @@ export function StorageSystemSettings({ storage }: { storage: SystemStorageSetti
                                         id="s3-access-key"
                                         value={accessKeyId}
                                         onChange={(e) => setAccessKeyId(e.target.value)}
-                                        placeholder={t('systemSettings.storage.s3AccessKeyPlaceholder')}
+                                        placeholder={
+                                            storage.env.has_s3_access_key
+                                                ? t('systemSettings.storage.s3KeyFromEnvPlaceholder')
+                                                : t('systemSettings.storage.s3AccessKeyPlaceholder')
+                                        }
                                         className="font-mono text-xs"
                                     />
                                 </SettingsField>
@@ -235,7 +275,9 @@ export function StorageSystemSettings({ storage }: { storage: SystemStorageSetti
                                         placeholder={
                                             storage.has_s3_secret
                                                 ? t('systemSettings.storage.s3SecretSavedPlaceholder')
-                                                : t('systemSettings.storage.s3SecretEmptyPlaceholder')
+                                                : storage.env.has_s3_secret
+                                                  ? t('systemSettings.storage.s3KeyFromEnvPlaceholder')
+                                                  : t('systemSettings.storage.s3SecretEmptyPlaceholder')
                                         }
                                         className="font-mono text-xs"
                                     />
@@ -259,7 +301,10 @@ export function StorageSystemSettings({ storage }: { storage: SystemStorageSetti
                                         id="s3-public-url"
                                         value={publicUrl}
                                         onChange={(e) => setPublicUrl(e.target.value)}
-                                        placeholder={t('systemSettings.storage.s3PublicUrlPlaceholder')}
+                                        placeholder={
+                                            storage.env.s3_public_url ??
+                                            t('systemSettings.storage.s3PublicUrlPlaceholder')
+                                        }
                                         className="font-mono text-xs"
                                     />
                                 </SettingsField>
@@ -268,8 +313,13 @@ export function StorageSystemSettings({ storage }: { storage: SystemStorageSetti
                         <SettingsToggle
                             id="s3-path-style"
                             label={t('systemSettings.storage.s3PathStyle')}
-                            description={t('systemSettings.storage.s3PathStyleHelp')}
-                            checked={usePathStyle}
+                            description={
+                                storage.env.s3_use_path_style
+                                    ? t('systemSettings.storage.s3PathStyleFromEnv')
+                                    : t('systemSettings.storage.s3PathStyleHelp')
+                            }
+                            checked={usePathStyle || storage.env.s3_use_path_style}
+                            disabled={storage.env.s3_use_path_style}
                             onCheckedChange={setUsePathStyle}
                         />
                     </>

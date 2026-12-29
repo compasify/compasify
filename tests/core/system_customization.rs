@@ -1,5 +1,6 @@
 use app::mail::SystemTestMail;
 use app::models::{SystemSetting, User};
+use app::services::file_storage::{StorageDriver, StorageEnvironment, merge_settings};
 use laravel::http::client::Attachment;
 use laravel::mail;
 use laravel::model::update;
@@ -389,6 +390,57 @@ async fn super_admin_can_configure_outbound_mail_and_send_test_email(app: Applic
             && sent.subject() == "Test email from Acme Tracker"
             && sent.mailable().driver == "smtp"
     });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn saved_storage_settings_win_over_the_environment(app: Application) -> laravel::Result<()> {
+    let admin = create_super_admin("storage-admin@example.com").await?;
+    let env = || {
+        StorageEnvironment::from_lookup(|key| {
+            let value = match key {
+                "FILESYSTEM_DISK" => "s3",
+                "AWS_BUCKET" => "env-bucket",
+                "AWS_DEFAULT_REGION" => "ap-southeast-1",
+                _ => return None,
+            };
+            Some(value.to_owned())
+        })
+    };
+
+    let untouched = SystemSetting::current().await?;
+    let in_use = merge_settings(Some(&untouched), env());
+    assert_eq!(in_use.driver, StorageDriver::S3);
+    assert_eq!(in_use.s3_bucket.as_deref(), Some("env-bucket"));
+    assert_eq!(in_use.s3_region, "ap-southeast-1");
+
+    app.get("/admin/system-settings")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("storageSettings.storage_driver", json!(null))
+        .equals("storageSettings.s3_region", json!(null))
+        .has("storageSettings.env.storage_driver");
+
+    app.patch("/admin/system-settings")
+        .acting_as(&admin)
+        .json(json!({ "storage_driver": "local", "s3_region": "eu-west-1" }))
+        .await
+        .assert_redirect();
+    let in_use = merge_settings(Some(&SystemSetting::current().await?), env());
+    assert_eq!(in_use.driver, StorageDriver::Local);
+    assert_eq!(in_use.s3_region, "eu-west-1");
+
+    app.patch("/admin/system-settings")
+        .acting_as(&admin)
+        .json(json!({ "storage_driver": null, "s3_region": null }))
+        .await
+        .assert_redirect();
+    let in_use = merge_settings(Some(&SystemSetting::current().await?), env());
+    assert_eq!(in_use.driver, StorageDriver::S3);
+    assert_eq!(in_use.s3_region, "ap-southeast-1");
 
     Ok(())
 }
