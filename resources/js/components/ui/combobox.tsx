@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useTranslation } from '@/i18n';
-import { cn } from '@/lib/utils';
+import { cn, stripDiacritics } from '@/lib/utils';
 
 export interface ComboboxOption {
     value: string;
@@ -69,7 +69,11 @@ export function Combobox({
                 </Button>
             </PopoverTrigger>
             <PopoverContent align="start" className="w-[--radix-popover-trigger-width] min-w-[200px] p-0">
-                <Command>
+                <Command
+                    filter={(text, search) =>
+                        stripDiacritics(text).toLowerCase().includes(stripDiacritics(search).toLowerCase()) ? 1 : 0
+                    }
+                >
                     <CommandInput placeholder={searchPlaceholder ?? t('common.searchInput')} />
                     <CommandList>
                         <CommandEmpty>{emptyText ?? t('common.noResults')}</CommandEmpty>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Combobox } from '@/components/ui/combobox';
+import { PersonMultiSelect, PersonSelect } from '@/components/people/PersonSelect';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
@@ -234,56 +234,28 @@ export function CustomFieldInput({ field, value, onChange, users = [], disabled 
 
         case 'user_picker':
             return (
-                <Combobox
+                <PersonSelect
+                    people={users}
                     disabled={disabled}
                     value={primitiveStr(value) || '__none__'}
                     onValueChange={(val) => onChange(val === '__none__' ? null : Number(val))}
                     placeholder={t('ui.selectUser')}
-                    searchPlaceholder={t('common.search')}
-                    emptyText={t('common.noResults')}
                     className="h-8 text-xs"
-                    options={[
-                        { value: '__none__', label: t('common.none') },
-                        ...users.map((u) => ({
-                            value: String(u.id),
-                            label: u.email ? `${u.name} (${u.email})` : u.name,
-                            keywords: u.email,
-                        })),
-                    ]}
+                    extraOptions={[{ value: '__none__', label: t('common.none') }]}
                 />
             );
 
-        case 'multi_user_picker': {
-            const selected = Array.isArray(value) ? value.map(Number) : [];
+        case 'multi_user_picker':
             return (
-                <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto rounded-md border border-[var(--border-subtle)] p-2">
-                    {users.map((u) => {
-                        const checked = selected.includes(u.id);
-                        return (
-                            <label
-                                key={u.id}
-                                className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-xs ${
-                                    checked
-                                        ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                        : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                                }`}
-                            >
-                                <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    disabled={disabled}
-                                    onChange={(e) => {
-                                        if (e.target.checked) onChange([...selected, u.id]);
-                                        else onChange(selected.filter((x) => x !== u.id));
-                                    }}
-                                />
-                                <span>{u.name}</span>
-                            </label>
-                        );
-                    })}
-                </div>
+                <PersonMultiSelect
+                    people={users}
+                    disabled={disabled}
+                    value={Array.isArray(value) ? value.map(Number) : []}
+                    onValueChange={onChange}
+                    placeholder={t('ui.selectUser')}
+                    className="h-8 text-xs"
+                />
             );
-        }
 
         case 'labels': {
             const tags = Array.isArray(value) ? value.map(String) : [];

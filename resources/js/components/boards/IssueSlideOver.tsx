@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
@@ -488,23 +489,14 @@ export function IssueSlideOver({
                     <div className="grid gap-4 sm:grid-cols-2">
                         <div className="space-y-1">
                             <Label className="text-xs text-[var(--text-muted)]">{t('issues.assignee')}</Label>
-                            <Select
+                            <PersonSelect
+                                people={metadata.users}
                                 disabled={!permissions.canAssign}
                                 value={issue.assignee_id ? String(issue.assignee_id) : 'unassigned'}
                                 onValueChange={(v) => patchField('assignee_id', v === 'unassigned' ? null : Number(v))}
-                            >
-                                <SelectTrigger className="h-8 text-xs">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="unassigned">{t('globalCreate.unassigned')}</SelectItem>
-                                    {metadata.users.map((u) => (
-                                        <SelectItem key={u.id} value={String(u.id)}>
-                                            {u.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                                className="h-8 text-xs"
+                                extraOptions={[{ value: 'unassigned', label: t('globalCreate.unassigned') }]}
+                            />
                         </div>
 
                         <div className="space-y-1">

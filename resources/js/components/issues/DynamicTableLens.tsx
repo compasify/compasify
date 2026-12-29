@@ -99,6 +99,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useDensity } from '@/hooks/useDensity';
@@ -3632,31 +3633,20 @@ export function DynamicTableLens({
                                             </Select>
                                         )}
                                         {canEdit && canAssign && (
-                                            <Select
+                                            <PersonSelect
+                                                people={users}
                                                 value={bulkAssignee || 'unchanged'}
                                                 onValueChange={(value) =>
                                                     setBulkAssignee(value === 'unchanged' ? '' : value)
                                                 }
                                                 disabled={bulkBusy}
-                                            >
-                                                <SelectTrigger
-                                                    className="h-7 w-32 text-xs"
-                                                    aria-label={t('search.bulk.setAssignee')}
-                                                >
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="unchanged">
-                                                        {t('search.bulk.setAssignee')}
-                                                    </SelectItem>
-                                                    <SelectItem value="none">{t('search.bulk.unassigned')}</SelectItem>
-                                                    {users.map((person) => (
-                                                        <SelectItem key={person.id} value={String(person.id)}>
-                                                            {person.name}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
+                                                className="h-7 w-32 text-xs"
+                                                aria-label={t('search.bulk.setAssignee')}
+                                                extraOptions={[
+                                                    { value: 'unchanged', label: t('search.bulk.setAssignee') },
+                                                    { value: 'none', label: t('search.bulk.unassigned') },
+                                                ]}
+                                            />
                                         )}
                                         {canEdit && sprints.length > 0 && (
                                             <Select
@@ -3894,36 +3884,28 @@ export function DynamicTableLens({
                                                                         </SelectContent>
                                                                     </Select>
                                                                 ) : column === 'assignee_id' ? (
-                                                                    <Select
+                                                                    <PersonSelect
+                                                                        people={users}
                                                                         value={fillColumnValues[column] ?? '__keep__'}
                                                                         onValueChange={(v) =>
                                                                             v !== '__keep__' &&
                                                                             applyValue(v === '__empty__' ? '' : v)
                                                                         }
                                                                         disabled={bulkBusy || !canAssign}
-                                                                    >
-                                                                        <SelectTrigger className="h-7 text-xs">
-                                                                            <SelectValue
-                                                                                placeholder={t('listCells.applyAll')}
-                                                                            />
-                                                                        </SelectTrigger>
-                                                                        <SelectContent>
-                                                                            <SelectItem value="__keep__">
-                                                                                {t('listCells.applyAll')}
-                                                                            </SelectItem>
-                                                                            <SelectItem value="__empty__">
-                                                                                {t('globalCreate.unassigned')}
-                                                                            </SelectItem>
-                                                                            {users.map((u) => (
-                                                                                <SelectItem
-                                                                                    key={u.id}
-                                                                                    value={u.email || u.name}
-                                                                                >
-                                                                                    {u.name}
-                                                                                </SelectItem>
-                                                                            ))}
-                                                                        </SelectContent>
-                                                                    </Select>
+                                                                        className="h-7 text-xs"
+                                                                        placeholder={t('listCells.applyAll')}
+                                                                        extraOptions={[
+                                                                            {
+                                                                                value: '__keep__',
+                                                                                label: t('listCells.applyAll'),
+                                                                            },
+                                                                            {
+                                                                                value: '__empty__',
+                                                                                label: t('globalCreate.unassigned'),
+                                                                            },
+                                                                        ]}
+                                                                        personValue={(u) => u.email || u.name}
+                                                                    />
                                                                 ) : column === 'sprint_id' ? (
                                                                     <Select
                                                                         value={fillColumnValues[column] ?? '__keep__'}
@@ -4045,33 +4027,23 @@ export function DynamicTableLens({
                                                                         </SelectContent>
                                                                     </Select>
                                                                 ) : column === 'assignee_id' ? (
-                                                                    <Select
+                                                                    <PersonSelect
+                                                                        people={users}
                                                                         value={cellVal || '__empty__'}
                                                                         onValueChange={(v) =>
                                                                             setCellVal(v === '__empty__' ? '' : v)
                                                                         }
                                                                         disabled={bulkBusy || !canAssign}
-                                                                    >
-                                                                        <SelectTrigger
-                                                                            className="h-8 text-xs"
-                                                                            aria-label={`${row.key} ${cellLabels[column]}`}
-                                                                        >
-                                                                            <SelectValue />
-                                                                        </SelectTrigger>
-                                                                        <SelectContent>
-                                                                            <SelectItem value="__empty__">
-                                                                                {t('globalCreate.unassigned')}
-                                                                            </SelectItem>
-                                                                            {users.map((u) => (
-                                                                                <SelectItem
-                                                                                    key={u.id}
-                                                                                    value={u.email || u.name}
-                                                                                >
-                                                                                    {u.name}
-                                                                                </SelectItem>
-                                                                            ))}
-                                                                        </SelectContent>
-                                                                    </Select>
+                                                                        className="h-8 text-xs"
+                                                                        aria-label={`${row.key} ${cellLabels[column]}`}
+                                                                        extraOptions={[
+                                                                            {
+                                                                                value: '__empty__',
+                                                                                label: t('globalCreate.unassigned'),
+                                                                            },
+                                                                        ]}
+                                                                        personValue={(u) => u.email || u.name}
+                                                                    />
                                                                 ) : column === 'sprint_id' ? (
                                                                     <Select
                                                                         value={cellVal || '__empty__'}

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -121,13 +122,6 @@ function statusCategoryKey(category: StatusCategory | undefined): TranslationKey
         default:
             return 'redmine.import.statusCategories.to_do';
     }
-}
-
-function formatUserOption(user: TargetUserOption): string {
-    if (user.username) {
-        return `${user.name} (@${user.username})`;
-    }
-    return user.email ? `${user.name} · ${user.email}` : user.name;
 }
 
 function suggestProjectKey(name: string): string {
@@ -1350,7 +1344,13 @@ export default function RedmineImportPanel({
                                                                     </span>
                                                                 )}
                                                             </div>
-                                                            <Select
+                                                            <PersonSelect
+                                                                people={options.targets.users.map((user) => ({
+                                                                    ...user,
+                                                                    email: user.username
+                                                                        ? `@${user.username}`
+                                                                        : user.email,
+                                                                }))}
                                                                 value={currentVal}
                                                                 onValueChange={(val) => {
                                                                     setUserMap((prev) => ({
@@ -1359,21 +1359,14 @@ export default function RedmineImportPanel({
                                                                     }));
                                                                     setPreview(undefined);
                                                                 }}
-                                                            >
-                                                                <SelectTrigger className="h-8 w-full text-xs">
-                                                                    <SelectValue />
-                                                                </SelectTrigger>
-                                                                <SelectContent>
-                                                                    <SelectItem value="__unmapped__">
-                                                                        {t('redmine.import.keepHistoricalAuthor')}
-                                                                    </SelectItem>
-                                                                    {options.targets.users.map((dst) => (
-                                                                        <SelectItem key={dst.id} value={String(dst.id)}>
-                                                                            {formatUserOption(dst)}
-                                                                        </SelectItem>
-                                                                    ))}
-                                                                </SelectContent>
-                                                            </Select>
+                                                                className="h-8 text-xs"
+                                                                extraOptions={[
+                                                                    {
+                                                                        value: '__unmapped__',
+                                                                        label: t('redmine.import.keepHistoricalAuthor'),
+                                                                    },
+                                                                ]}
+                                                            />
                                                         </div>
                                                     );
                                                 })}

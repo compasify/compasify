@@ -18,6 +18,7 @@ import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -390,19 +391,13 @@ export default function ProjectReleases({
                         </div>
                         <div className="space-y-1">
                             <Label htmlFor="version-lead">{t('agile.releases.lead')}</Label>
-                            <Select value={form.data.lead_id} onValueChange={(id) => form.setData('lead_id', id)}>
-                                <SelectTrigger id="version-lead">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="none">{t('common.none')}</SelectItem>
-                                    {users.map((user) => (
-                                        <SelectItem key={user.id} value={String(user.id)}>
-                                            {user.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                            <PersonSelect
+                                people={users}
+                                value={form.data.lead_id}
+                                onValueChange={(id) => form.setData('lead_id', id)}
+                                id="version-lead"
+                                extraOptions={[{ value: 'none', label: t('common.none') }]}
+                            />
                         </div>
                         <div className="space-y-1">
                             <Label htmlFor="version-sharing">{t('releaseSharing.label')}</Label>

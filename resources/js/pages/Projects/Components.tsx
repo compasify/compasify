@@ -18,6 +18,7 @@ import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
@@ -212,19 +213,12 @@ export default function ProjectComponents({
                         </div>
                         <div className="space-y-1">
                             <Label>{t('agile.components.componentLead')}</Label>
-                            <Select value={form.data.lead_id} onValueChange={(v) => form.setData('lead_id', v)}>
-                                <SelectTrigger>
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="none">{t('common.none')}</SelectItem>
-                                    {users.map((u) => (
-                                        <SelectItem key={u.id} value={String(u.id)}>
-                                            {u.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                            <PersonSelect
+                                people={users}
+                                value={form.data.lead_id}
+                                onValueChange={(v) => form.setData('lead_id', v)}
+                                extraOptions={[{ value: 'none', label: t('common.none') }]}
+                            />
                         </div>
                         <div className="space-y-1">
                             <Label>{t('agile.components.defaultAssignee')}</Label>

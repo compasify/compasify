@@ -5,6 +5,7 @@ import { EmptyState } from '@/components/empty/EmptyState';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AppShell } from '@/layouts/AppShell';
 import { useTranslation } from '@/i18n';
@@ -397,19 +398,14 @@ export default function FiltersIndex() {
                                 </div>
 
                                 {shareScope === 'user' && (
-                                    <Select value={shareTargetId || '__none__'} onValueChange={setShareTargetId}>
-                                        <SelectTrigger className="h-9 text-xs" aria-label={t('ui.selectUser')}>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="__none__">{t('ui.selectUser')}</SelectItem>
-                                            {users.map((user) => (
-                                                <SelectItem key={user.id} value={String(user.id)}>
-                                                    {user.name} — {user.email}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                    <PersonSelect
+                                        people={users}
+                                        value={shareTargetId || '__none__'}
+                                        onValueChange={setShareTargetId}
+                                        className="h-9 text-xs"
+                                        aria-label={t('ui.selectUser')}
+                                        extraOptions={[{ value: '__none__', label: t('ui.selectUser') }]}
+                                    />
                                 )}
                                 {shareScope === 'project' && (
                                     <Select value={shareTargetId || '__none__'} onValueChange={setShareTargetId}>
@@ -510,7 +506,15 @@ export default function FiltersIndex() {
                                             </SelectContent>
                                         </Select>
 
-                                        {newShareType !== 'organization' ? (
+                                        {newShareType === 'user' ? (
+                                            <PersonSelect
+                                                people={users}
+                                                value={newShareTargetId}
+                                                onValueChange={setNewShareTargetId}
+                                                placeholder={t('ui.selectUser')}
+                                                className="h-8 text-xs"
+                                            />
+                                        ) : newShareType !== 'organization' ? (
                                             <Select
                                                 value={newShareTargetId || '__none__'}
                                                 onValueChange={(v) => setNewShareTargetId(v === '__none__' ? '' : v)}
@@ -520,12 +524,6 @@ export default function FiltersIndex() {
                                                 </SelectTrigger>
                                                 <SelectContent>
                                                     <SelectItem value="__none__">{t('common.select')}</SelectItem>
-                                                    {newShareType === 'user' &&
-                                                        users.map((u) => (
-                                                            <SelectItem key={u.id} value={String(u.id)}>
-                                                                {u.name}
-                                                            </SelectItem>
-                                                        ))}
                                                     {newShareType === 'group' &&
                                                         groups.map((g) => (
                                                             <SelectItem key={g.id} value={String(g.id)}>

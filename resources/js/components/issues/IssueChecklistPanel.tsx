@@ -37,15 +37,8 @@ import { initials } from '@/components/boards/boardView';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuSeparator,
-    DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { PersonMenu, PersonSelect } from '@/components/people/PersonSelect';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
@@ -329,69 +322,39 @@ function SortableChecklistRow({
                     )}
 
                     {canEdit && users.length > 0 ? (
-                        <DropdownMenu>
-                            <Tooltip>
-                                <TooltipTrigger asChild>
-                                    <DropdownMenuTrigger asChild>
-                                        <button
-                                            type="button"
-                                            disabled={isBusy}
-                                            aria-label={assigneeLabel}
-                                            data-testid={`checklist-assignee-btn-${item.id}`}
-                                            className={`inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50 ${
-                                                item.assignee
-                                                    ? 'opacity-100'
-                                                    : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] opacity-70 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100'
-                                            }`}
-                                        >
-                                            {item.assignee ? (
-                                                <Avatar className="size-6">
-                                                    {item.assignee.avatar_url && (
-                                                        <AvatarImage src={item.assignee.avatar_url} alt="" />
-                                                    )}
-                                                    <AvatarFallback className="bg-[var(--accent-primary)] text-[10px] font-medium text-white">
-                                                        {initials(item.assignee.name)}
-                                                    </AvatarFallback>
-                                                </Avatar>
-                                            ) : (
-                                                <UserRound aria-hidden="true" className="size-3.5" />
-                                            )}
-                                        </button>
-                                    </DropdownMenuTrigger>
-                                </TooltipTrigger>
-                                <TooltipContent>{assigneeLabel}</TooltipContent>
-                            </Tooltip>
-                            <DropdownMenuContent align="end" className="max-h-64 w-56 overflow-y-auto text-xs">
-                                <DropdownMenuItem onSelect={() => onAssign(item, null)} className="gap-2">
-                                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)]">
-                                        <UserRound className="size-3" />
-                                    </span>
-                                    <span className="flex-1 truncate">{t('checklists.unassigned')}</span>
-                                    {!item.assignee_id && (
-                                        <Check className="size-3.5 shrink-0 text-[var(--accent-fg)]" />
-                                    )}
-                                </DropdownMenuItem>
-                                <DropdownMenuSeparator />
-                                {users.map((u) => (
-                                    <DropdownMenuItem
-                                        key={u.id}
-                                        onSelect={() => onAssign(item, u.id)}
-                                        className="gap-2"
-                                    >
-                                        <Avatar className="size-5 shrink-0">
-                                            {u.avatar_url && <AvatarImage src={u.avatar_url} alt="" />}
-                                            <AvatarFallback className="bg-[var(--accent-primary)] text-[9px] text-white">
-                                                {initials(u.name)}
-                                            </AvatarFallback>
-                                        </Avatar>
-                                        <span className="flex-1 truncate">{u.name}</span>
-                                        {item.assignee_id === u.id && (
-                                            <Check className="size-3.5 shrink-0 text-[var(--accent-fg)]" />
+                        <PersonMenu
+                            people={users}
+                            value={item.assignee_id ? String(item.assignee_id) : 'unassigned'}
+                            align="end"
+                            tooltip={assigneeLabel}
+                            extraOptions={[{ value: 'unassigned', label: t('checklists.unassigned') }]}
+                            onSelect={(_, person) => onAssign(item, person?.id ?? null)}
+                        >
+                            <button
+                                type="button"
+                                disabled={isBusy}
+                                aria-label={assigneeLabel}
+                                data-testid={`checklist-assignee-btn-${item.id}`}
+                                className={`inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50 ${
+                                    item.assignee
+                                        ? 'opacity-100'
+                                        : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] opacity-70 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100'
+                                }`}
+                            >
+                                {item.assignee ? (
+                                    <Avatar className="size-6">
+                                        {item.assignee.avatar_url && (
+                                            <AvatarImage src={item.assignee.avatar_url} alt="" />
                                         )}
-                                    </DropdownMenuItem>
-                                ))}
-                            </DropdownMenuContent>
-                        </DropdownMenu>
+                                        <AvatarFallback className="bg-[var(--accent-primary)] text-[10px] font-medium text-white">
+                                            {initials(item.assignee.name)}
+                                        </AvatarFallback>
+                                    </Avatar>
+                                ) : (
+                                    <UserRound aria-hidden="true" className="size-3.5" />
+                                )}
+                            </button>
+                        </PersonMenu>
                     ) : (
                         item.assignee && (
                             <Tooltip>
@@ -837,22 +800,15 @@ export function IssueChecklistPanel({
                                     data-testid="checklist-add-input"
                                 />
                                 {!compact && users.length > 0 && (
-                                    <Select value={newAssigneeId} onValueChange={setNewAssigneeId}>
-                                        <SelectTrigger
-                                            className="h-8 w-36 text-xs"
-                                            aria-label={t('checklists.assigneeLabel')}
-                                        >
-                                            <SelectValue placeholder={t('checklists.unassigned')} />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="unassigned">{t('checklists.unassigned')}</SelectItem>
-                                            {users.map((u) => (
-                                                <SelectItem key={u.id} value={String(u.id)}>
-                                                    {u.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                    <PersonSelect
+                                        people={users}
+                                        value={newAssigneeId}
+                                        onValueChange={setNewAssigneeId}
+                                        className="h-8 w-36 text-xs"
+                                        aria-label={t('checklists.assigneeLabel')}
+                                        placeholder={t('checklists.unassigned')}
+                                        extraOptions={[{ value: 'unassigned', label: t('checklists.unassigned') }]}
+                                    />
                                 )}
                                 {!compact && (
                                     <Input

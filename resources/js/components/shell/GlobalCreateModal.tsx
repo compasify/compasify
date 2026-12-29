@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
@@ -659,21 +660,14 @@ export function GlobalCreateModal({
 
                                     <div className="space-y-1">
                                         <Label>{t('globalCreate.assigneeLabel')}</Label>
-                                        <Select value={assigneeId} onValueChange={setAssigneeId}>
-                                            <SelectTrigger>
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="unassigned">
-                                                    {t('globalCreate.unassigned')}
-                                                </SelectItem>
-                                                {meta.users.map((u) => (
-                                                    <SelectItem key={u.id} value={String(u.id)}>
-                                                        {u.name}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
+                                        <PersonSelect
+                                            people={meta.users}
+                                            value={assigneeId}
+                                            onValueChange={setAssigneeId}
+                                            extraOptions={[
+                                                { value: 'unassigned', label: t('globalCreate.unassigned') },
+                                            ]}
+                                        />
                                     </div>
 
                                     <div className="space-y-1">

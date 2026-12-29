@@ -58,6 +58,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
@@ -651,7 +652,8 @@ export function IssueDetailsSidebarFields({
                                 <span className="block text-[11px] font-medium text-[var(--text-muted)]">
                                     {t('issues.assignee')}
                                 </span>
-                                <Select
+                                <PersonSelect
+                                    people={metadata.users}
                                     defaultOpen
                                     onOpenChange={(open) => {
                                         if (!open) setEditingField(null);
@@ -661,19 +663,10 @@ export function IssueDetailsSidebarFields({
                                         patchIssue({ assignee_id: val === 'unassigned' ? null : Number(val) });
                                         setEditingField(null);
                                     }}
-                                >
-                                    <SelectTrigger className="h-7 text-xs" data-testid="issue-assignee-select">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="unassigned">{t('globalCreate.unassigned')}</SelectItem>
-                                        {metadata.users.map((u) => (
-                                            <SelectItem key={u.id} value={String(u.id)}>
-                                                {u.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                    className="h-7 text-xs"
+                                    data-testid="issue-assignee-select"
+                                    extraOptions={[{ value: 'unassigned', label: t('globalCreate.unassigned') }]}
+                                />
                             </div>
                         ),
                     };

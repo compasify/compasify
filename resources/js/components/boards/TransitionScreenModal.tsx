@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
@@ -186,18 +187,13 @@ export function TransitionScreenModal({
                                         {tf.label || t('issues.assignee')}
                                         {reqMark}
                                     </Label>
-                                    <Select value={val} onValueChange={(v) => setField('assignee_id', v)}>
-                                        <SelectTrigger data-testid="transition-field-assignee_id">
-                                            <SelectValue placeholder={t('ui.selectAssignee')} />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {metadata.users.map((u) => (
-                                                <SelectItem key={u.id} value={String(u.id)}>
-                                                    {u.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                    <PersonSelect
+                                        people={metadata.users}
+                                        value={val}
+                                        onValueChange={(v) => setField('assignee_id', v)}
+                                        data-testid="transition-field-assignee_id"
+                                        placeholder={t('ui.selectAssignee')}
+                                    />
                                 </div>
                             );
                         }

@@ -51,6 +51,7 @@ import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/Jir
 import { IssueMenuButton, type IssueMove } from '@/components/issues/IssueActionMenu';
 import { IssuePreview, useIssueSelection } from '@/components/issues/ProjectIssuePreview';
 import { useIssueActionMenu } from '@/components/issues/useIssueActionMenu';
+import { PersonMenu } from '@/components/people/PersonSelect';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -307,13 +308,20 @@ function BacklogIssueRow({
                 title={t('issues.storyPoints')}
             />
 
-            <Select
-                disabled={!canAssign}
+            <PersonMenu
+                people={metadata.users}
                 value={issue.assignee_id ? String(issue.assignee_id) : 'unassigned'}
-                onValueChange={(v) => onPatch({ assignee_id: v === 'unassigned' ? null : Number(v) })}
+                align="end"
+                extraOptions={[{ value: 'unassigned', label: t('globalCreate.unassigned') }]}
+                onSelect={(_, person) => onPatch({ assignee_id: person?.id ?? null })}
             >
-                <SelectTrigger className="h-7 w-28 text-[11px] shrink-0">
-                    <div className="flex items-center gap-1 truncate">
+                <button
+                    type="button"
+                    disabled={!canAssign}
+                    aria-label={`${issue.key} ${t('issues.assignee')}`}
+                    className="flex h-7 w-28 shrink-0 cursor-pointer items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-left text-[11px] text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                    <div className="flex min-w-0 items-center gap-1">
                         {issue.assignee && (
                             <Avatar className="h-4 w-4">
                                 {issue.assignee.avatar_url && <AvatarImage src={issue.assignee.avatar_url} />}
@@ -324,16 +332,9 @@ function BacklogIssueRow({
                         )}
                         <span className="truncate">{issue.assignee?.name ?? t('globalCreate.unassigned')}</span>
                     </div>
-                </SelectTrigger>
-                <SelectContent>
-                    <SelectItem value="unassigned">{t('globalCreate.unassigned')}</SelectItem>
-                    {metadata.users.map((u) => (
-                        <SelectItem key={u.id} value={String(u.id)}>
-                            {u.name}
-                        </SelectItem>
-                    ))}
-                </SelectContent>
-            </Select>
+                    <ChevronDown className="size-4 shrink-0 text-[var(--text-muted)]" />
+                </button>
+            </PersonMenu>
 
             <IssueMenuButton issueKey={issue.key} data-testid={`backlog-row-menu-${issue.key}`} onOpen={onOpenMenu} />
         </div>

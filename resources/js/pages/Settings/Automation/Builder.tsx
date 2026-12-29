@@ -28,6 +28,7 @@ import {
 } from '@/components/settings/SettingsPrimitives';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { type TranslationKey, useTranslation } from '@/i18n';
@@ -667,25 +668,16 @@ export default function AutomationBuilder({
                                             </SelectContent>
                                         </Select>
                                         {cond.check === 'is_user' && (
-                                            <Select
+                                            <PersonSelect
+                                                people={metadata.users}
                                                 value={asStr(cond.target_id)}
                                                 onValueChange={(v) => {
                                                     const next = [...conditions];
                                                     next[idx] = { ...cond, target_id: Number(v) };
                                                     setConditions(next);
                                                 }}
-                                            >
-                                                <SelectTrigger>
-                                                    <SelectValue placeholder={t('ui.selectUser')} />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {metadata.users.map((u) => (
-                                                        <SelectItem key={u.id} value={String(u.id)}>
-                                                            {u.name}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
+                                                placeholder={t('ui.selectUser')}
+                                            />
                                         )}
                                         {cond.check === 'in_group' && (
                                             <Select
@@ -1341,25 +1333,16 @@ export default function AutomationBuilder({
                                         </SelectContent>
                                     </Select>
                                     {act.mode === 'specific' && (
-                                        <Select
+                                        <PersonSelect
+                                            people={metadata.users}
                                             value={asStr(act.user_id)}
                                             onValueChange={(v) => {
                                                 const next = [...actions];
                                                 next[idx] = { ...act, user_id: Number(v) };
                                                 setActions(next);
                                             }}
-                                        >
-                                            <SelectTrigger>
-                                                <SelectValue placeholder={t('ui.selectUser')} />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {metadata.users.map((u) => (
-                                                    <SelectItem key={u.id} value={String(u.id)}>
-                                                        {u.name}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
+                                            placeholder={t('ui.selectUser')}
+                                        />
                                     )}
                                 </div>
                             )}

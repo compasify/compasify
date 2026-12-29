@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
@@ -204,22 +205,13 @@ export function SavedFiltersPicker({ currentCql, onApplyCql }: SavedFiltersPicke
                                 </SelectContent>
                             </Select>
                             {shareScope === 'user' && (
-                                <Select
+                                <PersonSelect
+                                    people={data.users}
                                     value={shareTargetId || '__none__'}
                                     onValueChange={(v) => setShareTargetId(v === '__none__' ? '' : v)}
-                                >
-                                    <SelectTrigger className="h-7 text-xs">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="__none__">{t('ui.selectUser')}</SelectItem>
-                                        {data.users.map((u) => (
-                                            <SelectItem key={u.id} value={String(u.id)}>
-                                                {u.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                    className="h-7 text-xs"
+                                    extraOptions={[{ value: '__none__', label: t('ui.selectUser') }]}
+                                />
                             )}
                             {shareScope === 'group' && (
                                 <Select

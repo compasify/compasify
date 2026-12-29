@@ -17,6 +17,7 @@ import {
 import { type MouseEvent, useEffect, useMemo, useState } from 'react';
 import { initials } from '@/components/boards/boardView';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
+import { PersonMenu } from '@/components/people/PersonSelect';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -25,7 +26,6 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
-    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
@@ -33,7 +33,6 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { type TranslationKey, useTranslation } from '@/i18n';
-import type { UserSummary } from '@/types/auth';
 import type { IssueMetadata, IssuePermissions, IssueSummaryDto } from '@/types/issue';
 
 export type ChildColumnId =
@@ -547,53 +546,24 @@ export function ChildIssuesTable({
         }
 
         return (
-            <DropdownMenu>
-                <Tooltip>
-                    <TooltipTrigger asChild>
-                        <DropdownMenuTrigger asChild>
-                            <button
-                                type="button"
-                                disabled={updatingChildId === child.id}
-                                aria-label={`${child.key} ${label}`}
-                                data-testid={`child-assignee-btn-${child.id}`}
-                                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full hover:bg-[var(--bg-hover)] disabled:opacity-50"
-                            >
-                                {avatarNode}
-                            </button>
-                        </DropdownMenuTrigger>
-                    </TooltipTrigger>
-                    <TooltipContent>{label}</TooltipContent>
-                </Tooltip>
-                <DropdownMenuContent align="end" className="max-h-60 w-52 overflow-y-auto text-xs">
-                    <DropdownMenuItem
-                        onSelect={() => child.assignee && onPatchChild(child, { assignee_id: null })}
-                        className="gap-2"
-                    >
-                        <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)]">
-                            <UserRound className="size-3" />
-                        </span>
-                        <span className="flex-1 truncate">{t('globalCreate.unassigned')}</span>
-                        {!child.assignee && <Check className="size-3.5 text-[var(--accent-fg)]" />}
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    {metadata.users.map((u: UserSummary) => (
-                        <DropdownMenuItem
-                            key={u.id}
-                            onSelect={() => child.assignee?.id !== u.id && onPatchChild(child, { assignee_id: u.id })}
-                            className="gap-2"
-                        >
-                            <Avatar className="size-5 shrink-0">
-                                {u.avatar_url && <AvatarImage src={u.avatar_url} alt="" />}
-                                <AvatarFallback className="bg-[var(--accent-primary)] text-[9px] text-white">
-                                    {initials(u.name)}
-                                </AvatarFallback>
-                            </Avatar>
-                            <span className="flex-1 truncate">{u.name}</span>
-                            {child.assignee?.id === u.id && <Check className="size-3.5 text-[var(--accent-fg)]" />}
-                        </DropdownMenuItem>
-                    ))}
-                </DropdownMenuContent>
-            </DropdownMenu>
+            <PersonMenu
+                people={metadata.users}
+                value={child.assignee ? String(child.assignee.id) : 'unassigned'}
+                align="end"
+                tooltip={label}
+                extraOptions={[{ value: 'unassigned', label: t('globalCreate.unassigned') }]}
+                onSelect={(_, person) => onPatchChild(child, { assignee_id: person?.id ?? null })}
+            >
+                <button
+                    type="button"
+                    disabled={updatingChildId === child.id}
+                    aria-label={`${child.key} ${label}`}
+                    data-testid={`child-assignee-btn-${child.id}`}
+                    className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                >
+                    {avatarNode}
+                </button>
+            </PersonMenu>
         );
     };
 

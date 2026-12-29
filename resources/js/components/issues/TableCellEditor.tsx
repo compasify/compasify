@@ -2,10 +2,10 @@ import { Check, ChevronDown, Loader2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { CustomFieldInput, formatCustomFieldDisplay } from '@/components/issues/CustomFieldRenderer';
+import { PersonMenu } from '@/components/people/PersonSelect';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useTranslation } from '@/i18n';
@@ -464,9 +464,6 @@ function AssigneeCellEditor({
     unassignedLabel: string;
     onSelect: (u: UserSummary | null) => void;
 }) {
-    const { t } = useTranslation();
-    const [open, setOpen] = useState(false);
-
     if (disabled) {
         return (
             <span className="block truncate text-xs text-[var(--text-secondary)]">
@@ -476,60 +473,20 @@ function AssigneeCellEditor({
     }
 
     return (
-        <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger asChild>
-                <button
-                    type="button"
-                    className="flex w-full items-center justify-between gap-1 rounded px-1 py-0.5 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-                >
-                    <span className="truncate">{issue.assignee?.name ?? unassignedLabel}</span>
-                    <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
-                </button>
-            </PopoverTrigger>
-            <PopoverContent align="start" className="w-60 p-0">
-                <Command>
-                    <CommandInput placeholder={t('common.search')} />
-                    <CommandList>
-                        <CommandEmpty>{t('common.noResults')}</CommandEmpty>
-                        <CommandGroup>
-                            <CommandItem
-                                value={unassignedLabel}
-                                onSelect={() => {
-                                    setOpen(false);
-                                    onSelect(null);
-                                }}
-                            >
-                                <Check
-                                    className={cn(
-                                        'h-3.5 w-3.5 text-[var(--accent-fg)]',
-                                        issue.assignee_id === null ? 'opacity-100' : 'opacity-0',
-                                    )}
-                                />
-                                <span>{unassignedLabel}</span>
-                            </CommandItem>
-                            {users.map((u) => (
-                                <CommandItem
-                                    key={u.id}
-                                    value={`${u.name} ${u.email}`}
-                                    onSelect={() => {
-                                        setOpen(false);
-                                        onSelect(u);
-                                    }}
-                                >
-                                    <Check
-                                        className={cn(
-                                            'h-3.5 w-3.5 text-[var(--accent-fg)]',
-                                            issue.assignee_id === u.id ? 'opacity-100' : 'opacity-0',
-                                        )}
-                                    />
-                                    <span className="truncate">{u.name}</span>
-                                </CommandItem>
-                            ))}
-                        </CommandGroup>
-                    </CommandList>
-                </Command>
-            </PopoverContent>
-        </Popover>
+        <PersonMenu
+            people={users}
+            value={issue.assignee_id === null ? 'unassigned' : String(issue.assignee_id)}
+            extraOptions={[{ value: 'unassigned', label: unassignedLabel }]}
+            onSelect={(_, person) => onSelect(person ?? null)}
+        >
+            <button
+                type="button"
+                className="flex w-full items-center justify-between gap-1 rounded px-1 py-0.5 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+            >
+                <span className="truncate">{issue.assignee?.name ?? unassignedLabel}</span>
+                <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+            </button>
+        </PersonMenu>
     );
 }
 

@@ -18,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
@@ -322,20 +323,12 @@ export default function ResourcePlanner({
                                             </div>
                                         </div>
                                         {bookingAssigneeKind === 'member' ? (
-                                            <Select value={bookingUser} onValueChange={setBookingUser}>
-                                                <SelectTrigger>
-                                                    <SelectValue
-                                                        placeholder={t('resourcePlannerHub.selectUserPlaceholder')}
-                                                    />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {planner.members.map((m) => (
-                                                        <SelectItem key={m.id} value={String(m.id)}>
-                                                            {m.name}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
+                                            <PersonSelect
+                                                people={planner.members}
+                                                value={bookingUser}
+                                                onValueChange={setBookingUser}
+                                                placeholder={t('resourcePlannerHub.selectUserPlaceholder')}
+                                            />
                                         ) : (
                                             <Select value={bookingPlaceholder} onValueChange={setBookingPlaceholder}>
                                                 <SelectTrigger>
@@ -591,27 +584,15 @@ export default function ResourcePlanner({
                                             ) : (
                                                 planner.is_admin && (
                                                     <div className="flex items-center gap-2">
-                                                        <Select
+                                                        <PersonSelect
+                                                            people={planner.members}
                                                             value={swapTargets[ph.id] ?? ''}
                                                             onValueChange={(v) =>
                                                                 setSwapTargets((prev) => ({ ...prev, [ph.id]: v }))
                                                             }
-                                                        >
-                                                            <SelectTrigger className="w-36 h-8 text-xs">
-                                                                <SelectValue
-                                                                    placeholder={t(
-                                                                        'resourcePlannerHub.selectUserPlaceholder',
-                                                                    )}
-                                                                />
-                                                            </SelectTrigger>
-                                                            <SelectContent>
-                                                                {planner.members.map((m) => (
-                                                                    <SelectItem key={m.id} value={String(m.id)}>
-                                                                        {m.name}
-                                                                    </SelectItem>
-                                                                ))}
-                                                            </SelectContent>
-                                                        </Select>
+                                                            className="w-36 h-8 text-xs"
+                                                            placeholder={t('resourcePlannerHub.selectUserPlaceholder')}
+                                                        />
                                                         <Button
                                                             type="button"
                                                             size="sm"

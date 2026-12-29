@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { useTranslation } from '@/i18n';
 import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import type { UserSummary } from '@/types/auth';
@@ -187,18 +187,13 @@ function AddMember({ group, users }: { group: GroupDto; users: UserSummary[] }) 
                 </Button>
             </PopoverTrigger>
             <PopoverContent className="flex w-72 max-w-[calc(100vw-2rem)] items-center gap-2 p-3" align="end">
-                <Select value={userId} onValueChange={setUserId}>
-                    <SelectTrigger className="min-w-0 flex-1" aria-label={t('common.member')}>
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        {users.map((u) => (
-                            <SelectItem key={u.id} value={String(u.id)}>
-                                {u.name}
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
+                <PersonSelect
+                    people={users}
+                    value={userId}
+                    onValueChange={setUserId}
+                    className="min-w-0 flex-1"
+                    aria-label={t('common.member')}
+                />
                 <Button type="button" onClick={add}>
                     {t('common.add')}
                 </Button>

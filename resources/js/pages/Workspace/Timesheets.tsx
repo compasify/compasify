@@ -18,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
@@ -345,23 +346,14 @@ export default function Timesheets({
                             <Label className="text-xs text-[var(--text-muted)]">
                                 {t('timesheetsHub.memberFilter')}
                             </Label>
-                            <Select
+                            <PersonSelect
+                                people={timesheet.members}
                                 value={String(timesheet.selected_user_id)}
                                 onValueChange={(uid) =>
                                     navigatePeriod(timesheet.period_start, timesheet.period_end, Number(uid))
                                 }
-                            >
-                                <SelectTrigger className="h-8 w-52 text-xs">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {timesheet.members.map((m) => (
-                                        <SelectItem key={m.id} value={String(m.id)}>
-                                            {m.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                                className="h-8 w-52 text-xs"
+                            />
                         </div>
                     )}
                 </div>

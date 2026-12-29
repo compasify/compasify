@@ -4,6 +4,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
@@ -84,21 +85,11 @@ export default function TeamShow({
                         {canManage && orgUsers.length > 0 && (
                             <form onSubmit={submitAdd} className="flex flex-wrap items-center gap-2">
                                 <div className="w-64">
-                                    <Select
+                                    <PersonSelect
+                                        people={orgUsers}
                                         value={addForm.data.user_id}
                                         onValueChange={(val) => addForm.setData('user_id', val)}
-                                    >
-                                        <SelectTrigger>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {orgUsers.map((u) => (
-                                                <SelectItem key={u.id} value={String(u.id)}>
-                                                    {u.name} ({u.email})
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                    />
                                 </div>
                                 <div className="w-32">
                                     <Select

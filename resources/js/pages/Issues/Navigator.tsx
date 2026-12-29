@@ -36,6 +36,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AppShell } from '@/layouts/AppShell';
 import { buildJsonHeaders } from '@/lib/http';
@@ -938,27 +939,16 @@ export default function IssuesNavigator() {
 
                                 <div>
                                     <label className="mb-1 block font-medium">{t('search.bulk.setAssignee')}</label>
-                                    <Select
+                                    <PersonSelect
+                                        people={metadata.users}
                                         value={bulkAssigneeId || '__unchanged__'}
                                         onValueChange={(v) => setBulkAssigneeId(v === '__unchanged__' ? '' : v)}
-                                    >
-                                        <SelectTrigger className="h-8 text-xs">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="__unchanged__">
-                                                {t('search.bulk.leaveUnchanged')}
-                                            </SelectItem>
-                                            <SelectItem value="__unassigned__">
-                                                {t('search.bulk.unassigned')}
-                                            </SelectItem>
-                                            {metadata.users.map((u) => (
-                                                <SelectItem key={u.id} value={String(u.id)}>
-                                                    {u.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                        className="h-8 text-xs"
+                                        extraOptions={[
+                                            { value: '__unchanged__', label: t('search.bulk.leaveUnchanged') },
+                                            { value: '__unassigned__', label: t('search.bulk.unassigned') },
+                                        ]}
+                                    />
                                 </div>
 
                                 <div>

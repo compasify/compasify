@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
@@ -362,24 +363,16 @@ export function FormRenderer({
             case 'assignee_id': {
                 const users = metadata.users ?? [];
                 return (
-                    <Select
+                    <PersonSelect
+                        people={users}
                         value={toScalarString(val) || '__none__'}
                         onValueChange={(next) =>
                             setFieldValue('assignee_id', next === '__none__' ? null : Number(next))
                         }
-                    >
-                        <SelectTrigger data-testid="form-input-assignee">
-                            <SelectValue placeholder={t('ui.selectAssignee')} />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="__none__">{t('globalCreate.unassigned')}</SelectItem>
-                            {users.map((u) => (
-                                <SelectItem key={u.id} value={String(u.id)}>
-                                    {u.name}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
+                        data-testid="form-input-assignee"
+                        placeholder={t('ui.selectAssignee')}
+                        extraOptions={[{ value: '__none__', label: t('globalCreate.unassigned') }]}
+                    />
                 );
             }
 

@@ -1,5 +1,6 @@
 import { AlertCircle, CheckCircle2, Code2, ListFilter, Search, X } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -376,7 +377,9 @@ export function CqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                             </SelectContent>
                         </Select>
 
-                        <Select
+                        <PersonSelect
+                            people={metadata.users}
+                            personValue={(u) => u.email}
                             value={basicAssignee || '__all__'}
                             onValueChange={(raw) => {
                                 const v = raw === '__all__' ? '' : raw;
@@ -384,21 +387,13 @@ export function CqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                                 const j = buildBasicCql({ assignee: v });
                                 onSubmit(j);
                             }}
-                        >
-                            <SelectTrigger className="h-8 w-auto min-w-[140px] text-xs">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="__all__">{t('search.navigator.allAssignees')}</SelectItem>
-                                <SelectItem value="__me__">currentUser()</SelectItem>
-                                <SelectItem value="__unassigned__">{t('search.bulk.unassigned')}</SelectItem>
-                                {metadata.users.map((u) => (
-                                    <SelectItem key={u.id} value={u.email}>
-                                        {u.name}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                            className="h-8 w-auto min-w-[140px] text-xs"
+                            extraOptions={[
+                                { value: '__all__', label: t('search.navigator.allAssignees') },
+                                { value: '__me__', label: 'currentUser()' },
+                                { value: '__unassigned__', label: t('search.bulk.unassigned') },
+                            ]}
+                        />
                     </div>
                 ) : (
                     <div className="relative flex-1">

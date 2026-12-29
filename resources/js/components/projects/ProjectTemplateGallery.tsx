@@ -19,6 +19,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
@@ -555,18 +556,12 @@ export function ProjectTemplateGallery({
                                     >
                                         <div className="space-y-1.5">
                                             <Label>{t('projects.leadLabel')}</Label>
-                                            <Select value={leadId} onValueChange={setLeadId}>
-                                                <SelectTrigger className={SELECT_TRIGGER}>
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {users.map((u) => (
-                                                        <SelectItem key={u.id} value={String(u.id)}>
-                                                            {u.name}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
+                                            <PersonSelect
+                                                people={users}
+                                                value={leadId}
+                                                onValueChange={setLeadId}
+                                                className={SELECT_TRIGGER}
+                                            />
                                             <FieldError message={errors.lead_id} />
                                         </div>
                                         {canManageSchemes && (

@@ -2,6 +2,7 @@ import { Head, Link, router } from '@inertiajs/react';
 import { ArrowLeft, Columns3, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -328,46 +329,55 @@ export default function CrossProjectBoard({ boardData }: Props) {
                                                         )}
                                                     </Link>
 
-                                                    {canEdit && (
-                                                        <Select
-                                                            value={currentTargetValue}
-                                                            disabled={movingIssueId === iss.id}
-                                                            onValueChange={(v) => void handleMoveCard(iss, v)}
-                                                        >
-                                                            <SelectTrigger
+                                                    {canEdit &&
+                                                        (axis === 'assignee' ? (
+                                                            <PersonSelect
+                                                                people={members}
+                                                                value={currentTargetValue}
+                                                                disabled={movingIssueId === iss.id}
+                                                                onValueChange={(v) => void handleMoveCard(iss, v)}
                                                                 aria-label={t('planning.moveColumn')}
                                                                 className="h-7 text-[11px]"
+                                                                extraOptions={[
+                                                                    {
+                                                                        value: 'unassigned',
+                                                                        label: t('agile.board.unassignedLane'),
+                                                                    },
+                                                                ]}
+                                                            />
+                                                        ) : (
+                                                            <Select
+                                                                value={currentTargetValue}
+                                                                disabled={movingIssueId === iss.id}
+                                                                onValueChange={(v) => void handleMoveCard(iss, v)}
                                                             >
-                                                                <SelectValue placeholder={t('planning.moveColumn')} />
-                                                            </SelectTrigger>
-                                                            <SelectContent>
-                                                                {axis === 'status' &&
-                                                                    statusOptionsForAxis.map((opt) => (
-                                                                        <SelectItem key={opt.value} value={opt.value}>
-                                                                            {opt.label}
-                                                                        </SelectItem>
-                                                                    ))}
-                                                                {axis === 'priority' &&
-                                                                    priorities.map((p) => (
-                                                                        <SelectItem key={p.id} value={String(p.id)}>
-                                                                            {p.name}
-                                                                        </SelectItem>
-                                                                    ))}
-                                                                {axis === 'assignee' && (
-                                                                    <>
-                                                                        <SelectItem value="unassigned">
-                                                                            {t('agile.board.unassignedLane')}
-                                                                        </SelectItem>
-                                                                        {members.map((m) => (
-                                                                            <SelectItem key={m.id} value={String(m.id)}>
-                                                                                {m.name}
+                                                                <SelectTrigger
+                                                                    aria-label={t('planning.moveColumn')}
+                                                                    className="h-7 text-[11px]"
+                                                                >
+                                                                    <SelectValue
+                                                                        placeholder={t('planning.moveColumn')}
+                                                                    />
+                                                                </SelectTrigger>
+                                                                <SelectContent>
+                                                                    {axis === 'status' &&
+                                                                        statusOptionsForAxis.map((opt) => (
+                                                                            <SelectItem
+                                                                                key={opt.value}
+                                                                                value={opt.value}
+                                                                            >
+                                                                                {opt.label}
                                                                             </SelectItem>
                                                                         ))}
-                                                                    </>
-                                                                )}
-                                                            </SelectContent>
-                                                        </Select>
-                                                    )}
+                                                                    {axis === 'priority' &&
+                                                                        priorities.map((p) => (
+                                                                            <SelectItem key={p.id} value={String(p.id)}>
+                                                                                {p.name}
+                                                                            </SelectItem>
+                                                                        ))}
+                                                                </SelectContent>
+                                                            </Select>
+                                                        ))}
                                                 </div>
                                             );
                                         })}

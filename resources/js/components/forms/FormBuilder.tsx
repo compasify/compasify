@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -511,27 +512,16 @@ export function FormBuilder({
                                                 description={t('views.forms.defaultReporterDesc')}
                                                 error={errors.default_reporter_id}
                                             >
-                                                <Select
+                                                <PersonSelect
+                                                    people={metadata.users}
                                                     value={draft.defaultReporterId}
                                                     onValueChange={(defaultReporterId) => set({ defaultReporterId })}
-                                                >
-                                                    <SelectTrigger
-                                                        className="h-8 w-60 text-[13px]"
-                                                        aria-label={t('views.forms.defaultReporter')}
-                                                    >
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value={NO_REPORTER}>
-                                                            {t('views.forms.reporterAuto')}
-                                                        </SelectItem>
-                                                        {metadata.users.map((user) => (
-                                                            <SelectItem key={user.id} value={String(user.id)}>
-                                                                {user.name}
-                                                            </SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
+                                                    className="h-8 w-60 text-[13px]"
+                                                    aria-label={t('views.forms.defaultReporter')}
+                                                    extraOptions={[
+                                                        { value: NO_REPORTER, label: t('views.forms.reporterAuto') },
+                                                    ]}
+                                                />
                                             </SettingRow>
                                         </>
                                     )}

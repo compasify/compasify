@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
@@ -522,19 +523,13 @@ export default function ReleaseShow({
                         </div>
                         <div className="space-y-1">
                             <Label>{t('agile.releases.lead')}</Label>
-                            <Select value={editLeadId} onValueChange={setEditLeadId}>
-                                <SelectTrigger className="h-8 text-xs">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="none">{t('common.none')}</SelectItem>
-                                    {members.map((m) => (
-                                        <SelectItem key={m.id} value={String(m.id)}>
-                                            {m.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                            <PersonSelect
+                                people={members}
+                                value={editLeadId}
+                                onValueChange={setEditLeadId}
+                                className="h-8 text-xs"
+                                extraOptions={[{ value: 'none', label: t('common.none') }]}
+                            />
                         </div>
                         <div className="flex justify-end gap-2 pt-2">
                             <Button type="button" size="sm" variant="ghost" onClick={() => setEditOpen(false)}>

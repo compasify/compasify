@@ -1,3 +1,4 @@
+import { PersonMultiSelect } from '@/components/people/PersonSelect';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -549,33 +550,15 @@ export function DocsActionFields({
 
     if (act.type === 'request_approval') {
         const selectedIds = asIdList(act.reviewer_ids);
-        const toggleReviewer = (uid: number) => {
-            const exists = selectedIds.includes(uid);
-            const next = exists ? selectedIds.filter((id) => id !== uid) : [...selectedIds, uid];
-            onChange({ ...act, reviewer_ids: next });
-        };
         return (
             <div className="space-y-2" data-testid="docs-act-request-approval">
                 <Label>{td('docsAutomation.reviewersLabel')}</Label>
-                <div className="flex flex-wrap gap-1.5">
-                    {metadata.users.map((u) => {
-                        const active = selectedIds.includes(u.id);
-                        return (
-                            <button
-                                key={u.id}
-                                type="button"
-                                onClick={() => toggleReviewer(u.id)}
-                                className={`rounded-md border px-2 py-1 text-xs transition cursor-pointer ${
-                                    active
-                                        ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                        : 'border-[var(--border-default)] text-[var(--text-muted)]'
-                                }`}
-                            >
-                                {u.name}
-                            </button>
-                        );
-                    })}
-                </div>
+                <PersonMultiSelect
+                    people={metadata.users}
+                    value={selectedIds}
+                    onValueChange={(reviewer_ids) => onChange({ ...act, reviewer_ids })}
+                    placeholder={t('ui.selectUser')}
+                />
                 <div className="grid gap-2 sm:grid-cols-2">
                     <Input
                         type="number"
@@ -598,11 +581,6 @@ export function DocsActionFields({
     if (act.type === 'send_notification') {
         const recipientType = asStr(act.recipient_type, 'page_owner');
         const selectedUserIds = asIdList(act.user_ids);
-        const toggleUser = (uid: number) => {
-            const exists = selectedUserIds.includes(uid);
-            const next = exists ? selectedUserIds.filter((id) => id !== uid) : [...selectedUserIds, uid];
-            onChange({ ...act, user_ids: next });
-        };
         return (
             <div className="space-y-2" data-testid="docs-act-send-notification">
                 <Select value={recipientType} onValueChange={(v) => onChange({ ...act, recipient_type: v })}>
@@ -617,25 +595,12 @@ export function DocsActionFields({
                     </SelectContent>
                 </Select>
                 {recipientType === 'users' && (
-                    <div className="flex flex-wrap gap-1.5">
-                        {metadata.users.map((u) => {
-                            const active = selectedUserIds.includes(u.id);
-                            return (
-                                <button
-                                    key={u.id}
-                                    type="button"
-                                    onClick={() => toggleUser(u.id)}
-                                    className={`rounded-md border px-2 py-1 text-xs transition cursor-pointer ${
-                                        active
-                                            ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                            : 'border-[var(--border-default)] text-[var(--text-muted)]'
-                                    }`}
-                                >
-                                    {u.name}
-                                </button>
-                            );
-                        })}
-                    </div>
+                    <PersonMultiSelect
+                        people={metadata.users}
+                        value={selectedUserIds}
+                        onValueChange={(user_ids) => onChange({ ...act, user_ids })}
+                        placeholder={t('ui.selectUser')}
+                    />
                 )}
                 <Input
                     value={asStr(act.title_template)}

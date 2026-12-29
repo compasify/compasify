@@ -30,6 +30,7 @@ import {
 import { type ComponentProps, type ReactNode, useState } from 'react';
 import { PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import type { IssueDetailAction } from '@/components/issues/IssueDetailView';
+import { PersonList } from '@/components/people/PersonSelect';
 import {
     DropdownMenu,
     DropdownMenuCheckboxItem,
@@ -262,16 +263,14 @@ export function IssueActionMenu<T extends IssueMenuIssue>({
     const epics = [...options.epics].sort((a, b) => b.id - a.id);
     const showAdd = canComment || canWork || canEdit || canLink || target.canAddChild;
 
+    const close = () => {
+        // Labels are chosen together and saved once, when the menu closes.
+        if (!sameNames(labelNames, savedLabels)) onAction({ type: 'labels', names: labelNames });
+        onClose();
+    };
+
     return (
-        <DropdownMenu
-            open
-            onOpenChange={(open) => {
-                if (open) return;
-                // Labels are chosen together and saved once, when the menu closes.
-                if (!sameNames(labelNames, savedLabels)) onAction({ type: 'labels', names: labelNames });
-                onClose();
-            }}
-        >
+        <DropdownMenu open onOpenChange={(open) => !open && close()}>
             <DropdownMenuTrigger asChild>
                 <button
                     type="button"
@@ -387,7 +386,7 @@ export function IssueActionMenu<T extends IssueMenuIssue>({
                 {canAssign && (
                     <DropdownMenuSub>
                         <DropdownMenuSubTrigger>{t('agile.board.assignee')}</DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent className="w-56">
+                        <DropdownMenuSubContent className="w-72 overflow-hidden">
                             {currentUserId !== null && issue.assignee_id !== currentUserId && (
                                 <>
                                     <DropdownMenuItem
@@ -399,21 +398,24 @@ export function IssueActionMenu<T extends IssueMenuIssue>({
                                     <DropdownMenuSeparator />
                                 </>
                             )}
-                            <DropdownMenuRadioGroup
-                                value={String(issue.assignee_id ?? 'none')}
-                                onValueChange={(v) =>
-                                    onAction({ type: 'assign', userId: v === 'none' ? null : Number(v) })
-                                }
+                            {/* Typing belongs to the search box here, not to the menu's own keyboard shortcuts. */}
+                            <div
+                                onPointerEnter={(e) => e.currentTarget.querySelector('input')?.focus()}
+                                onKeyDown={(e) => {
+                                    if (e.key !== 'Escape') e.stopPropagation();
+                                }}
                             >
-                                <DropdownMenuRadioItem value="none">
-                                    {t('agile.board.unassigned')}
-                                </DropdownMenuRadioItem>
-                                {options.users.map((user) => (
-                                    <DropdownMenuRadioItem key={user.id} value={String(user.id)}>
-                                        <span className="truncate">{user.name}</span>
-                                    </DropdownMenuRadioItem>
-                                ))}
-                            </DropdownMenuRadioGroup>
+                                <PersonList
+                                    listClassName="max-h-52"
+                                    people={options.users}
+                                    selected={[String(issue.assignee_id ?? 'none')]}
+                                    extraOptions={[{ value: 'none', label: t('agile.board.unassigned') }]}
+                                    onSelect={(_, person) => {
+                                        onAction({ type: 'assign', userId: person?.id ?? null });
+                                        close();
+                                    }}
+                                />
+                            </div>
                         </DropdownMenuSubContent>
                     </DropdownMenuSub>
                 )}

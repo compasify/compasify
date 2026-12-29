@@ -2,6 +2,7 @@ import { Head, router } from '@inertiajs/react';
 import { Activity, AlertTriangle, CreditCard, DollarSign, Plus, TrendingUp, Wallet } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -495,23 +496,16 @@ export default function Financials({ project, financials }: { project: Project; 
                             <form onSubmit={(e) => void handleUpsertRateCard(e)} className="grid gap-3 md:grid-cols-6">
                                 <div className="space-y-1 md:col-span-2">
                                     <Label className="text-xs">{t('financialsHub.resourceLabel')}</Label>
-                                    <Select value={rateResource} onValueChange={setRateResource}>
-                                        <SelectTrigger>
-                                            <SelectValue placeholder={t('common.selectPlaceholder')} />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {members.map((m) => (
-                                                <SelectItem key={`member:${m.id}`} value={`member:${m.id}`}>
-                                                    {m.name} ({m.email})
-                                                </SelectItem>
-                                            ))}
-                                            {teams.map((tm) => (
-                                                <SelectItem key={`team:${tm.id}`} value={`team:${tm.id}`}>
-                                                    @{tm.handle} ({tm.name})
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                    <PersonSelect
+                                        people={members}
+                                        value={rateResource}
+                                        onValueChange={setRateResource}
+                                        personValue={(m) => `member:${m.id}`}
+                                        extraOptions={teams.map((tm) => ({
+                                            value: `team:${tm.id}`,
+                                            label: `@${tm.handle} (${tm.name})`,
+                                        }))}
+                                    />
                                 </div>
                                 <div className="space-y-1">
                                     <Label className="text-xs">{t('common.role')}</Label>

@@ -15,6 +15,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { type TranslationKey, useTranslation } from '@/i18n';
 import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
@@ -843,18 +844,12 @@ function SectionRows({
                                             )}
 
                                             {extraType === 'user' && (
-                                                <Select value={extraTargetId} onValueChange={setExtraTargetId}>
-                                                    <SelectTrigger className="h-8 text-xs">
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        {users.map((u) => (
-                                                            <SelectItem key={u.id} value={String(u.id)}>
-                                                                {u.name}
-                                                            </SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
+                                                <PersonSelect
+                                                    people={users}
+                                                    value={extraTargetId}
+                                                    onValueChange={setExtraTargetId}
+                                                    className="h-8 text-xs"
+                                                />
                                             )}
 
                                             <div className="flex justify-end">

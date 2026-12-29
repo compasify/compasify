@@ -23,6 +23,7 @@ Read [docs/UPGRADE.md](docs/UPGRADE.md) before updating an existing installation
 - Several schedulers can run at once: each scheduled run is claimed through the shared cache.
 - Public registration is closed on new installations.
 - Emails share one redesigned layout with the Compasify logo, including password reset and address verification, which now follow the language of the account.
+- Adding members to a project searches people and groups and adds several at once. Every field that picks a person, such as the assignee, can be searched by name or email, with or without Vietnamese marks.
 - Docs emails go through the queue, so saving a page no longer waits for the mail server.
 
 ### Removed

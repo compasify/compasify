@@ -16,6 +16,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { type TranslationKey, useTranslation } from '@/i18n';
@@ -236,23 +237,15 @@ export function GeneralSettingsSection({
                                 hint={t('projects.details.leadHelper')}
                                 error={form.errors.lead_id}
                             >
-                                <Select
+                                <PersonSelect
+                                    people={users}
                                     disabled={!canAdminister}
                                     value={form.data.lead_id || '__none__'}
                                     onValueChange={(val) => form.setData('lead_id', val)}
-                                >
-                                    <SelectTrigger id="ps-lead">
-                                        <SelectValue placeholder={t('projects.unassigned')} />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="__none__">{t('projects.unassigned')}</SelectItem>
-                                        {users.map((u) => (
-                                            <SelectItem key={u.id} value={String(u.id)}>
-                                                {u.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                    id="ps-lead"
+                                    placeholder={t('projects.unassigned')}
+                                    extraOptions={[{ value: '__none__', label: t('projects.unassigned') }]}
+                                />
                             </SettingsField>
 
                             <SettingsField

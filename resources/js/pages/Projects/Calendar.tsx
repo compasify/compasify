@@ -49,6 +49,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import {
@@ -1669,19 +1670,13 @@ function CalendarView({
 
                         <div className="space-y-1">
                             <Label>{t('issues.assignee')}</Label>
-                            <Select value={quickAssigneeId} onValueChange={setQuickAssigneeId}>
-                                <SelectTrigger data-testid="calendar-quick-assignee-select">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="unassigned">{t('globalCreate.unassigned')}</SelectItem>
-                                    {metadata.users.map((u) => (
-                                        <SelectItem key={u.id} value={String(u.id)}>
-                                            {u.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                            <PersonSelect
+                                people={metadata.users}
+                                value={quickAssigneeId}
+                                onValueChange={setQuickAssigneeId}
+                                data-testid="calendar-quick-assignee-select"
+                                extraOptions={[{ value: 'unassigned', label: t('globalCreate.unassigned') }]}
+                            />
                         </div>
 
                         <div className="grid gap-3 sm:grid-cols-2">

@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
@@ -302,18 +303,12 @@ export default function ProjectGoals({
 
                             <div className="space-y-1">
                                 <Label>{t('views.goals.owner')}</Label>
-                                <Select value={ownerId} onValueChange={setOwnerId}>
-                                    <SelectTrigger className="h-9 text-xs">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {members.map((m) => (
-                                            <SelectItem key={m.id} value={String(m.id)}>
-                                                {m.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                <PersonSelect
+                                    people={members}
+                                    value={ownerId}
+                                    onValueChange={setOwnerId}
+                                    className="h-9 text-xs"
+                                />
                             </div>
                         </div>
 

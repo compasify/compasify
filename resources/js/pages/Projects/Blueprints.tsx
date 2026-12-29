@@ -18,6 +18,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PersonSelect } from '@/components/people/PersonSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
@@ -656,22 +657,13 @@ export default function ProjectBlueprints({
                                 {rolesForLaunch.map((role) => (
                                     <div key={role} className="grid grid-cols-2 items-center gap-2">
                                         <span className="font-mono text-xs">{role}</span>
-                                        <Select
+                                        <PersonSelect
+                                            people={users}
                                             value={roleMappings[role] ?? 'none'}
                                             onValueChange={(v) => setRoleMappings((prev) => ({ ...prev, [role]: v }))}
-                                        >
-                                            <SelectTrigger className="h-8 text-xs">
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="none">{t('blueprints.unassignedRole')}</SelectItem>
-                                                {users.map((u) => (
-                                                    <SelectItem key={u.id} value={String(u.id)}>
-                                                        {u.name}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
+                                            className="h-8 text-xs"
+                                            extraOptions={[{ value: 'none', label: t('blueprints.unassignedRole') }]}
+                                        />
                                     </div>
                                 ))}
                             </div>
