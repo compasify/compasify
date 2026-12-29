@@ -44,6 +44,7 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { AddProjectMembersDialog } from '@/components/projects/settings/AddProjectMembersDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -62,7 +63,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { isModuleEnabled } from '@/lib/modules';
-import { buildJsonHeaders } from '@/lib/http';
+import { apiRequest } from '@/lib/http';
 import { initialSharedFilters, sharedFilters } from '@/lib/views/sharedFilters';
 import { resolvePinnedView, withoutPin } from '@/lib/views/preferenceWrites';
 import { captureCalendarPinSettings } from '@/lib/views/calendarUtils';
@@ -502,74 +503,14 @@ export function ProjectTabs({
     // Link Contributing Teams dialog
     const [teamsOpen, setTeamsOpen] = useState(false);
 
-    // Add People dialog
-    const [addPeopleOpen, setAddPeopleOpen] = useState(false);
-    const [shareMeta, setShareMeta] = useState<ProjectShareData | null>(null);
-    const [personRoleId, setPersonRoleId] = useState('');
-    const [personSubjectType, setPersonSubjectType] = useState<'user' | 'group'>('user');
-    const [personSubjectId, setPersonSubjectId] = useState('');
-    const [addingPerson, setAddingPerson] = useState(false);
-
-    useEffect(() => {
-        if (!addPeopleOpen) return;
-        let cancelled = false;
-        void fetch(`${base}/share`, {
-            credentials: 'same-origin',
-            headers: { Accept: 'application/json' },
-        })
-            .then((res) => (res.ok ? res.json() : null))
-            .then((data: ProjectShareData | null) => {
-                if (cancelled || !data) return;
-                setShareMeta(data);
-                setPersonRoleId((prev) =>
-                    prev && data.roles.some((r) => String(r.id) === prev)
-                        ? prev
-                        : data.roles[0]?.id
-                          ? String(data.roles[0].id)
-                          : '',
-                );
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [addPeopleOpen, base]);
-
-    useEffect(() => {
-        if (!shareMeta) return;
-        const candidates = personSubjectType === 'user' ? shareMeta.users : shareMeta.groups;
-        setPersonSubjectId((prev) => {
-            if (prev && candidates.some((item) => String(item.id) === prev)) {
-                return prev;
-            }
-            return candidates[0]?.id ? String(candidates[0].id) : '';
+    // Who can be added and who already has a role; the dialog is open while this is set.
+    const [memberOptions, setMemberOptions] = useState<ProjectShareData | null>(null);
+    const openAddMembers = async () => {
+        const res = await apiRequest<ProjectShareData>(`${base}/share`, {
+            fallbackError: t('errors.serverErrorTitle'),
         });
-    }, [shareMeta, personSubjectType]);
-
-    const submitAddPeople = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!personRoleId || !personSubjectId || addingPerson) return;
-        setAddingPerson(true);
-        try {
-            const res = await fetch(`${base}/roles`, {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: buildJsonHeaders(),
-                body: JSON.stringify({
-                    project_role_id: Number(personRoleId),
-                    subject_type: personSubjectType,
-                    subject_id: Number(personSubjectId),
-                }),
-            });
-            if (!res.ok) {
-                toast.error(t('errors.serverErrorTitle'));
-                return;
-            }
-            toast.success(t('projects.header.personAdded'));
-            setAddPeopleOpen(false);
-            router.reload();
-        } finally {
-            setAddingPerson(false);
-        }
+        if (res.ok && res.data) setMemberOptions(res.data);
+        else toast.error(res.error ?? t('errors.serverErrorTitle'));
     };
 
     // Save as template dialog
@@ -1017,7 +958,7 @@ export function ProjectTabs({
 
                             {canAdminister && (
                                 <DropdownMenuItem
-                                    onSelect={() => setAddPeopleOpen(true)}
+                                    onSelect={() => void openAddMembers()}
                                     data-testid="project-menu-add-people"
                                 >
                                     <UserPlus className="h-3.5 w-3.5" />
@@ -1465,105 +1406,16 @@ export function ProjectTabs({
                 onOpenChange={setTeamsOpen}
             />
 
-            {/* Add People Dialog */}
-            <Dialog open={addPeopleOpen} onOpenChange={setAddPeopleOpen}>
-                <DialogContent className="max-w-md" data-testid="project-add-people-dialog">
-                    <DialogHeader>
-                        <DialogTitle>{t('projects.header.addPeople')}</DialogTitle>
-                        <DialogDescription>
-                            {t('projects.header.addPeopleDesc', { project: project.name })}
-                        </DialogDescription>
-                    </DialogHeader>
-                    <form onSubmit={submitAddPeople} className="space-y-4">
-                        <div className="space-y-1.5">
-                            <Label>{t('projects.header.selectRole')}</Label>
-                            <Select value={personRoleId} onValueChange={setPersonRoleId}>
-                                <SelectTrigger>
-                                    <SelectValue placeholder={t('projects.header.selectRole')} />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {(shareMeta?.roles ?? []).map((r) => (
-                                        <SelectItem key={r.id} value={String(r.id)}>
-                                            {r.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <Label>{t('projects.subjectType')}</Label>
-                            <Select
-                                value={personSubjectType}
-                                onValueChange={(val: 'user' | 'group') => {
-                                    setPersonSubjectType(val);
-                                    const firstId = val === 'user' ? shareMeta?.users[0]?.id : shareMeta?.groups[0]?.id;
-                                    setPersonSubjectId(firstId ? String(firstId) : '');
-                                }}
-                            >
-                                <SelectTrigger>
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="user">{t('projects.subjectUser')}</SelectItem>
-                                    <SelectItem value="group">{t('projects.subjectGroup')}</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <Label>
-                                {personSubjectType === 'user' ? t('projects.subjectUser') : t('projects.subjectGroup')}
-                            </Label>
-                            <Select value={personSubjectId} onValueChange={setPersonSubjectId}>
-                                <SelectTrigger>
-                                    <SelectValue
-                                        placeholder={
-                                            personSubjectType === 'user'
-                                                ? t('projects.header.selectUser')
-                                                : t('projects.header.selectGroup')
-                                        }
-                                    />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {personSubjectType === 'user'
-                                        ? (shareMeta?.users ?? []).map((u) => (
-                                              <SelectItem key={u.id} value={String(u.id)}>
-                                                  {u.name}
-                                              </SelectItem>
-                                          ))
-                                        : (shareMeta?.groups ?? []).map((g) => (
-                                              <SelectItem key={g.id} value={String(g.id)}>
-                                                  {g.name}
-                                              </SelectItem>
-                                          ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-
-                        <div className="flex items-center justify-between pt-2">
-                            <Link
-                                href="/organizations/members"
-                                className="text-xs text-[var(--accent-fg)] hover:underline"
-                            >
-                                {t('projects.header.manageAllMembers')}
-                            </Link>
-                            <div className="flex gap-2">
-                                <Button type="button" variant="ghost" onClick={() => setAddPeopleOpen(false)}>
-                                    {t('common.cancel')}
-                                </Button>
-                                <Button
-                                    type="submit"
-                                    disabled={addingPerson || !personRoleId || !personSubjectId}
-                                    data-testid="project-add-people-submit"
-                                >
-                                    {addingPerson ? t('common.saving') : t('projects.header.addMember')}
-                                </Button>
-                            </div>
-                        </div>
-                    </form>
-                </DialogContent>
-            </Dialog>
+            {memberOptions && (
+                <AddProjectMembersDialog
+                    projectId={project.id}
+                    roles={memberOptions.roles}
+                    users={memberOptions.users}
+                    groups={memberOptions.groups}
+                    roleAssignments={memberOptions.role_assignments}
+                    onClose={() => setMemberOptions(null)}
+                />
+            )}
 
             {/* Save as Template Dialog */}
             <Dialog open={saveTemplateOpen} onOpenChange={setSaveTemplateOpen}>

@@ -1,7 +1,8 @@
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
-    BoardQuickFilter, CustomField, CustomFieldEntityScope, CustomFieldType, IssueType, OrgRole, OrganizationMember,
-    Project, ProjectAccessRequest, ProjectAccessRequestStatus, ProjectRole, ProjectRoleAssignment, SubjectType, User,
+    BoardQuickFilter, CustomField, CustomFieldEntityScope, CustomFieldType, Group, IssueType, OrgRole,
+    OrganizationMember, Project, ProjectAccessRequest, ProjectAccessRequestStatus, ProjectRole, ProjectRoleAssignment,
+    SubjectType, User,
 };
 use app::services::custom_fields::CustomFieldService;
 use laravel::model::create;
@@ -168,6 +169,64 @@ async fn project_access_request_and_inline_role_update_flow(app: Application) ->
 
     let updated = ProjectRoleAssignment::find_or_fail(assignment.id).await?;
     assert_eq!(updated.project_role_id, viewer_role.id);
+    Ok(())
+}
+
+#[laravel::test]
+async fn several_members_are_added_with_one_role_or_not_at_all(app: Application) -> laravel::Result<()> {
+    let (owner, member, org_id, project) = create_fixture(&app, "PMEM").await?;
+    let outsider = User::factory().create().await?;
+    let group = Group::first_where(Group::organization_id.eq(org_id) & Group::slug.eq("users"))
+        .await?
+        .expect("users group");
+    let role = ProjectRole::first_where(ProjectRole::organization_id.eq(org_id) & ProjectRole::name.eq("Developers"))
+        .await?
+        .expect("developers role");
+    let url = format!("/projects/{}/members", project.id);
+    let holders = || {
+        ProjectRoleAssignment::query()
+            .filter(
+                ProjectRoleAssignment::project_id.eq(project.id) & ProjectRoleAssignment::project_role_id.eq(role.id),
+            )
+            .count()
+    };
+    let before = holders().await?;
+    let everyone = json!({ "project_role_id": role.id, "user_ids": [owner.id, member.id], "group_ids": [group.id] });
+
+    app.post(&url)
+        .acting_as(&member)
+        .json(everyone.clone())
+        .await
+        .assert_forbidden();
+    for (users, groups) in [
+        (vec![member.id, outsider.id], vec![]),
+        (vec![member.id], vec![u32::MAX]),
+        (vec![], vec![]),
+    ] {
+        app.post(&url)
+            .acting_as(&owner)
+            .json(json!({ "project_role_id": role.id, "user_ids": users, "group_ids": groups }))
+            .await
+            .assert_unprocessable();
+    }
+    assert_eq!(holders().await?, before);
+
+    app.post(&url)
+        .acting_as(&owner)
+        .json(everyone.clone())
+        .await
+        .assert_created();
+    assert_eq!(holders().await?, before + 3);
+
+    let again = app
+        .post(&url)
+        .acting_as(&owner)
+        .json(everyone)
+        .await
+        .assert_created()
+        .json();
+    assert_eq!(again["added"], 0);
+    assert_eq!(holders().await?, before + 3);
     Ok(())
 }
 

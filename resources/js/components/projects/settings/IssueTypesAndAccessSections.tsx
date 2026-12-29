@@ -1,4 +1,4 @@
-import { Link, router, useForm } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 import {
     ArrowDown,
     ArrowUp,
@@ -58,6 +58,7 @@ import type {
     RoleAssignmentDto,
     WorkTypeSettingEntry,
 } from '@/types/org';
+import { AddProjectMembersDialog } from './AddProjectMembersDialog';
 
 function normalizeSavedFieldList(raw: readonly string[] | undefined, fallback: readonly string[]): string[] {
     if (!raw) return [...fallback];
@@ -864,17 +865,11 @@ export function AccessAndPermissionsSection({
     const [typeFilter, setTypeFilter] = useState<'all' | 'user' | 'group'>('all');
     const [roleFilter, setRoleFilter] = useState<string>('all');
     const [approveRoleByReq, setApproveRoleByReq] = useState<Record<number, string>>({});
-    const [assignOpen, setAssignOpen] = useState(false);
+    const [addOpen, setAddOpen] = useState(false);
     const [removeTarget, setRemoveTarget] = useState<RoleAssignmentDto | null>(null);
 
     const accessLevel: ProjectAccessLevel = project.access_level ?? 'open';
     const pendingRequests = accessRequests.filter((r) => r.status === 'pending');
-
-    const roleForm = useForm({
-        project_role_id: roles[0]?.id ? String(roles[0].id) : '',
-        subject_type: 'user' as 'user' | 'group',
-        subject_id: users[0]?.id ? String(users[0].id) : '',
-    });
 
     const changeAccessLevel = (next: ProjectAccessLevel) => {
         if (!canAdminister || next === accessLevel) return;
@@ -883,27 +878,6 @@ export function AccessAndPermissionsSection({
             { access_level: next },
             {
                 preserveScroll: true,
-                onError: (errors) => {
-                    const first = Object.values(errors)[0];
-                    toast.error(typeof first === 'string' ? first : t('errors.serverErrorTitle'));
-                },
-            },
-        );
-    };
-
-    const submitRole = (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!roleForm.data.project_role_id || !roleForm.data.subject_id) return;
-        router.post(
-            `/projects/${project.id}/roles`,
-            {
-                project_role_id: Number(roleForm.data.project_role_id),
-                subject_type: roleForm.data.subject_type,
-                subject_id: Number(roleForm.data.subject_id),
-            },
-            {
-                preserveScroll: true,
-                onSuccess: () => setAssignOpen(false),
                 onError: (errors) => {
                     const first = Object.values(errors)[0];
                     toast.error(typeof first === 'string' ? first : t('errors.serverErrorTitle'));
@@ -1022,9 +996,9 @@ export function AccessAndPermissionsSection({
                         title={t('projects.accessRolesTitle')}
                         action={
                             canAdminister && (
-                                <Button type="button" size="sm" onClick={() => setAssignOpen(true)}>
+                                <Button type="button" size="sm" onClick={() => setAddOpen(true)}>
                                     <UserPlus className="size-3.5" />
-                                    {t('projects.assignRole')}
+                                    {t('projects.addMembers.title')}
                                 </Button>
                             )
                         }
@@ -1255,87 +1229,16 @@ export function AccessAndPermissionsSection({
                 </SettingsBody>
             </SettingsCard>
 
-            <Dialog open={assignOpen} onOpenChange={setAssignOpen}>
-                <DialogContent
-                    header={
-                        <DialogHeader>
-                            <DialogTitle>{t('projects.assignRole')}</DialogTitle>
-                        </DialogHeader>
-                    }
-                    aria-describedby={undefined}
-                >
-                    <form onSubmit={submitRole} className="space-y-4">
-                        <SettingsField id="assign-subject-type" label={t('projects.subjectType')}>
-                            <Select
-                                value={roleForm.data.subject_type}
-                                onValueChange={(val: 'user' | 'group') => {
-                                    const first = val === 'user' ? users[0]?.id : groups[0]?.id;
-                                    roleForm.setData((prev) => ({
-                                        ...prev,
-                                        subject_type: val,
-                                        subject_id: first ? String(first) : '',
-                                    }));
-                                }}
-                            >
-                                <SelectTrigger id="assign-subject-type">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="user">{t('projects.subjectUser')}</SelectItem>
-                                    <SelectItem value="group">{t('projects.subjectGroup')}</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </SettingsField>
-                        <SettingsField
-                            id="assign-subject"
-                            label={
-                                roleForm.data.subject_type === 'user'
-                                    ? t('projects.subjectUser')
-                                    : t('projects.subjectGroup')
-                            }
-                        >
-                            <Select
-                                value={roleForm.data.subject_id}
-                                onValueChange={(val) => roleForm.setData('subject_id', val)}
-                            >
-                                <SelectTrigger id="assign-subject">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {(roleForm.data.subject_type === 'user' ? users : groups).map((subject) => (
-                                        <SelectItem key={subject.id} value={String(subject.id)}>
-                                            {subject.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </SettingsField>
-                        <SettingsField id="assign-role" label={t('projects.access.roleCol')}>
-                            <Select
-                                value={roleForm.data.project_role_id}
-                                onValueChange={(val) => roleForm.setData('project_role_id', val)}
-                            >
-                                <SelectTrigger id="assign-role">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {roles.map((r) => (
-                                        <SelectItem key={r.id} value={String(r.id)}>
-                                            {r.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </SettingsField>
-                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                            <Button type="button" variant="outline" onClick={() => setAssignOpen(false)}>
-                                {t('common.cancel')}
-                            </Button>
-                            <Button type="submit">{t('projects.assignRole')}</Button>
-                        </div>
-                    </form>
-                </DialogContent>
-            </Dialog>
+            {addOpen && (
+                <AddProjectMembersDialog
+                    projectId={project.id}
+                    roles={roles}
+                    users={users}
+                    groups={groups}
+                    roleAssignments={roleAssignments}
+                    onClose={() => setAddOpen(false)}
+                />
+            )}
 
             <ConfirmDialog
                 open={removeTarget !== null}

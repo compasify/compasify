@@ -14,10 +14,10 @@ use crate::http::handlers::{
     issue_worklogs, my_tasks, notification_preferences, notification_schemes, notifications, option_bundles, planning,
     pmo_governance, project_access_requests, project_approval_flow, project_archived_issues, project_archives,
     project_blueprints, project_boards, project_calendar, project_custom_filters, project_favorites, project_feedback,
-    project_fields, project_forms, project_inbox, project_preferences, project_roles, project_settings, project_shares,
-    project_shortcuts, project_teams, project_view_configs, proofing_approvals, public_boards, public_forms,
-    recurring_tasks, reports, resource_planner, saved_filters, sprint_completions, sprint_starts, table_views,
-    timesheets, workflow_field_rules, workflow_schemes, workflows, your_work,
+    project_fields, project_forms, project_inbox, project_members, project_preferences, project_roles,
+    project_settings, project_shares, project_shortcuts, project_teams, project_view_configs, proofing_approvals,
+    public_boards, public_forms, recurring_tasks, reports, resource_planner, saved_filters, sprint_completions,
+    sprint_starts, table_views, timesheets, workflow_field_rules, workflow_schemes, workflows, your_work,
 };
 
 /// Calendar feeds, intake forms and public boards that need no sign-in.
@@ -83,6 +83,7 @@ pub fn projects_and_issues(route: &mut Router) {
         "/organizations/notification-schemes/{notification_scheme}",
         notification_schemes::destroy,
     );
+    route.post("/projects/{project}/members", project_members::store);
     route.post("/projects/{project}/roles", project_roles::store);
     route.patch(
         "/projects/{project}/roles/{project_role_assignment}",

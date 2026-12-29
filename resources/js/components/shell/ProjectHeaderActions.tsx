@@ -20,6 +20,7 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { ProjectChatButton } from '@/components/chat/ProjectChatButton';
+import { AddProjectMembersDialog } from '@/components/projects/settings/AddProjectMembersDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -49,11 +50,7 @@ export function ProjectHeaderActions({ project, canAdminister }: { project: Proj
     const [accessUpdating, setAccessUpdating] = useState(false);
     const [copiedLink, setCopiedLink] = useState(false);
 
-    // Add role inside Share modal
-    const [roleId, setRoleId] = useState('');
-    const [subjectType, setSubjectType] = useState<'user' | 'group'>('user');
-    const [subjectId, setSubjectId] = useState('');
-    const [roleSubmitting, setRoleSubmitting] = useState(false);
+    const [addMembersOpen, setAddMembersOpen] = useState(false);
 
     // Feedback Dialog state
     const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -72,28 +69,10 @@ export function ProjectHeaderActions({ project, canAdminister }: { project: Proj
             if (!res.ok) return;
             const data = (await res.json()) as ProjectShareData;
             setShareData(data);
-            setRoleId((prev) =>
-                prev && data.roles.some((r) => String(r.id) === prev)
-                    ? prev
-                    : data.roles[0]?.id
-                      ? String(data.roles[0].id)
-                      : '',
-            );
         } finally {
             setShareLoading(false);
         }
     }, [project.id]);
-
-    useEffect(() => {
-        if (!shareData) return;
-        const candidates = subjectType === 'user' ? shareData.users : shareData.groups;
-        setSubjectId((prev) => {
-            if (prev && candidates.some((item) => String(item.id) === prev)) {
-                return prev;
-            }
-            return candidates[0]?.id ? String(candidates[0].id) : '';
-        });
-    }, [shareData, subjectType]);
 
     useEffect(() => {
         if (shareOpen) {
@@ -120,33 +99,6 @@ export function ProjectHeaderActions({ project, canAdminister }: { project: Proj
             router.reload();
         } finally {
             setAccessUpdating(false);
-        }
-    };
-
-    const handleAssignRole = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!roleId || !subjectId || roleSubmitting) return;
-        setRoleSubmitting(true);
-        try {
-            const res = await fetch(`/projects/${project.id}/roles`, {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: buildJsonHeaders(),
-                body: JSON.stringify({
-                    project_role_id: Number(roleId),
-                    subject_type: subjectType,
-                    subject_id: Number(subjectId),
-                }),
-            });
-            if (!res.ok) {
-                toast.error(t('errors.serverErrorTitle'));
-                return;
-            }
-            toast.success(t('projects.header.personAdded'));
-            await loadShareData();
-            router.reload();
-        } finally {
-            setRoleSubmitting(false);
         }
     };
 
@@ -384,90 +336,31 @@ export function ProjectHeaderActions({ project, canAdminister }: { project: Proj
                             </div>
                         </div>
 
-                        {canAdminister && shareData && (
-                            <form
-                                onSubmit={handleAssignRole}
-                                className="space-y-2 border-t border-[var(--border-subtle)] pt-3"
-                            >
-                                <Label className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    {t('projects.header.addPeople')}
-                                </Label>
-                                <div className="grid gap-2 sm:grid-cols-3">
-                                    <Select value={roleId} onValueChange={setRoleId}>
-                                        <SelectTrigger className="h-8 text-xs">
-                                            <SelectValue placeholder={t('projects.header.selectRole')} />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {shareData.roles.map((r) => (
-                                                <SelectItem key={r.id} value={String(r.id)}>
-                                                    {r.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-
-                                    <Select
-                                        value={subjectType}
-                                        onValueChange={(val: 'user' | 'group') => {
-                                            setSubjectType(val);
-                                            const firstId =
-                                                val === 'user' ? shareData.users[0]?.id : shareData.groups[0]?.id;
-                                            setSubjectId(firstId ? String(firstId) : '');
-                                        }}
-                                    >
-                                        <SelectTrigger className="h-8 text-xs">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="user">{t('projects.subjectUser')}</SelectItem>
-                                            <SelectItem value="group">{t('projects.subjectGroup')}</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-
-                                    <Select value={subjectId} onValueChange={setSubjectId}>
-                                        <SelectTrigger className="h-8 text-xs">
-                                            <SelectValue
-                                                placeholder={
-                                                    subjectType === 'user'
-                                                        ? t('projects.header.selectUser')
-                                                        : t('projects.header.selectGroup')
-                                                }
-                                            />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {subjectType === 'user'
-                                                ? shareData.users.map((u) => (
-                                                      <SelectItem key={u.id} value={String(u.id)}>
-                                                          {u.name}
-                                                      </SelectItem>
-                                                  ))
-                                                : shareData.groups.map((g) => (
-                                                      <SelectItem key={g.id} value={String(g.id)}>
-                                                          {g.name}
-                                                      </SelectItem>
-                                                  ))}
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-                                <div className="flex items-center justify-between pt-1">
-                                    <Link
-                                        href="/organizations/members"
-                                        className="text-xs text-[var(--accent-fg)] hover:underline"
-                                    >
-                                        {t('projects.header.manageAllMembers')}
-                                    </Link>
-                                    <Button type="submit" size="sm" disabled={roleSubmitting || !roleId || !subjectId}>
-                                        <UserPlus className="h-3.5 w-3.5" />
-                                        <span>{t('projects.header.addMember')}</span>
-                                    </Button>
-                                </div>
-                            </form>
-                        )}
-
                         <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-                            <Label className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('projects.share.peopleAndGroups')}
-                            </Label>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <Label className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                    {t('projects.share.peopleAndGroups')}
+                                </Label>
+                                {canAdminister && shareData && (
+                                    <div className="flex grow items-center justify-between gap-3">
+                                        <Link
+                                            href="/organizations/members"
+                                            className="text-xs text-[var(--accent-fg)] hover:underline"
+                                        >
+                                            {t('projects.header.manageAllMembers')}
+                                        </Link>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            onClick={() => setAddMembersOpen(true)}
+                                            data-testid="project-share-add-members"
+                                        >
+                                            <UserPlus className="size-3.5" />
+                                            {t('projects.addMembers.title')}
+                                        </Button>
+                                    </div>
+                                )}
+                            </div>
                             {shareLoading && !shareData ? (
                                 <p className="text-xs text-[var(--text-muted)]">{t('common.loading')}</p>
                             ) : !shareData || shareData.role_assignments.length === 0 ? (
@@ -521,6 +414,20 @@ export function ProjectHeaderActions({ project, canAdminister }: { project: Proj
                     </div>
                 </DialogContent>
             </Dialog>
+
+            {addMembersOpen && shareData && (
+                <AddProjectMembersDialog
+                    projectId={project.id}
+                    roles={shareData.roles}
+                    users={shareData.users}
+                    groups={shareData.groups}
+                    roleAssignments={shareData.role_assignments}
+                    onClose={() => {
+                        setAddMembersOpen(false);
+                        void loadShareData();
+                    }}
+                />
+            )}
 
             {/* Give Feedback Dialog */}
             <Dialog open={feedbackOpen} onOpenChange={setFeedbackOpen}>
