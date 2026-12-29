@@ -57,6 +57,8 @@ pub mod issues;
 pub mod mentions;
 pub mod onboarding_checklists;
 pub mod openapi;
+pub mod organization_deletions;
+pub mod organization_disablements;
 pub mod organization_logos;
 pub mod organization_switches;
 pub mod organizations;

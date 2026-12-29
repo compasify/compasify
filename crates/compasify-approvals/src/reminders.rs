@@ -33,6 +33,7 @@ pub async fn send_due() -> laravel::Result<usize> {
          FROM approval_requests r
          LEFT JOIN users u ON u.id = r.requester_id
          WHERE r.status = 'pending' AND r.due_reminder_sent_at IS NULL
+           AND EXISTS (SELECT 1 FROM organizations o WHERE o.id = r.organization_id AND o.disabled_at IS NULL)
            AND r.due_at > {now} AND r.due_at <= {now}::timestamptz + interval '24 hours'
            AND r.created_at <= r.due_at - interval '24 hours'
          ORDER BY r.due_at, r.id"

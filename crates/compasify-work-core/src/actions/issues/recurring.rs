@@ -155,7 +155,9 @@ pub async fn process_due_recurring_tasks(project_id_filter: Option<u64>) -> lara
         RecurringTaskRule::enabled.eq(true)
             & RecurringTaskRule::schedule_mode.ne(RecurrenceScheduleMode::AfterCompletion)
             & RecurringTaskRule::next_run_at.is_not_null()
-            & RecurringTaskRule::next_run_at.le(now_ts),
+            & RecurringTaskRule::next_run_at.le(now_ts)
+            & RecurringTaskRule::organization_id
+                .is_not_in(compasify_core::services::organization_lifecycle::disabled_ids().await?),
     );
     if let Some(pid) = project_id_filter {
         query = query.filter(RecurringTaskRule::project_id.eq(pid));

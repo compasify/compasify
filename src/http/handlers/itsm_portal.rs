@@ -1,3 +1,4 @@
+use compasify_core::services::organization_lifecycle;
 use compasify_docs::models::{Page, PagePublicLink};
 use compasify_docs::services::docs_publishing;
 use laravel::http::{Created, Response};
@@ -429,6 +430,7 @@ pub async fn show_public_portal(Params(slug): Params<String>, request: Request) 
     let portal = ServicePortal::first_where(ServicePortal::slug.eq(&slug) & ServicePortal::is_active.eq(true))
         .await?
         .or_abort(404)?;
+    organization_lifecycle::abort_unless_active(portal.organization_id).await?;
 
     let request_types = ServiceRequestType::query()
         .filter(ServiceRequestType::portal_id.eq(portal.id))
@@ -466,6 +468,7 @@ pub async fn deflect_public_portal(Params(slug): Params<String>, request: Reques
     let portal = ServicePortal::first_where(ServicePortal::slug.eq(&slug) & ServicePortal::is_active.eq(true))
         .await?
         .or_abort(404)?;
+    organization_lifecycle::abort_unless_active(portal.organization_id).await?;
     let input = request.validate::<PortalDeflectInput>().await?;
     let terms: Vec<String> = input
         .query
@@ -545,6 +548,7 @@ pub async fn submit_public_ticket(Params(slug): Params<String>, request: Request
     let portal = ServicePortal::first_where(ServicePortal::slug.eq(&slug) & ServicePortal::is_active.eq(true))
         .await?
         .or_abort(404)?;
+    organization_lifecycle::abort_unless_active(portal.organization_id).await?;
     let input = request.validate::<SubmitPortalTicketInput>().await?;
     let project = Project::find_or_fail(portal.project_id).await?;
 

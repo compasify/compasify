@@ -284,10 +284,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                     )
                 };
 
-            let unread_notifications_count = Notification::query()
-                .filter(Notification::user_id.eq(u.id) & Notification::read_at.is_null())
-                .count()
-                .await?;
+            let unread_notifications_count = Notification::unread_count(u.id).await?;
 
             (
                 serde_json::json!({
@@ -295,6 +292,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                     "activeOrganization": active_org_prop,
                     "organizations": orgs,
                     "unreadNotificationsCount": unread_notifications_count,
+                    "disabledOrganizationsCount": compasify_core::services::organization_lifecycle::disabled_owned_count(u.id).await?,
                     "isGuest": is_guest,
                 }),
                 nav_projects,
@@ -312,6 +310,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                     "activeOrganization": serde_json::Value::Null,
                     "organizations": [],
                     "unreadNotificationsCount": 0,
+                    "disabledOrganizationsCount": 0,
                     "isGuest": false,
                 }),
                 Vec::new(),

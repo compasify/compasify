@@ -91,7 +91,12 @@ pub async fn queue_deferred_notification(
 pub async fn flush_due_deferred_notifications() -> laravel::Result<usize> {
     let now: Timestamp = laravel::now().into();
     let due = DeferredNotification::query()
-        .filter(DeferredNotification::delivered_at.is_null() & DeferredNotification::deliver_after.le(now))
+        .filter(
+            DeferredNotification::delivered_at.is_null()
+                & DeferredNotification::deliver_after.le(now)
+                & DeferredNotification::organization_id
+                    .is_not_in(compasify_core::services::organization_lifecycle::disabled_ids().await?),
+        )
         .order_by(DeferredNotification::created_at.asc())
         .get()
         .await?;

@@ -1,3 +1,4 @@
+use compasify_core::services::organization_lifecycle;
 use laravel::http::Created;
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -101,7 +102,11 @@ pub async fn toggle_client_visibility(
 async fn resolve_active_guest_share(guest_user_id: u64, issue: &Issue) -> laravel::Result<Option<WorkItemShare>> {
     let now_sec = laravel::now().timestamp().as_second();
     let shares = WorkItemShare::query()
-        .filter(WorkItemShare::guest_user_id.eq(guest_user_id) & WorkItemShare::project_id.eq(issue.project_id))
+        .filter(
+            WorkItemShare::guest_user_id.eq(guest_user_id)
+                & WorkItemShare::project_id.eq(issue.project_id)
+                & WorkItemShare::organization_id.is_not_in(organization_lifecycle::disabled_ids().await?),
+        )
         .get()
         .await?;
 
@@ -135,7 +140,10 @@ async fn resolve_active_guest_share(guest_user_id: u64, issue: &Issue) -> larave
 pub async fn list_shared_work(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
     let now_sec = laravel::now().timestamp().as_second();
     let shares = WorkItemShare::query()
-        .filter(WorkItemShare::guest_user_id.eq(user.id))
+        .filter(
+            WorkItemShare::guest_user_id.eq(user.id)
+                & WorkItemShare::organization_id.is_not_in(organization_lifecycle::disabled_ids().await?),
+        )
         .get()
         .await?;
 

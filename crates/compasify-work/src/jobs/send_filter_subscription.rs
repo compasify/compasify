@@ -31,6 +31,10 @@ impl SendFilterSubscription {
         let Some(filter) = SavedFilter::find(subscription.saved_filter_id).await? else {
             return Ok(());
         };
+        // The check below turns the subscription off for good; a disabled organization may come back.
+        if !compasify_core::services::organization_lifecycle::is_active(filter.organization_id).await? {
+            return Ok(());
+        }
         let Some(subscriber) = User::find(subscription.created_by).await? else {
             return Ok(());
         };

@@ -44,15 +44,20 @@ pub async fn authenticate_via_directories_scoped(
         None
     };
 
+    let disabled = compasify_core::services::organization_lifecycle::disabled_ids().await?;
     let configs = if let Some(org_id) = resolved_org_id {
         DirectoryConfig::query()
-            .filter(DirectoryConfig::is_active.eq(true) & DirectoryConfig::organization_id.eq(org_id))
+            .filter(
+                DirectoryConfig::is_active.eq(true)
+                    & DirectoryConfig::organization_id.eq(org_id)
+                    & DirectoryConfig::organization_id.is_not_in(disabled),
+            )
             .order_by(DirectoryConfig::id.asc())
             .get()
             .await?
     } else {
         DirectoryConfig::query()
-            .filter(DirectoryConfig::is_active.eq(true))
+            .filter(DirectoryConfig::is_active.eq(true) & DirectoryConfig::organization_id.is_not_in(disabled))
             .order_by(DirectoryConfig::id.asc())
             .get()
             .await?

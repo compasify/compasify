@@ -153,6 +153,7 @@ pub async fn expire_due_verifications() -> laravel::Result<usize> {
            AND verified_until IS NOT NULL
            AND verified_until <= {now}
            AND deleted_at IS NULL
+           AND organization_id NOT IN (SELECT id FROM organizations WHERE disabled_at IS NOT NULL)
          RETURNING id"
     )
     .select_as::<IdRow>()
@@ -344,7 +345,11 @@ pub async fn upsert_retention_policy(
 
 pub async fn run_retention_policies() -> laravel::Result<RetentionRunSummary> {
     let policies = SpaceRetentionPolicy::query()
-        .filter(SpaceRetentionPolicy::is_enabled.eq(true))
+        .filter(
+            SpaceRetentionPolicy::is_enabled.eq(true)
+                & SpaceRetentionPolicy::organization_id
+                    .is_not_in(compasify_core::services::organization_lifecycle::disabled_ids().await?),
+        )
         .order_by(SpaceRetentionPolicy::id.asc())
         .get()
         .await?;

@@ -167,7 +167,7 @@ fn is_valid_photo_background(s: &str) -> bool {
 
 /// The stored file behind an uploaded background: `custom:7-abc.png` is on the local disk and
 /// `custom:s3:7-abc.png` is in the bucket.
-fn custom_background_file(background: Option<&str>) -> Option<String> {
+pub fn custom_background_file(background: Option<&str>) -> Option<String> {
     let (disk_name, name) = file_storage::split_reference(background?.strip_prefix("custom:")?);
     let is_safe = !name.is_empty() && !name.contains(['/', '\\']) && !name.contains("..");
     is_safe.then(|| file_storage::file_reference(disk_name, &format!("project-backgrounds/{name}")))

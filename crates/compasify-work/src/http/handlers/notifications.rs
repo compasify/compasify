@@ -43,7 +43,11 @@ async fn render_inbox(user: User, query: NotificationIndexQuery, request: Reques
     let limit = query.limit.unwrap_or(50).clamp(1, 200) as usize;
 
     let all_items = Notification::query()
-        .filter(Notification::user_id.eq(user.id))
+        .filter(
+            Notification::user_id.eq(user.id)
+                & Notification::organization_id
+                    .is_not_in(compasify_core::services::organization_lifecycle::disabled_ids().await?),
+        )
         .order_by(Notification::created_at.desc())
         .order_by(Notification::id.desc())
         .limit(300)
@@ -174,10 +178,7 @@ pub async fn mark_read(
         update!(notification { read_at: Some(now) }).await?;
     }
 
-    let unread_count = Notification::query()
-        .filter(Notification::user_id.eq(user.id) & Notification::read_at.is_null())
-        .count()
-        .await?;
+    let unread_count = Notification::unread_count(user.id).await?;
 
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(json!({
@@ -203,10 +204,7 @@ pub async fn mark_unread(
         update!(notification { read_at: None }).await?;
     }
 
-    let unread_count = Notification::query()
-        .filter(Notification::user_id.eq(user.id) & Notification::read_at.is_null())
-        .count()
-        .await?;
+    let unread_count = Notification::unread_count(user.id).await?;
 
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(json!({

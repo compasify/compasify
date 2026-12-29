@@ -445,10 +445,7 @@ impl Announcement<'_> {
         })
         .await?;
 
-        let unread_count = Notification::query()
-            .filter(Notification::user_id.eq(uid) & Notification::read_at.is_null())
-            .count()
-            .await?;
+        let unread_count = Notification::unread_count(uid).await?;
 
         let _ = UserNotificationCreated {
             user_id: uid,

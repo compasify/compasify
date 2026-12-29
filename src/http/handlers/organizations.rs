@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::actions::organizations::bootstrap::{
     create_organization_with_defaults, ensure_user_has_organization, sync_active_organization,
 };
+use crate::actions::organizations::lifecycle::DELETION_GRACE_DAYS;
 use crate::models::{AiConfigScope, OrgRole, Organization, OrganizationMember, OrganizationPolicy, User};
 use crate::services::page_ai;
 
@@ -111,6 +112,11 @@ pub async fn settings(Authenticated(mut user): Authenticated<User>) -> laravel::
     } else {
         false
     };
+    let can_manage_lifecycle = if let Some(ref org) = org {
+        user.can(OrganizationPolicy::manage_lifecycle, org).await?
+    } else {
+        false
+    };
     let icon_url = org
         .as_ref()
         .filter(|org| org.icon_path.is_some())
@@ -136,6 +142,8 @@ pub async fn settings(Authenticated(mut user): Authenticated<User>) -> laravel::
             "organization" => org,
             "iconUrl" => icon_url,
             "canManage" => can_manage,
+            "canManageLifecycle" => can_manage_lifecycle,
+            "deletionGraceDays" => DELETION_GRACE_DAYS,
             "canCreateOrganization" => user.can(OrganizationPolicy::create, ()).await?,
             "aiConfig" => ai_config,
         },

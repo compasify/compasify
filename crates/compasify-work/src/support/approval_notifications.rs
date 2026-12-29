@@ -229,10 +229,7 @@ async fn deliver_to(
         created_at: laravel::now(),
     })
     .await?;
-    let unread_count = Notification::query()
-        .filter(Notification::user_id.eq(recipient_id) & Notification::read_at.is_null())
-        .count()
-        .await?;
+    let unread_count = Notification::unread_count(recipient_id).await?;
     broadcast::event(UserNotificationCreated {
         user_id: recipient_id,
         notification_id: notification.id,

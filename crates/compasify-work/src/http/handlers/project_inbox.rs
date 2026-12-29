@@ -535,7 +535,8 @@ pub async fn process_due_snoozed_inbox_items(project_id_filter: Option<u64>) -> 
     let mut q = Issue::query().filter(
         Issue::intake_status.eq(IntakeStatus::Snoozed)
             & Issue::snoozed_until.is_not_null()
-            & Issue::snoozed_until.le(now_ts),
+            & Issue::snoozed_until.le(now_ts)
+            & Issue::organization_id.is_not_in(compasify_core::services::organization_lifecycle::disabled_ids().await?),
     );
     if let Some(pid) = project_id_filter {
         q = q.filter(Issue::project_id.eq(pid));

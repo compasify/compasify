@@ -21,7 +21,12 @@ pub async fn evaluate_stale_page_rules() -> laravel::Result<usize> {
     let now_secs = now_ts.as_second();
 
     let rules = AutomationRule::query()
-        .filter(AutomationRule::trigger_type.eq("page.stale") & AutomationRule::is_enabled.eq(true))
+        .filter(
+            AutomationRule::trigger_type.eq("page.stale")
+                & AutomationRule::is_enabled.eq(true)
+                & AutomationRule::organization_id
+                    .is_not_in(compasify_core::services::organization_lifecycle::disabled_ids().await?),
+        )
         .with(AutomationRule::actor)
         .order_by(AutomationRule::id.asc())
         .get()

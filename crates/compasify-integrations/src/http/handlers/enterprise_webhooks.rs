@@ -1,3 +1,4 @@
+use compasify_core::services::organization_lifecycle;
 use integration_gitlab::{
     AlertProviderKind, CiProviderKind, verify_gitlab_token as verify_gl_headers, verify_hmac_sha256_or_bearer,
     verify_sentry_signature,
@@ -49,6 +50,7 @@ pub async fn gitlab_instance_webhook(Params(instance_id): Params<u64>, request: 
     if !instance.is_active {
         return Err(laravel::abort(404));
     }
+    organization_lifecycle::abort_unless_active(instance.organization_id).await?;
     let Some(secret) = decrypt_enterprise_secret(
         instance.organization_id,
         "gitlab_webhook_secret",
@@ -79,6 +81,7 @@ pub async fn ci_webhook(
     )
     .await?
     .or_abort(404)?;
+    organization_lifecycle::abort_unless_active(receiver.organization_id).await?;
 
     if CiProviderKind::from_slug(&receiver.provider) != CiProviderKind::from_slug(&provider) {
         return Err(laravel::abort(404));
@@ -114,6 +117,7 @@ pub async fn alert_webhook(
     )
     .await?
     .or_abort(404)?;
+    organization_lifecycle::abort_unless_active(receiver.organization_id).await?;
 
     let alert_kind = AlertProviderKind::from_slug(&provider);
     if AlertProviderKind::from_slug(&receiver.provider) != alert_kind {
@@ -158,6 +162,9 @@ async fn load_verified_chat_connection(
             Ok(Some(c)) if c.platform.eq_ignore_ascii_case(provider.trim()) => c,
             _ => return Err(laravel::abort(404).into_response()),
         };
+    if let Err(error) = organization_lifecycle::abort_unless_active(conn.organization_id).await {
+        return Err(error.into_response());
+    }
 
     let headers = collect_headers(request);
     let raw_body = match request.content() {
@@ -214,6 +221,7 @@ pub async fn mail_webhook(Params(token): Params<String>, request: Request) -> la
     )
     .await?
     .or_abort(404)?;
+    organization_lifecycle::abort_unless_active(cfg.organization_id).await?;
 
     let Some(secret) = decrypt_enterprise_secret(
         cfg.organization_id,

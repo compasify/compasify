@@ -698,10 +698,7 @@ async fn deliver_notification(
         })
         .await?;
 
-        let unread_count = Notification::query()
-            .filter(Notification::user_id.eq(recipient.id) & Notification::read_at.is_null())
-            .count()
-            .await?;
+        let unread_count = Notification::unread_count(recipient.id).await?;
 
         let _ = broadcast::event(UserNotificationCreated {
             user_id: recipient.id,

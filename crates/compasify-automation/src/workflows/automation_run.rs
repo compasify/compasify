@@ -3320,7 +3320,12 @@ async fn execute_if_else(
 pub async fn process_due_delayed_automation_steps() -> laravel::Result<usize> {
     let now = laravel::now().timestamp();
     let due = AutomationDelayedStep::query()
-        .filter(AutomationDelayedStep::status.eq("pending") & AutomationDelayedStep::resume_at.le(now))
+        .filter(
+            AutomationDelayedStep::status.eq("pending")
+                & AutomationDelayedStep::resume_at.le(now)
+                & AutomationDelayedStep::organization_id
+                    .is_not_in(compasify_core::services::organization_lifecycle::disabled_ids().await?),
+        )
         .order_by(AutomationDelayedStep::resume_at.asc())
         .limit(50)
         .get()

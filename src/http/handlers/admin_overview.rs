@@ -1,14 +1,22 @@
 use std::collections::HashMap;
 
+use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
+use crate::actions::organizations::lifecycle::DELETION_GRACE_DAYS;
 use crate::models::{
     Group, GroupMember, Issue, Organization, OrganizationInvitation, OrganizationMember, OrganizationPolicy, Project,
     User,
 };
+
+#[derive(db::FromRow)]
+struct StoredMembership {
+    organization_id: i64,
+    user_id: i64,
+}
 
 #[derive(Serialize)]
 struct SystemOverviewSummary {
@@ -30,6 +38,8 @@ struct SystemOrgRow {
     require_two_factor: bool,
     members_count: u64,
     projects_count: u64,
+    disabled_at: Option<String>,
+    deletion_due_at: Option<String>,
     created_at: String,
 }
 
@@ -123,7 +133,6 @@ pub async fn system_index(Authenticated(user): Authenticated<User>) -> laravel::
     let projects = Project::query().order_by(Project::id.desc()).get().await?;
     let users = User::query().order_by(User::id.desc()).get().await?;
     let groups = Group::query().order_by(Group::id.desc()).get().await?;
-    let memberships = OrganizationMember::query().get().await?;
     let group_members = GroupMember::query().get().await?;
     let issues_count = Issue::query().count().await?;
 
@@ -134,9 +143,13 @@ pub async fn system_index(Authenticated(user): Authenticated<User>) -> laravel::
 
     let mut members_per_org: HashMap<u64, u64> = HashMap::new();
     let mut orgs_per_user: HashMap<u64, u64> = HashMap::new();
+    // The stored memberships, so disabled organizations keep their real member count.
+    let memberships = db::query!("SELECT organization_id, user_id FROM organization_memberships")
+        .select_as::<StoredMembership>()
+        .await?;
     for m in &memberships {
-        *members_per_org.entry(m.organization_id).or_default() += 1;
-        *orgs_per_user.entry(m.user_id).or_default() += 1;
+        *members_per_org.entry(m.organization_id as u64).or_default() += 1;
+        *orgs_per_user.entry(m.user_id as u64).or_default() += 1;
     }
 
     let mut projects_per_org: HashMap<u64, u64> = HashMap::new();
@@ -176,6 +189,8 @@ pub async fn system_index(Authenticated(user): Authenticated<User>) -> laravel::
             name: o.name,
             slug: o.slug,
             require_two_factor: o.require_two_factor,
+            disabled_at: o.disabled_at.map(|ts| ts.to_string()),
+            deletion_due_at: o.deletion_due_at.map(|ts| ts.to_string()),
             created_at: o.created_at.to_string(),
         })
         .collect();
@@ -237,6 +252,7 @@ pub async fn system_index(Authenticated(user): Authenticated<User>) -> laravel::
         props! {
             "summary" => summary,
             "organizations" => org_rows,
+            "deletionGraceDays" => DELETION_GRACE_DAYS,
             "projects" => project_rows,
             "users" => user_rows,
             "groups" => group_rows,

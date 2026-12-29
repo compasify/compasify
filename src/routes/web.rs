@@ -7,10 +7,10 @@ use crate::http::handlers::{
     admin_overview, admin_user_suspensions, ai_ubiquity, api_token_suspensions, api_tokens, approval_inbox,
     approval_previews, audit_logs, auth, backlog, boards, enterprise_compliance, groups, guest_sandbox,
     invitation_accepts, invitations, issue_attachments, issue_designs, issue_drafts, issue_previews, issues,
-    itsm_portal, mentions, onboarding_checklists, organization_logos, organization_switches, organizations,
-    page_issue_links, pages, permission_schemes, profile, profile_locales, project_templates, project_views, projects,
-    quick_search, releases, setup, sprints, system_branding_assets, system_settings, system_test_mail, teams, trash,
-    welcome, whiteboard_rooms, whiteboards,
+    itsm_portal, mentions, onboarding_checklists, organization_deletions, organization_disablements,
+    organization_logos, organization_switches, organizations, page_issue_links, pages, permission_schemes, profile,
+    profile_locales, project_templates, project_views, projects, quick_search, releases, setup, sprints,
+    system_branding_assets, system_settings, system_test_mail, teams, trash, welcome, whiteboard_rooms, whiteboards,
 };
 use crate::http::middleware::block_guest_workspace_routes;
 
@@ -165,6 +165,18 @@ pub fn routes(route: &mut Router) {
         route.get("/organizations", organizations::index);
         route.post("/organizations", organizations::store);
         route.post("/organizations/switch/{organization}", organization_switches::store);
+        // Outside the guest group: an owner whose only other organization has them as a guest still
+        // needs these to get a disabled organization back.
+        route.get("/organizations/disabled", organization_disablements::index);
+        route.post(
+            "/organizations/{organization}/disablement",
+            organization_disablements::store,
+        );
+        route.delete(
+            "/organizations/{organization}/disablement",
+            organization_disablements::destroy,
+        );
+        route.post("/organizations/{organization}/deletion", organization_deletions::store);
         route.middleware(block_guest_workspace_routes).group(|route| {
             route.get("/organizations/settings", organizations::settings);
             route.patch("/organizations/settings", organizations::update);

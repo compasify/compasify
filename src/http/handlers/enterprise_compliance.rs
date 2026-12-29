@@ -173,6 +173,10 @@ async fn authenticate_scim(request: &Request) -> laravel::Result<ScimToken> {
     let mut token = ScimToken::first_where(ScimToken::token_hash.eq(&hash) & ScimToken::is_active.eq(true))
         .await?
         .or_abort(401)?;
+    laravel::abort_unless(
+        compasify_core::services::organization_lifecycle::is_active(token.organization_id).await?,
+        401,
+    )?;
     let now = laravel::now();
     let _ = update!(token {
         last_used_at: Some(now),

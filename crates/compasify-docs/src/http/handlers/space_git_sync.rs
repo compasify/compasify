@@ -10,6 +10,7 @@ use crate::services::docs_spaces;
 use crate::support::provenance::{self, ActorType};
 use crate::support::webhook_signatures;
 use compasify_core::services::org_context::ensure_user_has_organization;
+use compasify_core::services::organization_lifecycle;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -186,6 +187,7 @@ pub async fn runs(
 
 pub async fn webhook(Params(config_id): Params<u64>, request: Request) -> laravel::Result<Response> {
     let mut config = SpaceGitSyncConfig::find(config_id).await?.or_abort(404)?;
+    organization_lifecycle::abort_unless_active(config.organization_id).await?;
 
     let Some(secret) = decrypt_enterprise_secret(
         config.organization_id,

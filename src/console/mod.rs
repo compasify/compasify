@@ -15,6 +15,11 @@ use crate::services::cql_executor::CqlExecutor;
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
     schedule
+        .call(crate::actions::organizations::purge::purge_due)
+        .name("purge-deleted-organizations")
+        .daily()
+        .on_one_runner();
+    schedule
         .call(crate::actions::sync::exchange::dispatch_due)
         .name("process-rehearsal-sync-intents")
         .every_minute()
@@ -204,7 +209,12 @@ pub async fn dispatch_due_scheduled_automations() -> laravel::Result<usize> {
     let current_minute = now_ts.as_second().div_euclid(60);
 
     let rules = AutomationRule::query()
-        .filter(AutomationRule::trigger_type.eq("scheduled") & AutomationRule::is_enabled.eq(true))
+        .filter(
+            AutomationRule::trigger_type.eq("scheduled")
+                & AutomationRule::is_enabled.eq(true)
+                & AutomationRule::organization_id
+                    .is_not_in(compasify_core::services::organization_lifecycle::disabled_ids().await?),
+        )
         .with(AutomationRule::actor)
         .order_by(AutomationRule::id.asc())
         .get()
@@ -288,7 +298,11 @@ pub async fn dispatch_due_directory_syncs() -> laravel::Result<usize> {
     let current_minute = now_ts.as_second().div_euclid(60);
 
     let configs = DirectoryConfig::query()
-        .filter(DirectoryConfig::is_active.eq(true))
+        .filter(
+            DirectoryConfig::is_active.eq(true)
+                & DirectoryConfig::organization_id
+                    .is_not_in(compasify_core::services::organization_lifecycle::disabled_ids().await?),
+        )
         .order_by(DirectoryConfig::id.asc())
         .get()
         .await?;
@@ -329,6 +343,8 @@ pub async fn dispatch_due_mail_polls() -> laravel::Result<usize> {
     let configs = MailIngestConfig::query()
         .filter(
             MailIngestConfig::is_active.eq(true)
+                & MailIngestConfig::organization_id
+                    .is_not_in(compasify_core::services::organization_lifecycle::disabled_ids().await?)
                 & (MailIngestConfig::mode.eq("imap") | MailIngestConfig::mode.eq("both")),
         )
         .order_by(MailIngestConfig::id.asc())

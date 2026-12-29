@@ -11,6 +11,7 @@ use crate::http::handlers::auth::{login, sessions};
 use crate::http::handlers::your_work;
 use crate::models::{ExternalIdentity, OidcProvider, OrgRole, OrganizationMember, User};
 use crate::services::{oidc, two_factor};
+use compasify_core::services::organization_lifecycle;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct OidcPendingSession {
@@ -40,6 +41,7 @@ pub async fn redirect(
     let provider = OidcProvider::first_where(OidcProvider::slug.eq(&slug) & OidcProvider::is_active.eq(true))
         .await?
         .or_abort(404)?;
+    organization_lifecycle::abort_unless_active(provider.organization_id).await?;
 
     let discovery = match oidc::fetch_discovery(&provider).await {
         Ok(doc) => doc,
@@ -111,6 +113,7 @@ pub async fn callback(
     let provider = OidcProvider::first_where(OidcProvider::slug.eq(&slug) & OidcProvider::is_active.eq(true))
         .await?
         .or_abort(404)?;
+    organization_lifecycle::abort_unless_active(provider.organization_id).await?;
 
     if let Some(err_code) = query.error.as_deref() {
         let msg = query

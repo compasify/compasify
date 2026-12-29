@@ -4,6 +4,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{Organization, User};
+use crate::services::organization_lifecycle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -106,6 +107,20 @@ pub struct Notification {
     pub user: BelongsTo<User>,
     #[belongs_to(foreign_key = "actor_id")]
     pub actor: BelongsTo<Option<User>>,
+}
+
+impl Notification {
+    /// Unread notifications a person can still open: those of disabled organizations do not count.
+    pub async fn unread_count(user_id: u64) -> laravel::Result<u64> {
+        Self::query()
+            .filter(
+                Self::user_id.eq(user_id)
+                    & Self::read_at.is_null()
+                    & Self::organization_id.is_not_in(organization_lifecycle::disabled_ids().await?),
+            )
+            .count()
+            .await
+    }
 }
 
 #[model]

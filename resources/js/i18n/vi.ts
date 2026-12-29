@@ -3249,6 +3249,27 @@ export const vi: TranslationDict = {
         requireTwoFactorLabel: 'Yêu cầu xác thực hai yếu tố (2FA)',
         requireTwoFactorHelp:
             'Yêu cầu mọi thành viên trong tổ chức bật xác thực hai yếu tố TOTP trước khi truy cập không gian làm việc.',
+        lifecycle: {
+            cardTitle: 'Vô hiệu hóa hoặc xóa',
+            cardDescription:
+                'Khi vô hiệu hóa, không ai vào được tổ chức cho đến khi bạn bật lại. Tổ chức đã xóa có thể khôi phục trong {days} ngày, sau đó dữ liệu và file bị xóa vĩnh viễn.',
+            disable: 'Vô hiệu hóa',
+            enable: 'Bật lại',
+            restore: 'Khôi phục',
+            disableTitle: 'Vô hiệu hóa “{name}”?',
+            disableDescription:
+                'Thành viên không vào được nữa; liên kết công khai, tích hợp và tác vụ định kỳ đều dừng. Dữ liệu vẫn được giữ, chủ sở hữu hoặc quản trị viên hệ thống có thể bật lại bất cứ lúc nào.',
+            deleteTitle: 'Xóa “{name}”?',
+            deleteDescription:
+                'Tổ chức sẽ đóng với mọi người ngay bây giờ. Chủ sở hữu hoặc quản trị viên hệ thống có thể khôi phục trong {days} ngày. Sau đó toàn bộ dự án, tài liệu và file bị xóa và không thể lấy lại.',
+            confirmName: 'Nhập “{name}” để xác nhận',
+            deleteAction: 'Xóa tổ chức',
+            disabled: 'Đã vô hiệu hóa',
+            deletedOn: 'Sẽ xóa ngày {date}',
+            listTitle: 'Tổ chức đã vô hiệu hóa',
+            listSubtitle: 'Các tổ chức bạn sở hữu đang đóng với mọi người.',
+            listEmpty: 'Bạn không có tổ chức nào bị vô hiệu hóa.',
+        },
     },
     agile: {
         openInList: 'Mở trong Danh sách',

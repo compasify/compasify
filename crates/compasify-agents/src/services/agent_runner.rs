@@ -866,6 +866,7 @@ pub async fn tick() -> laravel::Result<()> {
          FROM agent_deliveries d JOIN agent_subscriptions s ON s.id=d.agent_subscription_id
          JOIN agent_runner_bindings b ON b.subscription_id=s.id AND b.enabled
          WHERE d.acked_at IS NULL AND d.terminal_at IS NULL AND d.parked_run_id IS NULL AND d.available_at <= {now}
+         AND b.organization_id NOT IN (SELECT id FROM organizations WHERE disabled_at IS NOT NULL)
          AND (d.attempts::bigint - d.attempt_base) < d.attempt_cap
          AND NOT EXISTS(SELECT 1 FROM agent_runner_steps r WHERE r.delivery_id=d.id)
          AND NOT EXISTS(SELECT 1 FROM agent_logical_delivery_runs l WHERE l.delivery_id=d.id)

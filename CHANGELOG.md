@@ -7,6 +7,7 @@ Read [docs/UPGRADE.md](docs/UPGRADE.md) before updating an existing installation
 ### Added
 
 - Chat: public and private channels, project channels, direct and group messages, threads, mentions, reactions, files, pins and search. Issue and document links show as cards to people who may open them, and a message can become an issue.
+- Owners can disable or delete their organization, and system administrators can create, disable and delete any organization from the system overview. A deleted organization can be restored for 30 days.
 - nginx sample, backup and restore scripts, and a [self-hosting guide](docs/self-hosting.md).
 - Custom CA certificate for the SMTP server in System Settings.
 - `MAIL_ALLOWED_RECIPIENTS`, the only addresses that receive real email. Development instances email nobody until it is set.

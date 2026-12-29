@@ -104,6 +104,23 @@ async fn acceptance_four_tenants_keep_opt_out_credentials_and_removal_scoped(app
             .await?,
         Some(1)
     );
+
+    for scope in [b, c] {
+        let org = scope.organization_id as i64;
+        // Removing an organization for good also clears what no cascade reaches.
+        db::query!(
+            "UPDATE organizations SET disabled_at = now(), deletion_due_at = now() - interval '1 minute' WHERE id = {org}"
+        )
+        .update()
+        .await?;
+        app::actions::organizations::purge::purge_due().await?;
+        assert_eq!(
+            db::query!("SELECT count(*) FROM organizations WHERE id = {org}")
+                .scalar::<i64>()
+                .await?,
+            Some(0)
+        );
+    }
     Ok(())
 }
 

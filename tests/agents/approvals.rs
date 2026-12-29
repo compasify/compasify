@@ -3,7 +3,7 @@ use app::models::{
     IssueType, OrgRole, OrganizationMember, PersonalApiToken, Project, ProjectRole, ProjectRoleAssignment, SubjectType,
     User,
 };
-use laravel::db::Json as DbJson;
+use laravel::db::{self, Json as DbJson};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -964,5 +964,20 @@ async fn runner_suggestion_handoff_routes_through_approval_automatic_and_preview
     assert_eq!(auto_check["summary"], "Runner refined summary");
 
     server.abort();
+
+    let org = project.organization_id as i64;
+    // Removing an organization for good also clears what no cascade reaches.
+    db::query!(
+        "UPDATE organizations SET disabled_at = now(), deletion_due_at = now() - interval '1 minute' WHERE id = {org}"
+    )
+    .update()
+    .await?;
+    app::actions::organizations::purge::purge_due().await?;
+    assert_eq!(
+        db::query!("SELECT count(*) FROM organizations WHERE id = {org}")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
     Ok(())
 }

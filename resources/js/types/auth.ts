@@ -127,6 +127,7 @@ export interface SharedAuth {
     activeOrganization: OrgSummary | null;
     organizations: OrgSummary[];
     unreadNotificationsCount: number;
+    disabledOrganizationsCount: number;
     isGuest?: boolean;
 }
 

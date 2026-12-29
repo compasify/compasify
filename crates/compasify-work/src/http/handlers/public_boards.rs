@@ -14,6 +14,7 @@ use crate::models::{
     User, Version, VersionStatus,
 };
 use crate::services::tiptap;
+use compasify_core::services::organization_lifecycle;
 
 fn hash_board_password(pw: &str) -> String {
     let mut hasher = Sha256::new();
@@ -221,6 +222,7 @@ pub async fn show_public(Params(slug): Params<String>, request: Request) -> lara
     let board = PublicBoard::first_where(PublicBoard::slug.eq(&slug) & PublicBoard::is_published.eq(true))
         .await?
         .or_abort(404)?;
+    organization_lifecycle::abort_unless_active(board.organization_id).await?;
 
     if !check_public_board_password(&board, &request) {
         if request.wants_json() && request.header("x-inertia").is_none() {
@@ -371,6 +373,7 @@ pub async fn interact_public(Params(slug): Params<String>, request: Request) -> 
     let board = PublicBoard::first_where(PublicBoard::slug.eq(&slug) & PublicBoard::is_published.eq(true))
         .await?
         .or_abort(404)?;
+    organization_lifecycle::abort_unless_active(board.organization_id).await?;
     laravel::abort_unless(check_public_board_password(&board, &request), 403)?;
 
     let input = request.validate::<PublicInteractInput>().await?;
@@ -418,6 +421,7 @@ pub async fn intake_public(Params(slug): Params<String>, request: Request) -> la
     let board = PublicBoard::first_where(PublicBoard::slug.eq(&slug) & PublicBoard::is_published.eq(true))
         .await?
         .or_abort(404)?;
+    organization_lifecycle::abort_unless_active(board.organization_id).await?;
     laravel::abort_unless(board.allow_intake && check_public_board_password(&board, &request), 403)?;
 
     let input = request.validate::<PublicIntakeInput>().await?;

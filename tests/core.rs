@@ -93,6 +93,8 @@ mod hierarchy_placements_and_boards;
 mod inbox_triage_and_dynamic_forms;
 #[path = "core/itsm_guests_and_compliance.rs"]
 mod itsm_guests_and_compliance;
+#[path = "core/organization_lifecycle.rs"]
+mod organization_lifecycle;
 #[path = "core/pmo_approvals.rs"]
 mod pmo_approvals;
 #[path = "core/power_ux_bulk_and_calendar.rs"]

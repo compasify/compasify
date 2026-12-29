@@ -1,3 +1,4 @@
+use compasify_core::services::organization_lifecycle;
 use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
@@ -6,6 +7,8 @@ use sha2::{Digest, Sha256};
 
 use crate::http::handlers::your_work;
 use crate::models::{Group, GroupMember, Organization, OrganizationInvitation, OrganizationMember, User};
+
+const DISABLED_MESSAGE: &str = "This organization is not available right now.";
 
 /// The usable invitation a guest opened before being sent to sign in. It lets them create an
 /// account while public registration is closed.
@@ -23,7 +26,12 @@ pub async fn pending_for_guest(session: &Session) -> laravel::Result<Option<Orga
     };
     let token_hash = hex::encode(Sha256::digest(token.as_bytes()));
     let invitation = OrganizationInvitation::first_where(OrganizationInvitation::token_hash.eq(token_hash)).await?;
-    Ok(invitation.filter(|invitation| ensure_usable(invitation).is_ok()))
+    let Some(invitation) = invitation.filter(|invitation| ensure_usable(invitation).is_ok()) else {
+        return Ok(None);
+    };
+    Ok(organization_lifecycle::is_active(invitation.organization_id)
+        .await?
+        .then_some(invitation))
 }
 
 fn ensure_usable(invitation: &OrganizationInvitation) -> std::result::Result<(), (u16, &'static str)> {
@@ -65,7 +73,11 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(token): Param
         .first_or_fail()
         .await?;
 
-    let status_error = validate_invitation(&invitation, &user).err().map(|(_, m)| m);
+    let status_error = if invitation.organization.disabled_at.is_some() {
+        Some(DISABLED_MESSAGE)
+    } else {
+        validate_invitation(&invitation, &user).err().map(|(_, m)| m)
+    };
 
     Ok(inertia::render(
         "Organizations/AcceptInvite",
@@ -96,6 +108,9 @@ pub async fn store(
 
         if let Err((status, msg)) = validate_invitation(&invitation, &user) {
             laravel::abort!(status, "{msg}");
+        }
+        if !organization_lifecycle::is_active(invitation.organization_id).await? {
+            laravel::abort!(410, "{DISABLED_MESSAGE}");
         }
 
         let now = laravel::now().timestamp();

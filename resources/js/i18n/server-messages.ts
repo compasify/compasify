@@ -84,6 +84,13 @@ const VI: Record<string, string> = {
     "Reactivated '{}'.": 'Đã mở lại tài khoản {}.',
     'Switched to {}.': 'Đã chuyển sang {}.',
     'Organization created.': 'Đã tạo tổ chức.',
+    '{} is disabled.': 'Đã vô hiệu hóa {}.',
+    '{} is available again.': 'Đã mở lại {}.',
+    '{} will be deleted.': 'Đã lên lịch xóa {}.',
+    'The name does not match this organization.': 'Tên không khớp với tổ chức này.',
+    'An installed app still holds data for this organization. Remove the app and its data first.':
+        'Một ứng dụng đã cài vẫn còn giữ dữ liệu của tổ chức này. Hãy gỡ ứng dụng và dữ liệu của nó trước.',
+    'This organization is not available right now.': 'Tổ chức này hiện không khả dụng.',
     'Organization settings updated.': 'Đã cập nhật cài đặt tổ chức.',
     'Organization logo updated.': 'Đã cập nhật logo tổ chức.',
     'Permission scheme created.': 'Đã tạo sơ đồ phân quyền.',

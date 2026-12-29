@@ -1,7 +1,12 @@
 import { Head, Link } from '@inertiajs/react';
-import { Building2, ExternalLink, FolderKanban, Layers, Search, Users } from 'lucide-react';
+import { Building2, ExternalLink, FolderKanban, Layers, Plus, Search, Users } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { StatTile } from '@/components/admin/StatTile';
+import { CreateOrganizationDialog } from '@/components/organizations/CreateOrganizationDialog';
+import {
+    OrganizationLifecycleActions,
+    OrganizationStatusBadge,
+} from '@/components/organizations/OrganizationLifecycleActions';
 import {
     SettingsCard,
     SettingsEmpty,
@@ -33,6 +38,8 @@ interface SystemOrgRow {
     require_two_factor: boolean;
     members_count: number;
     projects_count: number;
+    disabled_at: string | null;
+    deletion_due_at: string | null;
     created_at: string;
 }
 
@@ -120,12 +127,14 @@ function RecordsTable({ headings, empty, children }: { headings: string[]; empty
 export default function SystemOverview({
     summary,
     organizations,
+    deletionGraceDays,
     projects,
     users,
     groups,
 }: {
     summary: SystemOverviewSummary;
     organizations: SystemOrgRow[];
+    deletionGraceDays: number;
     projects: SystemProjectRow[];
     users: SystemUserRow[];
     groups: SystemGroupRow[];
@@ -133,6 +142,7 @@ export default function SystemOverview({
     const { t } = useTranslation();
     const [activeTab, setActiveTab] = useState<SystemOverviewTab>(getInitialTab);
     const [search, setSearch] = useState('');
+    const [creating, setCreating] = useState(false);
 
     useEffect(() => {
         function handlePopState() {
@@ -341,8 +351,8 @@ export default function SystemOverview({
 
             {activeTab !== 'dashboard' && (
                 <SettingsCard>
-                    <div className="px-5 py-4">
-                        <div className="relative max-w-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                        <div className="relative w-full max-w-sm">
                             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--text-muted)]" />
                             <Input
                                 value={search}
@@ -352,6 +362,12 @@ export default function SystemOverview({
                                 className="pl-9"
                             />
                         </div>
+                        {activeTab === 'organizations' && (
+                            <Button type="button" size="sm" onClick={() => setCreating(true)}>
+                                <Plus className="h-4 w-4" />
+                                {t('nav.createOrg')}
+                            </Button>
+                        )}
                     </div>
 
                     {activeTab === 'organizations' && (
@@ -364,11 +380,17 @@ export default function SystemOverview({
                                 t('orgAdmin.overview.projects'),
                                 t('systemSettings.overview.security'),
                                 t('systemSettings.overview.created'),
+                                t('systemSettings.overview.actions'),
                             ]}
                         >
                             {filteredOrgs.map((org) => (
                                 <tr key={org.id}>
-                                    <td className="font-medium">{org.name}</td>
+                                    <td className="font-medium">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="wrap-anywhere">{org.name}</span>
+                                            <OrganizationStatusBadge organization={org} />
+                                        </div>
+                                    </td>
                                     <td className="font-mono text-xs text-[var(--text-muted)]">/{org.slug}</td>
                                     <td>{org.members_count}</td>
                                     <td>{org.projects_count}</td>
@@ -381,6 +403,12 @@ export default function SystemOverview({
                                     </td>
                                     <td className="text-xs whitespace-nowrap text-[var(--text-muted)]">
                                         {formatDate(org.created_at)}
+                                    </td>
+                                    <td>
+                                        <OrganizationLifecycleActions
+                                            organization={org}
+                                            graceDays={deletionGraceDays}
+                                        />
                                     </td>
                                 </tr>
                             ))}
@@ -513,6 +541,8 @@ export default function SystemOverview({
                     )}
                 </SettingsCard>
             )}
+
+            <CreateOrganizationDialog open={creating} onOpenChange={setCreating} />
         </SystemSettingsLayout>
     );
 }

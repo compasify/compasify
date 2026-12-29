@@ -144,7 +144,11 @@ pub async fn process_cycle_cadences(only_project_id: Option<u64>) -> laravel::Re
             .await?
     } else {
         ProjectCycleCadence::query()
-            .filter(ProjectCycleCadence::enabled.eq(true))
+            .filter(
+                ProjectCycleCadence::enabled.eq(true)
+                    & ProjectCycleCadence::organization_id
+                        .is_not_in(compasify_core::services::organization_lifecycle::disabled_ids().await?),
+            )
             .get()
             .await?
     };

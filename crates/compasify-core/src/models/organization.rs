@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::models::{Group, GroupMember, PermissionScheme, Project, ProjectRole, SystemSetting, Team, User};
+use crate::services::organization_lifecycle;
 
 fn default_create_project_mode() -> String {
     "admins_only".to_owned()
@@ -84,6 +85,8 @@ pub struct Organization {
     pub settings: Value,
     #[default]
     pub require_two_factor: bool,
+    pub disabled_at: Option<Timestamp>,
+    pub deletion_due_at: Option<Timestamp>,
     pub created_by: u64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -188,6 +191,24 @@ impl OrganizationPolicy {
 
     pub async fn update(user: &User, organization: &Organization) -> laravel::Result<Access> {
         Self::require_admin(user, organization).await
+    }
+
+    /// Disable, delete and restore. Asked of disabled organizations too, so it reads the stored
+    /// membership instead of `organization_members`.
+    pub async fn manage_lifecycle(user: &User, organization: &Organization) -> laravel::Result<Access> {
+        if user.is_super_admin {
+            return Ok(Access::allow());
+        }
+        match organization_lifecycle::stored_role(user.id, organization.id)
+            .await?
+            .as_deref()
+        {
+            Some("owner") => Ok(Access::allow()),
+            Some(_) if organization.disabled_at.is_none() => {
+                Ok(Access::deny("Only organization owners can perform this action."))
+            }
+            _ => Ok(Access::deny_as_not_found()),
+        }
     }
 
     pub async fn manage_members(user: &User, organization: &Organization) -> laravel::Result<Access> {

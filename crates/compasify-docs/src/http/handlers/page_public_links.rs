@@ -603,7 +603,7 @@ async fn resolve_active_link(token: &str) -> laravel::Result<Option<(PagePublicL
     let Some(link) = PagePublicLink::first_where(PagePublicLink::token.eq(trimmed)).await? else {
         return Ok(None);
     };
-    if !link.is_active() {
+    if !link.is_active() || !compasify_core::services::organization_lifecycle::is_active(link.organization_id).await? {
         return Ok(None);
     }
 

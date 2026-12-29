@@ -1,3 +1,4 @@
+use compasify_core::services::organization_lifecycle;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
@@ -10,6 +11,8 @@ pub async fn github(integration: DevIntegration, request: Request) -> laravel::R
     if integration.provider != DevProvider::Github || !integration.is_active {
         return Err(laravel::abort(404));
     }
+
+    organization_lifecycle::abort_unless_active(integration.organization_id).await?;
 
     let raw_body = request.content().or_abort(400)?;
     let sig_header = request.header("x-hub-signature-256");
@@ -41,6 +44,8 @@ pub async fn gitlab(integration: DevIntegration, request: Request) -> laravel::R
     if integration.provider != DevProvider::Gitlab || !integration.is_active {
         return Err(laravel::abort(404));
     }
+
+    organization_lifecycle::abort_unless_active(integration.organization_id).await?;
 
     let token_header = request.header("x-gitlab-token");
     if !verify_gitlab_token(&integration.webhook_secret, token_header) {

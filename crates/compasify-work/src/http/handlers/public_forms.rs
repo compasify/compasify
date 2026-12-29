@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use compasify_core::services::organization_lifecycle;
 use laravel::http::Response;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
@@ -21,7 +22,7 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
         return Err(laravel::abort(404));
     };
 
-    if !form.is_active || project.is_archived() {
+    if !form.is_active || project.is_archived() || !organization_lifecycle::is_active(form.organization_id).await? {
         return Err(laravel::abort(404));
     }
     if !form.public_enabled {
@@ -190,7 +191,7 @@ pub async fn submit(Params(token): Params<String>, request: Request) -> laravel:
         return Err(laravel::abort(404));
     };
 
-    if !form.is_active || project.is_archived() {
+    if !form.is_active || project.is_archived() || !organization_lifecycle::is_active(form.organization_id).await? {
         return Err(laravel::abort(404));
     }
     if !form.public_enabled {

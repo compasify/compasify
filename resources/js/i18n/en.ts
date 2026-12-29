@@ -3244,6 +3244,27 @@ export const en = {
         requireTwoFactorLabel: 'Require two-factor authentication (2FA)',
         requireTwoFactorHelp:
             'Require every member of this organization to enable TOTP two-factor authentication before accessing workspaces.',
+        lifecycle: {
+            cardTitle: 'Disable or delete',
+            cardDescription:
+                'Disabling closes the organization to everyone until you enable it again. A deleted organization can be restored for {days} days, then its data and files are removed for good.',
+            disable: 'Disable',
+            enable: 'Enable',
+            restore: 'Restore',
+            disableTitle: 'Disable “{name}”?',
+            disableDescription:
+                'Members cannot open it, and public links, integrations and scheduled work stop. All data stays, and an owner or system administrator can enable it at any time.',
+            deleteTitle: 'Delete “{name}”?',
+            deleteDescription:
+                'The organization closes to everyone now. An owner or system administrator can restore it for {days} days. After that, all its projects, documents and files are removed and cannot be recovered.',
+            confirmName: 'Type “{name}” to confirm',
+            deleteAction: 'Delete organization',
+            disabled: 'Disabled',
+            deletedOn: 'Will be deleted {date}',
+            listTitle: 'Disabled organizations',
+            listSubtitle: 'Organizations you own that are closed to everyone.',
+            listEmpty: 'None of your organizations are disabled.',
+        },
     },
     agile: {
         openInList: 'Open in List',
